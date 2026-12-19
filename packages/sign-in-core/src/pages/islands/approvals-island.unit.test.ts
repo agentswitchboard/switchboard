@@ -78,19 +78,26 @@ afterEach(async () => {
 	host = null;
 	document.body.replaceChildren();
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
 
 /** The real `/approvals` island composition, with the factors the island would choose. */
 async function renderApprovalsIsland(props: {
+	readonly remainingMs?: number;
+	readonly anchorMs?: number;
 	readonly central: StandInCentral;
 	readonly hasEnrolledPasskey: boolean | undefined;
 	readonly webAuthnAvailable: boolean;
 }): Promise<void> {
-	const navigation = approvalsNavigation(props.hasEnrolledPasskey);
+	const navigation = {
+		...approvalsNavigation(props.hasEnrolledPasskey),
+		...(props.remainingMs === undefined ? {} : { approvalStepUpRemainingMs: props.remainingMs }),
+	};
 	await React.act(async () => {
 		root?.render(
 			React.createElement(SignedInApprovals, {
+				...(props.anchorMs === undefined ? {} : { initialStepUpAnchorMs: props.anchorMs }),
 				navigation,
 				personLink: props.central.ports,
 				sessionApprovalFactors: approvalsSessionFactors(navigation, props.webAuthnAvailable),
@@ -230,4 +237,31 @@ it('switches between the stack and the selected card and saves pane widths for t
 	} finally {
 		store.clear();
 	}
+});
+
+it('uses fresh confirmation copy and refreshes it immediately when a suspended tab becomes visible', async () => {
+	let now = 2_000_000_000_000;
+	vi.spyOn(Date, 'now').mockImplementation(() => now);
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+	const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+	const central = standInCentral({ views: [], sessionApproval: stepUpThenDecided });
+	await renderApprovalsIsland({
+		central,
+		hasEnrolledPasskey: true,
+		webAuthnAvailable: true,
+		remainingMs: 120_000,
+		anchorMs: now,
+	});
+	await click(cardButton(admissionApproval.approvalId, 'Approve admission'));
+	await React.act(async () => {
+		vi.advanceTimersByTime(500);
+	});
+	expect(cardButton(admissionApproval.approvalId, 'Confirm')).toBeDefined();
+	now += 120_000;
+	await React.act(async () => document.dispatchEvent(new Event('visibilitychange')));
+	expect(cardButton(admissionApproval.approvalId, 'Confirm')).toBeDefined();
+	visibility.mockReturnValue('visible');
+	await React.act(async () => document.dispatchEvent(new Event('visibilitychange')));
+	expect(cardButton(admissionApproval.approvalId, 'Confirm with passkey')).toBeDefined();
+	expect(decisionLinks(central)).toEqual([]);
 });

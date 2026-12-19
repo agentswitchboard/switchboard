@@ -27,9 +27,11 @@ export interface PersonLinkSnapshot {
 	readonly organizationId: OrganizationId;
 	readonly sessionGeneration: number;
 	readonly connectionGeneration: number;
+	readonly stepUpLapsedGeneration: number;
 	readonly status: PersonLinkStatus;
 }
 export interface PersonLinkStore {
+	readonly preconnect: () => void;
 	readonly link: OrganizationAdminLink;
 	readonly call: OrganizationAdminLink['call'];
 	readonly sendOnce: OrganizationAdminLink['sendOnce'];
@@ -92,12 +94,14 @@ export function createPersonLinkStore(props: {
 		{ readonly result: Promise<boolean>; readonly cancel: () => void }
 	>();
 	let renewedThrough = 0;
+	let stepUpLapsedGeneration = 0;
 	let state: LinkState = 'idle';
 	let snapshot: PersonLinkSnapshot = Object.freeze({
 		status: 'idle',
 		organizationId: props.organizationId,
 		sessionGeneration: ++nextSessionGeneration,
 		connectionGeneration: 0,
+		stepUpLapsedGeneration,
 	});
 	function isActive(): boolean {
 		return state !== 'closed' && state !== 'signed-out';
@@ -105,12 +109,17 @@ export function createPersonLinkStore(props: {
 	function publish(): void {
 		const connectionGeneration = transport.connectionGeneration();
 		const status = isActive() && pending.has(connectionGeneration) ? 'step-up-pending' : state;
-		if (snapshot.status === status && snapshot.connectionGeneration === connectionGeneration)
+		if (
+			snapshot.status === status &&
+			snapshot.connectionGeneration === connectionGeneration &&
+			snapshot.stepUpLapsedGeneration === stepUpLapsedGeneration
+		)
 			return;
 		snapshot = Object.freeze({
 			...snapshot,
 			status,
 			connectionGeneration,
+			stepUpLapsedGeneration,
 			...(isActive() ? {} : { sessionGeneration: ++nextSessionGeneration }),
 		});
 		for (const listener of listeners) listener();
@@ -136,6 +145,12 @@ export function createPersonLinkStore(props: {
 		if (existing) return existing.result;
 		if (generation <= renewedThrough) return Promise.resolve(true);
 		if (generation !== transport.connectionGeneration()) return Promise.resolve(false);
+		// call() consumes this refusal before the query adapter sees its final outcome,
+		// including when a prior call already started the shared handoff.
+		if (input.request?.call === 'personSessionApproval') {
+			stepUpLapsedGeneration += 1;
+			publish();
+		}
 		if (handoff !== undefined) {
 			handoffInProgress ??= (async (): Promise<boolean> => {
 				const request = input.request ?? lastStepUpRequest;
@@ -207,6 +222,13 @@ export function createPersonLinkStore(props: {
 		isActive,
 		retainOperationId,
 		clearRetainedOperationId,
+		onStepUpRequired: (request: OrganizationAdminCall<PersonLinkCallName>): void => {
+			if (handoff !== undefined) lastStepUpRequest = request;
+			if (request.call === 'personSessionApproval') {
+				stepUpLapsedGeneration += 1;
+				publish();
+			}
+		},
 		...(handoff === undefined
 			? {}
 			: {
@@ -216,9 +238,6 @@ export function createPersonLinkStore(props: {
 							restored?.metadata.operationId === request.body.operationId
 						)
 							restored = null;
-					},
-					onStepUpRequired: (request: OrganizationAdminCall<PersonLinkCallName>): void => {
-						lastStepUpRequest = request;
 					},
 					restoreOperationId: async (
 						request: OrganizationAdminCall<PersonLinkCallName>,
@@ -239,6 +258,7 @@ export function createPersonLinkStore(props: {
 				}),
 	});
 	return {
+		preconnect: transport.preconnect,
 		link,
 		call: link.call,
 		sendOnce: link.sendOnce,

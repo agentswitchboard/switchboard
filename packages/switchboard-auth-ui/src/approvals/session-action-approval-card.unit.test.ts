@@ -537,3 +537,35 @@ it('keeps UUID machine and session identifiers out of the primary admission rows
 		Array.from(technical?.querySelectorAll('dd') ?? [], (row: Element): string => row.textContent),
 	).toEqual([agentSessionId, machineLabel]);
 });
+
+it.each([
+	['Approve admission', 'Confirm', 'approve', 'Confirm to finish.'],
+	['Decline', 'Confirm decline', 'decline', 'Confirm decline to finish.'],
+] as const)(
+	'arms %s with honest fresh-confirmation copy',
+	(label, armedLabel, decision, caption) => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			const onDecide = vi.fn();
+			render(
+				createElement(SessionActionApprovalCard, {
+					request: baseRequest,
+					stepUpMode: 'armed-confirm',
+					onDecide,
+				}),
+			);
+			fireEvent.click(screen.getByRole('button', { name: label }));
+			expect(onDecide).not.toHaveBeenCalled();
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			expect(screen.getByText(caption)).toBeTruthy();
+			expect(screen.queryByText(/passkey/u)).toBeNull();
+			fireEvent.click(screen.getByRole('button', { name: armedLabel }));
+			expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, decision);
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+		}
+	},
+);

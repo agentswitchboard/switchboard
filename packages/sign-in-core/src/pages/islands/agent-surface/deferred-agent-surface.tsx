@@ -41,9 +41,15 @@ import {
 type HostModule = { default: typeof AgentSurfaceHost };
 let hostPromise: Promise<HostModule> | undefined;
 function loadAgentSurfaceHost(): Promise<HostModule> {
-	return (hostPromise ??= import('./agent-surface-host').then(({ AgentSurfaceHost }) => ({
-		default: AgentSurfaceHost,
-	})));
+	return (hostPromise ??= import('./agent-surface-host')
+		.then(({ AgentSurfaceHost }) => ({
+			default: AgentSurfaceHost,
+		}))
+		.catch((error: unknown) => {
+			// Retry preloads and fresh lazy mounts; an existing React.lazy retains its rejection.
+			hostPromise = undefined;
+			throw error;
+		}));
 }
 
 export type DeferredTaskMemory = NonNullable<AgentSurfaceHostProps['taskMemory']>;
@@ -304,7 +310,7 @@ export function DeferredAgentSurface({
 		commandTriggerRef,
 		agentOpen: boot !== null,
 		onPrepareCommandBar: (): void => {
-			void loadHost();
+			void loadHost().catch(() => undefined);
 		},
 		onOpenCommandBar: (): void =>
 			boot ? fold() : openDeferredAgent(firstVisibleAgentTrigger() ?? document.activeElement),

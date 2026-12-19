@@ -156,19 +156,20 @@ function renderDetailRow({ label, value, identifier }: Detail): ReactElement {
 /**
  * How a session decision's buttons ask for the step-up:
  * - `immediate`: one press decides; a step-up, if Central asks for one, opens elsewhere.
+ * - `armed-confirm`: two presses confirm an already fresh session without promising a passkey.
  * - `armed-passkey`: the press arms the button into `Confirm with passkey`; its second press decides
  *   and the passkey confirms it, the button showing `Confirming…` meanwhile.
  */
-export type SessionActionStepUpMode = 'immediate' | 'armed-passkey';
+export type SessionActionStepUpMode = 'immediate' | 'armed-confirm' | 'armed-passkey';
 
 export interface SessionActionApprovalCardProps extends ApprovalDetailsInteraction {
 	readonly request: SessionActionApprovalCardRecord;
 	readonly busy?: boolean;
 	/** Defaults to `immediate`. */
 	readonly stepUpMode?: SessionActionStepUpMode;
-	/** While `busy`, the decision whose button shows `Confirming…` (`armed-passkey` only). */
+	/** While `busy`, the decision whose armed button shows `Confirming…`. */
 	readonly pendingDecision?: SessionActionApprovalDecision | null;
-	/** How long an `armed-passkey` button arms before it can confirm; defaults to 500 ms. */
+	/** How long an armed button waits before it can confirm; defaults to 500 ms. */
 	readonly armDelayMs?: number;
 	readonly onSelectWorkspace?: (workspaceId: string) => void;
 	readonly onDecide: (requestId: string, decision: SessionActionApprovalDecision) => void;
@@ -177,6 +178,10 @@ export interface SessionActionApprovalCardProps extends ApprovalDetailsInteracti
 const armedCaptions: Readonly<Record<SessionActionApprovalDecision, string>> = {
 	approve: 'Confirm with your passkey to finish.',
 	decline: 'Decline with your passkey to finish.',
+};
+const armedConfirmCaptions: Readonly<Record<SessionActionApprovalDecision, string>> = {
+	approve: 'Confirm to finish.',
+	decline: 'Confirm decline to finish.',
 };
 
 export function SessionActionApprovalCard(props: SessionActionApprovalCardProps): ReactElement {
@@ -318,17 +323,17 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 						</ApprovalTechnicalDetails>
 					) : null}
 					{status === null || confirmation.confirmedAction !== undefined ? (
-						armedPasskey ? (
+						armedPasskey || props.stepUpMode === 'armed-confirm' ? (
 							<div className="flex flex-col items-end gap-2 border-t border-border-subtle pt-3">
 								{armedDecision !== null ? (
 									<p className="text-right text-xs text-muted-foreground">
-										{armedCaptions[armedDecision]}
+										{(armedPasskey ? armedCaptions : armedConfirmCaptions)[armedDecision]}
 									</p>
 								) : null}
 								<div className="flex flex-nowrap items-center justify-end gap-2">
 									<ArmedActionButton
 										label="Decline"
-										armedLabel="Decline with passkey"
+										armedLabel={armedPasskey ? 'Decline with passkey' : 'Confirm decline'}
 										pendingLabel="Confirming…"
 										confirmedLabel="Declined"
 										variant="destructive-outline"
@@ -336,7 +341,13 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 										tone="destructive"
 										size="sm"
 										icon={<XIcon className="size-3.5" aria-hidden="true" />}
-										armedIcon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
+										armedIcon={
+											armedPasskey ? (
+												<KeyRoundIcon className="size-3.5" aria-hidden="true" />
+											) : (
+												<XIcon className="size-3.5" aria-hidden="true" />
+											)
+										}
 										{...(props.armDelayMs === undefined ? {} : { armDelayMs: props.armDelayMs })}
 										pending={props.busy === true && props.pendingDecision === 'decline'}
 										confirmState={confirmation.stateFor('declined')}
@@ -350,7 +361,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 									/>
 									<ArmedActionButton
 										label={fullAccess ? 'Approve full access' : 'Approve admission'}
-										armedLabel="Confirm with passkey"
+										armedLabel={armedPasskey ? 'Confirm with passkey' : 'Confirm'}
 										pendingLabel="Confirming…"
 										confirmedLabel="Approved"
 										variant={fullAccess ? 'warning' : 'positive'}
@@ -358,7 +369,13 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 										tone="positive"
 										size="sm"
 										icon={<CheckIcon className="size-3.5" aria-hidden="true" />}
-										armedIcon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
+										armedIcon={
+											armedPasskey ? (
+												<KeyRoundIcon className="size-3.5" aria-hidden="true" />
+											) : (
+												<CheckIcon className="size-3.5" aria-hidden="true" />
+											)
+										}
 										{...(props.armDelayMs === undefined ? {} : { armDelayMs: props.armDelayMs })}
 										pending={props.busy === true && props.pendingDecision === 'approve'}
 										confirmState={confirmation.stateFor('approved')}

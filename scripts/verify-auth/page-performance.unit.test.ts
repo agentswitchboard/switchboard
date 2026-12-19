@@ -30,6 +30,11 @@ const measuredMetrics: PagePerformanceMetrics = {
 	jsTransferBytes: 50_000,
 	jsDecodedBytes: 70_000,
 	jsRequestCount: 2,
+	firstContentfulPaintMs: 30,
+	largestContentfulPaintMs: 60,
+	timeToUsefulInteractionMs: 80,
+	modulePreloadCount: 2,
+	duplicateJsRequestCount: 0,
 	cssTransferBytes: 5_000,
 	fontTransferBytes: 8_000,
 	getSessionCount: 0,
@@ -323,6 +328,10 @@ function createFakeObservedPage(options: {
 		...(options.status === undefined ? {} : { status: options.status }),
 	});
 	const page: ObservedPage = {
+		addInitScript: async (): Promise<void> => undefined,
+		context: (): never => {
+			throw new Error('CDP is outside this event fixture');
+		},
 		on(
 			event:
 				| 'console'
@@ -348,7 +357,15 @@ function createFakeObservedPage(options: {
 		url: (): string => options.url,
 		waitForFunction: (): Promise<unknown> => Promise.resolve(true),
 		evaluate: (): Promise<ObservedNavigationTiming> =>
-			Promise.resolve({ htmlTtfbMs: 12, domContentLoadedMs: 25, loadMs: 40 }),
+			Promise.resolve({
+				htmlTtfbMs: 12,
+				domContentLoadedMs: 25,
+				loadMs: 40,
+				firstContentfulPaintMs: 20,
+				largestContentfulPaintMs: 30,
+				timeToUsefulInteractionMs: 35,
+				modulePreloadCount: 1,
+			}),
 	};
 	return { page, emitter };
 }
@@ -550,5 +567,46 @@ describe('page performance observation guards', () => {
 			routes: [{ route: '/sign-in', samples: [sample] }],
 		});
 		expect(report.verdict).toBe('FAIL');
+	});
+});
+
+it('counts duplicate module fetches by URL while retaining both actual transfer sizes', async () => {
+	const makeChunk = (): ReturnType<typeof createFakeAsset> =>
+		createFakeAsset({
+			url: `${origin}/assets/shared-a1b2c3d4e5f60718.js`,
+			resourceType: 'script',
+			contentType: 'application/javascript',
+			transferBytes: 10,
+			decodedBytes: 20,
+		});
+	const { page } = createFakeObservedPage({
+		url: `${origin}/approvals`,
+		contentType: 'text/html',
+		onGoto: (emitter) => {
+			for (const asset of [makeChunk(), makeChunk()]) {
+				emitter.emitRequest(asset.request);
+				emitter.emitResponse(asset.response);
+				emitter.emitRequestFinished(asset.request);
+			}
+		},
+	});
+	const sample = await observePagePerformance({
+		page,
+		origin,
+		route: '/approvals',
+		timeoutMs: 1000,
+	});
+	expect(sample).toMatchObject({
+		kind: 'measured',
+		metrics: {
+			jsRequestCount: 2,
+			duplicateJsRequestCount: 1,
+			jsTransferBytes: 20,
+			jsDecodedBytes: 40,
+			firstContentfulPaintMs: 20,
+			largestContentfulPaintMs: 30,
+			timeToUsefulInteractionMs: 35,
+			modulePreloadCount: 1,
+		},
 	});
 });

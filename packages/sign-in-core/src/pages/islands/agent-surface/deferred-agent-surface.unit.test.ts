@@ -193,3 +193,51 @@ it.each(['transfer', 'submit', 'fold', 'pill'])(
 		}
 	},
 );
+
+it('contains a rejected command-bar preload and allows a later preparation to retry', async () => {
+	const loadHost = vi
+		.fn<() => Promise<{ default: typeof AgentSurfaceHost }>>()
+		.mockRejectedValueOnce(new Error('chunk unavailable'))
+		.mockResolvedValue({ default: AgentSurfaceHost });
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	try {
+		await act(async () =>
+			root.render(
+				createElement(AgentSurfaceHostHarness, {
+					navigation: {
+						personId: 'person-synthetic-avery',
+						page: '/approvals',
+						activeOrganization: organization,
+						choices: [organization],
+						destinations: ['/approvals'],
+						showOrganizationAdmin: false,
+					},
+					loadHost,
+					deferred: true,
+					transport: createScriptedTransport().transport,
+					createId: () => 'synthetic-id',
+					onNavigate: vi.fn(),
+				}),
+			),
+		);
+		await act(async () =>
+			container
+				.querySelector('[data-sb-agent-trigger]')
+				?.dispatchEvent(new Event('pointerdown', { bubbles: true })),
+		);
+		await act(async () =>
+			container
+				.querySelector('[data-sb-agent-trigger]')
+				?.dispatchEvent(new Event('pointerdown', { bubbles: true })),
+		);
+		expect(loadHost).toHaveBeenCalledTimes(2);
+		expect(container.querySelector('[data-agent-surface]')).toBeNull();
+		expect(container.querySelector('[data-agent-surface-portal]')).toBeNull();
+	} finally {
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});

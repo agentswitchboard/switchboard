@@ -67,6 +67,7 @@ import {
 	type PersonApprovalSettlement,
 } from '#sign-in-core/pages/islands/person-approvals-calls';
 import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
+import { approvalDeadlineTickIntervalMs } from '#sign-in-core/second-factors/second-factor-step-up';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import {
@@ -74,11 +75,14 @@ import {
 	decisionOutcomeWords,
 	unreadAfterDecisionNotice,
 } from './approval-decision-notices';
+import { useApprovalStepUpFreshness } from './approval-step-up-freshness';
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
 import { createIslandStore, usePublishedValue } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
 
 export interface LiveApprovalsViewProps {
+	readonly initialStepUpRemainingMs?: number;
+	readonly initialStepUpAnchorMs?: number;
 	readonly deviceHref?: string;
 	readonly canCreateWorkspace?: boolean;
 	readonly organizationId: OrganizationId;
@@ -124,6 +128,8 @@ const unavailableWords = 'Approvals are unavailable right now. Refresh to try ag
 const historyUnavailableWords = 'Older approval history could not be loaded right now.';
 export const moreWaitingWords =
 	'Showing the newest waiting approvals; more waiting requests are available.';
+
+const noopSubscribe = (): (() => void) => () => undefined;
 
 export { decisionOutcomeWords, unreadAfterDecisionNotice };
 
@@ -186,11 +192,24 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	const { organizationId, personLink, onWaitingCountChange, focusedApprovalId } = props;
 	const shared = usePersonLinkStore();
 	const now = props.now ?? Date.now;
+	const [fallbackStepUpAnchorMs] = useState(now);
+	const stepUpLapsedGeneration = useSyncExternalStore(
+		shared ? shared.subscribe : noopSubscribe,
+		() => shared?.getSnapshot().stepUpLapsedGeneration ?? 0,
+		() => 0,
+	);
 	const ticker = useMemo(
 		() =>
 			createIslandStore(now(), (publish) => {
-				const timer = window.setInterval(() => publish(now()), 30_000);
-				return () => window.clearInterval(timer);
+				const timer = window.setInterval(() => publish(now()), approvalDeadlineTickIntervalMs);
+				const onVisibility = (): void => {
+					if (document.visibilityState === 'visible') publish(now());
+				};
+				document.addEventListener('visibilitychange', onVisibility);
+				return (): void => {
+					window.clearInterval(timer);
+					document.removeEventListener('visibilitychange', onVisibility);
+				};
 			}),
 		[now],
 	);
@@ -231,7 +250,18 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 		setFocusedRead(null);
 	}
 
+	const freshness = useApprovalStepUpFreshness({
+		scopeKey: organizationId,
+		initialRemainingMs: props.initialStepUpRemainingMs,
+		initialAnchorMs: props.initialStepUpAnchorMs ?? fallbackStepUpAnchorMs,
+		deadlineTickMs: deadlineTick,
+		stepUpLapsedGeneration,
+		hasPasskeyConfirmation: props.sessionApprovalFactors?.confirmPasskey !== undefined,
+		now,
+	});
 	const sessionApprovals = useLiveSessionApprovals({
+		onApprovalStepUpLapsed: freshness.markStepUpLapsed,
+		onApprovalStepUpRenewed: freshness.markStepUpRenewed,
 		scope: loadedFor,
 		machineLabels,
 		linkRef,
@@ -264,7 +294,13 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 					});
 				},
 			});
-			const sessionListing = reloadSessions(link);
+			let machinesModulePromise: Promise<typeof import('./person-machines-calls') | null> | null =
+				null;
+			const sessionListing = reloadSessions(link).then((sessions) => {
+				if (sessions.length > 0 && currentLoad())
+					machinesModulePromise ??= import('./person-machines-calls').catch(() => null);
+				return sessions;
+			});
 			const loaded = await providerListing;
 			if (!currentLoad()) return;
 			setCentral((current) => {
@@ -292,7 +328,8 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				loaded.views.some((view) => 'machineId' in view && typeof view.machineId === 'string');
 			if (!hasProviderMachine && sessions.length === 0) return;
 			// The inventory chunk is only needed for approvals carrying machine provenance.
-			const inventory = await import('./person-machines-calls').catch(() => null);
+			const inventory = await (machinesModulePromise ??
+				import('./person-machines-calls').catch(() => null));
 			if (!inventory || !currentLoad()) return;
 			const page = await inventory.loadOrganizationMachinesPage({
 				link,
@@ -538,8 +575,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				sessionActions={{
 					requests: sessionApprovals.records,
 					busyRequestIds: sessionApprovals.busyRequestIds,
-					// With a passkey, the card's buttons arm and confirm it themselves.
-					stepUpMode: factors?.confirmPasskey === undefined ? 'immediate' : 'armed-passkey',
+					stepUpMode: freshness.stepUpMode,
 					pendingDecision: sessionApprovals.pendingDecision,
 					onDecide: (requestId, decision): void => {
 						setNotice(null);

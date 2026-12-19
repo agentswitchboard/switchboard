@@ -29,9 +29,10 @@ import {
 	XIcon,
 	type LucideIcon,
 } from 'lucide-react';
-import { useId, useState, type ReactNode, type ReactElement } from 'react';
+import { Fragment, useId, useState, type ReactNode, type ReactElement } from 'react';
 
-import { formatDisplayIdentifier, isRawUuid } from './approval-identifier';
+import { formatShortId } from '../admin/format-short-id';
+import { formatDisplayIdentifier } from './approval-identifier';
 import type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
 import {
 	emptyApprovalsQueueFilters,
@@ -178,22 +179,39 @@ function machineOptions(items: readonly ApprovalWorkbenchItem[]): FilterOption[]
 	return [...machines.values()];
 }
 
-function queueMetadata(item: ApprovalWorkbenchItem): string {
-	if (
-		item.kind === 'sessionAction' &&
-		item.harness &&
-		item.machineLabel !== null &&
-		!isRawUuid(item.machineLabel)
-	) {
-		return `${item.harness} · ${item.machineLabel}`;
-	}
+interface QueueMetadataPart {
+	readonly text: string;
+	readonly mono?: boolean;
+	readonly preserve?: boolean;
+}
+
+function queueMetadataParts(item: ApprovalWorkbenchItem): readonly QueueMetadataPart[] {
 	const requester = item.requester === null ? null : formatDisplayIdentifier(item.requester);
 	const machine = item.machineLabel === null ? null : formatDisplayIdentifier(item.machineLabel);
+	if (item.kind === 'sessionAction') {
+		const parts: QueueMetadataPart[] = [];
+		if (item.harness) parts.push({ text: item.harness });
+		const session = item.sessionId === null ? requester : formatShortId(item.sessionId);
+		if (session) {
+			const isShortId = item.sessionId !== null || session.startsWith('…');
+			parts.push({ text: session, mono: isShortId, preserve: isShortId });
+		}
+		if (machine && machine !== session) parts.push({ text: machine });
+		return parts;
+	}
 	const parts: string[] = [];
 	if (item.harness && requester?.startsWith('…')) parts.push(item.harness);
 	if (requester && requester !== parts.at(-1)) parts.push(requester);
 	if (machine && machine !== parts.at(-1)) parts.push(machine);
-	return parts.join(' · ');
+	return parts.map((text) => ({ text }));
+}
+
+export function formatQueueExpiryLabel(expiresLabel: string): string {
+	const trimmed = expiresLabel.trim();
+	if (trimmed.length === 0) return '';
+	if (trimmed === 'Expires in over 90 days') return '>90d left';
+	const match = /^Expires in (.+)$/u.exec(trimmed);
+	return match ? `${match[1]} left` : trimmed;
 }
 
 function workspaceOptions(items: readonly ApprovalWorkbenchItem[]): FilterOption[] {
@@ -391,8 +409,9 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 						const selected = item.requestId === props.selectedId;
 						const waiting = item.status === 'waiting';
 						const urgent = item.urgent;
-						const metadata = queueMetadata(item);
-						const shortExpiry = item.expiresLabel.replace(/^Expires in /u, '');
+						const metadata = queueMetadataParts(item);
+						const metadataText = metadata.map((part) => part.text).join(' · ');
+						const shortExpiry = formatQueueExpiryLabel(item.expiresLabel);
 						return (
 							<li key={item.requestId} className="min-w-0">
 								<button
@@ -429,8 +448,31 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 									{metadata.length > 0 || item.workspaces.length > 0 ? (
 										<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
 											{metadata.length > 0 ? (
-												<span className="min-w-0 flex-1 truncate text-xs text-faint-foreground">
-													{metadata}
+												<span
+													title={metadataText}
+													className="flex min-w-48 flex-1 items-center gap-1 overflow-hidden text-xs text-faint-foreground"
+												>
+													{metadata.map((part, index) => (
+														<Fragment key={`${index}:${part.text}`}>
+															{index > 0 ? (
+																<span aria-hidden="true" className="shrink-0">
+																	{' · '}
+																</span>
+															) : null}
+															<span
+																className={cn(
+																	part.preserve
+																		? 'shrink-0'
+																		: index === metadata.length - 1
+																			? 'min-w-0 truncate'
+																			: 'shrink-0',
+																	part.mono && 'font-mono',
+																)}
+															>
+																{part.text}
+															</span>
+														</Fragment>
+													))}
 												</span>
 											) : null}
 											{item.workspaces.length > 0 ? <ApprovalWorkspaces item={item} /> : null}

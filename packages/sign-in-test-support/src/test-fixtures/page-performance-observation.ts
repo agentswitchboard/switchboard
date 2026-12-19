@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Page, type CDPSession } from 'playwright';
 import { z } from 'zod';
 
 const nonnegative = z.number().nonnegative();
@@ -11,6 +11,11 @@ const pagePerformanceMetricsSchema = z.object({
 	jsTransferBytes: nonnegative,
 	jsDecodedBytes: nonnegative,
 	jsRequestCount: nonnegative,
+	firstContentfulPaintMs: nonnegative.nullable(),
+	largestContentfulPaintMs: nonnegative.nullable(),
+	timeToUsefulInteractionMs: nonnegative.nullable(),
+	modulePreloadCount: nonnegative,
+	duplicateJsRequestCount: nonnegative,
 	cssTransferBytes: nonnegative,
 	fontTransferBytes: nonnegative,
 	getSessionCount: nonnegative,
@@ -87,9 +92,25 @@ export interface ObservedNavigationTiming {
 	readonly htmlTtfbMs: number;
 	readonly domContentLoadedMs: number;
 	readonly loadMs: number;
+	readonly firstContentfulPaintMs: number | null;
+	readonly largestContentfulPaintMs: number | null;
+	readonly timeToUsefulInteractionMs: number | null;
+	readonly modulePreloadCount: number;
+}
+
+declare global {
+	interface Window {
+		__sbUsefulInteractionMs?: number | null;
+	}
+}
+
+interface ObservedPageContext<TPage> {
+	newCDPSession(page: TPage): Promise<CDPSession>;
 }
 
 export interface ObservedPage {
+	addInitScript(script: (selector: string) => void, arg: string): Promise<unknown>;
+	context(): ObservedPageContext<this>;
 	on(event: 'console', listener: (message: ObservedConsoleMessage) => void): unknown;
 	on(event: 'pageerror', listener: () => void): unknown;
 	on(event: 'request', listener: (request: ObservedAssetRequest) => void): unknown;
@@ -150,6 +171,13 @@ async function measureAssetResponse(response: ObservedAssetResponse): Promise<{
 }
 
 interface ObservePagePerformanceOptions<TPage extends ObservedPage = Page> {
+	readonly usefulSelector?: string;
+	readonly networkProfile?: {
+		readonly latencyMs: number;
+		readonly downloadBytesPerSec: number;
+		readonly uploadBytesPerSec: number;
+		readonly cpuThrottleRate: number;
+	};
 	readonly page: TPage;
 	readonly origin: string;
 	readonly route: string;
@@ -169,6 +197,7 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 	let pageErrors = 0;
 	let getSessionCount = 0;
 	let jsRequestCount = 0;
+	const uniqueJsUrls = new Set<string>();
 	let wsConnectCount = 0;
 	const mintRequests: ObservedAssetRequest[] = [];
 	const trackedAssetRequests = new Set<ObservedAssetRequest>();
@@ -221,7 +250,10 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 	page.on('request', (request): void => {
 		const assetKind = measuredAsset(request);
 		if (assetKind !== undefined) trackedAssetRequests.add(request);
-		if (assetKind === 'script') jsRequestCount += 1;
+		if (assetKind === 'script') {
+			jsRequestCount += 1;
+			uniqueJsUrls.add(request.url());
+		}
 		const address = new URL(request.url());
 		if (address.origin !== origin) return;
 		if (request.method() === 'GET' && address.pathname === '/api/auth/get-session') {
@@ -265,6 +297,35 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 
 	let documentResponse: ObservedAssetResponse | null;
 	try {
+		if (options.networkProfile !== undefined) {
+			const profile = options.networkProfile;
+			const cdp = await page.context().newCDPSession(page);
+			await cdp.send('Network.enable');
+			await cdp.send('Network.emulateNetworkConditions', {
+				offline: false,
+				latency: profile.latencyMs,
+				downloadThroughput: profile.downloadBytesPerSec,
+				uploadThroughput: profile.uploadBytesPerSec,
+			});
+			await cdp.send('Emulation.setCPUThrottlingRate', { rate: profile.cpuThrottleRate });
+		}
+		if (options.usefulSelector !== undefined) {
+			await page.addInitScript((selector: string): void => {
+				window.__sbUsefulInteractionMs = null;
+				let captured = false;
+				const observer = new MutationObserver(() => check());
+				function check(): void {
+					if (captured || document.querySelector(selector) === null) return;
+					captured = true;
+					observer.disconnect();
+					requestAnimationFrame((timestamp) => {
+						window.__sbUsefulInteractionMs = timestamp;
+					});
+				}
+				observer.observe(document, { childList: true, subtree: true, attributes: true });
+				check();
+			}, options.usefulSelector);
+		}
 		documentResponse = await page.goto(requestedUrl.href, {
 			waitUntil: 'load',
 			timeout: timeoutMs,
@@ -288,29 +349,47 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 		await page.waitForFunction(() => document.fonts.status === 'loaded', undefined, {
 			timeout: timeoutMs,
 		});
-		const navigation = await page.evaluate(
-			(): Promise<{
-				readonly htmlTtfbMs: number;
-				readonly domContentLoadedMs: number;
-				readonly loadMs: number;
-			}> =>
-				new Promise((resolve, reject) => {
-					const observer = new PerformanceObserver((entryList) => {
-						observer.disconnect();
-						const entry = entryList.getEntries()[0];
-						if (!(entry instanceof PerformanceNavigationTiming)) {
-							reject(new Error('Navigation timing is missing'));
-							return;
-						}
-						resolve({
-							htmlTtfbMs: entry.responseStart,
-							domContentLoadedMs: entry.domContentLoadedEventEnd,
-							loadMs: entry.loadEventEnd,
-						});
+		const navigation = await page.evaluate(async (): Promise<ObservedNavigationTiming> => {
+			const paintEntries = await new Promise<readonly PerformanceEntry[]>((resolve) => {
+				const observer = new PerformanceObserver((list) => {
+					observer.disconnect();
+					resolve(list.getEntries());
+				});
+				observer.observe({ type: 'paint', buffered: true });
+			});
+			let largestContentfulPaintMs: number | null = null;
+			const largestPaint = new PerformanceObserver((list) => {
+				largestContentfulPaintMs = list.getEntries().at(-1)?.startTime ?? null;
+			});
+			largestPaint.observe({ type: 'largest-contentful-paint', buffered: true });
+			const frame = await new Promise<number>((resolve) =>
+				requestAnimationFrame((timestamp) => requestAnimationFrame(() => resolve(timestamp))),
+			);
+			largestPaint.disconnect();
+			return new Promise((resolve, reject) => {
+				const observer = new PerformanceObserver((entryList) => {
+					observer.disconnect();
+					const entry = entryList.getEntries()[0];
+					if (!(entry instanceof PerformanceNavigationTiming)) {
+						reject(new Error('Navigation timing is missing'));
+						return;
+					}
+					resolve({
+						firstContentfulPaintMs:
+							paintEntries.find((paint) => paint.name === 'first-contentful-paint')?.startTime ??
+							null,
+						largestContentfulPaintMs,
+						timeToUsefulInteractionMs:
+							window.__sbUsefulInteractionMs === undefined ? frame : window.__sbUsefulInteractionMs,
+						modulePreloadCount: document.querySelectorAll('link[rel="modulepreload"]').length,
+						htmlTtfbMs: entry.responseStart,
+						domContentLoadedMs: entry.domContentLoadedEventEnd,
+						loadMs: entry.loadEventEnd,
 					});
-					observer.observe({ type: 'navigation', buffered: true });
-				}),
-		);
+				});
+				observer.observe({ type: 'navigation', buffered: true });
+			});
+		});
 		const measuredRequests = new Set<ObservedAssetRequest>();
 		const assets: Awaited<ReturnType<typeof measureAssetResponse>>[] = [];
 		const drainTrackedAssets = async (): Promise<void> => {
@@ -347,6 +426,7 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 			cssTransferBytes: 0,
 			fontTransferBytes: 0,
 			jsRequestCount,
+			duplicateJsRequestCount: jsRequestCount - uniqueJsUrls.size,
 			getSessionCount,
 			wsTokenMintCount: mintRequests.length,
 			wsMintStartOffsetMs:

@@ -34,10 +34,15 @@ export function approvalsSessionFactors(
 		: codeOnlyFactors;
 }
 
-export function renderApprovalsIsland(state: SignInIslandState): ReactElement | null {
+export function renderApprovalsIsland(
+	state: SignInIslandState,
+	_documentEntry?: boolean,
+	initialStepUpAnchorMs?: number,
+): ReactElement | null {
 	if (state.kind !== 'signed-in-app' || state.navigation.page !== '/approvals') return null;
 	return (
 		<SignedInApprovals
+			{...(initialStepUpAnchorMs === undefined ? {} : { initialStepUpAnchorMs })}
 			navigation={state.navigation}
 			{...(state.authOrigin === undefined ? {} : { authOrigin: state.authOrigin })}
 			personLink={signedInPersonLink}

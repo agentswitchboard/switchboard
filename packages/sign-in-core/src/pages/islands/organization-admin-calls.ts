@@ -121,6 +121,9 @@ export interface StepUpRequest {
 	readonly confirm: ConfirmSecondFactor;
 	readonly request?: OrganizationAdminCall<PersonLinkCallName>;
 }
+export type OrganizationAdminTransport = OrganizationAdminLink & {
+	readonly preconnect: () => void;
+};
 export type LinkState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'signed-out' | 'closed';
 
 export function createOrganizationAdminLink(props: {
@@ -128,7 +131,7 @@ export function createOrganizationAdminLink(props: {
 	readonly requestStepUp?: (request: StepUpRequest) => Promise<boolean>;
 	readonly organizationId: OrganizationId;
 	readonly ports: PersonLinkCallPorts;
-}): OrganizationAdminLink {
+}): OrganizationAdminTransport {
 	let connection: Extract<PersonLinkConnection, { readonly kind: 'open' }> | null = null;
 	let closed = false;
 	let signedOut = false;
@@ -222,6 +225,13 @@ export function createOrganizationAdminLink(props: {
 		});
 	}
 	return {
+		preconnect: (): void => {
+			if (closed || connection !== null) return;
+			void inOrder(async (): Promise<void> => {
+				if (closed || connection !== null) return;
+				await currentLink();
+			}).catch(() => undefined);
+		},
 		connectionGeneration: () => generation,
 		renewLinkForGeneration,
 		call: async <Name extends PersonLinkCallName>(

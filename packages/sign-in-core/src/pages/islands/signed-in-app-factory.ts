@@ -29,6 +29,7 @@ import {
 	approvalContinuationSearch,
 	approvalsDeeplinkPath,
 	parseApprovalsDeeplinkPath,
+	isSignedInNavigationPath,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
@@ -36,6 +37,8 @@ import {
 	signedInRouteContextPath,
 } from '#sign-in-core/contracts/sign-in-route-bundles';
 
+import { documentBootstrapAnchorMs } from './approval-step-up-freshness';
+import { hasPrebootTokenForOrganization } from './browser-person-link-ports';
 import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
 import {
 	createSignedInQueryClient,
@@ -64,7 +67,11 @@ function ActiveSession({
 	const { status } = usePersonLinkSnapshot(store);
 	return status === 'closed' || status === 'signed-out' ? null : (children ?? null);
 }
-type RouteView = ComponentType<{ readonly state: SignedInAppState }>;
+type RouteView = ComponentType<{
+	readonly state: SignedInAppState;
+	readonly documentEntry?: boolean;
+	readonly initialStepUpAnchorMs?: number;
+}>;
 interface ExtraNavDescriptor {
 	readonly icon?: ExtraNavIcon;
 	readonly label: string;
@@ -99,7 +106,13 @@ interface SignedInApp {
 }
 
 function lazyRoute(
-	load: () => Promise<(state: SignedInAppState, documentEntry?: boolean) => ReactElement | null>,
+	load: () => Promise<
+		(
+			state: SignedInAppState,
+			documentEntry?: boolean,
+			initialStepUpAnchorMs?: number,
+		) => ReactElement | null
+	>,
 ): RouteView {
 	return lazy(async () => {
 		const render = await load();
@@ -107,39 +120,47 @@ function lazyRoute(
 			default: ({
 				state,
 				documentEntry,
+				initialStepUpAnchorMs,
 			}: {
 				readonly state: SignedInAppState;
 				readonly documentEntry?: boolean;
-			}): ReactElement | null => render(state, documentEntry),
+				readonly initialStepUpAnchorMs?: number;
+			}): ReactElement | null => render(state, documentEntry, initialStepUpAnchorMs),
 		};
 	});
 }
 
-const approvals = lazyRoute(async () => (await import('./approvals-island')).renderApprovalsIsland);
+const coreRoutePreloaders = {
+	'/approvals': async () => (await import('./approvals-island')).renderApprovalsIsland,
+	'/me': async () => (await import('./me-island')).renderMeIsland,
+	'/machines': async () => (await import('./machines-island')).renderMachinesIsland,
+	'/people': async () => (await import('./people-island')).renderPeopleIsland,
+	'/organization-admin': async () =>
+		(await import('./organization-admin-island')).renderOrganizationAdminIsland,
+};
+const approvals = lazyRoute(coreRoutePreloaders['/approvals']);
 const coreRoutes = [
 	{
 		path: '/me',
 		title: 'Security',
-		route: lazyRoute(async () => (await import('./me-island')).renderMeIsland),
+		route: lazyRoute(coreRoutePreloaders['/me']),
 	},
 	{
 		path: '/machines',
 		title: 'Machines',
-		route: lazyRoute(async () => (await import('./machines-island')).renderMachinesIsland),
+		route: lazyRoute(coreRoutePreloaders['/machines']),
 	},
 	{
 		path: '/people',
 		title: 'People',
-		route: lazyRoute(async () => (await import('./people-island')).renderPeopleIsland),
+		route: lazyRoute(coreRoutePreloaders['/people']),
 	},
 	{ path: '/approvals', title: 'Approvals', route: approvals },
 	{ path: '/approvals/$requestId', title: 'Approvals', route: approvals },
 	{
 		path: '/organization-admin',
 		title: 'Workspaces',
-		route: lazyRoute(
-			async () => (await import('./organization-admin-island')).renderOrganizationAdminIsland,
-		),
+		route: lazyRoute(coreRoutePreloaders['/organization-admin']),
 	},
 ] as const;
 
@@ -255,6 +276,17 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	} = options;
 	const authOrigin = initialState?.authOrigin;
 	const appOrigin = initialState?.appOrigin;
+	const stepUpAnchors = new WeakMap<object, number>();
+	if (initialState) {
+		stepUpAnchors.set(initialState, documentBootstrapAnchorMs(Date.now));
+		const page = initialState.navigation.page;
+		if (
+			initialState.initialRouteContext?.kind !== 'contribution' &&
+			(isSignedInNavigationPath(page) || page === '/organization-admin')
+		) {
+			void coreRoutePreloaders[page]().catch(() => undefined);
+		}
+	}
 	const routes: { path: string; title: string; route: RouteView; id?: string }[] =
 		coreRoutes.filter((route) => authOrigin === undefined || route.path !== '/me');
 	const ids = new Set<string>(coreRoutes.map((entry) => entry.path));
@@ -375,6 +407,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		}
 		// Cold Workspaces documents also enter through the signed-in router.
 		const documentEntry = match?.loaderData === initialState;
+		const initialStepUpAnchorMs =
+			data && typeof data === 'object' ? stepUpAnchors.get(data) : undefined;
 		const frame = createElement(
 			SignedInAppShell,
 			{
@@ -392,7 +426,12 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 						createElement(route.route, {
 							state: admitted,
 							key: match?.id,
-							...(route.path === '/organization-admin' ? { documentEntry } : {}),
+							...(route.path === '/organization-admin' || route.path.startsWith('/approvals')
+								? { documentEntry }
+								: {}),
+							...(route.path.startsWith('/approvals') && initialStepUpAnchorMs !== undefined
+								? { initialStepUpAnchorMs }
+								: {}),
 						}),
 					)
 				: refusalCard(onNavigate),
@@ -431,6 +470,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				const href = destination.pathname + destination.searchStr;
 				const generation = session?.store.getSnapshot().sessionGeneration ?? 0;
 				const key = signInQueryKey(generation, signedInRouteContextPath, { href });
+				const requestStartedAtMs = Date.now();
 				const answer = await queryClient.fetchQuery(
 					signInQueryOptions(key, () =>
 						loadSignedInRoute({
@@ -445,6 +485,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 						}),
 					),
 				);
+				if (answer.kind === 'signed-in-app') stepUpAnchors.set(answer, requestStartedAtMs);
 				if (disposed || abortController.signal.aborted) return { kind: 'refused' };
 				if (answer.kind === 'signed-in-app' && !session) session = start(answer.navigation);
 				if (
@@ -492,7 +533,14 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 					},
 				],
 	);
-	if (initialState) session = start(initialState.navigation);
+	if (initialState) {
+		session = start(initialState.navigation);
+		if (
+			initialState.centralWebSocketOrigin !== null &&
+			hasPrebootTokenForOrganization(initialState.navigation.activeOrganization.organizationId)
+		)
+			session.store.preconnect();
+	}
 	if (typeof window !== 'undefined') window.addEventListener('pageshow', revalidate);
 	return {
 		router,

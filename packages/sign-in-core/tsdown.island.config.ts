@@ -41,7 +41,30 @@ export default defineConfig({
 		},
 	],
 	format: 'esm',
-	outputOptions: { codeSplitting: true },
+	outputOptions: {
+		codeSplitting: {
+			groups: [
+				{
+					name: 'lucide-icons',
+					test: /node_modules\/.*lucide-react\/dist\/esm\/icons\/[^/]+\.mjs$/u,
+					minShareCount: 2,
+					priority: 20,
+				},
+				{
+					name: 'switchboard-ui-ceremony',
+					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:alert|alert-dialog|badge|button|card|input|spinner|tabs)|cn)\.js$/u,
+					minShareCount: 2,
+					priority: 19,
+				},
+				{
+					name: 'switchboard-ui-signed-in',
+					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:armed-action-button|confirm-action-button|destructive-confirm-dialog|search-input|skeleton|tooltip|use-armed-trigger)|workbench-tier)\.js$/u,
+					minShareCount: 2,
+					priority: 18,
+				},
+			],
+		},
+	},
 	platform: 'browser',
 	outDir: '__generated__/islands',
 	outExtensions: () => ({ js: '.js' }),

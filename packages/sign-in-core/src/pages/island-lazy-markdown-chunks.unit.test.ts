@@ -11,6 +11,8 @@ import {
 	signInPageJsAssets,
 	signInPagesIslandPath,
 	signInRouteEntryPaths,
+	signedInPageModulePreloads,
+	signInRouteModulePreloads,
 } from '#sign-in-page-assets';
 
 import { pageAssetResponse } from './page-document';
@@ -165,10 +167,11 @@ it('serves the self-contained topology styles only through a fingerprinted map a
 		'/assets/topology-' + createHash('sha256').update(css).digest('hex').slice(0, 16) + '.css',
 	);
 });
-it.each(['me', 'people', 'approvals', 'organization-admin', 'machines'])(
+it.each(['me', 'people', 'approvals', 'organization-admin', 'machines'] as const)(
 	'keeps the embedded JavaScript for /%s inside its cold-load budget',
 	(route) => {
 		const paths = signedInFirstLoad(route);
+		expect(new Set(signedInPageModulePreloads[`/${route}`])).toEqual(paths);
 		for (const marker of [
 			detailDrawerMarker,
 			'react-flow__pane',
@@ -187,6 +190,20 @@ it.each(['me', 'people', 'approvals', 'organization-admin', 'machines'])(
 		expect(bytes).toBeLessThanOrEqual(975_000);
 	},
 );
+
+it.each([
+	['ceremony', 620_000],
+	['device', 825_000],
+] as const)('keeps %s static preloads exact and inside its decoded budget', (entry, ceiling) => {
+	const paths = closure(signInRouteEntryPaths[entry], 'static');
+	expect(new Set(signInRouteModulePreloads[entry])).toEqual(paths);
+	expect(
+		[...paths].reduce(
+			(total, path) => total + new TextEncoder().encode(sourcesByPath.get(path)).byteLength,
+			0,
+		),
+	).toBeLessThanOrEqual(ceiling);
+});
 
 it('defers the Manage panel past the first Boards & Inbox render', () => {
 	const firstLoad = signedInFirstLoad('organization-admin');

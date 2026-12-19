@@ -1,3 +1,4 @@
+import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -5,21 +6,33 @@ import {
 	readApprovalContinuation,
 	readApprovalsPasskeyEnrollment,
 	resolveSignedInNavigationTarget,
+	readSignedInNavigationAccount,
+	respondToSignedInNavigation,
 	type SignedInNavigationAccount,
 	type SignedInNavigationTarget,
 } from '#sign-in-core/better-auth/sign-in-navigation';
+import { organizationMembershipSchema } from '#sign-in-core/contracts/organization-membership';
 import { pageNonceSchema } from '#sign-in-core/contracts/page-nonce';
 import {
 	parseApprovalRequestId,
 	parseApprovalsDeeplinkPath,
 	signedInNavigationStateSchema,
 } from '#sign-in-core/contracts/sign-in-navigation';
-import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
+import {
+	uuid7Schema,
+	epochMillisecondsSchema,
+	type SignInPlatform,
+} from '#sign-in-core/contracts/sign-in-platform';
+import { organizationSessionViewSchema } from '#sign-in-core/organizations/person-organization-context';
 import { ownerReadyLocation } from '#sign-in-core/pages/factor-management-cards';
+import { signedInRouteAnswerSchema } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { signInIslandStateSchema } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
 import { isPublicSignInRoute } from '#sign-in-core/response-release/sign-in-request-handler';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
+import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
+import { availableStoreValue } from '#sign-in-core/storage/store-query-results';
 
 const fixedNonce = '000102030405060708090a0b0c0d0e0f';
 const centralWebSocketOrigin = 'wss://central.example.invalid';
@@ -394,3 +407,98 @@ describe('owner-ready island state approval continuation', () => {
 		).toBe(false);
 	});
 });
+
+it.each(['/approvals', '/me'] as const)(
+	'projects the existing session confirmation only onto %s approval navigation',
+	async (page) => {
+		const now = epochMillisecondsSchema.parse(2_208_988_800_000);
+		const userId = '019a3dce-2000-7000-8000-0000000000b1';
+		const sessionId = uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000b2');
+		const platform = {
+			clock: { now: () => now },
+			ids: { nextId: () => sessionId },
+			crypto: globalThis.crypto,
+			requestLimiter: { allow: async () => ({ kind: 'allowed' }) },
+			deadlines: {
+				start: () => ({ signal: new AbortController().signal, cancel: (): void => undefined }),
+			},
+			runAtomically: async () => ({ kind: 'failed', reason: 'database-error' }),
+			centralClient: {
+				readStatementDigest: async () => ({ kind: 'unavailable', reason: 'unavailable' }),
+				pushAuthorizationRevision: async () => ({ kind: 'unknown', reason: 'unavailable' }),
+				provisionOrganization: async () => ({ kind: 'unknown', reason: 'unavailable' }),
+			},
+			log: (): void => undefined,
+		} satisfies SignInPlatform;
+		const database = drizzle(async () => ({ rows: [] }), { schema: signInSchema });
+		const store = createSignInStore({
+			openDatabase: () => database,
+			platform,
+			ownerEmail: 'owner@example.invalid',
+		});
+		vi.spyOn(store.organizations, 'membershipsForPerson').mockResolvedValue(
+			availableStoreValue([
+				organizationMembershipSchema.parse({ ...organization, personId: userId }),
+			]),
+		);
+		const readFactors = vi.spyOn(store.factors, 'readSession').mockResolvedValue(
+			availableStoreValue({
+				enrollment: { kind: 'enrolled', setAt: now },
+				confirmation: {
+					kind: 'confirmed',
+					at: epochMillisecondsSchema.parse(now - 120_000),
+					method: 'passkey',
+				},
+			}),
+		);
+		vi.spyOn(store.passkeys, 'listForPerson').mockResolvedValue(availableStoreValue([]));
+		const date = new Date(now);
+		const session = organizationSessionViewSchema.parse({
+			kind: 'session',
+			value: {
+				session: {
+					id: sessionId,
+					userId,
+					activeOrganizationId: organization.organizationId,
+					expiresAt: new Date(now + 3_600_000),
+					createdAt: date,
+					updatedAt: date,
+					ipAddress: null,
+					userAgent: null,
+				},
+				user: {
+					id: userId,
+					name: 'Synthetic owner',
+					email: 'owner@example.invalid',
+					emailVerified: true,
+					image: null,
+					createdAt: date,
+					updatedAt: date,
+				},
+			},
+		});
+		const navigationAccount = await readSignedInNavigationAccount({
+			session,
+			store,
+			clock: platform.clock,
+		});
+		expect(navigationAccount?.approvalStepUpRemainingMs).toBe(3_480_000);
+		expect(readFactors).toHaveBeenCalledExactlyOnceWith(userId, sessionId);
+		expect(navigationAccount).not.toHaveProperty('confirmation');
+		const response = await respondToSignedInNavigation({
+			page,
+			url: new URL(`https://sign-in.invalid${page}`),
+			headers: new Headers(),
+			readAccount: async () => navigationAccount,
+			contextOnly: true,
+			store,
+			platform,
+		});
+		const answer = signedInRouteAnswerSchema.parse(await response.json());
+		expect(answer.kind).toBe('signed-in-app');
+		if (answer.kind !== 'signed-in-app') throw new Error('Expected admitted navigation');
+		expect(answer.navigation.approvalStepUpRemainingMs).toBe(
+			page === '/approvals' ? 3_480_000 : undefined,
+		);
+	},
+);

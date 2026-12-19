@@ -15,6 +15,7 @@ import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboa
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
 export function SignedInApprovals(props: {
+	readonly initialStepUpAnchorMs?: number;
 	readonly authOrigin?: string;
 	readonly navigation: SignedInNavigationState;
 	readonly personLink?: PersonLinkCallPorts;
@@ -65,6 +66,12 @@ export function SignedInApprovals(props: {
 		>
 			{props.personLink !== undefined ? (
 				<LiveApprovalsView
+					{...(props.initialStepUpAnchorMs === undefined
+						? {}
+						: { initialStepUpAnchorMs: props.initialStepUpAnchorMs })}
+					{...(navigation.approvalStepUpRemainingMs === undefined
+						? {}
+						: { initialStepUpRemainingMs: navigation.approvalStepUpRemainingMs })}
 					viewMode={viewMode}
 					phoneViewSwitch={switcher}
 					refreshSlot={refreshSlot}
