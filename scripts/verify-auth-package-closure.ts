@@ -112,6 +112,9 @@ export async function verifyAuthPackageClosure(): Promise<void> {
 					'sign-in-core',
 					'sign-in-platform-web',
 					'sign-in-host-cloudflare',
+					'switchboard-ui',
+					'switchboard-genui',
+					'switchboard-auth-ui',
 					'tool-access',
 					'oauth-broker-contracts',
 				].map(async (name) => {

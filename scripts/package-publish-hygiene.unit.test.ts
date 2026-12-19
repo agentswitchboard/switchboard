@@ -19,14 +19,22 @@ const pythonSdk = 'python/agent-vm-agent-portal-sdk/pyproject.toml';
 const fontLicense = 'LICENSES/OFL-1.1.txt';
 const pullRequestTemplate = '.github/PULL_REQUEST_TEMPLATE.md';
 const recipientScope = `Recipients of software distributed by ${author}, receive rights to your contributions strictly under the license applicable to the relevant repository or package.`;
+const patentGrant = `You grant to ${author}, and to recipients of software distributed under the applicable repository license, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer your contributions, where such license applies only to patents you own or have the right to license.`;
+const dualLicensingNotice = `Each repository and package is distributed under the license specified in its root LICENSE file(s) and package manifest. ${author}, reserves the right to offer the software under additional commercial or proprietary licenses, enabled by the sublicensing rights granted above. Contributors always retain full copyright ownership and can use their own contributions for any purpose.
+
+This agreement covers contributions made under it going forward. It does not apply retroactively to older third-party contributions or withdraw existing open-source grants.`;
 const assent = `I have read and agree to the [Contributor License Agreement](/CLA.md). I understand that ${author}, needs certain rights from me in order to maintain, distribute, and license Switchboard. As a contributor I retain all rights, title and interest in and to my contributions, and by keeping this boilerplate intact I grant those rights as described in the CLA.`;
 
 function collectPackagePublishHygieneViolations(path: string, source: string): string[] {
 	const violations: string[] = [];
-	if (path.endsWith('package.json')) {
+	const isNpmManifest = path.endsWith('package.json');
+	const hasPrematureLicense =
+		(isNpmManifest || path.endsWith('pyproject.toml')) && source.includes('FSL-1.1-ALv2');
+	if (isNpmManifest) {
 		const manifest = z.record(z.string(), z.unknown()).parse(JSON.parse(source));
 		const publicName = publicPackages.get(path);
 		if (manifest.author !== author) violations.push('author');
+		if (manifest.license !== 'AGPL-3.0-only' && !hasPrematureLicense) violations.push('license');
 		if (manifest.private !== (publicName === undefined)) violations.push('private');
 		if (publicName !== undefined && manifest.name !== publicName) violations.push('name');
 		const expectedConfig = publicName === undefined ? undefined : { access: 'public' };
@@ -37,13 +45,10 @@ function collectPackagePublishHygieneViolations(path: string, source: string): s
 		const project = source.split(/^\[project\]$/mu)[1]?.split(/^\[/mu)[0];
 		const authors = project?.match(/^authors\s*=\s*\[([^\]]*)\]/mu)?.[1];
 		if (!authors?.includes(`{ name = "${author}"`)) violations.push('authors');
+		if (!project?.split('\n').includes('license = "AGPL-3.0-only"') && !hasPrematureLicense)
+			violations.push('license');
 	}
-	if (
-		(path.endsWith('package.json') || path.endsWith('pyproject.toml')) &&
-		source.includes('FSL-1.1-ALv2')
-	) {
-		violations.push('premature license');
-	}
+	if (hasPrematureLicense) violations.push('premature license');
 	if (path === 'LICENSE' && source.split('\n')[0] !== `Copyright (C) 2025-2026 ${author}`) {
 		violations.push('copyright');
 	}
@@ -53,7 +58,8 @@ function collectPackagePublishHygieneViolations(path: string, source: string): s
 		(!source.startsWith(
 			'-----------------------------------------------------------\nSIL OPEN FONT LICENSE Version 1.1 - 26 February 2007\n',
 		) ||
-			hash('sha256', source) !== 'ebc109078c06f79af74cf2b27454c262830d12a65749f0e2bf25d1ac1db7a02a')
+			hash('sha512', source) !==
+				'1cea289c2812ecfbe4906b30d480b64e87cf532547f6bd375c6995aed46608dbbcb083852830eed5a42dd9533b779efb94ed5193373277ca26880770ec480252')
 	) {
 		violations.push('font license');
 	}
@@ -66,6 +72,9 @@ function collectPackagePublishHygieneViolations(path: string, source: string): s
 		}
 		if (/recipients of software distributed as Switchboard/iu.test(source))
 			violations.push('legacy grant');
+		if (!source.includes(`**2. Patent Grant**\n\n${patentGrant}`)) violations.push('patent grant');
+		if (!source.includes(`### Dual Licensing Notice\n\n${dualLicensingNotice}`))
+			violations.push('dual licensing notice');
 	}
 	if (path === pullRequestTemplate && !source.includes(assent)) violations.push('CLA assent');
 	return violations;
@@ -104,17 +113,26 @@ it('limits public packages to the four SDKs and contracts and checks repository 
 const sdkPath = 'packages/tool-access/package.json';
 const sdkManifest = {
 	name: '@agent-collaboration/tool-access',
+	license: 'AGPL-3.0-only',
 	private: false,
 	publishConfig: { access: 'public' },
 	author,
 };
 const internalPath = 'packages/tool-engine/package.json';
-const internalManifest = { name: '@agent-collaboration/tool-engine', private: true, author };
+const internalManifest = {
+	name: '@agent-collaboration/tool-engine',
+	private: true,
+	author,
+	license: 'AGPL-3.0-only',
+};
 
 it.each([
 	[internalPath, { ...internalManifest, publishConfig: { access: 'public' } }, 'publishConfig'],
 	[internalPath, { ...internalManifest, private: false }, 'private'],
-	['package.json', { private: undefined, author }, 'private'],
+	['package.json', { private: undefined, author, license: 'AGPL-3.0-only' }, 'private'],
+	['package.json', { private: true, author }, 'license'],
+	[sdkPath, { ...sdkManifest, license: 'Apache-2.0' }, 'license'],
+	[internalPath, { ...internalManifest, license: undefined }, 'license'],
 	[sdkPath, { ...sdkManifest, private: true }, 'private'],
 	[sdkPath, { ...sdkManifest, private: undefined }, 'private'],
 	[sdkPath, { ...sdkManifest, name: internalManifest.name }, 'name'],
@@ -127,17 +145,45 @@ it.each([
 	expect(collectPackagePublishHygieneViolations(path, JSON.stringify(manifest))).toEqual([issue]);
 });
 
+const pythonProject = `[project]\nauthors = [{ name = "${author}" }]`;
+const claFixture = `You grant to ${author}, and his successors and assigns, ... ${recipientScope}
+
+**2. Patent Grant**
+
+${patentGrant}
+
+### Dual Licensing Notice
+
+${dualLicensingNotice}`;
+
 it.each([
-	[pythonSdk, `[project]\nname = "${author}"\nauthors = [{ name = "Shravan Sunder" }]`, 'authors'],
 	[
 		pythonSdk,
-		`[project]\nauthors = [{ name = "${author}" }]\nlicense = "FSL-1.1-ALv2"`,
-		'premature license',
+		`[project]\nname = "${author}"\nauthors = [{ name = "Shravan Sunder" }]\nlicense = "AGPL-3.0-only"`,
+		'authors',
 	],
-	['CLA.md', `You grant to ${author}, and his successors and assigns,`, 'recipient scope'],
+	[pythonSdk, `${pythonProject}\n[tool.example]\nlicense = "AGPL-3.0-only"`, 'license'],
+	[pythonSdk, `${pythonProject}\nlicense = "MIT"`, 'license'],
+	[pythonSdk, `${pythonProject}\nlicense = "FSL-1.1-ALv2"`, 'premature license'],
+	['CLA.md', claFixture.replace(recipientScope, ''), 'recipient scope'],
 	[
 		'CLA.md',
-		`You grant to ${author}, and his successors and assigns, ... ${recipientScope}\nYou grant to Shravan Sunder and to recipients of software distributed as Switchboard a license to sublicense your contributions.`,
+		claFixture.replace('irrevocable patent license', 'revocable patent license'),
+		'patent grant',
+	],
+	[
+		'CLA.md',
+		claFixture.replace('commercial or proprietary licenses', 'commercial licenses'),
+		'dual licensing notice',
+	],
+	[
+		'CLA.md',
+		claFixture.replace('does not apply retroactively', 'applies retroactively'),
+		'dual licensing notice',
+	],
+	[
+		'CLA.md',
+		`${claFixture}\nYou grant to Shravan Sunder and to recipients of software distributed as Switchboard a license to sublicense your contributions.`,
 		'legacy grant',
 	],
 	[
@@ -147,6 +193,11 @@ it.each([
 	],
 	[fontLicense, '', 'font license'],
 	[fontLicense, 'SIL OPEN FONT LICENSE Version 1.0', 'font license'],
+	[
+		fontLicense,
+		'-----------------------------------------------------------\nSIL OPEN FONT LICENSE Version 1.1 - 26 February 2007\nTruncated',
+		'font license',
+	],
 	['LICENSE', '', 'copyright'],
 	[
 		'LICENSE',
