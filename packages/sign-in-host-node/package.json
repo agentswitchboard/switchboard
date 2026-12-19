@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/sign-in-host-node",
 	"version": "0.0.153",
+	"private": true,
 	"description": "Node HTTP host and SQLite storage for sign-in.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
@@ -24,9 +26,6 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		}
-	},
-	"publishConfig": {
-		"access": "public"
 	},
 	"scripts": {
 		"build": "tsdown",

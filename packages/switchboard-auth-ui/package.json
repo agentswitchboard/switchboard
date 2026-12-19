@@ -4,6 +4,7 @@
 	"private": true,
 	"description": "Purely presentational Switchboard auth, security, workspaces, people, and approvals screens built on switchboard-ui and switchboard-genui.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"type": "module",
 	"sideEffects": false,
 	"main": "./dist/index.js",

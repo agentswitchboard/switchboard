@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/sign-in-core",
 	"version": "0.0.153",
+	"private": true,
 	"description": "Runtime-free sign-in rules, schema and Better Auth boundary.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
@@ -60,9 +62,6 @@
 			"types": "./dist/contracts/person-identity-contracts.d.ts",
 			"import": "./dist/contracts/person-identity-contracts.js"
 		}
-	},
-	"publishConfig": {
-		"access": "public"
 	},
 	"scripts": {
 		"build": "tailwindcss -i src/pages/sign-in-theme.css -o __generated__/sign-in.css --minify && tsdown -c tsdown.island.config.ts && node scripts/embed-page-assets.ts && tsdown",

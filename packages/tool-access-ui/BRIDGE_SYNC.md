@@ -20,7 +20,8 @@
 | `panel-theme.css` | Leaves out BridgeWeb's app-shell CSS: `html, body, #root { height: 100%; overflow: hidden }`, the review-comparison animations and the `.bridge-markdown-*` document styles | They belong to the BridgeWeb app shell, not the design system. The full-height, overflow-hidden shell would clip scrolling pages. |
 | `server.ts` | Exports `inputVariants`, as BridgeWeb's `input` does, instead of our former `inputClassName` | It follows BridgeWeb's API. |
 | Primitives BridgeWeb doesn't have | `alert-dialog`, `badge`, `dialog`, `empty`, `select`, `sheet`, `sidebar`, `spinner`, `table`, `tabs` stay this package's own (shadcn `base-mira`, Base UI) | There is no BridgeWeb counterpart at the synced commit. |
-| BridgeWeb components not adopted | `annotation-gutter`, `avatar`, `collapsible`, `combobox`, `dom-slot-portal`, `drawer`, `dropdown-menu`, `item-content`, `popover`, `resizable`, `scroll-area`, `status-badge`, `switch`, `toggle`, `toggle-group` | Nothing here uses them yet. Copy them unchanged when a view needs one. |
+| Local primitives | `dropdown-menu` and `item` use this package’s own shadcn `base-mira` Base UI implementations. | Both are maintained here independently of the BridgeWeb sync. |
+| BridgeWeb components not adopted | `annotation-gutter`, `avatar`, `collapsible`, `combobox`, `dom-slot-portal`, `drawer`, `item-content`, `popover`, `resizable`, `scroll-area`, `status-badge`, `switch`, `toggle`, `toggle-group` | Nothing here uses them yet. Copy them unchanged when a view needs one. |
 
 ## Re-checking the sync
 

@@ -4,6 +4,7 @@
 	"private": true,
 	"description": "Shared Switchboard generative UI runtime for task streams, card declarations, agent state, local search and detail drawers.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"type": "module",
 	"sideEffects": false,
 	"main": "./dist/index.js",

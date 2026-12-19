@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/sign-in-owner-cli",
 	"version": "0.0.153",
+	"private": true,
 	"description": "Node owner command-line client for sign-in management.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
@@ -20,9 +22,6 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		}
-	},
-	"publishConfig": {
-		"access": "public"
 	},
 	"scripts": {
 		"build": "tsdown",

@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/tool-host-core",
 	"version": "0.0.153",
+	"private": true,
 	"description": "Runtime-neutral hosted MCP proxy with injected authority, analytics and host ports.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
@@ -20,9 +22,6 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		}
-	},
-	"publishConfig": {
-		"access": "public"
 	},
 	"scripts": {
 		"build": "tsdown",

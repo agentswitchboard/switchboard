@@ -4,6 +4,7 @@
 	"private": true,
 	"description": "Isolated stateless LLM Composer Proxy Worker for Switchboard Request Bar (zero auth, Drizzle, JWKS, or C8 authority).",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"type": "module",
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",

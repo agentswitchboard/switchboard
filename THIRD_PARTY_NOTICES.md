@@ -30,7 +30,9 @@ SOFTWARE.
 
 ## shadcn UI
 
-Source: https://github.com/shadcn-ui/ui; MIT. The exact registry revision used for the copies is unknown. `packages/tool-access-ui/src/components/ui/*.tsx` and `packages/tool-access-ui/src/hooks/use-mobile.ts` use or adapt the `base-mira` Base UI registry components. The synced subset also came through BridgeWeb; see [BridgeWeb theme](#bridgeweb-theme). Imports and component implementations were adapted for this package. `packages/switchboard-ui/src/ui/*.tsx` adapt the same `base-mira` Base UI registry components to Switchboard's design tokens and variants. Both packages declare shadcn 4.22.0, which is not evidence of the copied registry revision. License source: https://github.com/shadcn-ui/ui/blob/main/LICENSE.md.
+Source: https://github.com/shadcn-ui/ui; MIT. The exact registry revision used for the copies is unknown. `packages/tool-access-ui/src/components/ui/*.tsx` and `packages/tool-access-ui/src/hooks/use-mobile.ts` use or adapt the `base-mira` Base UI registry components. The synced subset also came through BridgeWeb; see [BridgeWeb theme](#bridgeweb-theme). Imports and component implementations were adapted for this package. Components in `packages/switchboard-ui/src/ui/` adapt the same `base-mira` Base UI registry components to Switchboard's design tokens and variants. Both packages declare shadcn 4.22.0, which is not evidence of the copied registry revision. License source: https://github.com/shadcn-ui/ui/blob/main/LICENSE.md.
+
+Two wrappers follow Switchboard’s shadcn slot conventions. `packages/switchboard-ui/src/ui/message-scroller.tsx` wraps `@shadcn/react/message-scroller` from `@shadcn/react` 0.3.1. `packages/switchboard-ui/src/ui/drawer.tsx` wraps `@base-ui/react/drawer` from `@base-ui/react` 1.9.0.
 
 MIT License
 
@@ -61,7 +63,9 @@ SOFTWARE.
 - **Inter** — Source: https://github.com/rsms/inter (via `@fontsource-variable/inter` 5.3.0). Licensed under the SIL Open Font License 1.1 (OFL-1.1). Copyright (c) 2016–2024 The Inter Project Authors.
 - **JetBrains Mono** — Source: https://github.com/JetBrains/JetBrainsMono (via `@fontsource-variable/jetbrains-mono` 5.3.0). Licensed under the SIL Open Font License 1.1 (OFL-1.1). Copyright (c) 2020 JetBrains s.r.o.
 
-Both font families are licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org/open-font-license-official-text/.
+For local previews, `packages/switchboard-ui-demo/src/preview-fonts.css` imports `@fontsource-variable/inter` (5.3.0) and `@fontsource-variable/jetbrains-mono` (5.3.0) directly. The preview includes all subsets from both packages, beyond the Latin files copied by `switchboard-ui`.
+
+Both families use the [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt). See also the [official license text](https://openfontlicense.org/open-font-license-official-text/).
 
 ## Cloudflare runtime
 
@@ -69,11 +73,13 @@ Both font families are licensed under the SIL Open Font License, Version 1.1: ht
 
 ## Agent Studio app icon
 
-`SwitchboardBrandIcon` adapts `Sources/AgentStudio/Resources/AppIcon.svg` from AgentStudio at `bb6fe6735a72176c83b4e66eb6bb23e5bf0e1dd6` (2026-04-01), copyright 2025 Shravan Sunder, AGPL-3.0. See the root [LICENSE](LICENSE). `packages/switchboard-ui/src/ui/brand-mark.tsx` draws the SVG geometry inline. The `.sb-brand-icon-*` rules in `packages/switchboard-ui/src/tokens/theme.css` supply the gradient stops, fills, strokes and shadow colors.
+`SwitchboardBrandIcon` adapts `Sources/AgentStudio/Resources/AppIcon.svg` from AgentStudio at `bb6fe6735a72176c83b4e66eb6bb23e5bf0e1dd6` (2026-04-01), copyright 2025 Shravan Sunder, doing business as AskLuna, AGPL-3.0. See the root [LICENSE](LICENSE). `packages/switchboard-ui/src/ui/brand-mark.tsx` draws the SVG geometry inline. The `.sb-brand-icon-*` rules in `packages/switchboard-ui/src/tokens/theme.css` supply the gradient stops, fills, strokes and shadow colors.
 
 ## BridgeWeb theme
 
-`packages/tool-access-ui/src/panel-theme.css`, the token mirrors `packages/tool-access-ui/src/design-tokens/bridge-design-palette.ts` and `bridge-design-row-metrics.ts`, the associated `bridge-design-tokens.unit.test.ts`, and the synced UI primitives listed in `packages/tool-access-ui/BRIDGE_SYNC.md` derive from AgentStudio BridgeWeb at `d77e97bb320e1788b475f72aaf1ee042a0b61f14`, copyright 2025 Shravan Sunder, AGPL-3.0; see the root [LICENSE](LICENSE). The panel theme adjusts source paths and omits application-shell styles; the primitives adapt package imports. `packages/sign-in-core/src/pages/sign-in-theme.css` composes the shared theme and auth styles for the sign-in page. BridgeWeb's theme includes the Pierre-related values described below and imports Tailwind CSS, tw-animate-css and shadcn CSS. These imports reference dependencies rather than copying their full source here.
+`packages/tool-access-ui/src/panel-theme.css`, the token mirrors `packages/tool-access-ui/src/design-tokens/bridge-design-palette.ts` and `bridge-design-row-metrics.ts`, the associated `bridge-design-tokens.unit.test.ts`, and the synced UI primitives listed in `packages/tool-access-ui/BRIDGE_SYNC.md` derive from AgentStudio BridgeWeb at `d77e97bb320e1788b475f72aaf1ee042a0b61f14`, copyright 2025 Shravan Sunder, doing business as AskLuna, AGPL-3.0; see the root [LICENSE](LICENSE). The panel theme adjusts source paths and omits application-shell styles; the primitives adapt package imports. `packages/sign-in-core/src/pages/sign-in-theme.css` composes the shared theme and auth styles for the sign-in page. BridgeWeb's theme includes the Pierre-related values described below and imports Tailwind CSS, tw-animate-css and shadcn CSS. These imports reference dependencies rather than copying their full source here.
+
+`packages/switchboard-ui/src/tokens/theme.css` also imports `tailwindcss`, `tw-animate-css` and `shadcn/tailwind.css` directly. The OAuth approval page loads them through the shared theme by importing `@agent-collaboration/switchboard-ui/theme.css` in `packages/oauth-approval-ui/src/styles/oauth.css`.
 
 ### Pierre theme and diffs
 
@@ -103,7 +109,7 @@ SOFTWARE.
 
 ### Tailwind CSS
 
-The shared theme imports `tailwindcss`. The Switchboard lockfile resolves 4.3.3; the synced BridgeWeb lockfile resolves 4.1.13. Source: https://github.com/tailwindlabs/tailwindcss; license: https://github.com/tailwindlabs/tailwindcss/blob/main/LICENSE.
+The shared theme imports `tailwindcss`. The Switchboard lockfile resolves 4.3.3 and 4.3.5. The synced BridgeWeb lockfile resolves 4.1.13. Source: https://github.com/tailwindlabs/tailwindcss; license: https://github.com/tailwindlabs/tailwindcss/blob/main/LICENSE.
 
 MIT License
 
@@ -157,12 +163,18 @@ SOFTWARE.
 
 The shared theme imports `shadcn/tailwind.css`. The shadcn MIT notice appears in [shadcn UI](#shadcn-ui).
 
-## Producer contract fixtures
+## Producer contract fixtures and generated wire files
 
 The JSON in the following directories consists of consumer copies of codex-router producer contracts, owner material from the same copyright holder. The files use Switchboard formatting while preserving the parsed producer objects; the adjacent README records the producer paths and any additional details. No inline comments are inserted into JSON.
 
 - `packages/sign-in-core/contract-fixtures/central-provisioning/`: `ProvisionOrganization*` from codex-router `13e69413bab1cf61378ece1a137cb9b2644be9b6`.
 - `packages/sign-in-core/contract-fixtures/central-authorization-revisions/`: `AuthorizationRevision*` from codex-router `c74b7792dc70f96d981e73c4018c5c2781bd1524`.
+- `packages/sign-in-core/contract-fixtures/central-approval-person/approval-person-reply-vectors.json` comes from `crates/collaboration-central-core/contracts/approval-person-reply-vectors.json` at codex-router `4d32bdcf7b89` (`v0.1.227`).
+
+The generated TypeScript wire files also come from codex-router. Each adjacent provenance module records the source path, commit and checksum.
+
+- `packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts` comes from `crates/central-link-protocol/contracts/central-person-link.ts` at `369283a2a443f2d0631a739ab80833b85bdd8438` (`central-person-link-provenance.ts`).
+- `packages/sign-in-core/src/central-link/generated/central-sign-in.gen.ts` comes from `crates/collaboration-central-core/contracts/central-sign-in.ts` at `98afd41744d3dc6435872b49f6c827d4a9815cf0` (`central-sign-in-provenance.ts`).
 
 ## Drizzle declaration diagnostics
 
