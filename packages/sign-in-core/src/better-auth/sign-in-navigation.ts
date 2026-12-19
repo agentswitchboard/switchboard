@@ -21,7 +21,10 @@ import {
 } from '#sign-in-core/organizations/person-organization-context';
 import type { SignedInRouteAnswer } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
-import { decideRecentSecondFactor } from '#sign-in-core/second-factors/second-factor-step-up';
+import {
+	decideRecentSecondFactor,
+	remainingApprovalStepUpMs,
+} from '#sign-in-core/second-factors/second-factor-step-up';
 import { listPendingDeviceCodesForApprover } from '#sign-in-core/storage/device-code-store';
 import type {
 	SignInDatabaseFactory,
@@ -30,6 +33,7 @@ import type {
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 
 export interface SignedInNavigationAccount {
+	readonly approvalStepUpRemainingMs?: number;
 	readonly choices: readonly OrganizationChoice[];
 	readonly activeOrganization: OrganizationChoice | null;
 	readonly factorPage: FactorPageState;
@@ -55,18 +59,27 @@ export async function readSignedInNavigationAccount(props: {
 	]);
 	if (organization.kind !== 'available') throw new Error('Organization context unavailable');
 	const storedFactors = requireStoredValue(factors);
+	const now = props.clock.now();
 	const factorPage =
 		storedFactors === null
 			? 'hidden'
 			: storedFactors.enrollment.kind === 'never-enrolled'
 				? 'enroll-app'
 				: decideRecentSecondFactor({
-							now: props.clock.now(),
+							now,
 							confirmation: storedFactors.confirmation,
 					  }).kind === 'confirmed'
 					? 'confirmed'
 					: 'confirm';
 	return {
+		...(storedFactors === null
+			? {}
+			: {
+					approvalStepUpRemainingMs: remainingApprovalStepUpMs({
+						now,
+						confirmation: storedFactors.confirmation,
+					}),
+				}),
 		choices: organization.choices,
 		activeOrganization:
 			organization.choices.find(
@@ -360,6 +373,9 @@ export async function respondToSignedInNavigation(props: {
 				});
 
 	const navigation = {
+		...(props.page === '/approvals' && account.approvalStepUpRemainingMs !== undefined
+			? { approvalStepUpRemainingMs: account.approvalStepUpRemainingMs }
+			: {}),
 		page: props.page,
 		activeOrganization,
 		choices: account.choices,

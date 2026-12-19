@@ -20,6 +20,13 @@ function consumePrebootTokenResponse(organizationId: string): Promise<Response> 
 	return preboot.promise;
 }
 
+export function hasPrebootTokenForOrganization(organizationId: string): boolean {
+	return (
+		typeof window !== 'undefined' &&
+		window.__switchboardPrebootWebToken?.organizationId === organizationId
+	);
+}
+
 export const personLinkCallPorts: PersonLinkCallPorts = {
 	openPersonLink: (organizationId) =>
 		openBrowserPersonLink({

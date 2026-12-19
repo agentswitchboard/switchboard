@@ -85,5 +85,7 @@ export const signedInNavigationStateSchema = z.strictObject({
 	focusedApprovalId: uuid7Schema.optional(),
 	/** Set on `/approvals` so the island arms passkey confirmation only when a passkey is enrolled. */
 	hasEnrolledPasskey: z.boolean().optional(),
+	/** Remaining approval second-factor window, sampled by sign-in on `/approvals`. */
+	approvalStepUpRemainingMs: z.number().int().nonnegative().optional(),
 });
 export type SignedInNavigationState = z.infer<typeof signedInNavigationStateSchema>;

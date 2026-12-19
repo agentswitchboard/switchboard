@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import { uuid7Schema } from '@agent-collaboration/sign-in-core';
+import { uuid7Schema, type WireApprovalRequestView } from '@agent-collaboration/sign-in-core';
 import type { Browser, Page } from 'playwright';
 import { afterAll, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -91,13 +91,17 @@ async function measureLocalRoute(props: {
 	readonly browser: Browser;
 	readonly session: NavigationSession;
 	readonly route: PerformanceRoute;
+	readonly mobileWan?: boolean;
 }): Promise<PagePerformanceSample> {
 	const {
 		browser,
 		session: { harness, ownerCookie },
 		route,
 	} = props;
-	const context = await browser.newContext({ serviceWorkers: 'block' });
+	const context = await browser.newContext({
+		serviceWorkers: 'block',
+		...(props.mobileWan ? { viewport: { width: 393, height: 852 } } : {}),
+	});
 	return withNativeBrowserCleanup(
 		async (): Promise<PagePerformanceSample> => {
 			const page = await context.newPage();
@@ -123,6 +127,20 @@ async function measureLocalRoute(props: {
 				route,
 				timeoutMs,
 				settlePage: routeReadiness[route],
+				...(props.mobileWan
+					? {
+							networkProfile: {
+								latencyMs: 80,
+								downloadBytesPerSec: 1_250_000,
+								uploadBytesPerSec: 250_000,
+								cpuThrottleRate: 4,
+							},
+							usefulSelector: '[data-approval-row]:not([disabled])',
+							settlePage: async (page: Page): Promise<void> => {
+								await page.locator('[data-approval-row]').first().waitFor();
+							},
+						}
+					: {}),
 			});
 		},
 		() => context.close(),
@@ -137,6 +155,11 @@ function expectStructuralPerformance({ route, sample }: LocalRoutePerformance): 
 	expect.soft(metrics.pageErrors, `${route} page errors`).toBe(0);
 	expect.soft(metrics.failedAssetRequests, `${route} failed asset requests`).toBe(0);
 	expect.soft(metrics.jsRequestCount, `${route} JS requests`).toBeGreaterThanOrEqual(1);
+	expect.soft(metrics.modulePreloadCount, `${route} module preloads`).toBeGreaterThan(0);
+	expect.soft(metrics.duplicateJsRequestCount, `${route} duplicate JS requests`).toBe(0);
+	expect.soft(metrics.firstContentfulPaintMs, `${route} first paint`).not.toBeNull();
+	expect.soft(metrics.timeToUsefulInteractionMs, `${route} useful interaction`).not.toBeNull();
+	if (route === '/approvals') expect.soft(metrics.jsRequestCount).toBeLessThanOrEqual(55);
 	expect.soft(metrics.jsDecodedBytes, `${route} decoded JS bytes`).toBeGreaterThan(0);
 	const getSessionCount = expect.soft(metrics.getSessionCount, `${route} get-session requests`);
 	if (route === '/organization-admin') getSessionCount.toBe(0);
@@ -187,6 +210,96 @@ it.each(selectedHosts)(
 				central.close,
 			);
 			for (const observation of observations) expectStructuralPerformance(observation);
+		});
+	},
+);
+
+it.skipIf(selectedHost === 'node')(
+	'measures populated /approvals cold-load paint and TTUI under mobile WAN throttling',
+	async () => {
+		await runProofBrowserScenario(async (signal): Promise<void> => {
+			const sessionId = '019f0000-0000-7000-8000-0000000000b2';
+			const raisedAt = '2026-11-23T12:00:00Z';
+			const deadline = '2099-01-01T00:00:00Z';
+			const waiting = {
+				kind: 'providerApproval',
+				requestId: '019f0000-0000-7000-8000-0000000000c1',
+				sessionId,
+				offer: {
+					title: 'Review the build',
+					description: null,
+					subject: null,
+					options: [{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } }],
+				},
+				state: { kind: 'waiting', status: 'pending' },
+				window: { raisedAt, deadline },
+			} satisfies WireApprovalRequestView;
+			const central = await startStandInCentralApprovals({
+				views: [
+					waiting,
+					{
+						...waiting,
+						requestId: '019f0000-0000-7000-8000-0000000000c2',
+						state: {
+							kind: 'ended',
+							ending: { kind: 'standing', ending: { kind: 'timedOut' } },
+							endedAt: raisedAt,
+							delivery: { kind: 'owed' },
+						},
+					},
+				],
+				sessionApprovals: [
+					{
+						approvalId: '019f0000-0000-7000-8000-0000000000d1',
+						workspaceId: '019f0000-0000-7000-8000-0000000000a1',
+						workspaceName: 'Research',
+						machineId: '019f0000-0000-7000-8000-0000000000e1',
+						enrollmentId: '019f0000-0000-7000-8000-0000000000e2',
+						ownerPersonId: '019f0000-0000-7000-8000-0000000000e3',
+						subject: { kind: 'sessionAdmission', harness: 'codex', agentSessionId: sessionId },
+						state: 'pending',
+						resolutionReason: null,
+						decidedByPersonId: null,
+						decidedAt: null,
+						consumedAt: null,
+						createdAt: raisedAt,
+						updatedAt: raisedAt,
+						expiresAt: deadline,
+					},
+				],
+				endedAt: raisedAt,
+			});
+			await withNativeBrowserCleanup(
+				() =>
+					withNavigationHost({
+						host: 'cloudflare',
+						centralWebSocketOrigin: central.webSocketOrigin,
+						exercise: async (session): Promise<void> => {
+							await bootstrapNavigationAdmin(session);
+							signal.throwIfAborted();
+							const browser = await launchPagePerformanceBrowser(timeoutMs);
+							await withNativeBrowserCleanup(
+								async (): Promise<void> => {
+									const sample = await measureLocalRoute({
+										browser,
+										session,
+										route: '/approvals',
+										mobileWan: true,
+									});
+									hostReports.push({
+										host: 'cloudflare',
+										routes: [{ route: '/approvals', sample }],
+									});
+									expectStructuralPerformance({ route: '/approvals', sample });
+									if (sample.kind === 'measured')
+										expect(sample.metrics.largestContentfulPaintMs).not.toBeNull();
+								},
+								() => browser.close(),
+							);
+						},
+					}),
+				central.close,
+			);
 		});
 	},
 );

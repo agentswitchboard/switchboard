@@ -10,7 +10,13 @@ import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { pageAssetResponse, pageDocument } from '#sign-in-core/pages/page-document';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
-import { signInPageJsAssets } from '#sign-in-page-assets';
+import {
+	signInPageJsAssets,
+	signInRouteModulePreloads,
+	signedInPageModulePreloads,
+	standaloneOrganizationAdminModulePreloads,
+	jetbrainsMonoFontPath,
+} from '#sign-in-page-assets';
 
 const nonce = pageNonceSchema.parse('000102030405060708090a0b0c0d0e0f');
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
@@ -233,5 +239,70 @@ it('serves each embedded JavaScript asset at the fingerprint of the bytes it ret
 		expect(response?.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
 		expect(response?.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
 		expect(body).toBe(source);
+	}
+});
+
+it.each(routes)(
+	'preloads only the static first-load modules on $route, with CSP nonces after CSS',
+	({ state }) => {
+		const page = new DOMParser().parseFromString(
+			pageDocument({ title: 'Switchboard', state, nonce, challenge: 'none' }).html,
+			'text/html',
+		);
+		const links = [...page.querySelectorAll('link[rel="modulepreload"]')];
+		const expected =
+			state.kind === 'signed-in-app'
+				? signedInPageModulePreloads[state.navigation.page]
+				: signInRouteModulePreloads[state.kind === 'device-approval' ? 'device' : 'ceremony'];
+		expect(links.map((link) => link.getAttribute('href'))).toEqual(expected);
+		const stylesheet = page.querySelector('link[rel="stylesheet"]');
+		for (const link of links) {
+			expect(link.getAttribute('nonce')).toBe(nonce);
+			expect(link.hasAttribute('crossorigin')).toBe(false);
+			expect(stylesheet?.compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		}
+		const mono = page.querySelector(`link[as="font"][href="${jetbrainsMonoFontPath}"]`);
+		expect(mono !== null).toBe(state.kind === 'signed-in-app' || state.kind === 'device-approval');
+	},
+);
+
+it('preloads only the shell for contributions, only their entry for overrides, and no boards for standalone Manage', () => {
+	const contribution: SignInIslandState = {
+		kind: 'signed-in-app',
+		centralWebSocketOrigin: null,
+		navigation: navigation('/me'),
+		initialRouteContext: { kind: 'contribution', id: 'synthetic' },
+	};
+	const standalone: SignInIslandState = {
+		kind: 'organization-admin',
+		organizationId,
+		organizationName: 'Research',
+		operationId: uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000a2'),
+	};
+	for (const [state, entryPath, expected] of [
+		[contribution, undefined, signInRouteModulePreloads['signed-in-app']],
+		[
+			contribution,
+			'/assets/synthetic-1111111111111111.js',
+			['/assets/synthetic-1111111111111111.js'],
+		],
+		[standalone, undefined, standaloneOrganizationAdminModulePreloads],
+	] as const) {
+		const page = new DOMParser().parseFromString(
+			pageDocument({
+				title: 'Switchboard',
+				state,
+				nonce,
+				challenge: 'none',
+				...(entryPath === undefined ? {} : { entryPath }),
+			}).html,
+			'text/html',
+		);
+		expect(
+			[...page.querySelectorAll('link[rel="modulepreload"]')].map((link) =>
+				link.getAttribute('href'),
+			),
+		).toEqual(expected);
+		expect(expected.some((path) => path.includes('workspace-boards-tab-'))).toBe(false);
 	}
 });

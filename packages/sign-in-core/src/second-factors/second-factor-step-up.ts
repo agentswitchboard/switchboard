@@ -28,6 +28,17 @@ export type FactorChange =
 	| 'rotate-recovery-codes';
 export const secondFactorWindowSeconds = 15 * 60;
 export const approvalSecondFactorWindowSeconds = 60 * 60;
+export const approvalDeadlineTickIntervalMs = 30_000;
+export const approvalStepUpUiSafetyMarginMs = 30_000;
+
+/** Remaining approval authority, refusing a confirmation from ahead of the server clock. */
+export function remainingApprovalStepUpMs(props: {
+	readonly now: EpochMilliseconds;
+	readonly confirmation: SecondFactorConfirmation;
+}): number {
+	if (props.confirmation.kind === 'unconfirmed' || props.now < props.confirmation.at) return 0;
+	return Math.max(0, props.confirmation.at + approvalSecondFactorWindowSeconds * 1000 - props.now);
+}
 export type StepUpRequired = {
 	readonly kind: 'second-factor-required';
 	readonly withinSeconds: typeof secondFactorWindowSeconds;

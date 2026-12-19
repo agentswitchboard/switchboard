@@ -13,6 +13,7 @@ export interface AgentSurfaceShellSlots {
 	readonly agentFloatingSlot?: ReactNode;
 	readonly agentOpen: boolean;
 	readonly onOpenCommandBar: () => void;
+	readonly onPrepareCommandBar?: () => void;
 	readonly commandTriggerRef: RefObject<HTMLButtonElement | null>;
 	/** The waiting draft's card title; the shell shows a `Draft · <title>` chip while folded (D34). */
 	readonly agentDraftLabel?: string;
@@ -22,7 +23,12 @@ export interface AgentSurfaceShellSlots {
 
 export type AgentSurfaceShellPlacementSlots = Omit<
 	AgentSurfaceShellSlots,
-	'agentOpen' | 'onOpenCommandBar' | 'commandTriggerRef' | 'agentDraftLabel' | 'onReopenAgentDraft'
+	| 'agentOpen'
+	| 'onOpenCommandBar'
+	| 'onPrepareCommandBar'
+	| 'commandTriggerRef'
+	| 'agentDraftLabel'
+	| 'onReopenAgentDraft'
 >;
 
 /**

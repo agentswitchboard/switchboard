@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, within } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { ApprovalsWorkbenchPanel } from './approvals-workbench-panel';
+import { formatQueueExpiryLabel } from './approvals-workbench-queue-pane';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
 
 it('keeps the implicit first receipt in the reader when the next refresh reorders the queue', () => {
@@ -61,4 +62,88 @@ it('keeps the implicit first receipt in the reader when the next refresh reorder
 		cleanup();
 		vi.useRealTimers();
 	}
+});
+
+it('keeps the session ID with the named machine and labels expiry as remaining time', () => {
+	try {
+		const { container } = render(
+			createElement(ApprovalsWorkbenchPanel, {
+				organizationId: 'org',
+				organizationName: 'Example',
+				requests: [],
+				pendingLogins: [],
+				nextOperationId: () => 'operation',
+				onDecide: vi.fn(),
+				viewMode: 'all',
+				forcedTier: 'phone',
+				sessionActions: {
+					requests: [
+						{
+							kind: 'sessionAction',
+							requestId: 'admission',
+							workspaceId: 'research',
+							workspace: 'Research',
+							machineLabel: 'Build host A',
+							status: 'waiting',
+							expiresLabel: 'Expires in 15h',
+							decidedAt: null,
+							consumedAt: null,
+							subject: {
+								kind: 'sessionAdmission',
+								harness: 'antigravity',
+								agentSessionId: '019a3dce-2000-7000-8000-0000000000b2',
+							},
+						},
+						{
+							kind: 'sessionAction',
+							requestId: 'full-access',
+							workspaceId: 'research',
+							workspace: 'Research',
+							machineLabel: 'Build host A',
+							status: 'waiting',
+							expiresLabel: 'Expires in 15h',
+							decidedAt: null,
+							consumedAt: null,
+							subject: {
+								kind: 'sessionFullAccess',
+								target: {
+									kind: 'createSession',
+									endpointId: 'synthetic-endpoint',
+									operationId: 'synthetic-operation',
+									mode: 'fullAccess',
+								},
+								requestedBySessionId: null,
+								note: null,
+							},
+						},
+					],
+					busyRequestIds: new Set<string>(),
+					onDecide: vi.fn(),
+				},
+			}),
+		);
+		const row = container.querySelector('[data-approval-row="admission"]');
+		expect(row?.textContent).toContain('Antigravity · …000000b2 · Build host A');
+		expect(row?.textContent).toContain('15h left');
+		const queue = within(
+			container.querySelector<HTMLElement>('[aria-label="Approval queue"]') ?? container,
+		);
+		expect(queue.getByText('Machine session').classList.contains('font-mono')).toBe(false);
+		expect(queue.getByText('…000000b2').classList.contains('font-mono')).toBe(true);
+		expect(queue.getByText('…000000b2').classList.contains('shrink-0')).toBe(true);
+	} finally {
+		cleanup();
+	}
+});
+
+it.each([
+	['Expires in 15h', '15h left'],
+	['Expires in 8m', '8m left'],
+	['Expires in 2d', '2d left'],
+	['Expires in over 90 days', '>90d left'],
+	['Deadline passed', 'Deadline passed'],
+	['', ''],
+	['   ', ''],
+])('labels queue deadline %s as %s', (input, expected) => {
+	expect(formatQueueExpiryLabel(input)).toBe(expected);
 });

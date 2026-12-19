@@ -79,6 +79,9 @@ it('shows approvals before machine labels arrive and updates the same row after 
 	await React.act(async () => {
 		history.resolve({ kind: 'answer', body: { kind: 'page', items: [], next: null } });
 	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
 	expect(central.calls).toHaveLength(3);
 	expect(central.calls.at(-1)).toMatchObject({
 		call: 'listOrganizationMachines',
@@ -91,7 +94,7 @@ it('shows approvals before machine labels arrive and updates the same row after 
 	await React.act(async () => {
 		machines.resolve(machineListing('Build host A'));
 	});
-	expect(row?.textContent).toContain('Claude Code · Build host A');
+	expect(row?.textContent).toContain('Claude Code · agent-chat-1 · Build host A');
 	expect(card(admissionApproval.approvalId)?.querySelector('dl')?.textContent).toContain(
 		'MachineBuild host A',
 	);

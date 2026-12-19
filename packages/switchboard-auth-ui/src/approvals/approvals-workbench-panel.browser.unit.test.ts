@@ -616,7 +616,9 @@ it('offers one named machine for a session admission and a provider approval on 
 			onDecide: vi.fn(),
 		},
 	});
-	expect(element('[data-approval-row="admit"]').textContent).toContain('Codex · Build host A');
+	expect(element('[data-approval-row="admit"]').textContent).toContain(
+		'Codex · …000000b2 · Build host A',
+	);
 	expect(element('[data-approval-row="provider"]').textContent).toContain(machineLabel);
 	await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
 	const option = page.getByRole('menuitemradio', { name: machineLabel, exact: true });
@@ -670,4 +672,51 @@ it('fits three icon tabs with two-digit counts on a phone', async (): Promise<vo
 		expect(tab.clientWidth).toBeGreaterThan(0);
 		expect(tab.scrollWidth).toBeLessThanOrEqual(tab.clientWidth);
 	}
+});
+
+it('preserves the short session ID beside a long workspace on a 360px phone', async () => {
+	await page.viewport(360, 800);
+	mount(undefined, true, undefined, {
+		requests: [],
+		pendingLogins: [],
+		sessionActions: {
+			requests: [
+				{
+					kind: 'sessionAction',
+					requestId: 'admit-narrow',
+					workspaceId: 'research',
+					workspace: 'Enterprise Production Operations Workspace',
+					machineLabel: 'Build host with a very long machine label',
+					status: 'waiting',
+					expiresLabel: 'Expires in 15h',
+					decidedAt: null,
+					consumedAt: null,
+					subject: {
+						kind: 'sessionAdmission',
+						harness: 'antigravity',
+						agentSessionId: '019a3dce-2000-7000-8000-0000000000b2',
+					},
+				},
+			],
+			busyRequestIds: new Set<string>(),
+			onDecide: vi.fn(),
+		},
+	});
+	await document.fonts.ready;
+	const row = element('[data-approval-row="admit-narrow"]');
+	const session = page.elementLocator(row).getByText('…000000b2', { exact: true });
+	await expect.element(session).toBeVisible();
+	const sessionElement = session.element();
+	const metadata = sessionElement.parentElement;
+	if (!metadata) throw new Error('Missing queue metadata');
+	const bounds = sessionElement.getBoundingClientRect();
+	const metadataBounds = metadata.getBoundingClientRect();
+	expect(bounds.width).toBeGreaterThan(0);
+	expect(bounds.left).toBeGreaterThanOrEqual(metadataBounds.left);
+	expect(bounds.right).toBeLessThanOrEqual(metadataBounds.right);
+	expect(sessionElement.scrollWidth).toBeLessThanOrEqual(sessionElement.clientWidth);
+	await expect
+		.element(page.elementLocator(row).getByText('15h left', { exact: true }))
+		.toBeVisible();
+	checkWidth();
 });

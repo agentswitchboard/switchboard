@@ -599,3 +599,116 @@ it('does not let a changed membership draft alter the retry owned by the workspa
 	expect(central.sent.map((frame) => frame.body)).toEqual([remove, remove]);
 	store.close();
 });
+
+it.each([false, true])(
+	'signals only session-approval step-up refusals (split origin %s)',
+	async (splitOrigin) => {
+		const central = scriptedCentral({ reply: () => challenge });
+		const store = createPersonLinkStore({
+			organizationId,
+			ports: central.ports,
+			...(splitOrigin
+				? {
+						stepUpHandoff: {
+							storage: null,
+							returnTo: () => '/approvals',
+							now: () => 1000,
+							navigate: vi.fn(),
+							digest: async (value: string) => value,
+						},
+					}
+				: {}),
+		});
+		const snapshots: number[] = [];
+		const stop = store.subscribe(() => snapshots.push(store.getSnapshot().stepUpLapsedGeneration));
+		try {
+			await store.call(create, async () => false);
+			expect(store.getSnapshot().stepUpLapsedGeneration).toBe(0);
+			await store.call(
+				{
+					call: 'personSessionApproval',
+					body: {
+						operation: 'decideSessionApproval',
+						approvalId: firstOperationId,
+						operationId: firstOperationId,
+						decision: 'approve',
+					},
+				},
+				async () => false,
+			);
+			expect(store.getSnapshot().stepUpLapsedGeneration).toBe(1);
+			expect(snapshots).toContain(1);
+			await store.sendOnce({
+				call: 'personSessionApproval',
+				body: {
+					operation: 'decideSessionApproval',
+					approvalId: firstOperationId,
+					operationId: firstOperationId,
+					decision: 'approve',
+				},
+			});
+			expect(store.getSnapshot().stepUpLapsedGeneration).toBe(2);
+			expect(central.sent.map((frame) => frame.call)).toEqual([
+				'createOrganizationWorkspace',
+				'personSessionApproval',
+				'personSessionApproval',
+			]);
+		} finally {
+			stop();
+			store.close();
+		}
+	},
+);
+
+it('preconnects the shared transport without an RPC and reuses it for the first read', async () => {
+	const central = scriptedCentral({ reply: () => ({ kind: 'answer', body: noRecords }) });
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	store.preconnect();
+	store.preconnect();
+	await vi.waitFor(() => expect(store.getSnapshot().status).toBe('open'));
+	expect(central.sent).toEqual([]);
+	expect(central.linksOpened()).toBe(1);
+	expect(await store.sendOnce(audit)).toMatchObject({ kind: 'answered' });
+	expect(central.linksOpened()).toBe(1);
+	store.close();
+	store.preconnect();
+	await Promise.resolve();
+	expect(central.linksOpened()).toBe(1);
+});
+
+it('does not lapse approval freshness on an already-renewed generation shortcut', async () => {
+	const central = scriptedCentral({
+		reply: ({ link }) =>
+			link === 1
+				? challenge
+				: {
+						kind: 'answer',
+						body: { result: 'created', workspace: workspace(firstOperationId, 'Lab') },
+					},
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	try {
+		await store.call(create, async () => true);
+		const confirm = vi.fn(async () => true);
+		expect(
+			await store.requestStepUp({
+				generation: 1,
+				actionLabel: 'personSessionApproval',
+				confirm,
+				request: {
+					call: 'personSessionApproval',
+					body: {
+						operation: 'decideSessionApproval',
+						approvalId: firstOperationId,
+						operationId: firstOperationId,
+						decision: 'approve',
+					},
+				},
+			}),
+		).toBe(true);
+		expect(confirm).not.toHaveBeenCalled();
+		expect(store.getSnapshot().stepUpLapsedGeneration).toBe(0);
+	} finally {
+		store.close();
+	}
+});

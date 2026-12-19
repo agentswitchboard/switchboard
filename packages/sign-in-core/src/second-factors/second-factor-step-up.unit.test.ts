@@ -7,6 +7,7 @@ import {
 } from '#sign-in-core/second-factors/second-factor-session';
 import {
 	approvalSecondFactorWindowSeconds,
+	remainingApprovalStepUpMs,
 	decideFactorChange,
 	decideRecentSecondFactor,
 	secondFactorWindowSeconds,
@@ -19,6 +20,26 @@ const confirmation: SecondFactorConfirmation = {
 	at: confirmedAt,
 	method: 'app',
 };
+
+it.each([
+	[-1, 0],
+	[0, 3_600_000],
+	[3_599_999, 1],
+	[3_600_000, 0],
+	[3_600_001, 0],
+])('approval confirmation at elapsed %s has %s ms remaining', (elapsed, remaining) => {
+	expect(
+		remainingApprovalStepUpMs({
+			now: epochMillisecondsSchema.parse(confirmedAt + elapsed),
+			confirmation,
+		}),
+	).toBe(remaining);
+});
+it('has no remaining approval authority without a session confirmation', () => {
+	expect(
+		remainingApprovalStepUpMs({ now: confirmedAt, confirmation: { kind: 'unconfirmed' } }),
+	).toBe(0);
+});
 
 it('allows one hour for approvals while keeping factor changes at 15 minutes', (): void => {
 	expect(approvalSecondFactorWindowSeconds).toBe(3_600);

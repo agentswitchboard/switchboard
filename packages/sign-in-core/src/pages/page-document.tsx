@@ -1,5 +1,6 @@
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
 import { personLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
+import { isSignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
 import { signInRouteBundleKey } from '#sign-in-core/contracts/sign-in-route-bundles';
 import {
 	signInIslandAttribute,
@@ -13,6 +14,9 @@ import {
 	signInPageJsAssets,
 	signInPagesIslandPath,
 	signInRouteEntryPaths,
+	signInRouteModulePreloads,
+	signedInPageModulePreloads,
+	standaloneOrganizationAdminModulePreloads,
 	signInTopologyStylesheet,
 	signInTopologyStylesheetPath,
 	signInStylesheet,
@@ -74,6 +78,36 @@ function pageIslandScript(entryPath: string): string {
 }
 
 export const signInPagesIslandScript = pageIslandScript(signInPagesIslandPath);
+
+function routeModulePreloads(state: SignInIslandState, entryPath?: string): readonly string[] {
+	if (entryPath !== undefined) return [entryPath];
+	switch (state.kind) {
+		case 'signed-in-app': {
+			if (state.initialRouteContext?.kind === 'contribution')
+				return signInRouteModulePreloads['signed-in-app'];
+			const page = state.navigation.page;
+			if (isSignedInNavigationPath(page) || page === '/organization-admin')
+				return signedInPageModulePreloads[page];
+			throw new Error('A signed-in document requires a signed-in route');
+		}
+		case 'organization-admin':
+			return standaloneOrganizationAdminModulePreloads;
+		case 'device-approval':
+			return signInRouteModulePreloads.device;
+		case 'auth-error':
+		case 'consent-notice':
+		case 'device-sign-in':
+		case 'factor-enrollment':
+		case 'factor-refusal':
+		case 'organization-people':
+		case 'owner-ready':
+		case 'recovery-codes':
+		case 'sign-in':
+			return signInRouteModulePreloads[signInRouteBundleKey(state)];
+		default:
+			return state satisfies never;
+	}
+}
 
 function personLinkPrebootOrganization(state: SignInIslandState): string | undefined {
 	if (state.kind === 'organization-admin') return state.organizationId;
@@ -205,6 +239,14 @@ export function pageDocument(props: {
 		`<title>${escapeHtml(props.title)}</title>`,
 		`<link rel="preload" as="font" type="font/woff2" href="${escapeHtml(interFontPath)}" crossorigin />`,
 		`<link rel="stylesheet" href="${escapeHtml(signInStylesheetPath)}" />`,
+		...routeModulePreloads(props.state, props.entryPath).map(
+			(path) => `<link rel="modulepreload" nonce="${nonce}" href="${escapeHtml(path)}" />`,
+		),
+		props.state.kind === 'signed-in-app' ||
+		props.state.kind === 'organization-admin' ||
+		props.state.kind === 'device-approval'
+			? `<link rel="preload" as="font" type="font/woff2" href="${escapeHtml(jetbrainsMonoFontPath)}" crossorigin />`
+			: '',
 		preconnect,
 		'</head>',
 		'<body class="bg-background text-foreground antialiased">',

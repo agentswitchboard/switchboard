@@ -237,6 +237,8 @@ export function useLiveSessionApprovals(props: {
 	 * no dialog; only when it does not complete does the step-up dialog open, on the app code.
 	 */
 	readonly confirmPasskey?: () => Promise<boolean>;
+	readonly onApprovalStepUpLapsed?: () => void;
+	readonly onApprovalStepUpRenewed?: () => void;
 }): SessionApprovalsController {
 	const { scope, linkRef, focusedApprovalId, deadlineTick } = props;
 	const [{ listing, focusedRead }, setSnapshot] = useState<SessionApprovalSnapshot>({
@@ -434,6 +436,7 @@ export function useLiveSessionApprovals(props: {
 			link,
 			{ approvalId, operationId, decision },
 			async (): Promise<boolean> => {
+				props.onApprovalStepUpLapsed?.();
 				if (linkRef.current !== link || !props.factorsAvailable) return false;
 				const { confirmPasskey } = props;
 				let initialError: string | null = null;
@@ -441,7 +444,10 @@ export function useLiveSessionApprovals(props: {
 					// The passkey first, with no dialog; it opens only when the passkey does not complete.
 					const passkeyConfirmed = await confirmPasskey().catch(() => false);
 					if (linkRef.current !== link) return false;
-					if (passkeyConfirmed) return true;
+					if (passkeyConfirmed) {
+						props.onApprovalStepUpRenewed?.();
+						return true;
+					}
 					initialError = passkeyNotCompletedWords;
 				}
 				return new Promise<boolean>((resolve) => {
@@ -455,6 +461,7 @@ export function useLiveSessionApprovals(props: {
 							if (pendingConfirmation.current !== resolve) return;
 							pendingConfirmation.current = null;
 							setConfirmation(null);
+							if (confirmed) props.onApprovalStepUpRenewed?.();
 							resolve(confirmed);
 						},
 					});
@@ -488,6 +495,7 @@ export function useLiveSessionApprovals(props: {
 				}));
 				break;
 			case 'refused':
+				if (outcome.reason === 'secondFactorRequired') props.onApprovalStepUpLapsed?.();
 				setNotice(refusalWords[outcome.reason]);
 				if (outcome.reason !== 'secondFactorRequired' && outcome.reason !== 'operationConflict') {
 					await reload(link);
@@ -497,6 +505,7 @@ export function useLiveSessionApprovals(props: {
 				setNotice('Switchboard did not answer. Your session decision is safe to send again.');
 				break;
 			case 'not-confirmed':
+				props.onApprovalStepUpLapsed?.();
 				if (!props.factorsAvailable)
 					setNotice('Confirm with your second factor to finish this decision.');
 				break;
