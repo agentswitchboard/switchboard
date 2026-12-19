@@ -22,7 +22,8 @@ import {
 	isShellNavigationConsistent,
 	readAdminListCounts,
 	readShellNavigation,
-	arePhoneInputsAtLeast16px,
+	arePhoneInputsReadable,
+	isAppViewportZoomLocked,
 	hasNoFixedInsideMain,
 	hasNoHorizontalOverflow,
 	readLayoutHealth,
@@ -36,7 +37,8 @@ const mountBoundSeconds = 5;
 const viewport = extract((state) => readViewportSize(state));
 const layout = extract((state) => readLayoutHealth(state.document, state.window));
 export const noHorizontalOverflow = always(() => hasNoHorizontalOverflow(layout.current));
-export const phoneInputsAtLeast16px = always(() => arePhoneInputsAtLeast16px(layout.current));
+export const appViewportZoomLocked = always(() => isAppViewportZoomLocked(layout.current));
+export const phoneInputsReadable = always(() => arePhoneInputsReadable(layout.current));
 export const noFixedInsideMain = always(() => hasNoFixedInsideMain(layout.current));
 const escapeKeyCode = 27;
 

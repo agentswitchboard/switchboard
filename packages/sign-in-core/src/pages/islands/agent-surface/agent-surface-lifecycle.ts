@@ -4,7 +4,6 @@ import {
 	type DetailDrawerSize,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
-	type AgentSurfaceEnumerableStorage,
 	type AgentTask,
 	type AgentTaskStore,
 	applyCompletedTaskAnswer,
@@ -19,7 +18,6 @@ import { useRef, useState, useCallback, useSyncExternalStore, type RefObject } f
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 
-import { usableLocalStorage } from '../browser-storage';
 import { noSnapshot } from '../island-subscriptions';
 import {
 	buildAgentAskRequest,
@@ -35,13 +33,7 @@ export const MAX_AGENT_ASK_LENGTH = 600;
 /** Most turns one task keeps. */
 export const MAX_AGENT_TASK_TURNS = 20;
 
-/**
- * `window.localStorage` for the surface placement, or null where the browser denies it (the
- * placement then lasts in memory). Tasks never use it (D20).
- */
-export function browserAgentSurfaceStorage(): AgentSurfaceEnumerableStorage | null {
-	return usableLocalStorage();
-}
+export { browserAgentSurfaceStorage } from './agent-surface-browser-storage';
 
 export { clearAgentSurfaceForPerson } from './agent-surface-sign-out';
 

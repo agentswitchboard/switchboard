@@ -25,6 +25,7 @@ interface DecidedApprovalGraceOptions {
 }
 
 interface DecidedApprovalGrace {
+	readonly clear: () => void;
 	readonly isWaiting: (record: ApprovalStatusSnapshot) => boolean;
 	readonly detailsFor: (record: ApprovalStatusSnapshot) => ApprovalDetailsInteraction;
 }
@@ -35,13 +36,17 @@ export function useDecidedApprovalGrace({
 	decidedGraceMs = 30_000,
 }: DecidedApprovalGraceOptions): DecidedApprovalGrace {
 	const [previousRequests, setPreviousRequests] = useState(requests);
-	const [periods, setPeriods] = useState<ReadonlyMap<string, GracePeriod>>(() => new Map());
+	const [savedPeriods, setPeriods] = useState<ReadonlyMap<string, GracePeriod>>(() => new Map());
+	// The reader chooses its implicit card during this render. Expose newly started
+	// periods before that choice, even on the render that schedules reconciliation.
+	let periods = savedPeriods;
 	const timers = useRef(new Map<string, GraceTimer>());
 
 	// Reconcile before committing so a settling card keeps its mounted details grid in Waiting.
 	if (requests !== previousRequests) setPreviousRequests(requests);
 	if (!viewingWaiting && periods.size > 0) {
-		setPeriods(new Map());
+		periods = new Map();
+		setPeriods(periods);
 	} else if (viewingWaiting && requests !== previousRequests) {
 		const previouslyWaiting = new Set(
 			previousRequests
@@ -58,7 +63,10 @@ export function useDecidedApprovalGrace({
 				nextPeriods.set(record.requestId, { paused: false, remainingMs: decidedGraceMs });
 			}
 		}
-		if (periods.size > 0 || nextPeriods.size > 0) setPeriods(nextPeriods);
+		if (periods.size > 0 || nextPeriods.size > 0) {
+			periods = nextPeriods;
+			setPeriods(periods);
+		}
 	}
 
 	useEffect(() => {
@@ -106,7 +114,9 @@ export function useDecidedApprovalGrace({
 		});
 	}, []);
 
+	const clear = useCallback((): void => setPeriods(new Map()), []);
 	return {
+		clear,
 		isWaiting: (record): boolean => record.status === 'waiting' || periods.has(record.requestId),
 		detailsFor: (record): ApprovalDetailsInteraction => {
 			const period = periods.get(record.requestId);

@@ -7,7 +7,7 @@ import {
 	createAgentTaskStore,
 	type AgentTaskMemory,
 } from '@agent-collaboration/switchboard-genui';
-import { createElement } from 'react';
+import { createElement, StrictMode, Profiler } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -26,6 +26,7 @@ import {
 import { clearAgentSurfaceForPerson } from '#sign-in-core/pages/islands/agent-surface/agent-surface-lifecycle';
 import { scriptedBoardCentral } from '#sign-in-core/pages/islands/board-central-test-harness';
 
+import { AgentSurfaceHost } from './agent-surface-host';
 import { publicAgentLocation, type PublishedAgentLocationInput } from './use-agent-location';
 
 const DESKTOP_VIEWPORT = { width: 1440, height: 900 } as const;
@@ -62,7 +63,10 @@ let scripted = createScriptedTransport();
 const navigatedTo: string[] = [];
 let storageWrites: MockInstance<(key: string, value: string) => void>;
 let lockRequests: MockInstance;
-function mountHost(overrides: Partial<AgentSurfaceHostHarnessProps> = {}): {
+function mountHost(
+	overrides: Partial<AgentSurfaceHostHarnessProps> = {},
+	observeCommit?: () => void,
+): {
 	readonly rerender: (next: Partial<AgentSurfaceHostHarnessProps>) => void;
 	readonly unmount: () => void;
 } {
@@ -80,7 +84,16 @@ function mountHost(overrides: Partial<AgentSurfaceHostHarnessProps> = {}): {
 	};
 	const render = (next: Partial<AgentSurfaceHostHarnessProps>): void => {
 		flushSync(() => {
-			root.render(createElement(AgentSurfaceHostHarness, { ...base, ...overrides, ...next }));
+			const host = createElement(AgentSurfaceHostHarness, { ...base, ...overrides, ...next });
+			root.render(
+				observeCommit
+					? createElement(
+							StrictMode,
+							null,
+							createElement(Profiler, { id: 'agent', onRender: observeCommit }, host),
+						)
+					: host,
+			);
 		});
 	};
 	render({});
@@ -119,6 +132,23 @@ function liveRegionText(): string {
 }
 const askInput = (): ReturnType<typeof page.getByRole> =>
 	page.getByRole('combobox', { name: 'Ask Switchboard' });
+function pressCommandK(): void {
+	const shortcut = new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true });
+	window.dispatchEvent(shortcut);
+	expect(shortcut.defaultPrevented).toBe(true);
+}
+function focusedAsk(): HTMLInputElement {
+	const input = document.activeElement;
+	if (
+		!(input instanceof HTMLInputElement) ||
+		!input.isConnected ||
+		!input.hasAttribute('data-agent-surface-autofocus')
+	)
+		throw new Error('Expected a connected, focused ask input');
+	expect(input.enterKeyHint).toBe('send');
+	return input;
+}
+
 async function openWithShortcut(): Promise<void> {
 	await userEvent.keyboard('{Control>}k{/Control}');
 	await expect.element(askInput()).toHaveFocus();
@@ -698,6 +728,191 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await expectFoldedInPane();
 		expect(draftChip().elements()).toEqual([]);
 	});
+	it.each([
+		{ method: 'phone', location: 'pane', workbench: false, slot: '[data-sb-agent-pane]' },
+		{ method: 'desktop', location: 'pane', workbench: false, slot: '[data-sb-agent-pane]' },
+		{
+			method: 'shortcut',
+			location: 'floating',
+			workbench: false,
+			slot: '[data-agent-presentation="floating"]',
+		},
+		{ method: 'desktop', location: 'docked', workbench: false, slot: '[data-sb-agent-dock]' },
+		{ method: 'shortcut', location: 'pane', workbench: true, slot: '[data-wb-pane-slot]' },
+		{
+			method: 'shortcut',
+			location: 'docked',
+			workbench: true,
+			slot: '[data-wb-surface="dock-override"]',
+		},
+		{
+			method: 'phone',
+			location: 'floating',
+			workbench: true,
+			slot: '[data-agent-presentation="sheet"]',
+		},
+	])(
+		'hands a live draft directly between connected inputs via $method in $slot',
+		async ({ method, location, workbench, slot }) => {
+			await page.viewport(method === 'phone' ? 393 : 1440, 900);
+			localStorage.setItem(
+				agentSurfacePlacementStorageKey(PERSON_ID, NORTH.organizationId),
+				JSON.stringify({
+					location,
+					openness: 'folded',
+					floatingOrigin: { xPercent: 20, yPercent: 40 },
+				}),
+			);
+			const delayed = Promise.withResolvers<{ default: typeof AgentSurfaceHost }>();
+			const commits: boolean[] = [];
+			let tracking = false;
+			let lateEdit = false;
+			mountHost(
+				{
+					deferred: true,
+					page: workbench ? 'workbench' : 'approvals',
+					loadHost: () => delayed.promise,
+				},
+				() => {
+					if (tracking) {
+						const active = document.activeElement;
+						// The host has already read initialInputText. Exercise the live DOM read, too.
+						if (
+							!lateEdit &&
+							active instanceof HTMLInputElement &&
+							document.querySelector('[data-agent-surface-portal]') &&
+							!active.closest('[data-agent-surface-portal]')
+						) {
+							active.setRangeText('!', active.value.length, active.value.length, 'preserve');
+							lateEdit = true;
+						}
+						commits.push(
+							active instanceof HTMLInputElement &&
+								active.isConnected &&
+								active.hasAttribute('data-agent-surface-autofocus'),
+						);
+					}
+				},
+			);
+			if (method === 'shortcut') pressCommandK();
+			else
+				requireElement(
+					method === 'phone'
+						? '[data-sb-top-bar="phone"] [data-sb-agent-trigger]'
+						: '[data-sb-top-bar="desktop"] [data-sb-agent-trigger]',
+				).click();
+			const boot = focusedAsk();
+			expect(boot.closest(slot)).not.toBeNull();
+			await userEvent.fill(page.elementLocator(boot), 'first draft');
+			boot.blur();
+			pressCommandK();
+			expect(focusedAsk()).toBe(boot);
+			await userEvent.keyboard('{End} now');
+			expect(boot.value).toBe('first draft now');
+			boot.setSelectionRange(2, 8);
+			const transfers: boolean[] = [];
+			const observeFocus = (event: FocusEvent): void => {
+				transfers.push(
+					event.relatedTarget === boot &&
+						boot.isConnected &&
+						document.activeElement === event.target,
+				);
+			};
+			document.addEventListener('focus', observeFocus, true);
+			try {
+				tracking = true;
+				delayed.resolve({ default: AgentSurfaceHost });
+				await expect.poll(() => boot.isConnected).toBe(false);
+				const real = focusedAsk();
+				expect(real.closest(slot)).not.toBeNull();
+				expect(lateEdit).toBe(true);
+				expect(real.value).toBe('first draft now!');
+				expect(surface().dataset['agentBooted']).toBe('true');
+				expect([real.selectionStart, real.selectionEnd]).toEqual([2, 8]);
+				expect(transfers).toEqual([true]);
+				expect(commits.length).toBeGreaterThan(0);
+				expect(commits.every(Boolean)).toBe(true);
+				expect(document.querySelectorAll('[data-agent-surface]')).toHaveLength(1);
+			} finally {
+				tracking = false;
+				document.removeEventListener('focus', observeFocus, true);
+			}
+		},
+	);
+
+	it('keeps an unsent draft across Escape and retires the folded loading shell', async () => {
+		const delayed = Promise.withResolvers<{ default: typeof AgentSurfaceHost }>();
+		mountHost({ deferred: true, loadHost: () => delayed.promise });
+		const opener = requireElement('[aria-label="Filter approvals"]');
+		opener.focus();
+		pressCommandK();
+		const boot = focusedAsk();
+		await userEvent.fill(page.elementLocator(boot), 'keep this');
+		await userEvent.keyboard('{Escape}');
+		expect(document.activeElement).toBe(opener);
+		delayed.resolve({ default: AgentSurfaceHost });
+		await expect
+			.poll(
+				() =>
+					document.querySelector('[data-agent-surface-portal] [data-agent-openness="folded"]') !==
+					null,
+			)
+			.toBe(true);
+		expect(document.querySelectorAll('[data-agent-surface-autofocus]')).toHaveLength(1);
+		expect(boot.isConnected).toBe(false);
+		expect(document.activeElement).toBe(opener);
+		pressCommandK();
+		expect(focusedAsk().value).toBe('keep this');
+		expect(surface().dataset['agentBooted']).toBeUndefined();
+		expect(scripted.answers).toHaveLength(0);
+	});
+
+	it.each(['Enter', 'Send'])(
+		'submits once under StrictMode via %s before the host loads',
+		async (method) => {
+			const delayed = Promise.withResolvers<{ default: typeof AgentSurfaceHost }>();
+			mountHost({ deferred: true, loadHost: () => delayed.promise }, () => {});
+			pressCommandK();
+			const boot = focusedAsk();
+			await userEvent.fill(page.elementLocator(boot), 'Explain the queue');
+			boot.dispatchEvent(
+				new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true }),
+			);
+			expect(boot.readOnly).toBe(false);
+			if (method === 'Enter') await userEvent.keyboard('{Enter}{Enter}');
+			else await userEvent.click(page.getByRole('button', { name: 'Send', exact: true }));
+			expect(boot.readOnly).toBe(true);
+			expect(scripted.answers).toHaveLength(0);
+			delayed.resolve({ default: AgentSurfaceHost });
+			await expect.element(askInput()).toHaveValue('');
+			await expect.poll(() => scripted.answers.length).toBe(1);
+			expect(scripted.answers[0]?.request.prompt).toBe('Explain the queue');
+			expect(scripted.answers[0]?.signal.aborted).toBe(false);
+		},
+	);
+
+	it.each(['shortcut', 'trigger'])(
+		'focuses a docked Workbench synchronously on %s reopen',
+		async (method) => {
+			await page.viewport(1440, 900);
+			localStorage.setItem(
+				agentSurfacePlacementStorageKey(PERSON_ID, NORTH.organizationId),
+				JSON.stringify({ location: 'docked', openness: 'folded', floatingOrigin: null }),
+			);
+			mountHost({ page: 'workbench', deferred: true });
+			await openWithShortcut();
+			await userEvent.keyboard('{Escape}');
+			await expect.element(page.getByText('Inspector content')).toBeVisible();
+			if (method === 'shortcut') {
+				window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }));
+			} else {
+				requireElement('[data-sb-agent-trigger="resting"]:not([aria-label])').click();
+			}
+			expect(document.activeElement).toBe(
+				requireElement('[data-wb-surface="dock-override"] [data-agent-surface-autofocus]'),
+			);
+		},
+	);
 	it('replaces the Workbench inspector while docked and restores it when the surface leaves (R4)', async () => {
 		mountHost({ page: 'workbench' });
 		await expect.element(page.getByText('Inspector content')).toBeVisible();

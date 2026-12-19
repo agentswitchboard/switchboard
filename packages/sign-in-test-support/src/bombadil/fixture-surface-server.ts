@@ -72,7 +72,7 @@ function fixturePageHtml(props: { readonly title: string; readonly nonce: string
 		'<html lang="en" class="dark">',
 		'<head>',
 		'<meta charset="utf-8" />',
-		'<meta name="viewport" content="width=device-width, initial-scale=1" />',
+		'<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />',
 		`<title>${props.title}</title>`,
 		// An inline icon, so Chromium asks the fixture for no /favicon.ico it doesn't serve.
 		'<link rel="icon" href="data:," />',

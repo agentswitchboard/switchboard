@@ -113,6 +113,7 @@ export interface SwitchboardShellProps {
 	readonly onOpenMobileNav?: () => void;
 	/** Opens (or folds) the agent surface from the top bar (`⌘` on phone, `⌘K` on desktop). */
 	readonly onOpenCommandBar?: () => void;
+	readonly onPrepareCommandBar?: (() => void) | undefined;
 	readonly onSignOut: () => void;
 	/** Optional banner rendered above main content (e.g., persisted org-switch refusal). */
 	readonly banner?: ReactNode;
@@ -216,7 +217,7 @@ function AgentDraftChip(props: {
 				type="button"
 				data-sb-topbar-chip="draft"
 				className={cn(TOPBAR_CHIP_CLASS, 'border-composer-border bg-composer-tint text-composer')}
-				onClick={props.onReopen}
+				onClick={(): void => flushSync(props.onReopen)}
 			>
 				<SparklesIcon className="size-topbar-chip-icon shrink-0 text-composer" aria-hidden="true" />
 				<span className="max-w-chip-label truncate">{`Draft · ${props.draftLabel}`}</span>
@@ -230,6 +231,7 @@ function AgentCommandTrigger(props: {
 	readonly agentOpen: boolean;
 	readonly commandTriggerRef?: RefObject<HTMLButtonElement | null>;
 	readonly onOpenCommandBar: () => void;
+	readonly onPrepareCommandBar?: (() => void) | undefined;
 }): ReactElement {
 	const { agentOpen, commandTriggerRef, onOpenCommandBar } = props;
 	return (
@@ -245,7 +247,9 @@ function AgentCommandTrigger(props: {
 					? 'border-wb-border-selected bg-primary-tint text-primary-text'
 					: 'border-border-strong bg-input text-faint-foreground',
 			)}
-			onClick={onOpenCommandBar}
+			onPointerDown={props.onPrepareCommandBar}
+			onTouchStart={props.onPrepareCommandBar}
+			onClick={(): void => flushSync(onOpenCommandBar)}
 		>
 			<span className="flex min-w-0 items-center gap-2">
 				<CommandIcon className="size-4 shrink-0" aria-hidden="true" />
@@ -321,6 +325,7 @@ function DesktopTopBar(props: {
 						{...(shell.commandTriggerRef === undefined
 							? {}
 							: { commandTriggerRef: shell.commandTriggerRef })}
+						onPrepareCommandBar={shell.onPrepareCommandBar}
 						onOpenCommandBar={shell.onOpenCommandBar}
 					/>
 				) : null}
@@ -350,6 +355,7 @@ function PhoneTopBar(props: {
 	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
 	readonly onOpenMenu: () => void;
 	readonly onOpenCommandBar?: () => void;
+	readonly onPrepareCommandBar?: (() => void) | undefined;
 	readonly agentOpen?: boolean;
 }): ReactElement {
 	const { activeLabel, agentOpen = false, onOpenCommandBar, onOpenMenu, responsive } = props;
@@ -415,6 +421,8 @@ function PhoneTopBar(props: {
 									}),
 									agentOpen && 'border-wb-border-selected bg-primary-tint text-primary-text',
 								)}
+								onPointerDown={props.onPrepareCommandBar}
+								onTouchStart={props.onPrepareCommandBar}
 								onClick={handleCommandClick}
 							>
 								<CommandIcon className="size-4" aria-hidden="true" />
@@ -630,6 +638,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 						: { approvalsHref: props.routeHrefs.approvals })}
 					onSelectRoute={props.onSelectRoute}
 					onOpenMenu={openMobileNav}
+					onPrepareCommandBar={props.onPrepareCommandBar}
 					agentOpen={agentOpen}
 					{...(props.onOpenCommandBar === undefined
 						? {}

@@ -142,6 +142,8 @@ export {
 	DropdownMenuTrigger,
 	type DropdownMenuTriggerProps,
 } from './ui/dropdown-menu';
+export { SearchInput, type SearchInputProps } from './ui/search-input';
+export { Select, type SelectProps } from './ui/select';
 export { Input, type InputProps } from './ui/input';
 export {
 	MessageScrollerProvider,

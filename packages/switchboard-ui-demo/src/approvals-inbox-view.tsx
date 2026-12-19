@@ -247,31 +247,43 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 		}
 	}
 
+	const realWaitingCount = items.filter((item) => item.status === 'waiting').length;
 	const grace = useDecidedApprovalGrace({
 		requests: items,
 		viewingWaiting: activeStatus === 'waiting',
 		...(props.decidedGraceMs === undefined ? {} : { decidedGraceMs: props.decidedGraceMs }),
 	});
-	const waitingCount = items.filter(grace.isWaiting).length;
 	const poolCount =
 		activeStatus === 'waiting'
-			? waitingCount
+			? realWaitingCount
 			: activeStatus === 'terminal'
-				? items.length - waitingCount
+				? items.length - realWaitingCount
 				: items.length;
 	const hasActiveFilter =
 		filters.query.trim().length > 0 ||
 		filters.kind !== '' ||
 		filters.machine !== '' ||
 		filters.workspace !== '';
-	const visible = items.filter(
-		(item: ApprovalQueueItem): boolean =>
-			(activeStatus === 'all' || (activeStatus === 'waiting') === grace.isWaiting(item)) &&
-			matchesQueueFilters(item, filters),
+	const matching = items.filter((item) => matchesQueueFilters(item, filters));
+	const queueVisible = matching.filter(
+		(item) =>
+			activeStatus === 'all' || (activeStatus === 'waiting') === (item.status === 'waiting'),
 	);
+	const readerVisible =
+		activeStatus === 'waiting' ? matching.filter(grace.isWaiting) : queueVisible;
+	// The queue sorts decisions behind pending requests. Keep the implicit first card
+	// in place while its receipt is still in the Waiting reader.
+	const [firstReaderId, setFirstReaderId] = useState(readerVisible[0]?.requestId);
+	if (activeStatus === 'waiting') {
+		const index = readerVisible.findIndex(
+			(item) => item.requestId === firstReaderId && item.status !== 'waiting',
+		);
+		if (index > 0) readerVisible.unshift(...readerVisible.splice(index, 1));
+	}
+	if (firstReaderId !== readerVisible[0]?.requestId) setFirstReaderId(readerVisible[0]?.requestId);
 	const selected =
-		visible.find((item: ApprovalQueueItem): boolean => item.requestId === selectedId) ??
-		(tier === 'phone' ? undefined : visible[0]);
+		readerVisible.find((item: ApprovalQueueItem): boolean => item.requestId === selectedId) ??
+		(tier === 'phone' ? undefined : readerVisible[0]);
 	const visibleSelection = selected?.requestId ?? null;
 	useEffect((): void => {
 		if (!syncUrl || typeof window === 'undefined') return;
@@ -389,13 +401,16 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 			inspectorLabel="Context"
 			paneSlot={props.paneSlot}
 			hasSelection={selected !== undefined}
-			onBackToList={(): void => selectApproval(null)}
+			onBackToList={(): void => {
+				grace.clear();
+				selectApproval(null);
+			}}
 			list={
 				<ApprovalQueueList
 					items={items}
-					visible={visible}
+					visible={queueVisible}
 					selectedId={visibleSelection}
-					waitingCount={waitingCount}
+					waitingCount={realWaitingCount}
 					status={activeStatus}
 					filters={filters}
 					onStatusChange={(status: M2ApprovalsStatusFilter): void => {
@@ -434,7 +449,7 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 					</div>
 				) : (
 					<ApprovalReader controls={controls}>
-						{(viewMode === 'all' ? visible : [selected]).map(renderApprovalItem)}
+						{(viewMode === 'all' ? readerVisible : [selected]).map(renderApprovalItem)}
 					</ApprovalReader>
 				)
 			}

@@ -1,3 +1,4 @@
+import '@agent-collaboration/switchboard-ui/topology.css';
 import { PeoplePanel, WorkspaceMembersSheet } from '@agent-collaboration/switchboard-auth-ui/admin';
 import {
 	allBoardsFilter,
@@ -20,6 +21,7 @@ import {
 	setComposeDraftUiState,
 } from '@agent-collaboration/switchboard-ui/markdown';
 import { SwitchboardShell } from '@agent-collaboration/switchboard-ui/shell';
+import { SwitchboardGraphCanvas } from '@agent-collaboration/switchboard-ui/topology';
 import { createElement, Fragment, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -37,6 +39,8 @@ import {
 import { OrganizationWorkspacesTabs } from '#sign-in-core/pages/islands/organization-workspaces-tabs';
 import { SignedInApprovals } from '#sign-in-core/pages/islands/signed-in-approvals';
 import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
+
+import { installAppZoomGuard } from './app-zoom-guard';
 
 const phones = [
 	{ width: 390, height: 844 },
@@ -85,9 +89,24 @@ function checkTextEntry(selector: string, phone: boolean): void {
 	expect(field.matches(':disabled'), selector).toBe(false);
 	expect(field.getBoundingClientRect().width, selector).toBeGreaterThan(0);
 	const size = Number.parseFloat(getComputedStyle(field).fontSize);
-	if (phone) expect(size, selector).toBeGreaterThanOrEqual(16);
-	else expect(size, selector).toBeLessThan(16);
+	if (phone) expect(size, selector).toBeGreaterThanOrEqual(12);
+	expect(size, selector).toBeLessThan(16);
 }
+
+it('blocks page gestures while leaving the map in charge of touch input', async (): Promise<void> => {
+	await page.viewport(393, 852);
+	installAppZoomGuard(document);
+	installAppZoomGuard(document);
+	mount(createElement(SwitchboardGraphCanvas, { nodes: [], edges: [] }));
+	const pane = requiredElement('[data-sb-topology-canvas] .react-flow__pane');
+	expect(getComputedStyle(document.body).touchAction).toBe('manipulation');
+	expect(getComputedStyle(pane).touchAction).toBe('none');
+	for (const target of [document.body, pane]) {
+		const gesture = new Event('gesturestart', { bubbles: true, cancelable: true });
+		target.dispatchEvent(gesture);
+		expect(gesture.defaultPrevented).toBe(true);
+	}
+});
 
 function composer(state: 'open' | 'minimized'): ReactElement {
 	const draft = createComposeDraft(
@@ -500,6 +519,17 @@ it.each([360, 393])(
 		const tabs = list.querySelectorAll('[role="tab"]');
 		expect(tabs).toHaveLength(3);
 		for (const tab of tabs) checkPhoneTarget(tab);
+		const search = page.getByRole('searchbox', { name: 'Search approvals' });
+		await userEvent.fill(search, 'pending');
+		const clear = page.getByRole('button', { name: 'Clear search', exact: true });
+		const clearBox = checkPhoneTarget(clear.element());
+		const filters = checkPhoneTarget(requiredElement('[aria-label="Filter approvals"]'));
+		expect(
+			filters.left + filters.width / 2 - (clearBox.left + clearBox.width / 2),
+		).toBeGreaterThanOrEqual(44);
+		await userEvent.click(clear);
+		await expect.element(search).toHaveValue('');
+		await expect.element(search).toHaveFocus();
 		expectPageFits();
 	},
 );

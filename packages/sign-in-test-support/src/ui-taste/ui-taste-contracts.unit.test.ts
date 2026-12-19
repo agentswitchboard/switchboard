@@ -69,6 +69,7 @@ const control = {
 	viewportProfile: 'phone-portrait',
 	viewport: viewportFor('chromium', 'phone-portrait'),
 	horizontalOverflowPx: 1,
+	appViewportZoomLocked: true,
 	undersizedPhoneInputs: [],
 	fixedInsideMainCount: 0,
 	checkedEmails: 5,
@@ -230,10 +231,11 @@ describe('storyboard verdicts', () => {
 	});
 
 	const violations: [string, JourneyObservation][] = [
+		['appViewportZoomLocked', { ...control, appViewportZoomLocked: false }],
 		['horizontalOverflowPx', { ...control, horizontalOverflowPx: 2 }],
 		[
 			'undersizedPhoneInputs',
-			{ ...control, undersizedPhoneInputs: [{ tag: 'input', fontSize: 15.99 }] },
+			{ ...control, undersizedPhoneInputs: [{ tag: 'input', fontSize: 11.99 }] },
 		],
 		['fixedInsideMainCount', { ...control, fixedInsideMainCount: 1 }],
 		[

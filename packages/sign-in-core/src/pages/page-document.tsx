@@ -201,7 +201,7 @@ export function pageDocument(props: {
 		'<html lang="en" class="dark">',
 		'<head>',
 		'<meta charset="utf-8" />',
-		'<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />',
+		'<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />',
 		`<title>${escapeHtml(props.title)}</title>`,
 		`<link rel="preload" as="font" type="font/woff2" href="${escapeHtml(interFontPath)}" crossorigin />`,
 		`<link rel="stylesheet" href="${escapeHtml(signInStylesheetPath)}" />`,

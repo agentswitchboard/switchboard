@@ -269,6 +269,7 @@
 	--spacing-phone-reader-header: 44px;
 	--spacing-phone-boards-header: 84px;
 	--spacing-phone-control: 32px;
+	--spacing-phone-input: 36px;
 	--spacing-phone-hitbox-gap: 12px;
 	--spacing-phone-segment: 32px;
 	--spacing-phone-tab-stack-gap: 14px;
@@ -299,6 +300,7 @@
 	--spacing-phone-reader-header: 44px;
 	--spacing-phone-boards-header: 84px;
 	--spacing-phone-control: 32px;
+	--spacing-phone-input: 36px;
 	--spacing-phone-hitbox-gap: 12px;
 	--spacing-phone-segment: 32px;
 	--spacing-phone-tab-stack-gap: 14px;
@@ -382,6 +384,7 @@
 	}
 	html,
 	body {
+		touch-action: manipulation;
 		background-color: var(--sb-bg-canvas);
 		color: var(--sb-text-primary);
 		font-family: var(--font-sans);
@@ -394,40 +397,9 @@
 	}
 }
 
-/* Keep text entry large enough to avoid focus zoom without restricting pinch zoom. */
-@media (max-width: 639px), (pointer: coarse) {
-	:is(
-		input:not(
-			[type='checkbox'],
-			[type='radio'],
-			[type='range'],
-			[type='button'],
-			[type='submit'],
-			[type='reset']
-		),
-		textarea,
-		select,
-		[contenteditable='true']
-	) {
-		font-size: 16px;
-	}
-}
-
-[data-sb-phone='true']
-	:is(
-		input:not(
-			[type='checkbox'],
-			[type='radio'],
-			[type='range'],
-			[type='button'],
-			[type='submit'],
-			[type='reset']
-		),
-		textarea,
-		select,
-		[contenteditable='true']
-	) {
-	font-size: 16px;
+[data-slot='search-input'] input::-webkit-search-cancel-button {
+	-webkit-appearance: none;
+	appearance: none;
 }
 
 .sb-sticky-under-phone-topbar {

@@ -112,13 +112,13 @@ const routes = [
 	readonly state: SignInIslandState;
 }[];
 
-it('covers the safe area without restricting pinch zoom', () => {
+it('covers the safe area and locks app zoom to the initial scale', () => {
 	const { html } = pageDocument({ title: 'Approvals', state: approvals, nonce, challenge: 'none' });
 	const page = new DOMParser().parseFromString(html, 'text/html');
 	const viewports = page.querySelectorAll('meta[name="viewport"]');
 	expect(viewports).toHaveLength(1);
 	expect(viewports[0]?.getAttribute('content')).toBe(
-		'width=device-width, initial-scale=1, viewport-fit=cover',
+		'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover',
 	);
 });
 

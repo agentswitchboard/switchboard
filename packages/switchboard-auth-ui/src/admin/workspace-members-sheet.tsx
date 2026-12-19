@@ -3,6 +3,8 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
 import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
+import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
+import { Select } from '@agent-collaboration/switchboard-ui/ui/select';
 import {
 	Sheet,
 	SheetContent,
@@ -47,9 +49,6 @@ import {
 	type WorkspaceMembershipRefusal,
 	type WorkspaceRole,
 } from './workspace-membership-schema';
-
-const ROLE_SELECT_CLASS =
-	'h-8 w-full min-w-0 max-w-full rounded-md border border-border bg-elevated px-2 text-xs text-foreground disabled:opacity-45';
 
 export interface WorkspaceMemberAddInput {
 	readonly personId: string;
@@ -157,11 +156,12 @@ function MemberRoleControl(props: {
 	const isReserved = member.role === 'workspace_member';
 	return (
 		<div className="flex flex-col gap-1">
-			<select
+			<Select
+				selectSize="sm"
+				surface="elevated"
 				aria-label={`Role for ${member.displayName}`}
 				value={member.role}
 				disabled={props.busy || isReserved || member.isLastWorkspaceManager}
-				className={ROLE_SELECT_CLASS}
 				onChange={(event): void => {
 					const parsed = assignableWorkspaceRoleSchema.safeParse(event.target.value);
 					if (!parsed.success || parsed.data === member.role) return;
@@ -169,7 +169,7 @@ function MemberRoleControl(props: {
 				}}
 			>
 				<WorkspaceRoleOptions />
-			</select>
+			</Select>
 			{member.isLastWorkspaceManager ? (
 				<span className="text-xs text-faint-foreground">Last manager</span>
 			) : null}
@@ -216,18 +216,19 @@ function WorkspaceRoleField(props: {
 			<label htmlFor={props.id} className="text-xs font-medium text-muted-foreground">
 				Workspace role
 			</label>
-			<select
+			<Select
+				selectSize="sm"
+				surface="elevated"
 				id={props.id}
 				value={props.role}
 				disabled={props.disabled}
-				className={ROLE_SELECT_CLASS}
 				onChange={(event): void => {
 					const parsed = assignableWorkspaceRoleSchema.safeParse(event.target.value);
 					if (parsed.success) props.onRoleChange(parsed.data);
 				}}
 			>
 				<WorkspaceRoleOptions />
-			</select>
+			</Select>
 		</div>
 	);
 }
@@ -295,14 +296,13 @@ function LookUpWorkspaceMemberForm(props: {
 				>
 					Email
 				</label>
-				<input
+				<Input
 					id={`${props.fieldIdPrefix}-email`}
 					type="email"
 					autoComplete="off"
 					spellCheck={false}
 					value={email}
 					disabled={disabled}
-					className={ROLE_SELECT_CLASS}
 					onChange={(event): void => {
 						setEmail(event.target.value);
 						setUnresolved(null);
@@ -404,11 +404,12 @@ function ChooseWorkspaceMemberForm(props: {
 				>
 					Person
 				</label>
-				<select
+				<Select
+					selectSize="sm"
+					surface="elevated"
 					id={`${fieldIdPrefix}-person`}
 					value={personId}
 					disabled={!hasCandidates || adding || props.busy}
-					className={ROLE_SELECT_CLASS}
 					onChange={(event): void => {
 						setPersonId(event.target.value);
 					}}
@@ -423,7 +424,7 @@ function ChooseWorkspaceMemberForm(props: {
 								: `${candidate.displayName} (${candidate.email})`}
 						</option>
 					))}
-				</select>
+				</Select>
 			</div>
 			<WorkspaceRoleField
 				id={`${fieldIdPrefix}-role`}

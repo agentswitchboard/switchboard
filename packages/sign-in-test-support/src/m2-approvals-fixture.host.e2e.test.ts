@@ -77,7 +77,7 @@ function renderFixtureHtml(nonce: string): string {
 		'<html lang="en" class="dark">',
 		'<head>',
 		'<meta charset="utf-8" />',
-		'<meta name="viewport" content="width=device-width, initial-scale=1" />',
+		'<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />',
 		'<title>Switchboard M2 Approvals Fixture</title>',
 		'<link rel="stylesheet" href="/assets/fixture.css" />',
 		'</head>',

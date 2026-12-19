@@ -73,7 +73,7 @@ Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for
 Every failure key below turns the journey and overall report verdict to `FAIL`:
 
 1. **`horizontalOverflowPx <= 1`:** Measured as `Math.max(0, Math.round(documentElement.scrollWidth - layoutWidth))` where `layoutWidth = documentElement.clientWidth > 0 ? Math.min(documentElement.clientWidth, window.innerWidth) : window.innerWidth`. Comparing against `min(clientWidth, innerWidth)` prevents Chromium `isMobile: true` layout-viewport expansion from hiding overflow.
-2. **`undersizedPhoneInputs.length === 0`:** Active when `window.innerWidth < 640`. Flags visible text-like `input, textarea, select, [contenteditable="true"]` (excluding `hidden`, `checkbox`, `radio`, `button`, `submit`, `reset`, `file`, `range`, `color`) with computed `fontSize < 16px`.
+2. **`appViewportZoomLocked === true` and `undersizedPhoneInputs.length === 0`:** Active when `window.innerWidth < 640`. Verifies the app-mode viewport meta carries `maximum-scale=1` and `user-scalable=no` (blocking browser focus/pinch zoom while `@xyflow/react` keeps canvas pinch on `/machines`), and flags visible text-like `input, textarea, select, [contenteditable="true"]` (excluding `hidden`, `checkbox`, `radio`, `button`, `submit`, `reset`, `file`, `range`, `color`) with computed `fontSize < 12px`.
 3. **`fixedInsideMainCount === 0`:** Active when `window.innerWidth < 640`. Counts visible descendants inside `main[data-sb-main]` whose computed `position === 'fixed'`.
 4. **`midWordEmailBreaks.length === 0`:** Checks innermost visible email elements in `table[aria-label="Members"|"Pending invitations"|"Invitations"]`. Flags `wordBreak === 'break-all'` or `Range.getClientRects().length > 1` on any non-empty text node.
 5. **`stickyHeaderOcclusionPx === null || stickyHeaderOcclusionPx <= 2`:** Active only when `window.innerWidth < 640`, `window.scrollY > 0` after the scroll beat, and `header[data-sb-top-bar="phone"]` is visible; otherwise `null` (never reports a trivial `0` on an un-scrolled page).
@@ -133,7 +133,7 @@ Open `storyboard-index.html`, inspect the deciding full-resolution PNG frames fo
 3. **Motion, Scroll Rhythm & Settled State**
    - `01-before` → `02-mid-transition` → `03-settled` → `04-return` progresses cleanly with no jarring layout snaps (`pageLoadCls`, `clsNeedsImprovement`, `interactionCls`), ghost layers, unclosed overlays, or jerky scroll recovery (`p95FrameMs`, `droppedFramesOver32Ms`).
 4. **Touch & Mobile Ergonomics**
-   - Phone inputs render at `>= 16px` (preventing iOS Safari focus zoom), primary tap controls stay reachable above the bottom tab bar, and `compactTouchTargets` are checked for crowding or accidental-tap risk on narrow phones.
+   - App-mode viewport lock (`maximum-scale=1`, `user-scalable=no`) holds on phones while text inputs stay readable (`>= 12px`) and compact, primary tap controls stay reachable above the bottom tab bar, and `compactTouchTargets` are checked for crowding or accidental-tap risk on narrow phones.
 5. **Copy Discipline & Anti-Slop**
    - Headings, actions, counts, and status lines are concise, legible, and truthful to the domain; zero mid-word email splits, zero unreadable truncations, zero raw internal leaks, and zero `copySlopFlags` (`lorem ipsum`, `TODO:`, `undefined`, `NaN`).
 6. **Edge States & Honest Empty/Error Surfaces**

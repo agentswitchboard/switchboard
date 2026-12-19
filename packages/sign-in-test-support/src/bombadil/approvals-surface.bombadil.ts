@@ -17,7 +17,8 @@ import {
 import {
 	isApprovalDecisionVisible,
 	readApprovalTabCounts,
-	arePhoneInputsAtLeast16px,
+	arePhoneInputsReadable,
+	isAppViewportZoomLocked,
 	hasNoFixedInsideMain,
 	hasNoHorizontalOverflow,
 	readLayoutHealth,
@@ -30,7 +31,8 @@ const witnessBoundSeconds = 12;
 const viewport = extract((state) => readViewportSize(state));
 const layout = extract((state) => readLayoutHealth(state.document, state.window));
 export const noHorizontalOverflow = always(() => hasNoHorizontalOverflow(layout.current));
-export const phoneInputsAtLeast16px = always(() => arePhoneInputsAtLeast16px(layout.current));
+export const appViewportZoomLocked = always(() => isAppViewportZoomLocked(layout.current));
+export const phoneInputsReadable = always(() => arePhoneInputsReadable(layout.current));
 export const noFixedInsideMain = always(() => hasNoFixedInsideMain(layout.current));
 
 type StatusTabs = {

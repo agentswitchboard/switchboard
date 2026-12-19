@@ -143,6 +143,7 @@ export function AgentSurfaceAskInput(props: {
 						? {}
 						: { 'aria-activedescendant': matchOptionId(selectedMatchIndex) })}
 					data-agent-surface-autofocus=""
+					enterKeyHint="send"
 					placeholder={placeholder}
 					value={props.value}
 					onChange={(event: ChangeEvent<HTMLInputElement>): void => {

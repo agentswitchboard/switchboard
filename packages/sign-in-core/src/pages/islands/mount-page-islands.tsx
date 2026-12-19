@@ -10,6 +10,8 @@ import {
 	type SignInIslandState,
 } from '#sign-in-core/pages/islands/sign-in-island-state';
 
+import { installAppZoomGuard } from './app-zoom-guard';
+
 interface MountedIsland {
 	readonly root: HTMLElement;
 	readonly state: SignInIslandState;
@@ -37,6 +39,7 @@ export function mountPageIslands(
 	page: Document,
 	renderIsland: (state: SignInIslandState) => ReactElement | null,
 ): void {
+	installAppZoomGuard(page);
 	if (pageTree !== null && !pageTree.container.isConnected) {
 		unmountPageIslands(pageTree.container.ownerDocument);
 	}
