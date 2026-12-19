@@ -4,7 +4,7 @@ import { z } from 'zod';
  * Every MCP entity primary key is a canonical lowercase UUIDv7 (program design §2, D10),
  * validated wherever it crosses into the Vault: sealed payloads, store entry points and the
  * outbound guard. Non-entity values (provider subjects, tool names, principals, poll tokens,
- * KEK ids, JSON-RPC ids and the `'org'` floor singleton) are not UUIDs and are not checked here.
+ * root key references, JSON-RPC ids and the `'org'` metadata slot) are not UUIDs and are not checked here.
  */
 const canonicalUuidV7Pattern =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;

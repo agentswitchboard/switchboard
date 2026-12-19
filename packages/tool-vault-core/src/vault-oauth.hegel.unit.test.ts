@@ -45,10 +45,22 @@ const forbidden = (): never => {
 it('rejects malformed API hosts before reading secrets or entering storage', async () => {
 	const context = {
 		orgId: organizationId,
-		get keyRing(): never {
+		vaultEnvironment: 'test',
+		get rootWrapper(): never {
 			return forbidden();
 		},
-		transactions: { runInTransaction: forbidden },
+		get resolver(): never {
+			return forbidden();
+		},
+		get rootKeyRing(): never {
+			return forbidden();
+		},
+		transactions: {
+			get database(): never {
+				return forbidden();
+			},
+			runInTransaction: forbidden,
+		},
 	};
 	const seen = new Set<string>();
 	await hegel.testAsync(async (tc) => {

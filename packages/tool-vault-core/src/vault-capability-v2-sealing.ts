@@ -28,6 +28,10 @@ import {
 
 export const MAX_OAUTH_STATE_LIFETIME_MS = 900_000;
 export const MAX_POLL_CAPABILITY_LIFETIME_MS = 86_400_000;
+export const pollDecisionMethod = 'pollDecision' as const;
+export async function computeOAuthStateDigest(sealedState: string): Promise<string> {
+	return await sha256Hex(encodeUtf8(sealedState));
+}
 const timestamp = z.number().int().nonnegative();
 export const oauthStatePayloadV2Schema = z
 	.strictObject({
@@ -51,7 +55,7 @@ const pollRequestSchema = z.strictObject({
 });
 export const pollCapabilityPayloadV2Schema = pollRequestSchema.extend({
 	expiresAtMs: timestamp,
-	method: z.literal('pollDecision'),
+	method: z.literal(pollDecisionMethod),
 });
 export type PollCapabilityPayloadV2 = z.infer<typeof pollCapabilityPayloadV2Schema>;
 
@@ -189,12 +193,13 @@ export async function sealPollCapabilityV2(
 	const parsed = pollCapabilityPayloadV2Schema.safeParse({
 		...props.payload,
 		expiresAtMs,
-		method: 'pollDecision',
+		method: pollDecisionMethod,
 	});
 	return parsed.success
 		? await seal(props, 'pcv2', parsed.data)
 		: { ok: false, reason: 'malformed' };
 }
+export type OpenOAuthStateV2Result = Awaited<ReturnType<typeof openOAuthStateV2>>;
 export async function openOAuthStateV2(
 	props: Context & { readonly sealedState: string; readonly sessionPersonId: string },
 ): Promise<
@@ -213,7 +218,7 @@ export async function openOAuthStateV2(
 	return {
 		ok: true,
 		state: parsed.data,
-		stateDigest: await sha256Hex(encodeUtf8(props.sealedState)),
+		stateDigest: await computeOAuthStateDigest(props.sealedState),
 	};
 }
 interface OpenPollProps extends Context {
@@ -231,7 +236,7 @@ export async function openPollCapabilityV2(props: OpenPollProps): Promise<
 	  }
 	| { ok: true; capability: PollCapabilityPayloadV2 }
 > {
-	if (props.requestedMethod !== 'pollDecision') return { ok: false, reason: 'wrong_method' };
+	if (props.requestedMethod !== pollDecisionMethod) return { ok: false, reason: 'wrong_method' };
 	if (!areCanonicalUuidV7s([props.operationId, props.workspaceId, props.claimedOrgId]))
 		return invalidEntityIdentifier;
 	const opened = await openToken(props, 'pcv2', props.pollCapability);

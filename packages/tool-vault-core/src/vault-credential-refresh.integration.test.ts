@@ -9,7 +9,7 @@ import {
 	connectorLinear,
 	createTemporaryVaultFile,
 	credentialMaterial,
-	syntheticKeyRing,
+	syntheticRootKeyRing,
 	syntheticUuidV7,
 	type TemporaryVaultFile,
 } from '#tool-vault-core/vault-store-test-fixture';
@@ -56,6 +56,7 @@ async function activateCeremony(
 		nowMs,
 	});
 	await target.stageOAuthCeremonyResult({
+		nowMs,
 		ceremonyId: ceremony.ceremonyId,
 		material: credentialMaterial(ceremony.accessToken),
 	});
@@ -111,8 +112,7 @@ async function releasedToken(target: CredentialDispatchTarget = dispatchTarget):
 
 beforeEach(async () => {
 	vaultFile = createTemporaryVaultFile();
-	store = vaultFile.open(syntheticKeyRing(1)).store;
-	await store.bootKeyRing(nowMs);
+	store = vaultFile.open(syntheticRootKeyRing(1)).store;
 	await connectAccount(store);
 });
 
@@ -124,7 +124,7 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 	it('lets exactly one of five concurrent refreshers on separate connections write back', async () => {
 		// Arrange: five Vault instances, each with its own better-sqlite3 connection to one file.
 		const refreshers = Array.from({ length: 5 }, (_unused, index) => ({
-			store: vaultFile.open(syntheticKeyRing(1)).store,
+			store: vaultFile.open(syntheticRootKeyRing(1)).store,
 			leaseId: syntheticUuidV7(0x1ea10 + index),
 		}));
 
@@ -298,7 +298,7 @@ describe('(e) a superseded in-flight refresh never writes back', () => {
 	it('fences a refresher whose commit lands after a purge that ran while it was sealing', async () => {
 		// Arrange
 		let interleavedPurge = 'not_run';
-		const refresherA = vaultFile.openIntercepted(syntheticKeyRing(1), (transactionNumber) => {
+		const refresherA = vaultFile.openIntercepted(syntheticRootKeyRing(1), (transactionNumber) => {
 			if (transactionNumber === 3) {
 				interleavedPurge = store.purgeCredential({
 					accountId: accountLinear,
@@ -340,7 +340,7 @@ describe('(e) a superseded in-flight refresh never writes back', () => {
 	it('fences a refresher whose lease expired and was taken by B while it was sealing', async () => {
 		// Arrange
 		let interleavedAcquire = 'not_run';
-		const refresherA = vaultFile.openIntercepted(syntheticKeyRing(1), (transactionNumber) => {
+		const refresherA = vaultFile.openIntercepted(syntheticRootKeyRing(1), (transactionNumber) => {
 			if (transactionNumber === 3) {
 				interleavedAcquire = store.acquireRefreshLease({
 					accountId: accountLinear,
@@ -527,7 +527,7 @@ describe('(g) payload-vs-hint verification before any token is released', () => 
 		// Arrange: plant this account's envelope into a second account row with identical hints.
 		executeRawSql(
 			`INSERT INTO vault_credentials SELECT '01900000-0000-7000-8000-00000000acc9', account_generation, credential_version,
-			 health_sync_state, pending_health_projection, connector_id_hint, owner_person_id_hint, provider_subject_hint, allowed_hosts_json,
+			 health_sync_state, health_attempt_count, health_next_attempt_at, health_last_error, pending_health_projection, connector_id_hint, owner_person_id_hint, provider_subject_hint, allowed_hosts_json,
 			 sealed_credential_env, kek_generation, NULL, NULL, access_expires_at, updated_at FROM vault_credentials WHERE account_id = ?`,
 			accountLinear,
 		);
