@@ -1,3 +1,4 @@
+import { createMcpPortalCallerTokenVerifier } from '@agent-collaboration/tool-access/contracts';
 import type { VaultDispatchPort } from '@agent-collaboration/tool-host-core';
 import Database from 'better-sqlite3';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -5,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { CanonicalIntent } from '#tool-vault-core/canonical-intent-digest';
 import {
 	CentralPortalRpcError,
+	createCentralPortalRpcClient,
 	type CentralPollDecisionReply,
 	type CentralSettledAmbiguity,
 } from '#tool-vault-core/central-portal-rpc-contracts';
@@ -16,6 +18,7 @@ import {
 } from '#tool-vault-core/vault-dispatch-test-ports';
 import {
 	callerAuthenticationUnavailableMessage,
+	createVaultPortalDispatch,
 	pollCapabilityNotAcceptedMessage,
 } from '#tool-vault-core/vault-portal-dispatch';
 import {
@@ -36,6 +39,12 @@ import {
 	syntheticUuidV7,
 	type TemporaryVaultFile,
 } from '#tool-vault-core/vault-store-test-fixture';
+
+import {
+	baseClaims,
+	createMcpTestIssuer,
+	issuedAt,
+} from '../../tool-access/src/contracts/mcp-token-test-fixture.js';
 
 /**
  * Vault dispatch on real Node SQLite, the real outbound guard and a real local upstream, with a
@@ -221,6 +230,136 @@ describe('Vault portal dispatch: pre-Stage-1 caller refusal (B1)', () => {
 		expect(auditOutcomes()).toEqual([]);
 	});
 });
+
+describe.each([
+	{ missing: 'root key ring', rootKeyRing: null, vaultEnvironment },
+	{ missing: 'vault environment', rootKeyRing: syntheticRootKeyRing(1), vaultEnvironment: null },
+])(
+	'Vault portal dispatch without a $missing',
+	({ missing, rootKeyRing, vaultEnvironment: environment }) => {
+		const claims = {
+			...baseClaims,
+			exp: issuedAt + 300,
+			sub: 'person:alice',
+			caller: { kind: 'person', person_id: 'alice' },
+			workspace_id: workspaceId,
+			aud: 'switchboard-mcp-portal',
+			token_profile: 'mcp-portal-caller',
+		};
+		const start = {
+			workspaceId,
+			toolName: 'linear__create_issue',
+			arguments: {},
+			operationKey: null,
+		};
+		let issuer: Awaited<ReturnType<typeof createMcpTestIssuer>>;
+		let callerToken: string;
+		beforeAll(async () => {
+			issuer = await createMcpTestIssuer();
+			callerToken = await issuer.sign(claims);
+		});
+
+		function unexpectedEffect(): never {
+			throw new Error(`Unexpected Vault or outbound access without a ${missing}`);
+		}
+		function dispatch(withVerifier: boolean = true): VaultDispatchPort {
+			return createVaultPortalDispatch({
+				rootKeyRing,
+				vaultEnvironment: environment,
+				...(withVerifier
+					? { callerTokenVerifier: createMcpPortalCallerTokenVerifier(issuer.options) }
+					: {}),
+				nowMs: () => nowMs,
+				central: createCentralPortalRpcClient(central.fetchCentral),
+				orgVaults: {
+					unlockForArmedDispatch: unexpectedEffect,
+					recordDispatchAudit: unexpectedEffect,
+				},
+				outbound: { dispatchMcpToolCall: unexpectedEffect },
+			});
+		}
+
+		it('lists tools through Central using the authenticated organization and workspace', async () => {
+			central.listResponder = () => ({
+				result: 'tools',
+				tools: [
+					{
+						exposedName: start.toolName,
+						attachmentId: syntheticUuidV7(40),
+						toolName: 'create_issue',
+						inputSchema: { type: 'object' },
+						loadingMode: 'direct',
+					},
+				],
+			});
+			expect(await dispatch().listTools({ workspaceId, callerToken })).toEqual({
+				kind: 'listed',
+				tools: [
+					{ name: start.toolName, description: 'create_issue', inputSchema: { type: 'object' } },
+				],
+			});
+			expect(central.requests).toEqual([
+				{
+					path: '/internal/mcp-portal',
+					entry: 'private-mcp-portal',
+					body: {
+						organizationId: claims.organization_id,
+						call: { operation: 'listTools', workspaceId, callerToken },
+					},
+				},
+			]);
+		});
+
+		it('refuses unauthenticated discovery and starts before revealing configuration availability', async () => {
+			const other = await createMcpTestIssuer();
+			const verified = dispatch();
+			const cases = [
+				{ port: dispatch(false), token: callerToken },
+				{ port: verified, token: await other.sign(claims) },
+				{
+					port: verified,
+					token: await issuer.sign({ ...claims, iat: issuedAt - 300, exp: issuedAt }),
+				},
+				{
+					port: verified,
+					token: await issuer.sign({ ...claims, workspace_id: syntheticUuidV7(99) }),
+				},
+				{ port: verified, token: await capability() },
+			];
+			await Promise.all(
+				cases.map(async ({ port, token }) => {
+					const refused = {
+						kind: 'refused',
+						code: 'unauthenticated',
+						message: token.startsWith('pcv2.')
+							? pollCapabilityNotAcceptedMessage
+							: callerAuthenticationUnavailableMessage,
+					};
+					expect(await port.listTools({ workspaceId, callerToken: token })).toEqual(refused);
+					expect(await port.evaluateAndStart({ ...start, callerToken: token })).toEqual(refused);
+				}),
+			);
+			expect(central.requests).toEqual([]);
+		});
+
+		it('refuses a verified start before Central can create an unpollable operation', async () => {
+			expect(await dispatch().evaluateAndStart({ ...start, callerToken })).toEqual({
+				kind: 'refused',
+				code: 'invalid_request',
+				message: 'MCP Portal request refused.',
+			});
+			expect(central.requests).toEqual([]);
+		});
+
+		it('refuses an otherwise valid poll as forged before contacting Central', async () => {
+			expect(await poll(dispatch())).toEqual({
+				decision: 'refused',
+				reason: 'poll_capability_forged',
+			});
+			expect(central.requests).toEqual([]);
+		});
+	},
+);
 
 describe('Vault portal dispatch: poll capability authentication', () => {
 	it.each([

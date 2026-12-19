@@ -68,8 +68,8 @@ function isJsonObject(
 }
 
 export interface VaultPortalDispatchProps {
-	readonly rootKeyRing: RootKekRing;
-	readonly vaultEnvironment: string;
+	readonly rootKeyRing: RootKekRing | null;
+	readonly vaultEnvironment: string | null;
 	readonly callerTokenVerifier?: McpPortalCallerTokenVerifier;
 	readonly nowMs: () => number;
 	readonly central: CentralPortalRpcClient;
@@ -191,7 +191,8 @@ function refuseCaller(callerToken: string): Extract<VaultListToolsResult, { kind
 }
 
 export function createVaultPortalDispatch(props: VaultPortalDispatchProps): VaultDispatchPort {
-	const vaultEnvironment = vaultEnvironmentSchema.parse(props.vaultEnvironment);
+	const vaultEnvironment =
+		props.vaultEnvironment === null ? null : vaultEnvironmentSchema.parse(props.vaultEnvironment);
 	async function settle(
 		capability: DispatchScope,
 		armed: CentralArmedDispatch,
@@ -364,6 +365,10 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 		async evaluateAndStart(request): Promise<VaultEvaluateAndStartResult> {
 			const proof = await authenticateCaller(request);
 			if (proof === null) return refuseCaller(request.callerToken);
+			// Central may return a pending operation that requires a sealed poll capability.
+			if (props.rootKeyRing === null || vaultEnvironment === null) {
+				return centralRefusal('root_key_ring_unavailable');
+			}
 			const { organizationId: orgId, workspaceId } = proof;
 			const answer = await props.central.evaluateAndStart({
 				organizationId: orgId,
@@ -413,6 +418,9 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 			}
 		},
 		pollDecision: async (request): Promise<ApprovalPollDecision> => {
+			if (props.rootKeyRing === null || vaultEnvironment === null) {
+				return { decision: 'refused', reason: 'poll_capability_forged' };
+			}
 			const opened = await openPollCapabilityV2({
 				keyRing: props.rootKeyRing,
 				vaultEnvironment,
