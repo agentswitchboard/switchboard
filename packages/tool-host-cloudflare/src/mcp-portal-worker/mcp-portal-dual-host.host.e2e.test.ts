@@ -4,11 +4,11 @@ import path from 'node:path';
 
 import {
 	computeCanonicalIntentDigest,
-	parseVaultKekRing,
-	sealPollCapabilityV1,
+	parseRootKekRing,
+	sealPollCapabilityV2,
 	type CanonicalIntent,
 	type CentralPollDecisionReply,
-	type VaultKekRing,
+	type RootKekRing,
 } from '@agent-collaboration/tool-vault-core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -62,6 +62,7 @@ const leaseId = '01900000-0000-7000-8000-00000000eeee';
 const pinnedHost = 'api.linear.example';
 const accessToken = 'dual-host-access-token-sentinel';
 const callerToken = 'eyJhbGciOiJFZERTQSJ9.caller-sentinel.sig';
+const vaultEnvironment = 'dual-host-test';
 const waitIntervalMs = 15_000;
 
 function syntheticKey(seed: number): string {
@@ -69,19 +70,19 @@ function syntheticKey(seed: number): string {
 	for (let index = 0; index < 32; index += 1) bytes[index] = (seed * 31 + index * 7) % 256;
 	return bytes.toString('base64url');
 }
-function kekRingJson(seed: number): string {
+function rootKeyRingJson(seed: number): string {
 	return JSON.stringify({
-		writeKey: { kekId: 'kek-1', kekGen: 1, key: syntheticKey(seed) },
-		readKeys: [],
+		activeRootKeyRef: 'root-1',
+		keys: [{ rootKeyRef: 'root-1', keyBase64Url: syntheticKey(seed) }],
 	});
 }
-function keyRingFrom(json: string): VaultKekRing {
-	const parsed = parseVaultKekRing(json);
+function rootKeyRingFrom(json: string): RootKekRing {
+	const parsed = parseRootKekRing(json);
 	if (!parsed.ok) throw new Error(parsed.reason);
-	return parsed.keyRing;
+	return parsed.ring;
 }
-const rightRing = kekRingJson(1);
-const wrongRing = kekRingJson(99);
+const rightRing = rootKeyRingJson(1);
+const wrongRing = rootKeyRingJson(99);
 
 function operation(sequence: number): string {
 	return `01900000-0000-7000-8000-${sequence.toString(16).padStart(12, '0')}`;
@@ -147,18 +148,26 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 
 		async function planPendingStart(sequence: number, ring: string = rightRing): Promise<string> {
 			const operationId = operation(sequence);
-			peers.startPlan = {
-				kind: 'pending',
-				operationId,
-				pollCapability: await sealPollCapabilityV1(keyRingFrom(ring), {
+			const nowMs = peers.clock.nowMs();
+			const sealed = await sealPollCapabilityV2({
+				keyRing: rootKeyRingFrom(ring),
+				vaultEnvironment,
+				nowMs,
+				centralExpiresAtMs: nowMs + 900_000,
+				payload: {
 					orgId,
 					workspaceId,
 					operationId,
 					principal: 'machine:01900000-0000-7000-8000-0000000000aa',
 					centralPollToken: `poll-token-${String(sequence)}`,
-					expiresAtMs: Date.now() + 900_000,
-				}),
-				expiresAtMs: peers.clock.nowMs() + 900_000,
+				},
+			});
+			if (!sealed.ok) throw new Error(sealed.reason);
+			peers.startPlan = {
+				kind: 'pending',
+				operationId,
+				pollCapability: sealed.token,
+				expiresAtMs: sealed.expiresAtMs,
 			};
 			return operationId;
 		}
@@ -236,7 +245,8 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			peers.dnsAnswers.set(pinnedHost, ['93.184.216.34']);
 			leg = await startPortalHostLeg(legName, {
 				peers,
-				kekRingJson: rightRing,
+				vaultEnvironment,
+				rootKeyRingJson: rightRing,
 				stateDirectory,
 				waitIntervalMs,
 			});
@@ -256,7 +266,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 					refreshToken: null,
 					accessExpiresAtMs: null,
 				},
-				nowMs: Date.now(),
+				nowMs: peers.clock.nowMs(),
 			});
 		}, caseTimeoutMs);
 		afterAll(async () => {
@@ -340,7 +350,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 					workspaceId,
 					method: 'tools/call',
 					query: '?tools=direct',
-					bearerToken: 'pcv1.1.not-a-start-credential.x',
+					bearerToken: 'pcv2.cm9vdC0x.not-a-start-credential.x',
 					params: { name: 'linear__create_issue', arguments: {} },
 				});
 				expect(await capabilityAsBearer.json()).toMatchObject({
@@ -492,7 +502,10 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			'refuses a forged poll capability before Central is reached',
 			async () => {
 				await planPendingStart(30);
-				peers.startPlan = { ...peers.startPlan, pollCapability: 'pcv1.1.AAAAAAAAAAAAAAAA.AAAA' };
+				peers.startPlan = {
+					...peers.startPlan,
+					pollCapability: 'pcv2.cm9vdC0x.AAAAAAAAAAAAAAAA.AAAA',
+				};
 				const frames = await openWait('forged');
 				expect(await finishWait(frames, 'forged')).toMatchObject({
 					id: 'forged',
@@ -556,17 +569,18 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			caseTimeoutMs,
 		);
 		it(
-			'refuses to unlock after the persisted Vault restarts with the wrong KEK',
+			'refuses to unlock after the persisted Vault restarts with the wrong root key',
 			async () => {
 				peers.abortPendingSleeps();
 				await leg.close();
 				leg = await startPortalHostLeg(legName, {
 					peers,
-					kekRingJson: wrongRing,
+					vaultEnvironment,
+					rootKeyRingJson: wrongRing,
 					stateDirectory,
 					waitIntervalMs,
 				});
-				await planPendingStart(50, wrongRing);
+				const operationId = await planPendingStart(50, wrongRing);
 				peers.pollResponder = await armedResponder(intentFor('/mcp'));
 				const frames = await openWait('wrong-kek');
 				const finalFrame = await finishWait(frames, 'wrong-kek');
@@ -574,11 +588,25 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 					id: 'wrong-kek',
 					error: {
 						code: -32012,
-						data: { reason: 'dispatch_refused:credential_vault_boot_refused' },
+						data: { reason: 'dispatch_refused:credential_org_key_unavailable' },
 					},
 				});
 				expect(peers.upstreamCalls).toHaveLength(0);
-				observed['wrongKek'] = errorOf(finalFrame);
+				const settles = peers.centralCalls
+					.map(({ body }) => body)
+					.filter(({ call }) => call.operation === 'settleOperation');
+				expect(settles).toEqual([
+					{
+						organizationId: orgId,
+						call: {
+							operation: 'settleOperation',
+							operationId,
+							dispatchLeaseId: leaseId,
+							outcome: { kind: 'ambiguous', reason: 'portalDropped' },
+						},
+					},
+				]);
+				observed['wrongRootKey'] = { error: errorOf(finalFrame), settles };
 			},
 			caseTimeoutMs,
 		);

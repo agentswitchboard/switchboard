@@ -1,7 +1,8 @@
 import {
 	completeOAuthCallback,
 	createCentralPortalRpcClient,
-	parseVaultKekRing,
+	parseRootKekRing,
+	vaultEnvironmentSchema,
 } from '@agent-collaboration/tool-vault-core';
 
 import type {
@@ -82,8 +83,10 @@ export interface CreateNodeVaultOAuthCallbackProps extends Omit<
 export function createNodeVaultOAuthCallbackClient(
 	props: CreateNodeVaultOAuthCallbackProps,
 ): NodeVaultOAuthCallbackClient {
-	const parsed = parseVaultKekRing(props.kekRingJson);
-	if (!parsed.ok) throw new Error('Invalid Vault key ring');
+	const parsed = parseRootKekRing(props.rootKeyRingJson);
+	if (!parsed.ok) throw new Error(`Vault root key ring is not usable: ${parsed.reason}`);
+	const rootKeyRing = parsed.ring;
+	const vaultEnvironment = vaultEnvironmentSchema.parse(props.vaultEnvironment);
 	const nowMs = props.nowMs ?? (() => Date.now());
 	const outbound = props.outbound ?? {
 		fetch: pinnedHttpsOutboundFetch,
@@ -92,14 +95,15 @@ export function createNodeVaultOAuthCallbackClient(
 	const central = createCentralPortalRpcClient(createNodeCentralPortalFetch(props.central));
 	const directory = openNodeOrgVaultDirectory({
 		directory: props.vaultDirectory,
-		keyRing: parsed.keyRing,
-		nowMs,
+		rootKeyRing,
+		vaultEnvironment,
 	});
 	return {
 		completeCallback: async (request) =>
 			await completeOAuthCallback(
 				{
-					keyRing: parsed.keyRing,
+					rootKeyRing,
+					vaultEnvironment,
 					nowMs,
 					central,
 					orgVaults: {

@@ -4,10 +4,12 @@ import path from 'node:path';
 import {
 	createOrgVaultSession,
 	isCanonicalUuidV7,
-	parseVaultKekRing,
+	LocalKeyRingRootWrapper,
+	parseRootKekRing,
+	vaultEnvironmentSchema,
 	type OrgVaultAccess,
 	type OrgVaultSession,
-	type VaultKekRing,
+	type RootKekRing,
 } from '@agent-collaboration/tool-vault-core';
 import {
 	openNodeVaultSqliteDatabase,
@@ -16,9 +18,8 @@ import {
 
 /**
  * The Node Vault: one isolated `better-sqlite3` database per organization under one private
- * directory (`<org_id>.sqlite`), each served through the same boot gate OrgVaultDO uses. The
- * org id always comes from an authenticated poll capability and must be a canonical UUIDv7
- * before it becomes a file name.
+ * directory (`<org_id>.sqlite`). Each session resolves its own organization keys on demand.
+ * An authenticated org id must be a canonical UUIDv7 before it becomes a file name.
  */
 export interface NodeOrgVaultDirectory {
 	readonly access: OrgVaultAccess;
@@ -37,9 +38,12 @@ export function nodeOrgVaultFilePath(directory: string, orgId: string): string {
 
 export function openNodeOrgVaultDirectory(props: {
 	readonly directory: string;
-	readonly keyRing: VaultKekRing;
-	readonly nowMs: () => number;
+	readonly rootKeyRing: RootKekRing;
+	readonly vaultEnvironment: string;
 }): NodeOrgVaultDirectory {
+	const { rootKeyRing } = props;
+	const vaultEnvironment = vaultEnvironmentSchema.parse(props.vaultEnvironment);
+	const rootWrapper = new LocalKeyRingRootWrapper(rootKeyRing);
 	const opened = new Map<
 		string,
 		{ readonly database: NodeVaultSqliteDatabase; readonly session: OrgVaultSession }
@@ -53,7 +57,9 @@ export function openNodeOrgVaultDirectory(props: {
 		});
 		const session = createOrgVaultSession({
 			orgId,
-			keyRing: props.keyRing,
+			rootKeyRing,
+			rootWrapper,
+			vaultEnvironment,
 			transactions: database.transactions,
 		});
 		opened.set(orgId, { database, session });
@@ -65,12 +71,12 @@ export function openNodeOrgVaultDirectory(props: {
 			unlockForArmedDispatch: async (orgId, target) => {
 				const session = sessionFor(orgId);
 				if (session === null) return { ok: false, reason: 'invalid_identifier' };
-				return await session.unlockForArmedDispatch(target, props.nowMs());
+				return await session.unlockForArmedDispatch(target);
 			},
 			recordDispatchAudit: async (orgId, record) => {
 				const session = sessionFor(orgId);
 				if (session === null) return 'invalid_identifier';
-				return await session.recordDispatchAudit(record, props.nowMs());
+				return await session.recordDispatchAudit(record);
 			},
 		},
 		close: () => {
@@ -80,15 +86,12 @@ export function openNodeOrgVaultDirectory(props: {
 	};
 }
 
-/**
- * Reads the `MCP_VAULT_KEKS` key ring JSON from a private keyfile and checks it parses; the
- * error names the problem, never key bytes.
- */
-export async function readVaultKekRingFile(filePath: string): Promise<string> {
+/** Validate the private root key file without including its contents in diagnostics. */
+export async function readVaultRootKeyRingFile(filePath: string): Promise<string> {
 	const text = await readFile(filePath, 'utf8');
-	const parsed = parseVaultKekRing(text);
+	const parsed = parseRootKekRing(text);
 	if (!parsed.ok) {
-		throw new Error(`Vault key ring file is not usable: ${parsed.reason}`);
+		throw new Error(`Vault root key ring file is not usable: ${parsed.reason}`);
 	}
 	return text;
 }
