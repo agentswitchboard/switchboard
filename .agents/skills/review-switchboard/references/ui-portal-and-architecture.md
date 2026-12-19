@@ -1,8 +1,10 @@
 # UI, portal and architecture
 
-Load this reference (from `<policy-revision>`) when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, `pnpm-lock.yaml`, a `package.json` or a `tsconfig*.json`.
+Load this reference (from `<policy-revision>`) when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/composer-proxy/**`, `packages/state-machine-core/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, `pnpm-lock.yaml`, a `package.json` or a `tsconfig*.json`.
 
 ## Screenshots-first UI design craft gate
+
+After opening the screenshots, compare the action labels with `approval-step-up-freshness.ts` in both fresh and stale states. Flag a passkey prompt when step-up already satisfies the action. Match queue session IDs and remaining time to live data. Check a 360 px viewport, immediate Cmd+K keyboard focus on first activation, pinch-zoom disabled outside dedicated canvas views, and cold-load timing on `/approvals`. Inspect the entire frame for local hostnames.
 
 The 🔬 Verifier captures full-resolution PNGs for Chromium at 4× CPU slowdown and WebKit with the iPhone 15 Pro profile. A fresh 🔎 Delivery Reviewer using Claude Opus 5.5 with no prior conversation opens the deciding PNGs **before reading test results or gate summaries**. Record **Working** and **Quality** separately. Reject Quality for visible craft defects even when automated checks pass. Missing current frames leave Quality unknown.
 
@@ -89,6 +91,10 @@ What the gates cannot see:
 - **Unavailable is not empty.** The caller that owns the data must keep "unavailable" apart from "empty". `sign-in-core` stores return `store-unavailable` separately from an absent value (README), and island ports return refused or `not-opened` (`pages/islands/organization-admin-calls.ts`). Rendering a failed or refused read as the empty state ("No pending approvals"), as cached data or as fixture data is Blocking.
 - **Fixtures stay in test and demo code.** Fixture data lives in `packages/sign-in-test-support/src/test-fixtures/` (for example `m2-approvals-fixture-app.tsx`) and in `packages/switchboard-ui-demo/src/prototype-state.ts`. A production package importing either, or a runtime `if (!data) return fixtures` fallback, is Blocking.
 - **Contract literals are fixed.** A view or schema change must not quietly rename a public protocol literal (AGENTS.md "Boundaries"). `approval-schema.ts` holds the approvals vocabulary; a change there needs the matching producer contract.
+
+### Sensitive data in Composer and Approvals
+
+Trace approval cards, raw `title` and command text through `composer-proxy` to the serialized outbound model request. Require a unique sentinel in each real production field and verify the input reaches the projection. Check the complete emitted payload for absence, then deliberately bypass the projection to show the test fails. A sentinel in an unused `subject` or a word also present in `actionLabel` cannot isolate a leak.
 
 ## 6. Strict TypeScript and Zod
 
