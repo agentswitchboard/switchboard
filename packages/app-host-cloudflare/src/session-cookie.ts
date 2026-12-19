@@ -36,6 +36,7 @@ export const oauthTransactionSchema = z.strictObject({
 	codeVerifier: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
 	returnTo: returnToSchema,
 	requiredAcr: z.enum(['urn:switchboard:2fa:any', 'urn:switchboard:2fa:passkey']).optional(),
+	minAuthTime: z.number().int().positive().optional(),
 	maxAge: z.number().int().nonnegative().optional(),
 	issuedAt: z.number().int().nonnegative(),
 });

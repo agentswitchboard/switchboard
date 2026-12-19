@@ -21,6 +21,7 @@ export const webAuthorizationQuerySchema = z.strictObject({
 	code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
 	code_challenge_method: z.literal('S256'),
 	state: z.string().min(1),
+	min_auth_time: z.coerce.number().int().positive().optional(),
 	max_age: z.coerce.number().int().nonnegative().optional(),
 	acr_values: webStepUpAcrSchema.optional(),
 });
@@ -93,15 +94,22 @@ export function readFirstPartyWebAuthorization(
 }
 
 export function webAuthorizationFactorSatisfied(props: {
-	readonly query: Pick<WebAuthorizationQuery, 'max_age' | 'acr_values'>;
+	readonly query: Pick<WebAuthorizationQuery, 'min_auth_time' | 'max_age' | 'acr_values'>;
 	readonly confirmation: SecondFactorConfirmation;
 	readonly now: number;
 }): boolean {
-	if (props.query.max_age === undefined && props.query.acr_values === undefined) return true;
+	if (
+		props.query.min_auth_time === undefined &&
+		props.query.max_age === undefined &&
+		props.query.acr_values === undefined
+	)
+		return true;
 	const factor = props.confirmation;
 	return (
 		factor.kind === 'confirmed' &&
 		factor.at <= props.now &&
+		(props.query.min_auth_time === undefined ||
+			Math.floor(factor.at / 1000) >= props.query.min_auth_time) &&
 		props.now - factor.at <= (props.query.max_age ?? 300) * 1000 &&
 		(props.query.acr_values !== 'urn:switchboard:2fa:passkey' || factor.method === 'passkey')
 	);

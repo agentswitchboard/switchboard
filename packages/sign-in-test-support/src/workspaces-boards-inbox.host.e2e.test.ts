@@ -301,7 +301,7 @@ describe.runIf(jointSelected)(
 			}
 		});
 
-		it('the Workspaces page opens on Boards & Inbox by default with one title and Boards & Inbox | Manage right-aligned; Manage (?tab=manage) still creates, switching back drops ?tab and reads threads and the inbox from central over /ws/web, ?tab=manage reopens Manage, and the shell keeps four destinations on desktop and phone', async () => {
+		it('the Workspaces page opens on Boards & Inbox by default with one title and all three owner tabs right-aligned; Manage (?tab=manage) still creates, switching back drops ?tab and reads threads and the inbox from central over /ws/web, ?tab=manage reopens Manage, and the shell keeps four destinations on desktop and phone', async () => {
 			// Arrange
 			const owner = await ownerAtCentral();
 			const browser = await startOrganizationAdminBrowser({
@@ -320,6 +320,7 @@ describe.runIf(jointSelected)(
 					tabs: [
 						{ label: 'Boards & Inbox', selected: true },
 						{ label: 'Manage', selected: false },
+						{ label: 'Signing keys', selected: false },
 					],
 					tabsRightAligned: true,
 					statusElements: 1,
@@ -341,6 +342,7 @@ describe.runIf(jointSelected)(
 				expect(manageHeader.tabs).toEqual([
 					{ label: 'Boards & Inbox', selected: false },
 					{ label: 'Manage', selected: true },
+					{ label: 'Signing keys', selected: false },
 				]);
 				expect(reloadedSearch).toBe('?tab=manage');
 				expect(workspaceId).toBeDefined();
@@ -374,6 +376,7 @@ describe.runIf(jointSelected)(
 					tabs: [
 						{ label: 'Boards & Inbox', selected: true },
 						{ label: 'Manage', selected: false },
+						{ label: 'Signing keys', selected: false },
 					],
 					tabsRightAligned: true,
 					statusElements: 1,
@@ -386,6 +389,7 @@ describe.runIf(jointSelected)(
 				expect(manageLinkHeader.tabs).toEqual([
 					{ label: 'Boards & Inbox', selected: false },
 					{ label: 'Manage', selected: true },
+					{ label: 'Signing keys', selected: false },
 				]);
 				expect(await manageLink.workspaceLines()).toHaveLength(1);
 
@@ -401,6 +405,7 @@ describe.runIf(jointSelected)(
 				expect(phoneHeader.tabs).toEqual([
 					{ label: 'Boards & Inbox', selected: true },
 					{ label: 'Manage', selected: false },
+					{ label: 'Signing keys', selected: false },
 				]);
 				expect(phoneHeader.headings).toEqual(['Workspaces']);
 				expect(phone.scrollWidth).toBeLessThanOrEqual(phone.innerWidth);

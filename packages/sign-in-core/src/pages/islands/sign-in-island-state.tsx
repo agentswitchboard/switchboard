@@ -102,6 +102,7 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		organizationSetup: organizationSetupSchema.optional(),
 		factorPage: factorPageStateSchema,
 		/** Set when `factorPage` is `confirm`: the confirmation offers a passkey only when one is enrolled. */
+		passkeyOnlyStepUp: z.boolean().optional(),
 		hasEnrolledPasskey: z.boolean().optional(),
 		memberships: z.array(organizationChoiceSchema).readonly(),
 		selectionRequired: z.boolean(),

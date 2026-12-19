@@ -1,5 +1,6 @@
 import { organizationIdSchema } from '@agent-collaboration/sign-in-core';
 import type { AuthBffRefusal, AuthBffService } from '@agent-collaboration/sign-in-core/better-auth';
+import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { expect, it, vi } from 'vitest';
 
 import { createAppRequestHandler } from '#app-host-cloudflare/index';
@@ -315,3 +316,81 @@ it('memoizes only parsed config by all three raw strings and retains current ser
 	expect(fresh.calls).not.toHaveBeenCalled();
 	expect(changed.calls).toHaveBeenCalledTimes(1);
 });
+
+const passkeyAcr = 'urn:switchboard:2fa:passkey';
+it.each([
+	'login?fresh=1&acr_values=' + passkeyAcr,
+	'step-up?fresh=1',
+	'step-up?fresh=1&acr_values=urn:switchboard:2fa:any',
+	'step-up?fresh=1&acr_values=' + passkeyAcr + '&max_age=60',
+	'step-up?fresh=0&acr_values=' + passkeyAcr,
+	'step-up?fresh=1&fresh=1&acr_values=' + passkeyAcr,
+])('refuses invalid fresh transaction %s', async (path) => {
+	const handler = createAppRequestHandler(fixture().bindings, { crypto, now: () => now });
+	expect((await handler(new Request(appOrigin + '/auth/' + path))).status).toBe(400);
+});
+it.each([
+	[-1, 0, 'passkey', 401],
+	[0, 0, 'passkey', 303],
+	[0, 60, 'passkey', 303],
+	[0, 61, 'passkey', 401],
+	[1, 0, 'passkey', 401],
+	[0, 0, 'totp', 401],
+	[0, 0, 'backup-code', 401],
+] as const)(
+	'enforces fresh callback with offset %i and elapsed %i seconds for %s',
+	async (offset, elapsed, method, status) => {
+		const { bindings } = fixture({ verifySession: async () => verifiedAccount() });
+		const { privateKey, publicKey } = await generateKeyPair('EdDSA');
+		const start = now / 1000;
+		const token = await new SignJWT({
+			client_id: 'app-web',
+			azp: 'app-web',
+			sub: '019f0000-0000-7000-8000-00000000d240',
+			sid: '019f0000-0000-7000-8000-00000000d241',
+			second_factor_at: start + offset,
+			second_factor_method: method,
+		})
+			.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt' })
+			.setIssuer(authOrigin)
+			.setAudience(appOrigin)
+			.setIssuedAt(start)
+			.setExpirationTime(start + 300)
+			.sign(privateKey);
+		let time = now;
+		const handler = createAppRequestHandler(
+			{
+				...bindings,
+				AUTH_HTTP: { fetch: async () => Response.json({ access_token: token }) },
+				AUTH_JWKS: { fetch: async () => Response.json({ keys: [await exportJWK(publicKey)] }) },
+			},
+			{ crypto, now: () => time },
+		);
+		const target = '/organization-admin?tab=signing-keys';
+		const redirect = await handler(
+			new Request(
+				appOrigin +
+					'/auth/step-up?fresh=1&acr_values=' +
+					passkeyAcr +
+					'&returnTo=' +
+					encodeURIComponent(target),
+			),
+		);
+		expect(redirect.status).toBe(303);
+		const params = new URL(redirect.headers.get('location') ?? '').searchParams;
+		expect(Object.fromEntries(params)).toMatchObject({
+			max_age: '60',
+			min_auth_time: String(start),
+			acr_values: passkeyAcr,
+		});
+		time += elapsed * 1000;
+		const response = await handler(
+			new Request(appOrigin + '/auth/callback?code=test&state=' + String(params.get('state')), {
+				headers: { cookie: redirect.headers.get('set-cookie')?.split(';')[0] ?? '' },
+			}),
+		);
+		expect(response.status).toBe(status);
+		if (status === 303) expect(response.headers.get('location')).toBe(target);
+		else expect(response.headers.get('set-cookie')).not.toContain(appSessionCookieName);
+	},
+);

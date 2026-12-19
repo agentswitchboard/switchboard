@@ -1,20 +1,10 @@
-import { decodeBasicCredentials } from '@better-auth/core/oauth2';
 import { DEVICE_CODE_GRANT_TYPE } from '@better-auth/oauth-provider';
-import { decodeJwt, decodeProtectedHeader } from 'jose';
 
 import { respondToDeviceApprovalPage } from '#sign-in-core/better-auth/device-approval-page';
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
-import {
-	readFirstPartyWebAuthorization,
-	webAuthorizationFactorSatisfied,
-	recheckFirstPartyWebGrant,
-} from '#sign-in-core/better-auth/first-party-web-authorization';
-import { releaseMachineTokenResponse } from '#sign-in-core/better-auth/machine-token-release';
+import { readFirstPartyWebAuthorization } from '#sign-in-core/better-auth/first-party-web-authorization';
 import { respondToMcpPortalMint } from '#sign-in-core/better-auth/mcp-portal-mint-edge';
-import {
-	minimalOwnerPage,
-	ownerAuthorizationContinuation,
-} from '#sign-in-core/better-auth/minimal-owner-pages';
+import { ownerAuthorizationContinuation } from '#sign-in-core/better-auth/minimal-owner-pages';
 import { respondToOrganizationAdminPage } from '#sign-in-core/better-auth/organization-admin-http-route';
 import { organizationAdminPagePath } from '#sign-in-core/better-auth/organization-admin-page';
 import {
@@ -35,9 +25,14 @@ import {
 	recordCommittedFences,
 	type ProviderRequestState,
 } from '#sign-in-core/better-auth/provider-request-state';
+import {
+	releaseProviderRequest,
+	socialLinkRefusal,
+	basicClientId,
+	recordSocialLoginOutcome,
+} from '#sign-in-core/better-auth/provider-response-release';
 import { readProviderRouterBody } from '#sign-in-core/better-auth/provider-router-body';
 import {
-	approvalContinuationLandingPath,
 	readApprovalContinuation,
 	routeAnswer,
 	matchContributedPage,
@@ -47,17 +42,19 @@ import {
 	readSignedInNavigationAccount,
 	resolveSignedInNavigationTarget,
 	respondToSignedInNavigation,
-	signedInNavigationMembership,
 	type ApprovalContinuation,
 } from '#sign-in-core/better-auth/sign-in-navigation';
+import {
+	signedInLandingPath,
+	respondToOwnerPage,
+	invalidRequestResponse,
+	seeOtherPath,
+} from '#sign-in-core/better-auth/sign-in-page-dispatch';
 import { respondToStagingVerificationEntry } from '#sign-in-core/better-auth/staging-verification-entry';
 import {
-	agentRegistrationPorts,
 	personSessionPorts,
-	workspaceResourcePorts,
 	requireStoredValue,
 } from '#sign-in-core/better-auth/store-result-adapters';
-import type { PersonTokenHeader_Deserialize } from '#sign-in-core/central-link/generated/central-sign-in.gen';
 import {
 	createPerUserComposeRateLimiter,
 	respondToUiComposeRequest,
@@ -71,7 +68,6 @@ import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint'
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import { organizationPeoplePermission } from '#sign-in-core/contracts/sign-in-navigation';
-import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import { signedInRouteContextPath } from '#sign-in-core/contracts/sign-in-route-bundles';
 import { noopSignInTracer, type SignInTracer } from '#sign-in-core/contracts/sign-in-tracing';
 import type { StagingVerificationSecret } from '#sign-in-core/contracts/staging-verification-secret';
@@ -83,7 +79,6 @@ import * as connectorCallback from '#sign-in-core/mcp-portal-callback/connector-
 import { connectorOAuthCallbackPath } from '#sign-in-core/mcp-portal-callback/connector-callback-path';
 import { respondToConnectorOAuthCallback } from '#sign-in-core/mcp-portal-callback/connector-oauth-callback-route';
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
-import type { OrganizationFleetState } from '#sign-in-core/organizations/organization-provisioning';
 import { renderAuthErrorPage, renderConsentPage } from '#sign-in-core/pages/auth-error-page';
 import { pageAssetResponse } from '#sign-in-core/pages/page-document';
 import {
@@ -93,22 +88,12 @@ import {
 import { temporarilyUnavailableMachineTokenResponse } from '#sign-in-core/response-release/machine-device-response';
 import { organizationReadResponse } from '#sign-in-core/response-release/organization-request-errors';
 import { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
-import {
-	handleSignInRequest,
-	isPublicSignInRoute,
-} from '#sign-in-core/response-release/sign-in-request-handler';
-import {
-	accessTokenReleaseClaimsSchema,
-	type SignInResponseReleasePorts,
-} from '#sign-in-core/response-release/sign-in-response-release';
-import { decideRecentSecondFactor } from '#sign-in-core/second-factors/second-factor-step-up';
+import { isPublicSignInRoute } from '#sign-in-core/response-release/sign-in-request-handler';
 import {
 	isStagingVerificationRequest,
 	stagingVerificationOffering,
 } from '#sign-in-core/staging-verification/staging-verification-request';
 import { readMachineEnrollmentClient } from '#sign-in-core/storage/machine-client-store';
-import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
-
 export type SignInHttpConfiguration = Omit<
 	SignInProviderProps,
 	'authority' | 'generatedClientId' | 'requestState' | 'tokenClientId'
@@ -481,137 +466,15 @@ export function createSignInHttpHandler(
 				)
 					return Response.json({ error: 'redirect-linking-required' }, { status: 400 });
 			}
-			if (ownerPage) {
-				// Validated before any session read, so a refused continuation has no effect.
-				const pageContinuation = ownerAuthorizationContinuation(
-					url,
-					configuration.configuration,
-					'page',
-				);
-				if (pageContinuation.kind === 'refused') return invalidRequestResponse();
-				if (
-					url.pathname === '/sign-in' &&
-					pageContinuation.kind === 'absent' &&
-					deviceUserCode === null &&
-					!url.searchParams.has('error')
-				) {
-					const existingAccount = await readCurrentAccount();
-					if (existingAccount !== null)
-						return seeOtherPath(
-							approvalRequestId === null
-								? signedInLandingPath(existingAccount)
-								: approvalContinuationLandingPath(existingAccount, url, approvalRequestId).location,
-						);
-				}
-				let createOrganization = false;
-				let organizationSetup:
-					| { readonly organizationId: string; readonly state: OrganizationFleetState }
-					| undefined;
-				let account = url.pathname === '/owner-ready' ? await readCurrentAccount() : null;
-				let webContinuationReady: string | null = null;
-				if (
-					account !== null &&
-					pageContinuation.kind === 'resume' &&
-					pageContinuation.profile === 'web' &&
-					account.factorPage !== 'enroll-app'
-				) {
-					const web = readFirstPartyWebAuthorization(
-						pageContinuation.authorization,
-						configuration.configuration,
-					);
-					const current = await createSignInProvider({
-						...configuration,
-						requestState: state,
-						authority: { kind: 'public' },
-					}).api.getSession({
-						headers: request.headers,
-						query: { disableCookieCache: true, disableRefresh: true },
-					});
-					if (current === null) return seeOtherPath(`/sign-in${url.search}`);
-					const factors = requireStoredValue(
-						await configuration.store.factors.readSession(
-							personIdSchema.parse(current.user.id),
-							uuid7Schema.parse(current.session.id),
-						),
-					);
-					if (
-						web.kind !== 'web' ||
-						factors === null ||
-						!webAuthorizationFactorSatisfied({
-							query: web.query,
-							confirmation: factors.confirmation,
-							now: configuration.platform.clock.now(),
-						})
-					)
-						account = { ...account, factorPage: 'confirm' };
-					else webContinuationReady = web.authorization;
-				}
-				if (url.pathname === '/owner-ready' && account === null)
-					return seeOtherPath(`/sign-in${url.search}`);
-				const memberships = account?.choices ?? [];
-				const activeOrganizationId = account?.activeOrganization?.organizationId ?? null;
-				if (deviceUserCode !== null && activeOrganizationId !== null)
-					return seeOtherPath(`/device?user_code=${encodeURIComponent(deviceUserCode)}`);
-				if (approvalRequestId !== null && account !== null) {
-					const approvalLanding = approvalContinuationLandingPath(account, url, approvalRequestId);
-					if (approvalLanding.kind === 'approval') return seeOtherPath(approvalLanding.location);
-				}
-				const selectionRequired = memberships.length > 0 && activeOrganizationId === null;
-				if (account?.activeOrganization?.role === 'owner') {
-					const organizationId = account.activeOrganization.organizationId;
-					const fleetState = requireStoredValue(
-						await configuration.store.organizations.readFleetState(organizationId),
-					);
-					if (fleetState !== null) organizationSetup = { organizationId, state: fleetState };
-				}
-				createOrganization =
-					account?.email.toLowerCase() === configuration.configuration.ownerEmail.toLowerCase() &&
-					memberships.length === 0;
-				if (
-					webContinuationReady !== null &&
-					account?.activeOrganization !== null &&
-					account?.activeOrganization !== undefined &&
-					(organizationSetup === undefined || organizationSetup.state === 'ready')
-				)
-					return seeOtherPath(webContinuationReady);
-				const navigationMembership = signedInNavigationMembership(account, url);
-				// Only a confirmation reads passkeys: it offers one only to a person who has one enrolled,
-				// and a person with only an authenticator app goes straight to the app code.
-				const hasEnrolledPasskey =
-					account?.factorPage === 'confirm'
-						? requireStoredValue(
-								await configuration.store.passkeys.listForPerson(
-									personIdSchema.parse(account.userId),
-								),
-							).length > 0
-						: undefined;
-				return minimalOwnerPage({
-					crypto: configuration.platform.crypto,
-					memberships,
-					activeOrganizationId,
-					selectionRequired,
-					...(organizationSetup === undefined ? {} : { organizationSetup }),
-					factorPage: account?.factorPage ?? 'hidden',
-					...(hasEnrolledPasskey === undefined ? {} : { hasEnrolledPasskey }),
-					showNavigationLink: navigationMembership !== null,
-					showOrganizationAdmin: navigationMembership?.role === 'owner',
-					showPeopleLink:
-						navigationMembership !== null &&
-						organizationChoiceAllows(navigationMembership.role, organizationPeoplePermission),
-					showMachinesLink:
-						navigationMembership !== null &&
-						machineLogin !== undefined &&
-						organizationChoiceAllows(navigationMembership.role, 'machine:enroll'),
-					noOrganization: account !== null && memberships.length === 0 && !createOrganization,
-					createOrganization,
-					ready: url.pathname === '/owner-ready',
-					configuration: configuration.configuration,
-					...(deviceUserCode === null ? {} : { deviceUserCode }),
-					...(approvalRequestId === null ? {} : { approvalRequestId }),
-					resume: pageContinuation.kind === 'resume' ? pageContinuation.authorization : null,
-					resumeProfile: pageContinuation.kind === 'resume' ? pageContinuation.profile : undefined,
+			if (ownerPage)
+				return await respondToOwnerPage({
+					configuration,
+					state,
+					request,
+					readCurrentAccount,
+					deviceUserCode,
+					approvalRequestId,
 				});
-			}
 			const body =
 				url.pathname === '/api/auth/oauth2/token'
 					? new URLSearchParams(await request.clone().text())
@@ -650,133 +513,18 @@ export function createSignInHttpHandler(
 			if (url.pathname === '/api/auth/owner/bootstrap')
 				return bootstrapOwnerClient({ request, provider: providerProps });
 			const provider = createSignInProvider({ ...providerProps, authority: { kind: 'public' } });
-			let delegatedRequest = request;
-			if (webAuthorization.kind === 'web') {
-				const current = await provider.api.getSession({
-					headers: request.headers,
-					query: { disableCookieCache: true, disableRefresh: true },
-				});
-				const continuation = `?authorize=${encodeURIComponent(webAuthorization.authorization)}`;
-				if (current === null || !current.user.emailVerified)
-					return seeOtherPath('/sign-in' + continuation);
-				const factors = requireStoredValue(
-					await configuration.store.factors.readSession(
-						personIdSchema.parse(current.user.id),
-						uuid7Schema.parse(current.session.id),
-					),
-				);
-				if (
-					factors === null ||
-					!webAuthorizationFactorSatisfied({
-						query: webAuthorization.query,
-						confirmation: factors.confirmation,
-						now: configuration.platform.clock.now(),
-					})
-				)
-					return seeOtherPath('/owner-ready' + continuation);
-				const nativeUrl = new URL(webAuthorization.authorization);
-				nativeUrl.searchParams.delete('max_age');
-				delegatedRequest =
-					request.method === 'POST'
-						? new Request(url, {
-								method: 'POST',
-								headers: request.headers,
-								body: nativeUrl.searchParams.toString(),
-							})
-						: new Request(nativeUrl, { method: 'GET', headers: request.headers });
-			}
 			if (url.pathname === '/api/auth/link-social') {
-				const current = await provider.api.getSession({ headers: request.headers });
-				if (
-					current === null ||
-					!(await persons.isPersonSessionActive(current.user.id, current.session.id))
-				)
-					return Response.json({ error: 'not-allowed' }, { status: 403 });
-				// Linking another sign-in provider is a credential change: it needs this session's
-				// recent second factor, as every other change on /me does.
-				const factors = requireStoredValue(
-					await configuration.store.factors.readSession(
-						personIdSchema.parse(current.user.id),
-						uuid7Schema.parse(current.session.id),
-					),
-				);
-				if (
-					factors === null ||
-					decideRecentSecondFactor({
-						now: configuration.platform.clock.now(),
-						confirmation: factors.confirmation,
-					}).kind !== 'confirmed'
-				)
-					return Response.json(
-						{ code: 'SECOND_FACTOR_REQUIRED', message: 'secondFactorRequired' },
-						{ status: 403, headers: { 'cache-control': 'no-store' } },
-					);
+				const refused = await socialLinkRefusal({ provider, configuration, request });
+				if (refused) return refused;
 			}
-			const agents = agentRegistrationPorts(configuration.store);
-			const ports: SignInResponseReleasePorts = {
-				issuer: configuration.configuration.issuer,
-				toolPortalOrigin: configuration.configuration.toolPortalOrigin,
-				requestedResource: body?.getAll('resource').length === 1 ? body.get('resource') : null,
-				managementAudience: configuration.configuration.managementAudience,
-				centralAdminAudience: configuration.configuration.centralAdminAudience,
-				...(configuration.configuration.firstPartyWebClients === undefined
-					? {}
-					: { firstPartyWebClients: configuration.configuration.firstPartyWebClients }),
-				recheckWebSessionGrant: (claims) =>
-					recheckFirstPartyWebGrant({
-						claims,
-						grant: state.webSessionGrant,
-						store: configuration.store,
-						clock: configuration.platform.clock,
-					}),
-				ownerFleetCliClientId: configuration.configuration.ownerFleetCliClientId,
-				accessTokenSeconds: configuration.configuration.accessTokenSeconds,
-				now: configuration.platform.clock.now,
-				inspectSignedToken: (token) => {
-					const { typ } = decodeProtectedHeader(token) satisfies Pick<
-						PersonTokenHeader_Deserialize,
-						'typ'
-					>;
-					if (typ !== 'at+jwt') throw new Error('Wrong signed access token type');
-					return accessTokenReleaseClaimsSchema.parse(decodeJwt(token));
-				},
-				readAgent: agents.read,
-				readWorkspaceResource: workspaceResourcePorts(configuration.store).read,
-				isPersonSessionActive: persons.isPersonSessionActive,
-				isPersonOrganizationSessionActive: async (personId, sessionId, organizationId) =>
-					requireStoredValue(
-						await configuration.store.persons.isPersonOrganizationSessionActive(
-							personId,
-							sessionId,
-							organizationId,
-						),
-					),
-				deleteSession: async (sessionId) => {
-					recordCommittedFences(state, await persons.deleteSession(sessionId));
-				},
-				cleanupUnboundPerson: async (personId) => {
-					recordCommittedFences(state, await persons.cleanupUnboundPerson(personId));
-				},
-			};
-			const response = await handleSignInRequest({
+			const response = await releaseProviderRequest({
+				configuration,
+				state,
 				request,
-				machineLoginEnabled: machineLogin !== undefined,
-				providerHandler: () => provider.handler(delegatedRequest),
-				issuedSessions: state.issuedSessions,
-				createdUserIds: state.createdUserIds,
-				ports,
-				...(machineToken && machineLogin !== undefined
-					? {
-							releaseMachineToken: (response: Response): Promise<Response> =>
-								releaseMachineTokenResponse({
-									response,
-									issuer: configuration.configuration.issuer,
-									configuration: machineLogin,
-									state: state.machineToken,
-									now: configuration.platform.clock.now,
-								}),
-						}
-					: {}),
+				body,
+				machineToken,
+				webAuthorization,
+				provider,
 			});
 			if (response.status === 429)
 				return await renderFactorFormResponse({
@@ -792,42 +540,7 @@ export function createSignInHttpHandler(
 						log: configuration.platform.log,
 					}),
 				});
-			const method = /\/callback\/(google|github)$/u.exec(url.pathname)?.[1];
-			if (state.loginLink.kind === 'changed') {
-				const { change, accountId } = state.loginLink;
-				requireStoredValue(await configuration.store.linkedLogins.record(change, 'outcome'));
-				const recorded = requireStoredValue(
-					await configuration.store.linkedLogins.read(change.requestId),
-				);
-				const account = requireStoredValue(
-					await configuration.store.linkedLogins.readAccount(accountId),
-				);
-				if (
-					account === null ||
-					account.userId !== change.personId ||
-					account.providerId !== change.provider ||
-					recorded.length !== 2 ||
-					!['intent', 'outcome'].every((phase) =>
-						recorded.some(
-							(row) =>
-								row.phase === phase &&
-								row.actorUserId === change.personId &&
-								row.targetId === change.provider,
-						),
-					)
-				)
-					throw new Error('Login link outcome could not be confirmed');
-			}
-			if (method !== undefined && state.loginLink.kind === 'none') {
-				const actor = state.issuedSessions[0]?.personId ?? 'anonymous';
-				const outcome =
-					response.headers.has('set-cookie') && state.issuedSessions.length > 0
-						? 'succeeded'
-						: 'failed';
-				requireStoredValue(
-					await configuration.store.bootstrap.recordSignIn({ actor, outcome, method }),
-				);
-			}
+			await recordSocialLoginOutcome({ configuration, state, request, response });
 			if (url.pathname === '/api/auth/passkey/verify-authentication') {
 				// Completion owns this attempt, including an unavailable audit write.
 				passkeyAuditPending = false;
@@ -871,45 +584,5 @@ export function createSignInHttpHandler(
 				? temporarilyUnavailableMachineTokenResponse()
 				: organizationReadResponse(incomingRequest, signInUnavailableResponse());
 		}
-	}
-}
-
-/** The handler's generic client-input refusal, before any effect: 400 `invalid-request`, no store, no cookie. */
-function invalidRequestResponse(): Response {
-	return Response.json(
-		{ error: 'invalid-request' },
-		{ status: 400, headers: { 'cache-control': 'no-store' } },
-	);
-}
-
-function seeOtherPath(location: string): Response {
-	return new Response(null, {
-		status: 303,
-		headers: { location, 'cache-control': 'no-store' },
-	});
-}
-
-function signedInLandingPath(
-	account: NonNullable<Awaited<ReturnType<typeof readSignedInNavigationAccount>>>,
-): '/owner-ready' | '/approvals' {
-	const enrolled = account.factorPage === 'confirmed' || account.factorPage === 'confirm';
-	if (account.activeOrganization === null || !enrolled) return '/owner-ready';
-	return '/approvals';
-}
-
-/**
- * The client an `Authorization` header names as a Basic credential, decoded by the provider's own
- * decoder (`@better-auth/core` 1.7.11 `dist/oauth2/basic-credentials.mjs:48-60`, which the
- * oauth-provider's client authentication also uses), so this wrapper and the provider never disagree
- * on which client a header names. A header that decoder refuses names none here, and the provider
- * then refuses it itself as `invalid_client` with a Basic challenge (oauth-provider 1.7.11
- * `dist/utils-vIo_wPv5.mjs:607-621`).
- */
-function basicClientId(authorization: string | null): string | undefined {
-	if (authorization === null) return undefined;
-	try {
-		return decodeBasicCredentials(authorization).clientId;
-	} catch {
-		return undefined;
 	}
 }

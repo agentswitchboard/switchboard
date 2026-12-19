@@ -1,6 +1,7 @@
 import '#sign-in-core/person-link/zod-without-jit';
 import { z } from 'zod';
 
+import { organizationTicketSigningKeysCalls } from '#sign-in-core/person-link/organization-ticket-signing-keys-wire';
 import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
 import { personMachineCalls } from '#sign-in-core/person-link/person-machine-wire';
 import {
@@ -138,6 +139,10 @@ const targetedAuditKind = z.enum([
 	'machineEnrolled',
 	'machineRevoked',
 	'machineExpired',
+	'ticketSigningKeyStaged',
+	'ticketSigningKeyActivated',
+	'ticketSigningKeyRetired',
+	'ticketSigningKeyRevoked',
 ]);
 const allowanceKind = z.literal('machineAllowanceChanged');
 const knownAuditRecordSchema = z.discriminatedUnion('kind', [
@@ -249,6 +254,7 @@ export const personLinkCalls = {
 		body: personSessionApprovalOpSchema,
 		answer: personSessionApprovalReplySchema,
 	},
+	...organizationTicketSigningKeysCalls,
 	...personMachineCalls,
 	...personApprovalCalls,
 	...workspaceGovernanceCalls,
@@ -388,6 +394,7 @@ export function decodePersonLinkReply<Name extends PersonLinkCallName>(props: {
 const answerSchemas: {
 	readonly [Name in PersonLinkCallName]: z.ZodType<PersonLinkCallAnswer<Name>>;
 } = {
+	organizationTicketSigningKeys: personLinkCalls.organizationTicketSigningKeys.answer,
 	listOrganizationMachines: personMachineCalls.listOrganizationMachines.answer,
 	setMachineWorkspaceAllowance: personMachineCalls.setMachineWorkspaceAllowance.answer,
 	listOrganizationWorkspaces: personLinkCalls.listOrganizationWorkspaces.answer,

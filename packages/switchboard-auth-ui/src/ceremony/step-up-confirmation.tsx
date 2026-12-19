@@ -3,6 +3,7 @@ import {
 	CeremonyHeader,
 	CeremonyMark,
 } from '@agent-collaboration/switchboard-ui/ceremony';
+import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import {
 	AlertDialog,
 	AlertDialogContent,
@@ -37,6 +38,10 @@ export interface StepUpConfirmationFormProps {
 	readonly errorMessage?: string | null;
 	/** Defaults to destructive. Callers use warning for a passkey fallback. */
 	readonly noticeTone?: StepUpNoticeTone;
+	readonly passkeyOnly?: boolean;
+	readonly securityHref?: string;
+	readonly securityLinkLabel?: string;
+	readonly noPasskeyMessage?: string;
 	readonly showPasskeyOption?: boolean;
 	readonly showCancel?: boolean;
 	/**
@@ -114,8 +119,11 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 	);
 	const requestedMethod = props.activeMethod ?? uncontrolledMethod;
 	// A passkey is only ever shown while one is offered.
-	const method: StepUpMethodView =
-		requestedMethod === 'passkey' && !showPasskey ? 'app' : requestedMethod;
+	const method: StepUpMethodView = props.passkeyOnly
+		? 'passkey'
+		: requestedMethod === 'passkey' && !showPasskey
+			? 'app'
+			: requestedMethod;
 	const embedded = props.embedded === true;
 	const errorMessage = props.errorMessage ?? '';
 	const noticeTone = resolveNoticeTone(props.noticeTone);
@@ -129,8 +137,9 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 	const passkeyAgain: readonly MethodLink[] = showPasskey
 		? [{ label: 'Passkey', method: 'passkey' }]
 		: [];
-	const methodLinks: readonly MethodLink[] =
-		method === 'passkey'
+	const methodLinks: readonly MethodLink[] = props.passkeyOnly
+		? []
+		: method === 'passkey'
 			? [{ label: 'Use 6-digit code', method: 'app' }]
 			: method === 'app'
 				? [{ label: 'Recovery code', method: 'recovery' }, ...passkeyAgain]
@@ -193,7 +202,18 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 
 			{/* Keyed by method, so each switch enters with the shared step-up transition. */}
 			<div key={method} className="sb-step-up-enter">
-				{method === 'passkey' ? (
+				{props.passkeyOnly && !showPasskey ? (
+					<Alert variant="warning">
+						<AlertDescription>
+							{props.noPasskeyMessage ?? 'A passkey is required.'}{' '}
+							{props.securityHref ? (
+								<a className="font-medium underline" href={props.securityHref}>
+									{props.securityLinkLabel ?? 'Open Security'}
+								</a>
+							) : null}
+						</AlertDescription>
+					</Alert>
+				) : method === 'passkey' ? (
 					<Button
 						type="button"
 						id="step-up-passkey"
@@ -307,41 +327,43 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 			</div>
 
 			{/* One hairline footer: the other methods on the left, Cancel on the right. */}
-			<div
-				data-sb-step-up-footer=""
-				className="flex items-center justify-between gap-2 border-t border-border-subtle pt-3.5"
-			>
-				<div className="flex flex-wrap items-center gap-2">
-					{methodLinks.map((link) => (
+			{methodLinks.length > 0 || showCancel ? (
+				<div
+					data-sb-step-up-footer=""
+					className="flex items-center justify-between gap-2 border-t border-border-subtle pt-3.5"
+				>
+					<div className="flex flex-wrap items-center gap-2">
+						{methodLinks.map((link) => (
+							<Button
+								key={link.method}
+								type="button"
+								variant="outline"
+								size="sm"
+								data-sb-step-up-switch={link.method}
+								disabled={busy}
+								onClick={(): void => {
+									selectMethod(link.method);
+								}}
+							>
+								<StepUpMethodIcon method={link.method} className="size-3.5 text-muted-foreground" />
+								<span>{link.label}</span>
+							</Button>
+						))}
+					</div>
+					{showCancel ? (
 						<Button
-							key={link.method}
 							type="button"
-							variant="outline"
+							id="step-up-cancel"
+							variant="ghost-faint"
 							size="sm"
-							data-sb-step-up-switch={link.method}
 							disabled={busy}
-							onClick={(): void => {
-								selectMethod(link.method);
-							}}
+							onClick={props.onCancel}
 						>
-							<StepUpMethodIcon method={link.method} className="size-3.5 text-muted-foreground" />
-							<span>{link.label}</span>
+							Cancel
 						</Button>
-					))}
+					) : null}
 				</div>
-				{showCancel ? (
-					<Button
-						type="button"
-						id="step-up-cancel"
-						variant="ghost-faint"
-						size="sm"
-						disabled={busy}
-						onClick={props.onCancel}
-					>
-						Cancel
-					</Button>
-				) : null}
-			</div>
+			) : null}
 		</section>
 	);
 }
@@ -372,8 +394,11 @@ export function StepUpConfirmationDialog(props: StepUpConfirmationDialogProps): 
 		showPasskey ? 'passkey' : 'app',
 	);
 	const requestedMethod = formProps.activeMethod ?? uncontrolledMethod;
-	const dialogMethod: StepUpMethodView =
-		requestedMethod === 'passkey' && !showPasskey ? 'app' : requestedMethod;
+	const dialogMethod: StepUpMethodView = formProps.passkeyOnly
+		? 'passkey'
+		: requestedMethod === 'passkey' && !showPasskey
+			? 'app'
+			: requestedMethod;
 	const dismiss = (): void => {
 		formProps.onCancel?.();
 		onOpenChange(false);

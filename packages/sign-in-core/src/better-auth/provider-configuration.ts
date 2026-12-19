@@ -1,26 +1,20 @@
 import type { PersonProof } from '@agent-collaboration/tool-access/contracts';
 import type { BetterAuthPlugin } from '@better-auth/core';
-import { getOAuthProviderApi, oauthProvider } from '@better-auth/oauth-provider';
+import { getOAuthProviderApi, type oauthProvider } from '@better-auth/oauth-provider';
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type Auth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
-import { generateRandomString } from 'better-auth/crypto';
 import { jwt } from 'better-auth/plugins/jwt';
 import { twoFactor } from 'better-auth/plugins/two-factor';
 import { z } from 'zod';
 
-import { agentRegistrationMetadataSchema } from '#sign-in-core/agent-clients/agent-registration';
-import { workspaceResourceHasIssuancePolicy } from '#sign-in-core/agent-clients/workspace-resource';
 import { authorizationFencedAdapter } from '#sign-in-core/better-auth/authorization-fenced-adapter';
-import {
-	webAuthorizationFactorSatisfied,
-	webAuthorizationQuerySchema,
-	type WebAuthorizationQuery,
-} from '#sign-in-core/better-auth/first-party-web-authorization';
+import { type WebAuthorizationQuery } from '#sign-in-core/better-auth/first-party-web-authorization';
 import { createMachineLoginPlugin } from '#sign-in-core/better-auth/machine-login-plugin';
 import { refuseMachineRevocation } from '#sign-in-core/better-auth/machine-revocation-hook';
 import { createMcpPortalSigningPlugin } from '#sign-in-core/better-auth/mcp-portal-signing-plugin';
 import { signInJwtOptions } from '#sign-in-core/better-auth/native-jwt-options';
+import { createOAuthProvider } from '#sign-in-core/better-auth/oauth-provider-configuration';
 import { createOrganizationMembershipReadPlugin } from '#sign-in-core/better-auth/organization-membership-read-plugin';
 import { createOrganizationProviderPlugin } from '#sign-in-core/better-auth/organization-provider-options';
 import { createOrganizationProvisioningPlugin } from '#sign-in-core/better-auth/organization-provisioning-plugin';
@@ -30,7 +24,6 @@ import {
 } from '#sign-in-core/better-auth/organization-read-session';
 import { createOrganizationStatementPlugin } from '#sign-in-core/better-auth/organization-statement-plugin';
 import { createPasskeyConfirmationPlugin } from '#sign-in-core/better-auth/passkey-confirmation-plugin';
-import { personAccessTokenClaims } from '#sign-in-core/better-auth/person-access-token-claims';
 import { createPersonLinkSigningPlugin } from '#sign-in-core/better-auth/person-link-signing-plugin';
 import {
 	recordCommittedFences,
@@ -41,9 +34,7 @@ import { sessionReadWithoutToken } from '#sign-in-core/better-auth/session-read-
 import { createShellSessionPlugin } from '#sign-in-core/better-auth/shell-session-plugin';
 import { createSignInSignOutPlugin } from '#sign-in-core/better-auth/sign-in-sign-out';
 import {
-	agentRegistrationPorts,
 	personSessionPorts,
-	workspaceResourcePorts,
 	requireStoredValue,
 } from '#sign-in-core/better-auth/store-result-adapters';
 import {
@@ -59,14 +50,9 @@ import {
 import { uuid7Schema, type SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import { socialLoginProviderSchema } from '#sign-in-core/contracts/social-login-provider';
 import {
-	parseMachineEnrollmentMetadata,
 	unavailableMachineLoginDecisions,
 	type MachineLoginDecisions,
 } from '#sign-in-core/machine-login/machine-login-contracts';
-import {
-	MACHINE_ACCESS_TOKEN_TTL_SECONDS,
-	MACHINE_REFRESH_TOKEN_TTL_SECONDS,
-} from '#sign-in-core/machine-login/machine-token-policy';
 import {
 	classifySignInRequest,
 	signInRequestPolicies,
@@ -138,10 +124,7 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 			throw new Error('First-party web clients require independent protected secrets');
 	}
 	const persons = personSessionPorts(props.store.persons);
-	const agents = agentRegistrationPorts(props.store);
-	const workspaces = workspaceResourcePorts(props.store);
 	const machineLogin = props.configuration.machineLogin;
-	const scopeLifetime = `${String(props.configuration.accessTokenSeconds)}s`;
 	// Registration and verification use the same relying party.
 	const { issuer } = props.configuration;
 	const passkeyRelyingParty = { origin: issuer, rpId: new URL(issuer).hostname };
@@ -169,191 +152,7 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 	async function signStatement(request: OrganizationStatementSigningRequest): Promise<string> {
 		return (await provider.api.signOrganizationStatement({ body: request })).statement;
 	}
-	async function ownerPrivilege(
-		userId: string | undefined,
-		sessionId: string | undefined,
-	): Promise<boolean> {
-		if (props.authority.kind === 'public' || userId === undefined || sessionId === undefined)
-			return false;
-		return (await persons.readOwnerSession(userId, sessionId)) !== null;
-	}
-	const oauthProviderPlugin = oauthProvider({
-		extensions: [
-			{
-				claims: {
-					accessToken: async (input): Promise<Record<string, unknown>> => {
-						if (
-							machineLogin !== undefined &&
-							parseMachineEnrollmentMetadata(input.metadata) !== null
-						)
-							return {};
-						return personAccessTokenClaims(input, {
-							configuration: props.configuration,
-							store: props.store,
-							clock: props.platform.clock,
-						});
-					},
-				},
-			},
-		],
-		loginPage: '/sign-in',
-		consentPage: '/consent',
-		// Refresh exists only for the fleet CLI client's grants (t15e); the release fence
-		// lets a refresh credential out for no other client or profile.
-		grantTypes: ['authorization_code', 'client_credentials', 'refresh_token'],
-		scopes: [
-			'tool-portal:agent',
-			'tool-portal:management',
-			'fleet:admin',
-			'offline_access',
-			'web:session',
-		],
-		allowDynamicClientRegistration: false,
-		cachedTrustedClients: new Set<string>(),
-		enforcePerClientResources: true,
-		accessTokenExpiresIn:
-			machineLogin === undefined
-				? props.configuration.accessTokenSeconds
-				: MACHINE_ACCESS_TOKEN_TTL_SECONDS,
-		m2mAccessTokenExpiresIn: props.configuration.accessTokenSeconds,
-		scopeExpirations: {
-			'tool-portal:agent': scopeLifetime,
-			'tool-portal:management': scopeLifetime,
-			'fleet:admin': scopeLifetime,
-		},
-		resources: [
-			...(props.configuration.firstPartyWebClients ?? []).map((client) => ({
-				identifier: client.audience,
-				accessTokenTtl: Math.min(props.configuration.accessTokenSeconds, 300),
-				allowedScopes: ['web:session'],
-			})),
-			...(machineLogin === undefined
-				? []
-				: [
-						{
-							identifier: machineLogin.machineAudience,
-							accessTokenTtl: MACHINE_ACCESS_TOKEN_TTL_SECONDS,
-							refreshTokenTtl: MACHINE_REFRESH_TOKEN_TTL_SECONDS,
-							allowedScopes: ['offline_access'],
-						},
-					]),
-			{
-				identifier: props.configuration.managementAudience,
-				accessTokenTtl: props.configuration.accessTokenSeconds,
-				allowedScopes: ['tool-portal:management'],
-			},
-			// Person-fleet tokens are always key-bound: central verifies the DPoP proof itself.
-			{
-				identifier: props.configuration.centralAdminAudience,
-				accessTokenTtl: props.configuration.accessTokenSeconds,
-				// Better Auth stores a refresh row with the scopes this list admits; without
-				// offline_access a refresh could not rotate (t15e). Central ignores `scope`.
-				allowedScopes: ['fleet:admin', 'offline_access'],
-				dpopBoundAccessTokensRequired: true,
-			},
-		],
-		generateClientId: () => props.generatedClientId ?? props.platform.ids.nextId(),
-		generateClientSecret: () => {
-			const clientId = props.generatedClientId;
-			if (!props.configuration.firstPartyWebClients?.some((client) => client.clientId === clientId))
-				return generateRandomString(32);
-			const secret =
-				clientId === undefined ? undefined : props.firstPartyWebClientSecrets?.[clientId];
-			if (secret === undefined || secret.length < 32)
-				throw new APIError('SERVICE_UNAVAILABLE', { message: 'web-client-secret-unavailable' });
-			return secret;
-		},
-		clientPrivileges: async ({ user, session }) => ownerPrivilege(user?.id, session?.id),
-		resourcePrivileges: async ({ user, session }) => ownerPrivilege(user?.id, session?.id),
-		async customAccessTokenClaims({ user, metadata, resources }): Promise<Record<string, unknown>> {
-			if (machineLogin !== undefined && parseMachineEnrollmentMetadata(metadata) !== null)
-				return {};
-			if (user !== undefined && user !== null) {
-				const requestedWorkspaces = await Promise.all(
-					(resources ?? []).map((identifier: string) => workspaces.read(identifier)),
-				);
-				if (requestedWorkspaces.some((resource) => resource !== null))
-					throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
-				if (!(await persons.ensurePersonActive(user.id)))
-					throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-				return {};
-			}
-			const registration = agentRegistrationMetadataSchema.safeParse(metadata);
-			if (!registration.success || props.tokenClientId === undefined)
-				throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
-			const current = await agents.read(props.tokenClientId);
-			if (
-				current === null ||
-				current.disabled ||
-				!current.registrationComplete ||
-				current.metadata.organizationId !== registration.data.organizationId
-			)
-				throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
-			if (resources?.length !== 1) throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
-			const identifier = resources[0];
-			if (identifier === undefined || !current.resourceIds.includes(identifier))
-				throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
-			const resource = await workspaces.read(identifier);
-			if (
-				resource === null ||
-				!workspaceResourceHasIssuancePolicy(resource) ||
-				resource.metadata.organizationId !== current.metadata.organizationId
-			)
-				throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
-			return {
-				organization_id: current.metadata.organizationId,
-				workspace_id: resource.metadata.workspaceId,
-			};
-		},
-		customTokenResponseFields: async ({
-			metadata,
-			verificationValue,
-			user,
-		}): Promise<Record<string, unknown>> => {
-			const webClient = props.configuration.firstPartyWebClients?.find(
-				(client) => client.clientId === verificationValue?.query.client_id,
-			);
-			if (webClient !== undefined) {
-				if (user === undefined || user === null || verificationValue?.sessionId === undefined)
-					throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-				const factors = requireStoredValue(
-					await props.store.factors.readSession(
-						personIdSchema.parse(user.id),
-						uuid7Schema.parse(verificationValue.sessionId),
-					),
-				);
-				const query = verificationValue.query;
-				const acr =
-					query.acr_values === undefined
-						? undefined
-						: z
-								.enum(['urn:switchboard:2fa:any', 'urn:switchboard:2fa:passkey'])
-								.parse(query.acr_values);
-				if (
-					factors === null ||
-					!webAuthorizationFactorSatisfied({
-						query: {
-							...(query.max_age === undefined ? {} : { max_age: query.max_age }),
-							...(acr === undefined ? {} : { acr_values: acr }),
-						},
-						confirmation: factors.confirmation,
-						now: props.platform.clock.now(),
-					})
-				)
-					throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-				props.requestState.webSessionGrant = {
-					kind: 'web',
-					query: webAuthorizationQuerySchema.parse(query),
-					personId: personIdSchema.parse(user.id),
-					sessionId: uuid7Schema.parse(verificationValue.sessionId),
-				};
-			}
-			const enrollment = parseMachineEnrollmentMetadata(metadata);
-			return enrollment === null || machineLogin === undefined
-				? {}
-				: { machine_client_id: enrollment.enrollmentId };
-		},
-	});
+	const oauthProviderPlugin = createOAuthProvider(props);
 	const options: SignInProviderOptions = {
 		rateLimit: {
 			enabled: true,
@@ -552,6 +351,9 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 									...value.data,
 									query: {
 										...value.data.query,
+										...(original.min_auth_time === undefined
+											? {}
+											: { min_auth_time: original.min_auth_time }),
 										...(original.max_age === undefined ? {} : { max_age: original.max_age }),
 										...(original.acr_values === undefined
 											? {}
