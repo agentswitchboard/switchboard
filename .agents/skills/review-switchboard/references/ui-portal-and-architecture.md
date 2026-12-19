@@ -85,17 +85,17 @@ The owner-settled design system `UI-C1`–`UI-C4` shipped in #143 and #144; #156
 
 - **Trigger:** A diff edits `packages/switchboard-ui/src/tokens/semantic-tones.ts`, adds or changes a `Badge` `variant`, or gives a status, role or workspace label a new color.
 - **Check:** Status color comes from the six `SEMANTIC_TONES` (`neutral`, `info`, `positive`, `warning`, `destructive`, `composer`), each kept to its one meaning (`UI-C1`). A seventh tone, or one tone reused for a second meaning, is a design-system change that needs the owner.
-- **Source:** `semantic-tones.ts`; `ui/badge.tsx` (its variants are `semanticBadgeToneClasses`); `UI-C1` in #143 and #144.
-- **Insufficient:** Typecheck and `@shadcn/lint` prove a valid token is used, not that it means the right thing. Read the meaning in the frames ([ui-taste-review.md](ui-taste-review.md) dimension 3).
+- **Source:** `semantic-tones.ts`; `ui/badge.tsx` (its variants are `semanticBadgeToneClasses`); the static AST gate `packages/switchboard-auth-ui/src/ui-semantic-color-and-safety-gates.unit.test.ts`, which rejects `accent` badges, `positive` pressed toggles and hand-made success alerts across `switchboard-ui`, `switchboard-auth-ui`, `switchboard-genui`, `oauth-approval-ui`, `switchboard-ui-demo` and `sign-in-core/src/pages`; `UI-C1` in #143 and #144.
+- **Insufficient:** Typecheck, `@shadcn/lint` and the AST gate prove a valid token is used and the known misuses are absent, not that a tone means the right thing. Read the meaning in the frames ([ui-taste-review.md](ui-taste-review.md) dimension 3).
 - **Retire:** When a test binds each domain state to its tone, or the owner replaces `UI-C1`.
 
 **`UI-CONFIRM-TIERS`**
 
 - **Trigger:** A diff adds or changes a destructive or irreversible action, calls `window.confirm`, or edits `ui/destructive-confirm-dialog.tsx` or an `ArmedActionButton` caller.
 - **Check:** An irreversible action arms first, then confirms in `DestructiveConfirmDialog`, which names the target, the consequence and whether it can be undone. No `window.confirm`. A confirmed action cannot fire twice.
-- **Source:** `packages/switchboard-ui/src/ui/destructive-confirm-dialog.tsx`; `UI-C1`–`UI-C4` in #143 and #144.
-- **Insufficient:** A single-click component test. Require the double-activation and keyboard (Enter) bypass cases for the changed caller.
-- **Retire:** When a source gate rejects `window.confirm` and every destructive caller has a double-fire test.
+- **Source:** `packages/switchboard-ui/src/ui/destructive-confirm-dialog.tsx`; the static AST gate `packages/switchboard-auth-ui/src/ui-semantic-color-and-safety-gates.unit.test.ts`, which already rejects global `confirm` calls (`window.confirm`, `globalThis.confirm`, unbound `confirm`) across the six UI scopes and flags `DestructiveConfirmDialog` / `ConfirmedDestructiveButton` uses with empty consequences or reversibility copy outside `switchboard-ui`; `UI-C1`–`UI-C4` in #143 and #144.
+- **Insufficient:** The static gate alone, or a single-click component test. The gate proves the dialog is used with filled copy, not how the caller behaves; require the double-activation and keyboard (Enter) bypass cases for the changed caller.
+- **Retire:** When every destructive caller has a double-fire and Enter-bypass test; the static `confirm` and copy checks already live in `ui-semantic-color-and-safety-gates.unit.test.ts`.
 
 **`UI-SHARED-CONTROLS`**
 
@@ -118,8 +118,8 @@ The owner-settled design system `UI-C1`–`UI-C4` shipped in #143 and #144; #156
 **`UI-TANSTACK-OWNERSHIP`**
 
 - **Trigger:** A diff opens a WebSocket, creates a Query client, adds or edits a `queryOptions`/mutation factory or its invalidation, adds `fetch(` or a `@tanstack/react-router` import outside `packages/sign-in-core/src/pages/**`.
-- **Check:** One app-scoped `PersonLinkStore` owns the `/ws/web` socket and is read through `useSyncExternalStore`. Central reads and writes go through the Query factories with `retry: false`, `networkMode: 'always'`, `refetchOnWindowFocus: false` and `refetchOnReconnect: false`, a closed `PersonLinkQueryError` union, query keys without `operationId` or `correlationId`, and narrow `refetchType: 'none'` invalidation. Code-based TanStack Router stays in `sign-in-core/src/pages/**`; Layer 1 and Layer 3A take neither router nor `fetch`.
-- **Source:** `packages/sign-in-core/src/pages/islands/person-link-store.unit.test.ts` (`V4`), `person-link-query-factories.unit.test.ts` (`V5`), the router and `fetch` scan in `ui-architecture-gates.unit.test.ts`; [verify-auth V3–V5](../../verify-auth/references/signed-in-spa-shell.md#person-link-persistence-and-query-layer-v3-v4-v5).
+- **Check:** One app-scoped `PersonLinkStore`, read through `useSyncExternalStore`, owns the single `/ws/web` socket across signed-in routes. Query-backed Central reads and mutations go through the TanStack Query v5 factories in `person-link-query-factories.ts`: `retry: false`, `networkMode: 'always'`, `refetchOnWindowFocus: false` and `refetchOnReconnect: false`, a closed `PersonLinkQueryError` union, query keys without `operationId` or `correlationId`, and narrow `refetchType: 'none'` invalidation. The live Approvals island's paginated queue listing, focused re-reads and `decidePersonApproval` (`live-approvals-view.tsx`, `person-approvals-calls.ts`) call Central directly over that same shared `PersonLinkStore` connection; they must not open a second socket. Code-based TanStack Router stays in `sign-in-core/src/pages/**`; Layer 1 and Layer 3A take neither router nor `fetch`.
+- **Source:** `packages/sign-in-core/src/pages/islands/person-link-query-factories.ts`; `person-link-store.unit.test.ts` (`V4`) and `person-link-query-factories.unit.test.ts` (`V5`) in the same directory; `live-approvals-view.tsx` and `person-approvals-calls.ts` for the direct Approvals calls; the router and `fetch` scan in `ui-architecture-gates.unit.test.ts`; [verify-auth V3–V5](../../verify-auth/references/signed-in-spa-shell.md#person-link-persistence-and-query-layer-v3-v4-v5).
 - **Insufficient:** A unit test with a stubbed socket cannot show single-socket reuse across routes. Require `signed-in-person-link-persistence.host.e2e.test.ts` (`V3`) on both hosts (`mintCount === 1`, `wsOpenCount === 1`).
 - **Retire:** When the owner changes the signed-in data-layer decision.
 

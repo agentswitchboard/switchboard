@@ -4,9 +4,17 @@ Load this reference (from `<policy-revision>`) when a change can alter what a Sw
 
 This file is the single home of Switchboard's screenshots-first taste and craft checklist. The capture recipe, measurement definitions, hard-fail thresholds, 6-axis critique and verdict template live in [verify-auth `ui-taste-and-flow.md`](../../verify-auth/references/ui-taste-and-flow.md); cite them from there instead of restating them. The code rules for the same surfaces are in [ui-portal-and-architecture.md](ui-portal-and-architecture.md) §4–§5b.
 
+## Capture routes
+
+Deciding frames must show the surface the change renders.
+
+- **Storyboard journeys.** When a rendered change reaches one of the six storyboard journeys (`journeyRoutes` in `packages/sign-in-test-support/src/ui-taste/ui-taste-contracts.ts`: `/sign-in`, `/approvals`, `/organization-admin`, `/machines`, `/people`, `/me`), run `pnpm verify:sign-in:ui-taste --engine both`.
+- **Every other rendered surface.** `/device`, `packages/switchboard-ui-demo/**`, `packages/oauth-approval-ui/**`, and component changes that none of the six journeys renders need full-resolution deciding frames captured from that surface's own local harness, browser suite or live preview, at the same head SHA. Name the capture route and the viewports used.
+- **No borrowed frames.** A green storyboard whose journeys never render the affected surface proves nothing about it. Missing deciding frames for the affected surface keep Quality `UNKNOWN`.
+
 ## Order of inspection
 
-1. The 🔬 Verifier captures full-resolution PNGs for Chromium at 4× CPU slowdown and WebKit with the iPhone 15 Pro profile (`pnpm verify:sign-in:ui-taste --engine both`), from the named head SHA, covering the 360 px `phone-narrow` profile as well as `phone-portrait`, `phone-landscape` and `desktop`.
+1. The 🔬 Verifier captures full-resolution PNGs from the named head SHA through the capture route above. For the storyboard, that is Chromium at 4× CPU slowdown and WebKit across all four viewport profiles. WebKit `phone-portrait` uses Playwright's `iPhone 15 Pro` device preset; WebKit `phone-narrow` (360 px), `phone-landscape` and `desktop` use the explicit profiles from `viewportFor` (`ui-taste-contracts.ts`), applied in `withStoryboardPage` (`packages/sign-in-test-support/src/ui-taste/ui-taste-runner.ts`).
 2. A fresh 🔎 Delivery Reviewer using Claude Opus 5.5 with no prior conversation opens the deciding PNGs and the accepted visual references **before reading test results, gate summaries or the author's claims**.
 3. Only then read `ui-taste-report.json`, advisory signals and test output, and reconcile them with what the frames show.
 
@@ -25,7 +33,7 @@ Judge each from the frames. A green measurement supports a dimension; it never r
 5. **Interaction flow, focus and motion.** Read `01-before` → `02-mid-transition` → `03-settled` → `04-return` as one movement: no layout snaps, ghost layers or unclosed overlays. Cmd+K takes keyboard focus immediately on first activation, from both the button tap and the shortcut, accepts typing and Enter at once, and Escape returns focus cleanly ([ui-portal-and-architecture.md](ui-portal-and-architecture.md) §5a). Check cold-load timing on `/approvals` against the populated Mobile WAN case in [verify-auth `page-performance.md`](../../verify-auth/references/page-performance.md) (§5b).
 6. **Honest states and copy.** After opening the screenshots, compare the action labels with `approval-step-up-freshness.ts` in both fresh and stale states. Flag a passkey prompt when step-up already satisfies the action. Match queue session IDs and remaining time to live data: `sessionAdmission` rows show a short Session ID, and expiry reads as time left, never an age-like bare duration. Waiting shows only waiting requests; a decided card is never listed as Waiting. Unavailable never renders as empty, and frames carry no placeholder slop (`lorem ipsum`, `TODO:`, `undefined`, `NaN`) ([ui-portal-and-architecture.md](ui-portal-and-architecture.md) §5 and §5b).
 7. **Separate Working and Quality verdicts.** Record **Working** and **Quality** separately. Reject Quality for visible craft defects even when automated checks pass. Missing current frames, or frames captured before the last edit that can change what renders, leave Quality `UNKNOWN`. Apply the hard-reject list and verdict template in [verify-auth `ui-taste-and-flow.md`](../../verify-auth/references/ui-taste-and-flow.md); `working PASS, quality UNKNOWN` is never "UI ready".
-8. **Device-emulation boundary.** Playwright WebKit `iPhone 15 Pro` does not observe native touch scroll-chaining, physical iOS Safari toolbar and rubber-band behavior, keyboard resize, or hosted Cloudflare edge latency ([verify-auth "Device emulation boundary"](../../verify-auth/references/ui-taste-and-flow.md#device-emulation-boundary)). A mobile claim that depends on one of these names it as unverified.
+8. **Device-emulation boundary.** Playwright WebKit (including the `iPhone 15 Pro` preset) does not observe native touch scroll-chaining, physical iOS Safari toolbar and rubber-band behavior, keyboard resize, or hosted Cloudflare edge latency ([verify-auth "Device emulation boundary"](../../verify-auth/references/ui-taste-and-flow.md#device-emulation-boundary)). A mobile claim that depends on one of these names it as unverified.
 
 ## Public-repo screenshot hygiene
 

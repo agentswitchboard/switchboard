@@ -6,7 +6,7 @@ Cold-load Chromium performance verification for Switchboard sign-in pages, cover
 
 - **Public origin loop (`pnpm verify:sign-in:perf`)**: proves that cold, signed-out Chromium navigations to the requested public sign-in routes return HTTP `200` on the exact URL, finish font loading, record numeric navigation/payload/health observations, and stay within an optional JavaScript transfer budget (`--max-js-bytes`).
 - **Local dual-host all-pages E2E (`page-performance.host.e2e.test.ts`)**: proves that all six sign-in pages (`/sign-in`, `/me`, `/organization-admin`, `/people`, `/approvals`, `/device`) render cleanly in fresh Chromium contexts on both Node (SQLite) and Cloudflare `workerd` (D1) with module preloads, first contentful paint and a useful-interaction mark, and without console errors, page errors, failed asset requests, duplicate JavaScript requests, duplicate session fetches, duplicate WebSocket token mints/connections, or excessive JavaScript payload growth.
-- **Populated `/approvals` cold load under Mobile WAN (same file, Cloudflare leg)**: proves that a populated `/approvals` queue reaches first and largest contentful paint and its first enabled approval row under throttled network and CPU, within the same structural bounds.
+- **Populated `/approvals` cold load under Mobile WAN (same file, Cloudflare leg)**: proves that a populated `/approvals` queue reaches first and largest contentful paint and renders its first enabled approval row under throttled network and CPU, within the same structural bounds. It does not activate the row.
 
 ## Prerequisites
 
@@ -46,7 +46,7 @@ The suite bootstraps an owner admin session and a stand-in Central approvals Web
 - Signed-out: `/sign-in` (Turnstile script stubbed so readiness does not depend on the external vendor network)
 - Signed-in: `/me`, `/organization-admin`, `/people`, `/approvals`, `/device`
 
-A second case, `measures populated /approvals cold-load paint and TTUI under mobile WAN throttling`, runs only on `cloudflare` (it is skipped when `SIGN_IN_TEST_HOST=node`). It seeds the stand-in Central with one waiting provider approval, one ended approval and one pending `sessionAdmission` session approval, then measures `/approvals` once in a `393×852` context with CDP network and CPU emulation (`latencyMs: 80`, `downloadBytesPerSec: 1_250_000`, `uploadBytesPerSec: 250_000`, `cpuThrottleRate: 4`). Readiness waits for the first `[data-approval-row]`; `timeToUsefulInteractionMs` is the animation frame after the first `[data-approval-row]:not([disabled])` appears.
+A second case, `measures populated /approvals cold-load paint and TTUI under mobile WAN throttling`, runs only on `cloudflare` (it is skipped when `SIGN_IN_TEST_HOST=node`). It seeds the stand-in Central with one waiting provider approval, one ended approval and one pending `sessionAdmission` session approval, then measures `/approvals` once in a `393×852` context with CDP network and CPU emulation (`latencyMs: 80`, `downloadBytesPerSec: 1_250_000`, `uploadBytesPerSec: 250_000`, `cpuThrottleRate: 4`). Readiness waits for the first `[data-approval-row]`. With this case's `usefulSelector`, `timeToUsefulInteractionMs` records the next `requestAnimationFrame` timestamp after `[data-approval-row]:not([disabled])` first matches. It marks row availability; the test does not click or activate the row, so no response to interaction is measured.
 
 ## Collected metrics
 
@@ -55,7 +55,7 @@ Each successful navigation produces a `measured` sample validated by `pagePerfor
 | Group | Fields |
 | --- | --- |
 | Navigation timing (ms) | `htmlTtfbMs` (`responseStart`), `domContentLoadedMs` (`domContentLoadedEventEnd`), `loadMs` (`loadEventEnd`) |
-| Paint & interaction (ms, nullable) | `firstContentfulPaintMs` (`first-contentful-paint` paint entry), `largestContentfulPaintMs` (last buffered `largest-contentful-paint` entry), `timeToUsefulInteractionMs` (animation frame after the case's useful selector appears; without one, the second animation frame after readiness) |
+| Paint & interaction (ms, nullable) | `firstContentfulPaintMs` (`first-contentful-paint` paint entry), `largestContentfulPaintMs` (last buffered `largest-contentful-paint` entry), `timeToUsefulInteractionMs` (with a `usefulSelector`: the next `requestAnimationFrame` timestamp after the selector first matches, a row-availability mark with no activation; without one, the default fallback resolves inside the second `requestAnimationFrame` callback using the **first** callback's timestamp, after readiness and font loading) |
 | Asset payload & counts | `jsTransferBytes`, `jsDecodedBytes`, `jsRequestCount`, `duplicateJsRequestCount` (script requests minus unique script URLs), `modulePreloadCount` (`link[rel="modulepreload"]` in the document), `cssTransferBytes`, `fontTransferBytes` |
 | Auth & WebSocket startup | `getSessionCount` (`GET /api/auth/get-session`), `wsTokenMintCount` (`POST /api/fleet/organizations/:orgId/ws/web-token`), `wsMintStartOffsetMs` (nullable), `wsMintDurationMs` (nullable), `wsConnectCount` (`ws://` or `wss://` ending in `/ws/web`) |
 | Health counters | `consoleErrors`, `pageErrors`, `failedAssetRequests` (HTTP `>= 400` or failed network request for scripts, stylesheets, fonts, images, media, manifest, or texttrack) |
