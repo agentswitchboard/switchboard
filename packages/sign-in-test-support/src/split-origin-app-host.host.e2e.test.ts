@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { initialSignInTestTime } from '#sign-in-test-support/test-fixtures/controlled-sign-in-time';
+import { confirmFreshSigningKeyStepUp } from '#sign-in-test-support/test-fixtures/fresh-signing-key-step-up';
 import { startSplitOriginAppRuntime } from '#sign-in-test-support/test-fixtures/split-origin-app-runtime';
 import {
 	withSplitOriginBrowserDiagnostics,
@@ -515,6 +516,7 @@ it('proves sibling-origin CSRF, host cookies, rotation, one SPA socket, real pas
 					})
 				).status,
 			).toBe(200);
+			await confirmFreshSigningKeyStepUp(page, runtime);
 			await page.goto(runtime.appOrigin + '/auth/login?returnTo=%2Fpeople');
 			await page.waitForURL(runtime.appOrigin + '/people');
 			const rotated = (await context.cookies(runtime.appOrigin)).find(

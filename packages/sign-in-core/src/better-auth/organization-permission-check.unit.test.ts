@@ -5,10 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
+	fleetPermissionPolicy,
+	fleetPermissionsForRole,
+} from '#sign-in-core/better-auth/fleet-permission-policy';
+import {
 	organizationAccessControl,
 	organizationRoles,
 } from '#sign-in-core/better-auth/organization-access-control';
-import { checkOrganizationPermission } from '#sign-in-core/better-auth/organization-permission-check';
+import {
+	organizationChoiceAllows,
+	checkOrganizationPermission,
+} from '#sign-in-core/better-auth/organization-permission-check';
+import { organizationChoiceSchema } from '#sign-in-core/contracts/organization-membership';
 import {
 	fleetPermissionSchema,
 	type FleetPermission,
@@ -105,6 +113,19 @@ beforeEach((): void => {
 });
 afterEach((): void => {
 	vi.useRealTimers();
+});
+
+it('grants workspace:joinAny only to owners in both token and navigation policies', () => {
+	expect(Object.keys(fleetPermissionPolicy.roles).toSorted()).toEqual(
+		Object.keys(organizationRoles).toSorted(),
+	);
+	for (const name of Object.keys(organizationRoles)) {
+		const role = organizationChoiceSchema.shape.role.parse(name);
+		const permission = 'workspace:joinAny';
+		expect(fleetPermissionPolicy.roles[role].includes(permission)).toBe(role === 'owner');
+		expect(fleetPermissionsForRole(role)?.includes(permission)).toBe(role === 'owner');
+		expect(organizationChoiceAllows(role, permission)).toBe(role === 'owner');
+	}
 });
 
 describe('fresh organization permission checks in a native endpoint context', () => {

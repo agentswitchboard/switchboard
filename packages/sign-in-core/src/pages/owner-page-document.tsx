@@ -49,6 +49,7 @@ export function renderOwnerPage(props: OwnerPageProps & { readonly nonce: PageNo
 				...(props.organizationSetup === undefined
 					? {}
 					: { organizationSetup: props.organizationSetup }),
+				...(props.passkeyOnlyStepUp ? { passkeyOnlyStepUp: true } : {}),
 				factorPage: props.factorPage ?? 'hidden',
 				...(props.hasEnrolledPasskey === undefined
 					? {}

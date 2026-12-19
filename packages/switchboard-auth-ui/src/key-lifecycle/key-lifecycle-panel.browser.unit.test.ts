@@ -6,7 +6,9 @@ import { page, userEvent } from 'vitest/browser';
 
 import {
 	KeyLifecyclePanel,
-	type KeyLifecyclePanelProps,
+	type SigningKeyLifecyclePanelProps,
+	type SigningKeySummary,
+	type EncryptionKeyLifecyclePanelProps,
 	type KeyGenerationSummary,
 	type KeyLifecycleSummary,
 } from './index';
@@ -57,25 +59,25 @@ const setup = {
 	kind: 'uninitialized',
 	scope,
 	custodySummary: 'Managed root',
-} satisfies KeyLifecyclePanelProps['view'];
+} satisfies EncryptionKeyLifecyclePanelProps['view'];
 
 let root: Root | undefined;
 
 function mount(
-	overrides: Partial<KeyLifecyclePanelProps> = {},
-): (next: Partial<KeyLifecyclePanelProps>) => void {
+	overrides: Partial<EncryptionKeyLifecyclePanelProps> = {},
+): (next: Partial<EncryptionKeyLifecyclePanelProps>) => void {
 	const container = document.createElement('div');
 	container.className = 'mx-auto w-full max-w-5xl p-4';
 	document.body.append(container);
 	const mounted = createRoot(container);
 	root = mounted;
-	const props: KeyLifecyclePanelProps = {
+	const props: EncryptionKeyLifecyclePanelProps = {
 		view: { kind: 'ready', summary },
 		authority: { kind: 'can_manage' },
 		armDelayMs: 0,
 		...overrides,
 	};
-	const render = (next: Partial<KeyLifecyclePanelProps>): void =>
+	const render = (next: Partial<EncryptionKeyLifecyclePanelProps>): void =>
 		flushSync((): void => mounted.render(createElement(KeyLifecyclePanel, { ...props, ...next })));
 	render({});
 	return render;
@@ -355,3 +357,132 @@ it('distinguishes loading, a failed read with retry, and a genuinely empty list'
 	await expect.element(page.getByText('No active generation')).toBeVisible();
 	await expect.element(page.getByRole('button', { name: 'Rotate key' })).toBeDisabled();
 });
+
+const staged: SigningKeySummary = {
+	kid: 'signing-id-'.repeat(12),
+	shortKid: 'signing-id',
+	algorithm: 'ML-DSA-65',
+	status: 'staged',
+	lifecycleGeneration: 0,
+	stagedAtLabel: 'Monday',
+	stageReady: false,
+	stageReadyAtLabel: 'Tuesday',
+	stageRemainingLabel: '1m 2s',
+	activatedAtLabel: null,
+	gracedAtLabel: null,
+	graceEndsAtLabel: null,
+	graceRemainingLabel: null,
+	retireReady: false,
+	retiredAtLabel: null,
+	revokedAtLabel: null,
+};
+const propagated = { ...staged, stageReady: true, stageRemainingLabel: null, retireReady: true };
+const signingStates: readonly {
+	readonly name: string;
+	readonly keys: SigningKeySummary[];
+	readonly text: string;
+	readonly blocked?: boolean;
+}[] = [
+	{ name: 'empty', keys: [], text: 'Stage first key' },
+	{ name: 'propagating', keys: [staged], text: 'Ready to activate in 1m 2s' },
+	{ name: 'ready', keys: [propagated], text: 'Ready to activate' },
+	{
+		name: 'grace',
+		keys: [
+			{
+				...propagated,
+				kid: 'active-key',
+				shortKid: 'active-key',
+				status: 'active',
+				activatedAtLabel: 'Tuesday',
+			},
+			{ ...staged, status: 'grace', gracedAtLabel: 'Tuesday', graceRemainingLabel: '43s' },
+		],
+		text: 'Ready to retire in 43s',
+	},
+	{
+		name: 'revoked',
+		keys: [{ ...staged, status: 'revoked', revokedAtLabel: 'Friday' }],
+		text: 'Revoked Friday',
+	},
+	{ name: 'no passkey', keys: [propagated], blocked: true, text: 'Open Security' },
+];
+
+function mountSigning(state: (typeof signingStates)[number]): ReturnType<typeof vi.fn> {
+	const container = document.createElement('div');
+	container.className = 'mx-auto w-full max-w-5xl p-4';
+	document.body.append(container);
+	const mounted = createRoot(container);
+	root = mounted;
+	const onAction = vi.fn();
+	const props: SigningKeyLifecyclePanelProps = {
+		mode: 'signing',
+		operation: { kind: 'idle' },
+		onAction,
+		onRefresh: vi.fn(),
+		armDelayMs: 0,
+		securityHref: '#security',
+		authority: state.blocked
+			? { kind: 'read_only', reason: 'Enroll a passkey.' }
+			: { kind: 'can_manage' },
+		view: {
+			kind: state.keys.length ? 'ready' : 'uninitialized',
+			summary: {
+				scope,
+				custodySummary: 'Managed',
+				lastUpdatedLabel: 'Today',
+				keys: state.keys,
+				activeKid: state.keys.find((item) => item.status === 'active')?.kid ?? null,
+			},
+		},
+	};
+	flushSync(() => mounted.render(createElement(KeyLifecyclePanel, props)));
+	return onAction;
+}
+for (const [width, height] of [
+	[1280, 800],
+	[390, 844],
+] as const) {
+	it.each(signingStates)(
+		'keeps signing state $name within ' + String(width) + 'px',
+		async (state) => {
+			await page.viewport(width, height);
+			const onAction = mountSigning(state);
+			expect(document.body.innerText).toContain(state.text);
+			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+			for (const element of document.querySelectorAll('[data-slot="card"],li,button'))
+				expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+			checkControls();
+			if (state.name === 'propagating' || state.blocked) {
+				await expect.element(page.getByRole('button', { name: 'Activate' })).toBeDisabled();
+				await expect.element(page.getByRole('button', { name: 'Retire' })).toBeDisabled();
+			}
+			if (state.blocked)
+				await expect.element(page.getByRole('button', { name: 'Revoke' })).toBeDisabled();
+			if (state.name === 'empty') {
+				await userEvent.click(page.getByRole('button', { name: 'Stage first key' }));
+				expect(onAction).not.toHaveBeenCalled();
+				await userEvent.click(page.getByRole('button', { name: 'Confirm stage' }));
+				expect(onAction).toHaveBeenCalledExactlyOnceWith({ operation: 'stage' });
+			}
+		},
+	);
+	it.each(['Activate', 'Retire', 'Revoke'])(
+		'requires arming and dialog consent for %s at ' + String(width) + 'px',
+		async (label) => {
+			await page.viewport(width, height);
+			const onAction = mountSigning({ name: 'ready', keys: [propagated], text: '' });
+			await userEvent.click(page.getByRole('button', { name: label, exact: true }));
+			await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
+			const operation = label.toLowerCase();
+			await userEvent.click(page.getByRole('button', { name: 'Confirm ' + operation }));
+			const dialog = page.getByRole('alertdialog');
+			await expect.element(dialog).toHaveTextContent(staged.kid);
+			expect(onAction).not.toHaveBeenCalled();
+			checkControls();
+			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+			await userEvent.click(dialog.getByRole('button', { name: label + ' key' }));
+			expect(onAction).toHaveBeenCalledExactlyOnceWith({ operation, kid: staged.kid });
+		},
+	);
+}

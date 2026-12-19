@@ -3,7 +3,6 @@ import {
 	CliContinuationView,
 	CreateOrganizationView,
 	FactorSetupView,
-	FleetSetupRetryView,
 	OwnerReadyView,
 	RecoveryCodesView,
 	StepUpConfirmationView,
@@ -27,10 +26,11 @@ import { PersonOrganizationChoice } from '#sign-in-core/pages/islands/person-org
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import {
 	factorStepPending,
-	organizationSetupPendingMessage,
 	organizationTaskOf,
 	signInFlowSteps,
 } from '#sign-in-core/pages/owner-page';
+
+import { FleetSetupRetryCard } from './fleet-setup-retry-card';
 
 type OwnerReadyState = Extract<SignInIslandState, { readonly kind: 'owner-ready' }>;
 
@@ -48,60 +48,6 @@ const organizationCreateErrorSchema = z
 const ownerBootstrapResponseSchema = z.object({
 	kind: z.string(),
 });
-
-const retryProvisioningResponseSchema = z.object({
-	kind: z.string(),
-});
-
-function FleetSetupRetryCard(props: {
-	readonly organizationId: string;
-	readonly initialState: 'settingUp' | 'ready';
-}): React.ReactElement {
-	const [ready, setReady] = React.useState(props.initialState === 'ready');
-	const [message, setMessage] = React.useState(
-		props.initialState === 'ready' ? 'Ready' : organizationSetupPendingMessage,
-	);
-	const [retrying, setRetrying] = React.useState(false);
-
-	async function handleRetry(): Promise<void> {
-		if (retrying) return;
-		setRetrying(true);
-		try {
-			const response = await fetch('/api/auth/organization/retry-provisioning', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ organizationId: props.organizationId }),
-			});
-			const parsed = retryProvisioningResponseSchema.safeParse(
-				await response.json().catch((): null => null),
-			);
-			if (response.ok && parsed.success && parsed.data.kind === 'ready') {
-				setReady(true);
-				setMessage('Ready');
-			} else {
-				setMessage(
-					"Switchboard still hasn't finished setting up your organization. Try again shortly.",
-				);
-			}
-		} catch {
-			setMessage("Switchboard couldn't be reached. Try again shortly.");
-		} finally {
-			setRetrying(false);
-		}
-	}
-
-	return (
-		<FleetSetupRetryView
-			organizationId={props.organizationId}
-			message={message}
-			ready={ready}
-			retrying={retrying}
-			onRetry={(): void => {
-				void handleRetry();
-			}}
-		/>
-	);
-}
 
 /**
  * A signed-in browser person with nothing left to do on `/owner-ready` (no factor step, no
@@ -415,7 +361,14 @@ export function OwnerReadyRouteView(props: {
 			method: Exclude<StepUpPendingMethod, null>,
 			action: () => Promise<boolean>,
 		): void => {
-			if (confirmMethod !== null) return;
+			if (confirmMethod !== null || (state.passkeyOnlyStepUp && method !== 'passkey')) return;
+			const reportFailure = (fallback: string): void => {
+				const message =
+					method === 'passkey' ? 'Passkey verification did not complete. Try again.' : fallback;
+				setConfirmMethod(null);
+				setConfirmError(message);
+				toast.error(message);
+			};
 			setConfirmMethod(method);
 			setConfirmError(null);
 			void action().then(
@@ -424,14 +377,10 @@ export function OwnerReadyRouteView(props: {
 						location.assign(targetOwnerReady);
 						return;
 					}
-					setConfirmMethod(null);
-					setConfirmError('Invalid code');
-					toast.error('Invalid code');
+					reportFailure('Invalid code');
 				},
 				(): void => {
-					setConfirmMethod(null);
-					setConfirmError('Confirmation failed. Try again.');
-					toast.error('Confirmation failed. Try again.');
+					reportFailure('Confirmation failed. Try again.');
 				},
 			);
 		};
@@ -441,6 +390,20 @@ export function OwnerReadyRouteView(props: {
 			state.hasEnrolledPasskey === true && (props.webAuthnAvailable ?? browserHasWebAuthn());
 		return (
 			<StepUpConfirmationView
+				{...(state.passkeyOnlyStepUp
+					? {
+							passkeyOnly: true,
+							heading: 'Confirm with your passkey',
+							description:
+								'This action requires a passkey confirmation. Authenticator and recovery codes cannot be used.',
+							securityHref: '/me',
+							securityLinkLabel: 'Open Security',
+							noPasskeyMessage: state.hasEnrolledPasskey
+								? 'This browser cannot use passkeys. Try a browser that supports WebAuthn.'
+								: 'Enroll a passkey in Security before continuing.',
+							noticeTone: 'warning' as const,
+						}
+					: {})}
 				pendingMethod={confirmMethod}
 				errorMessage={confirmError}
 				showPasskeyOption={showPasskeyOption}
@@ -457,7 +420,7 @@ export function OwnerReadyRouteView(props: {
 				footer={
 					<div className="flex flex-col gap-3">
 						{fleetBanner}
-						{state.showNavigationLink ? (
+						{state.showNavigationLink && !state.passkeyOnlyStepUp ? (
 							<div className="flex flex-col">
 								<a href="/me" className={buttonVariants({ variant: 'ghost' })}>
 									<ArrowLeftIcon className="size-3.5" aria-hidden="true" />

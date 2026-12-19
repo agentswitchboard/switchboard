@@ -23,6 +23,14 @@ function eventLabelFor(kind: AuditRecord['kind']): string {
 			return 'Machine expired';
 		case 'stampRenewed':
 			return 'Stamp renewed';
+		case 'ticketSigningKeyStaged':
+			return 'Signing key staged';
+		case 'ticketSigningKeyActivated':
+			return 'Signing key activated';
+		case 'ticketSigningKeyRetired':
+			return 'Signing key retired';
+		case 'ticketSigningKeyRevoked':
+			return 'Signing key revoked';
 		case 'unknown':
 			return 'Organization event';
 		default:

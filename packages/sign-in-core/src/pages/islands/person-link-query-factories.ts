@@ -43,6 +43,7 @@ type CallRefusal<Name extends PersonLinkCallName> = Extract<
 >['reason'];
 type Scope = Pick<PersonLinkSnapshot, 'organizationId' | 'sessionGeneration'>;
 // Share wire names across factories and invalidation to keep the browser bundle within budget.
+const organizationTicketSigningKeys = 'organizationTicketSigningKeys';
 const listOrganizationMachines = 'listOrganizationMachines';
 const listOrganizationWorkspaces = 'listOrganizationWorkspaces';
 const readOrganizationChangeRecords = 'readOrganizationChangeRecords';
@@ -74,7 +75,7 @@ export function createSignedInQueryClient(): QueryClient {
 	return new QueryClient({ defaultOptions: { queries: options, mutations: options } });
 }
 
-function semanticParams(params: object): object {
+export function semanticParams(params: object): object {
 	return Object.fromEntries(
 		Object.entries(params).filter(([name]) => name !== 'operationId' && name !== 'correlationId'),
 	);
@@ -144,6 +145,7 @@ function readFactory<Name extends PersonLinkCallName>(call: Name): ReadFactory<N
 		queryOptions<Answered<Name>, PersonLinkQueryFailure<CallRefusal<Name>>>({
 			...options,
 			...centralReadOptions,
+			...(call === organizationTicketSigningKeys ? { staleTime: 0 } : {}),
 			queryKey: centralQueryKey(scope.sessionGeneration, scope.organizationId, call, params),
 			queryFn: read,
 		});
@@ -187,6 +189,7 @@ export const decideSessionApprovalMutationOptions = writeFactory(personSessionAp
 export const composeSendMutationOptions = writeFactory(postToThread);
 
 const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
+	[organizationTicketSigningKeys]: readFactory(organizationTicketSigningKeys),
 	[listOrganizationMachines]: organizationMachinesQueryOptions,
 	[listOrganizationWorkspaces]: boardsDirectoryQueryOptions,
 	[readOrganizationChangeRecords]: readFactory(readOrganizationChangeRecords),
@@ -201,6 +204,7 @@ const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
 	[workspaceMembership]: readFactory(workspaceMembership),
 };
 const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
+	[organizationTicketSigningKeys]: writeFactory(organizationTicketSigningKeys),
 	[setMachineWorkspaceAllowance]: setMachineWorkspaceAllowanceMutationOptions,
 	[createOrganizationWorkspace]: createWorkspaceMutationOptions,
 	[revokeOrganizationMachineEnrollment]: revokeMachineEnrollmentMutationOptions,
@@ -216,6 +220,8 @@ function invalidationTargetsForMutation(
 	call: PersonLinkCallName,
 ): 'organization-namespace' | readonly PersonLinkCallName[] {
 	switch (call) {
+		case organizationTicketSigningKeys:
+			return [organizationTicketSigningKeys, readOrganizationChangeRecords];
 		case postToThread:
 			return [listThreadPosts, listWorkspaceThreads, fetchPersonInbox];
 		case sendPersonDirectNudge:
@@ -258,9 +264,15 @@ interface QueryLinkOptions extends Pick<
 	readonly onOperationSettled?: (request: OrganizationAdminCall<PersonLinkCallName>) => void;
 }
 
-function retainedWriteKey(request: OrganizationAdminCall<PersonLinkCallName>): string | undefined {
+export function retainedWriteKey(
+	request: OrganizationAdminCall<PersonLinkCallName>,
+): string | undefined {
 	const { call, body } = request;
 	switch (call) {
+		case organizationTicketSigningKeys:
+			return 'operationId' in body && 'operation' in body
+				? JSON.stringify([call, body.operation, 'kid' in body ? body.kid : null])
+				: undefined;
 		case decidePersonApproval:
 			return 'requestId' in body ? call + body.requestId : undefined;
 		case personSessionApproval:
@@ -340,7 +352,13 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 				'result' in outcome.answer &&
 				outcome.answer.result === 'refused' &&
 				outcome.answer.reason.kind === 'secondFactorRequired';
+			const needsFreshPasskey =
+				outcome.kind === 'answered' &&
+				'result' in outcome.answer &&
+				outcome.answer.result === 'refused' &&
+				outcome.answer.reason.kind === 'freshPasskeyRequired';
 			const keepRetainedOperationId =
+				needsFreshPasskey ||
 				outcome.kind === 'unavailable' ||
 				outcome.kind === 'not-confirmed' ||
 				(outcome.kind === 'link-refused' && outcome.reason.kind === 'centralFault') ||
