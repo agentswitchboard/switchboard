@@ -17,6 +17,26 @@ const organization = {
 	role: 'owner',
 } as const;
 
+function createInMemoryStorage(): Storage {
+	const entries = new Map<string, string>();
+	return {
+		get length(): number {
+			return entries.size;
+		},
+		key: (index: number): string | null => Array.from(entries.keys())[index] ?? null,
+		getItem: (key: string): string | null => entries.get(key) ?? null,
+		setItem(key: string, value: string): void {
+			entries.set(key, value);
+		},
+		removeItem(key: string): void {
+			entries.delete(key);
+		},
+		clear(): void {
+			entries.clear();
+		},
+	};
+}
+
 it.each(['transfer', 'submit', 'fold', 'pill'])(
 	'handles %s while the first ask is loading under StrictMode',
 	async (method) => {
@@ -31,6 +51,8 @@ it.each(['transfer', 'submit', 'fold', 'pill'])(
 		document.body.append(container);
 		const root = createRoot(container);
 		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+		const storage = createInMemoryStorage();
+		vi.stubGlobal('localStorage', storage);
 		const personId = 'person-synthetic-avery';
 		const placementKey = agentSurfacePlacementStorageKey(personId, organization.organizationId);
 		const folded = method === 'fold' || method === 'pill';
@@ -58,7 +80,7 @@ it.each(['transfer', 'submit', 'fold', 'pill'])(
 		}
 		try {
 			if (method === 'pill') {
-				localStorage.setItem(
+				storage.setItem(
 					placementKey,
 					JSON.stringify({
 						location: 'floating',
@@ -166,7 +188,6 @@ it.each(['transfer', 'submit', 'fold', 'pill'])(
 			if (method === 'submit') expect(answers[0]?.signal.aborted).toBe(false);
 		} finally {
 			await act(async () => root.unmount());
-			localStorage.removeItem(placementKey);
 			container.remove();
 			vi.unstubAllGlobals();
 		}

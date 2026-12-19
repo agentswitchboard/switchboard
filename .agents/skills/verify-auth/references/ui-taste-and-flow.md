@@ -133,7 +133,7 @@ Open `storyboard-index.html`, inspect the deciding full-resolution PNG frames fo
 3. **Motion, Scroll Rhythm & Settled State**
    - `01-before` → `02-mid-transition` → `03-settled` → `04-return` progresses cleanly with no jarring layout snaps (`pageLoadCls`, `clsNeedsImprovement`, `interactionCls`), ghost layers, unclosed overlays, or jerky scroll recovery (`p95FrameMs`, `droppedFramesOver32Ms`).
 4. **Touch & Mobile Ergonomics**
-   - Phone inputs render at `>= 16px` (preventing iOS Safari focus zoom), primary tap controls stay reachable above the bottom tab bar, and `compactTouchTargets` are checked for crowding or accidental-tap risk on narrow phones.
+   - App-mode viewport lock (`maximum-scale=1`, `user-scalable=no`) holds on phones while text inputs stay readable (`>= 12px`) and compact, primary tap controls stay reachable above the bottom tab bar, and `compactTouchTargets` are checked for crowding or accidental-tap risk on narrow phones.
 5. **Copy Discipline & Anti-Slop**
    - Headings, actions, counts, and status lines are concise, legible, and truthful to the domain; zero mid-word email splits, zero unreadable truncations, zero raw internal leaks, and zero `copySlopFlags` (`lorem ipsum`, `TODO:`, `undefined`, `NaN`).
 6. **Edge States & Honest Empty/Error Surfaces**
