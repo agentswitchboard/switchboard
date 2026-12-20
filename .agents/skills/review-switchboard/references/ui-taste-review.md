@@ -38,7 +38,7 @@ Judge each from the frames. A green measurement supports a dimension; it never r
 
 ## Watch items (advisory — not part of the Quality verdict until adopted)
 
-Record findings here as advisory observations. Neither watch item can cause a Quality `FAIL` until the owner adopts it.
+Report watch-item observations under `Advisory (watch: <ID>)`, separate from `Blocking` and `Non-blocking` findings. Neither watch item can cause a Quality `FAIL` until the owner adopts it.
 
 ### UI-COMP-01a. Actionable error copy (candidate extension to dimension 6)
 
