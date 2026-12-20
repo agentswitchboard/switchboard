@@ -2,11 +2,11 @@
 import {
 	ApprovalsHomeView,
 	CliDeviceLoginApprovalCard,
+	CliDeviceStepUpView,
 	CliDeviceWrongOrganizationCard,
 	CliDeviceApprovedCard,
 	DeviceDecisionMessageCard,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
-import { Card } from '@agent-collaboration/switchboard-ui';
 import { useState, useRef, type ReactElement } from 'react';
 
 import {
@@ -26,10 +26,10 @@ type Review = Extract<CliDeviceLookupResult, { kind: 'review' }>;
 type EntryView =
 	| { kind: 'enter' }
 	| Exclude<CliDeviceLookupResult, { kind: 'machine-device' }>
-	| { kind: 'step-up'; review: Review }
+	| { kind: 'step-up'; review: Review; attempt: number }
 	| { kind: 'approved'; userCode: string; organizationName: string }
 	| { kind: 'denied' }
-	| { kind: 'expired' | 'unavailable' };
+	| { kind: 'expired' | 'unavailable' | 'not-member' | 'organization-changed' };
 
 async function post(path: string, body: Record<string, string>): Promise<Response> {
 	return fetch('/api/auth/' + path, {
@@ -43,7 +43,6 @@ export function ManualDeviceEntry(props: {
 	readonly state: Extract<DeviceApprovalPageState, { kind: 'enter' }>;
 	readonly mode: Extract<DeviceApprovalMode, { kind: 'interactive' }>;
 	readonly organizationName: string;
-	readonly approvalsHref: string;
 }): ReactElement {
 	const { mode, state } = props;
 	const [view, setView] = useState<EntryView>({ kind: 'enter' });
@@ -75,17 +74,36 @@ export function ManualDeviceEntry(props: {
 			const response = await post('cli-device/' + action, { userCode });
 			if (response.status === 401) return mode.onSessionEnded('/device');
 			const body: unknown = await response.json();
-			if (response.status === 403 && view.kind === 'review' && action === 'approve') {
+			const activeReview =
+				view.kind === 'review' ? view : view.kind === 'step-up' ? view.review : null;
+			if (response.status === 403 && activeReview !== null && action === 'approve') {
 				const reason = cliDeviceRefusalReasonSchema.safeParse(
 					body && typeof body === 'object' && 'reason' in body ? body.reason : null,
 				);
-				if (reason.success && reason.data.kind === 'secondFactorRequired') {
-					setView({ kind: 'step-up', review: view });
-					return;
-				}
-				if (reason.success && reason.data.kind === 'secondFactorNotEnrolled') {
-					setView({ ...view, enrollment: 'never-enrolled' });
-					return;
+				if (reason.success) {
+					switch (reason.data.kind) {
+						case 'secondFactorRequired':
+							// A completed confirmation stays busy until unmounted. Give a new challenge a fresh form.
+							setView({
+								kind: 'step-up',
+								review: activeReview,
+								attempt: view.kind === 'step-up' ? view.attempt + 1 : 1,
+							});
+							return;
+						case 'secondFactorNotEnrolled':
+							setView({ ...activeReview, enrollment: 'never-enrolled' });
+							return;
+						case 'notMember':
+							setView({ kind: 'not-member' });
+							return;
+						case 'wrongOrganization':
+							setView({ kind: 'organization-changed' });
+							return;
+						case 'expired':
+						case 'alreadyDecided':
+							setView({ kind: 'expired' });
+							return;
+					}
 				}
 			}
 			if (response.status !== 200) {
@@ -163,10 +181,11 @@ export function ManualDeviceEntry(props: {
 			);
 		case 'step-up':
 			return (
-				<Card padding="md" data-device-page-state="confirm-again">
+				<CliDeviceStepUpView>
 					<StepUpConfirmation
+						key={view.attempt}
 						heading="Confirm it's you"
-						description="Confirm to approve this CLI sign-in."
+						description={`Confirm to approve CLI sign-in for ${view.review.organizationName} (${formatDeviceUserCode(view.review.userCode)}).`}
 						{...(mode.confirmPasskey ? { confirmPasskey: mode.confirmPasskey } : {})}
 						verify={(factor) =>
 							factor.factor === 'app' && mode.verifyAppCode
@@ -181,14 +200,13 @@ export function ManualDeviceEntry(props: {
 							} else setView(view.review);
 						}}
 					/>
-				</Card>
+				</CliDeviceStepUpView>
 			);
 		case 'approved':
 			return (
 				<CliDeviceApprovedCard
 					organizationName={view.organizationName}
 					userCode={formatDeviceUserCode(view.userCode)}
-					approvalsHref={props.approvalsHref}
 				/>
 			);
 		case 'denied':
@@ -198,6 +216,26 @@ export function ManualDeviceEntry(props: {
 					title="CLI sign-in denied"
 					message="The CLI won't be signed in. You can close this page."
 					tone="info"
+					actionLabel="Enter a different code"
+					onAction={enter}
+				/>
+			);
+		case 'not-member':
+		case 'organization-changed':
+			return (
+				<DeviceDecisionMessageCard
+					state={view.kind}
+					title={
+						view.kind === 'not-member'
+							? "You're not a member of this organization"
+							: 'Review your organization'
+					}
+					message={
+						view.kind === 'not-member'
+							? 'This account cannot approve CLI sign-in for that organization.'
+							: 'Your active organization changed. Enter the code again to switch and review.'
+					}
+					tone={view.kind === 'not-member' ? 'destructive' : 'info'}
 					actionLabel="Enter a different code"
 					onAction={enter}
 				/>

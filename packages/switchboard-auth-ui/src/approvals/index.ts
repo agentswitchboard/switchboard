@@ -17,6 +17,7 @@ export {
 export {
 	ApprovalsHomeView,
 	CliDeviceLoginApprovalCard,
+	CliDeviceStepUpView,
 	CliDeviceWrongOrganizationCard,
 	CliDeviceApprovedCard,
 	DeviceApprovedCard,

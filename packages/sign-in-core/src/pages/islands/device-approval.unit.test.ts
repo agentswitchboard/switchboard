@@ -599,10 +599,17 @@ it('switches organization, repeats manual lookup, and retries approval only afte
 		await vi.dynamicImportSettled();
 	});
 	expect(calls).toHaveLength(4);
+	expect(pageText()).toContain('Confirm to approve CLI sign-in for Research (ABCD-EFGH).');
+	const confirmation = document.querySelector<HTMLElement>(
+		'[data-device-page-state="confirm-again"]',
+	);
+	expect(confirmation?.dataset.sbView).toBe('device-approval');
+	expect(confirmation?.firstElementChild?.id).toBe('step-up');
 	await React.act(async () => {
 		button('step-up-passkey').click();
 	});
 	await until('CLI approved', () => pageText().includes('CLI sign-in approved'));
+	expect(document.querySelector('[data-device-page-state="cli-approved"] a')).toBeNull();
 	expect(calls.slice(1)).toEqual([
 		'POST /api/auth/organization/set-active ' + JSON.stringify({ organizationId }),
 		'POST /api/auth/cli-device/lookup {"userCode":"ABCDEFGH"}',
@@ -624,3 +631,94 @@ it('shows enrolled-factor guidance and keeps denial available without enrollment
 	expect(pageText()).toContain('CLI sign-in denied');
 	expect(calls[1]).toBe('POST /api/auth/cli-device/deny {"userCode":"ABCDEFGH"}');
 });
+
+function approvalRefusal(reason: Record<string, unknown>): Response {
+	return Response.json({ error: 'access_denied', reason }, { status: 403 });
+}
+
+async function clickCliApproval(): Promise<void> {
+	await React.act(async () => {
+		button('cli-device-approve').click();
+	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+}
+
+async function confirmCliPasskey(): Promise<void> {
+	await React.act(async () => {
+		button('step-up-passkey').click();
+	});
+}
+
+const factorRequired = { kind: 'secondFactorRequired', withinSeconds: 900 };
+
+it('returns to a disabled approval and Security link if enrollment is lost during step-up', async () => {
+	installStepUpBrowserPrimitives();
+	const calls = await enterCliCode([
+		Response.json(cliReview),
+		approvalRefusal(factorRequired),
+		approvalRefusal({ kind: 'secondFactorNotEnrolled' }),
+	]);
+	await clickCliApproval();
+	await confirmCliPasskey();
+	expect(calls).toHaveLength(3);
+	expect(button('cli-device-approve').disabled).toBe(true);
+	expect(button('cli-device-deny').disabled).toBe(false);
+	expect(document.querySelector('a')?.getAttribute('href')).toBe('/me');
+});
+
+it('keeps a repeated step-up challenge actionable on retry', async () => {
+	installStepUpBrowserPrimitives();
+	const calls = await enterCliCode([
+		Response.json(cliReview),
+		approvalRefusal(factorRequired),
+		approvalRefusal(factorRequired),
+		Response.json({
+			kind: 'approved',
+			organizationName: cliReview.organizationName,
+			userCode: cliReview.userCode,
+		}),
+	]);
+	await clickCliApproval();
+	await confirmCliPasskey();
+	expect(button('step-up-passkey').disabled).toBe(false);
+	await confirmCliPasskey();
+	expect(calls).toHaveLength(4);
+	expect(pageText()).toContain('CLI sign-in approved');
+});
+
+it.each([
+	{
+		reason: { kind: 'wrongOrganization', targetOrganizationId: organizationId },
+		afterStepUp: false,
+		message: 'Your active organization changed. Enter the code again to switch and review.',
+	},
+	{
+		reason: { kind: 'notMember' },
+		afterStepUp: true,
+		message: 'This account cannot approve CLI sign-in for that organization.',
+	},
+])(
+	'explains $reason.kind on approval and offers clean code entry',
+	async ({ reason, afterStepUp, message }) => {
+		installStepUpBrowserPrimitives();
+		const calls = await enterCliCode([
+			Response.json(cliReview),
+			...(afterStepUp ? [approvalRefusal(factorRequired)] : []),
+			approvalRefusal(reason),
+		]);
+		await clickCliApproval();
+		if (afterStepUp) await confirmCliPasskey();
+		expect(pageText()).toContain(message);
+		const retry = Array.from(document.querySelectorAll('button')).find(
+			(candidate) => candidate.textContent === 'Enter a different code',
+		);
+		if (!retry) throw new Error('Missing code entry action');
+		await React.act(async () => {
+			retry.click();
+		});
+		expect(document.querySelector<HTMLInputElement>('#device-code-entry')?.value).toBe('');
+		expect(calls).toHaveLength(afterStepUp ? 3 : 2);
+	},
+);

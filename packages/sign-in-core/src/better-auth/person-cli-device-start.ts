@@ -21,18 +21,19 @@ export function deviceRequestError(error: 'invalid_request' | 'invalid_client'):
 	return Response.json({ error }, { status: 400, headers });
 }
 
-export function parseDeviceForm(
-	request: Request,
-	body: URLSearchParams,
-	configuration: Pick<
+export function parseDeviceForm(props: {
+	readonly request: Request;
+	readonly body: URLSearchParams;
+	readonly configuration: Pick<
 		SignInHttpConfiguration['configuration'],
 		'ownerFleetCliClientId' | 'centralAdminAudience'
-	>,
-	phase: 'start' | 'poll',
-):
+	>;
+	readonly phase: 'start' | 'poll';
+}):
 	| z.infer<typeof personCliDeviceCodeRequestSchema>
 	| z.infer<typeof personCliDeviceTokenRequestSchema>
 	| null {
+	const { request, body, configuration, phase } = props;
 	if (
 		request.method !== 'POST' ||
 		new URL(request.url).search !== '' ||
@@ -65,7 +66,7 @@ export async function handlePersonCliDeviceCodeStart(
 		!form.getAll('client_id').includes(configuration.ownerFleetCliClientId)
 	)
 		return null;
-	const body = parseDeviceForm(request, form, configuration, 'start');
+	const body = parseDeviceForm({ request, body: form, configuration, phase: 'start' });
 	if (!body || !('organization_id' in body)) return deviceRequestError('invalid_request');
 	const client = requireStoredValue(await store.bootstrap.readClient(body.client_id));
 	if (!client || client.disabled || !client.grantTypes?.includes(DEVICE_CODE_GRANT_TYPE))

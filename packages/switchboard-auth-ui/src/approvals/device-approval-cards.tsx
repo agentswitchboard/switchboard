@@ -442,7 +442,6 @@ export interface ApprovalsHomeViewProps {
 	readonly showManualCodeEntry?: boolean;
 	readonly codeEntryLabel?: string;
 	readonly codeEntryPending?: boolean;
-	readonly codeEntryError?: string | null;
 	readonly onSubmitCode?: (userCode: string) => void;
 }
 
@@ -524,7 +523,6 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 							/>
 						</div>
 						<div className="flex">
-							{props.codeEntryError ? <p role="alert">{props.codeEntryError}</p> : null}
 							<Button type="submit" disabled={props.codeEntryPending}>
 								<span>Continue</span>
 								<ArrowRightIcon className="size-4" aria-hidden="true" />
@@ -678,7 +676,7 @@ export function CliDeviceLoginApprovalCard(props: {
 								<Icon aria-hidden="true" className="size-3.5" />
 								{label}
 							</dt>
-							<dd className={label === 'Client IP' ? 'font-mono break-words' : 'break-words'}>
+							<dd className={label === 'Client IP' ? 'font-mono text-xs break-all' : 'break-words'}>
 								{value ?? 'Not reported'}
 							</dd>
 						</div>
@@ -686,6 +684,7 @@ export function CliDeviceLoginApprovalCard(props: {
 				</dl>
 				{!props.secondFactorEnrolled ? (
 					<Alert variant="destructive">
+						<ShieldAlertIcon aria-hidden="true" />
 						<div>
 							<AlertTitle>Set up a second factor before approving CLI sign-in.</AlertTitle>
 							<AlertDescription>
@@ -798,6 +797,14 @@ export function CliDeviceWrongOrganizationCard(props: {
 	);
 }
 
+export function CliDeviceStepUpView(props: { readonly children: ReactElement }): ReactElement {
+	return (
+		<div data-sb-view="device-approval" data-device-page-state="confirm-again">
+			{props.children}
+		</div>
+	);
+}
+
 export function CliDeviceApprovedCard(props: {
 	readonly organizationName: string;
 	readonly userCode: string;
@@ -821,13 +828,12 @@ export function CliDeviceApprovedCard(props: {
 				<p className="text-sm text-muted-foreground">
 					Return to your terminal to continue. You can close this page.
 				</p>
-				<a
-					className={buttonVariants({ variant: 'secondary' })}
-					href={props.approvalsHref ?? '/approvals'}
-				>
-					<ArrowLeftIcon aria-hidden="true" />
-					Back to Approvals
-				</a>
+				{props.approvalsHref !== undefined ? (
+					<a className={buttonVariants({ variant: 'secondary' })} href={props.approvalsHref}>
+						<ArrowLeftIcon aria-hidden="true" />
+						Back to Approvals
+					</a>
+				) : null}
 			</div>
 		</Card>
 	);

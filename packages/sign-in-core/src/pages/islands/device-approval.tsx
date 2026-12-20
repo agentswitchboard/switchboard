@@ -92,7 +92,6 @@ export function DeviceApproval(props: {
 						state={state}
 						organizationName={props.organizationName ?? 'Switchboard'}
 						mode={props.mode}
-						approvalsHref={(props.appOrigin ?? '') + '/approvals'}
 					/>
 				);
 			return (

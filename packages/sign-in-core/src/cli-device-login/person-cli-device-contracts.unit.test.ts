@@ -59,12 +59,12 @@ it.each(['start', 'poll'] as const)(
 			form = body,
 			query = '',
 		): ReturnType<typeof parseDeviceForm> {
-			return parseDeviceForm(
-				new Request(url + query, { method: 'POST', body: form, headers }),
-				form,
+			return parseDeviceForm({
+				request: new Request(url + query, { method: 'POST', body: form, headers }),
+				body: form,
 				configuration,
 				phase,
-			);
+			});
 		}
 		expect(parse({})).toEqual(phase === 'start' ? start : poll);
 		expect(parse({ dpop: 'proof' }) !== null).toBe(phase === 'poll');

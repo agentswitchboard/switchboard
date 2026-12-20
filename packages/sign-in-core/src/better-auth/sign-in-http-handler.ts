@@ -519,7 +519,14 @@ export function createSignInHttpHandler(
 				if (body.getAll('grant_type').length !== 1 || body.getAll('client_id').length !== 1)
 					return deviceRequestError('invalid_request');
 				if (personDevice) {
-					if (parseDeviceForm(request, body, configuration.configuration, 'poll') === null)
+					if (
+						parseDeviceForm({
+							request,
+							body,
+							configuration: configuration.configuration,
+							phase: 'poll',
+						}) === null
+					)
 						return deviceRequestError('invalid_request');
 				} else if (machineLogin === undefined || tokenClientId !== machineLogin.routerClientId)
 					return deviceRequestError('invalid_client');
