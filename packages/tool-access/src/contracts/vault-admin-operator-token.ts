@@ -10,6 +10,7 @@ import {
 export const vaultAdminOperatorTokenType = mcpTokenType;
 export const vaultAdminOperatorTokenProfile = 'vault-admin-operator';
 export const vaultAdminOperatorTokenMaxLifetimeSeconds = 300;
+/** Verification allows a 300-second passkey age. Issuance requires confirmation within 60 seconds. */
 export const vaultAdminOperatorPasskeyMaxAgeSeconds = 300;
 export const vaultAdminOperatorClockSkewSeconds = mcpTokenIssuedAtSkewSeconds;
 export const vaultAdminMutationActions = ['initialize', 'rotate', 'sweep', 'retire'] as const;

@@ -1,9 +1,17 @@
 import { exposedToolNameSchema, isMcpToolName } from '@agent-collaboration/tool-host-core';
 import { z } from 'zod';
 
+import {
+	centralEntryHeaderName,
+	centralEntryHeaderValue,
+	type CentralPortalFetch,
+	CentralPortalRpcError,
+} from '#tool-vault-core/central-portal-rpc-contracts-transport';
 import { mcpScopeSchema } from '#tool-vault-core/vault-oauth-values';
 import type { VaultCredentialHealthProjectionV2 } from '#tool-vault-core/vault-sqlite-v2-schema';
 export { mcpScopeSchema };
+export * from '#tool-vault-core/central-portal-rpc-contracts-transport';
+export * from '#tool-vault-core/central-portal-rpc-contracts-roster';
 
 import type {
 	CanonicalIntent,
@@ -26,8 +34,6 @@ import { canonicalUuidV7Schema } from '#tool-vault-core/vault-entity-identifiers
  * outside the contract is refused, never trusted.
  */
 export const centralMcpPortalPath = '/internal/mcp-portal';
-export const centralEntryHeaderName = 'x-central-entry';
-export const centralEntryHeaderValue = 'private-mcp-portal';
 
 const canonicalJsonValueSchema: z.ZodType<CanonicalJsonValue> = z.lazy(() =>
 	z.union([
@@ -300,13 +306,6 @@ export interface CentralSettleRequest {
 	readonly operationId: string;
 	readonly dispatchLeaseId: string;
 	readonly outcome: CentralSettleOutcome;
-}
-
-/** One request to Central over the private binding or socket. */
-export type CentralPortalFetch = (request: Request) => Promise<Response>;
-
-export class CentralPortalRpcError extends Error {
-	override readonly name = 'CentralPortalRpcError';
 }
 
 export const centralAccountCredentialStates = ['active', 'degraded', 'reauthRequired'] as const;

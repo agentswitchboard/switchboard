@@ -22,3 +22,4 @@ export * from '#tool-access/contracts/config-schema-identities';
 
 export * from '#tool-access/contracts/workspace-resource';
 export * from '#tool-access/contracts/vault-admin-operator-token';
+export * from '#tool-access/contracts/vault-admin-operator-mint';

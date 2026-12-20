@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+
+import * as toolAccess from '@agent-collaboration/tool-access/contracts';
 import type { VaultAdminOperatorTokenClaims } from '@agent-collaboration/tool-access/contracts';
 import { expect, it, vi, type Mock } from 'vitest';
 
@@ -8,6 +11,7 @@ import {
 	type VaultAdminOperatorTokenIssuer,
 	vaultAdminOperatorMintRefusalSchema,
 	vaultAdminOperatorMintRefusalStatus,
+	vaultAdminOperatorMintRequestSchema,
 	vaultAdminOperatorMintResultSchema,
 } from '#sign-in-core/better-auth/vault-admin-operator-issuer';
 import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
@@ -20,6 +24,22 @@ import { secondFactorConfirmationSchema } from '#sign-in-core/second-factors/sec
 import { liveOwnerSessionSchema } from '#sign-in-core/storage/models/person-session-records';
 import type { SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
+
+it('re-exports the shared mint schemas and status function by identity', (): void => {
+	expect(vaultAdminOperatorMintRequestSchema).toBe(toolAccess.vaultAdminOperatorMintRequestSchema);
+	expect(vaultAdminOperatorMintRefusalSchema).toBe(toolAccess.vaultAdminOperatorMintRefusalSchema);
+	expect(vaultAdminOperatorMintRefusalStatus).toBe(toolAccess.vaultAdminOperatorMintRefusalStatus);
+	expect(vaultAdminOperatorMintResultSchema).toBe(toolAccess.vaultAdminOperatorMintResultSchema);
+});
+
+it('checks source token absence for local passkey age and ACR declarations', async (): Promise<void> => {
+	const source = await readFile(
+		new URL('./vault-admin-operator-issuer.ts', import.meta.url),
+		'utf8',
+	);
+	expect(source).not.toMatch(/\bconst\s+vaultAdminOperatorIssuancePasskeyMaxAgeSeconds\b/u);
+	expect(source).not.toMatch(/\bconst\s+(?:passkeyAcr|vaultAdminOperatorPasskeyAcr)\b/u);
+});
 
 const issuer = 'https://auth.example.invalid';
 const audience = 'https://vault-ops.example.invalid';
