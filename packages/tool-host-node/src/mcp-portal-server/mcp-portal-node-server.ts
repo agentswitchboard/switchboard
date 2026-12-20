@@ -160,8 +160,12 @@ export async function startMcpPortalNodeServer(
 			response,
 		);
 	});
-	await new Promise<void>((resolve) => {
-		server.listen(props.port, props.hostname, resolve);
+	await new Promise<void>((resolve, reject) => {
+		server.once('error', reject);
+		server.listen(props.port, props.hostname, () => {
+			server.off('error', reject);
+			resolve();
+		});
 	});
 	const address: AddressInfo | string | null = server.address();
 	if (address === null || typeof address === 'string') {

@@ -199,6 +199,7 @@ jobs:
           packages/sign-in-test-support/src/people-passkey-sign-in.host.e2e.test.ts
           packages/sign-in-test-support/src/management-boundaries.host.e2e.test.ts
           packages/sign-in-test-support/src/workspace-member-candidate.host.e2e.test.ts
+          packages/sign-in-host-node/src/self-hosted-node-stack-smoke.host.e2e.test.ts
           --reporter=default --reporter=json
           --outputFile.json=${{ runner.temp }}/e2e-host-node-parity.json
 

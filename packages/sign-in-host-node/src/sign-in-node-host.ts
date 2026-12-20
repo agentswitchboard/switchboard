@@ -23,11 +23,13 @@ import {
 	type VaultAdminOperatorTokenIssuer,
 	type SignInHttpConfiguration,
 	type VaultOAuthCallbackClient,
+	type ComposerProxyTarget,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 import { z } from 'zod';
 
 import { createCentralUnixTransport } from '#sign-in-host-node/central-unix-transport';
+import { createComposerUnixTransport } from '#sign-in-host-node/composer-unix-transport';
 import { createFixedWindowRequestLimiter } from '#sign-in-host-node/fixed-window-request-limiter';
 import {
 	openNodeSignInDatabase,
@@ -59,6 +61,11 @@ export const nodeSignInSettingsSchema = z
 			.string()
 			.min(1)
 			.refine(isAbsolute, 'Central requires an absolute Unix socket path'),
+		composerProxySocketPath: z
+			.string()
+			.min(1)
+			.refine(isAbsolute, 'Composer requires an absolute Unix socket path')
+			.optional(),
 		vaultOAuthSocketPath: z
 			.string()
 			.min(1)
@@ -135,6 +142,7 @@ export type StartNodeSignInHostResult =
 				| 'database-error'
 				| 'listener-error'
 				| 'central-socket-directory-refused'
+				| 'composer-proxy-socket-directory-refused'
 				| 'vault-oauth-socket-directory-refused'
 				| 'passkey-relying-party-changed';
 	  };
@@ -184,6 +192,7 @@ export async function startNodeSignInHost(props: {
 	readonly clock?: SignInClock;
 	readonly deadlines?: SignInDeadlines;
 	readonly output?: Writable;
+	readonly composerProxy?: ComposerProxyTarget;
 	readonly vaultOAuthCallback?: VaultOAuthCallbackClient;
 }): Promise<StartNodeSignInHostResult> {
 	let parsed: ReturnType<typeof nodeSignInSettingsSchema.safeParse>;
@@ -202,6 +211,11 @@ export async function startNodeSignInHost(props: {
 	if (!endpoint.success) return { kind: 'unavailable', reason: 'invalid-configuration' };
 	if (!(await isPrivateSocketDirectory(settings.centralSocketPath)))
 		return { kind: 'unavailable', reason: 'central-socket-directory-refused' };
+	if (
+		settings.composerProxySocketPath !== undefined &&
+		!(await isPrivateSocketDirectory(settings.composerProxySocketPath))
+	)
+		return { kind: 'unavailable', reason: 'composer-proxy-socket-directory-refused' };
 	if (
 		settings.vaultOAuthSocketPath !== undefined &&
 		!(await isPrivateSocketDirectory(settings.vaultOAuthSocketPath))
@@ -244,6 +258,11 @@ export async function startNodeSignInHost(props: {
 			});
 		deferredWork.add(owned);
 	}
+	const composerProxy =
+		props.composerProxy ??
+		(settings.composerProxySocketPath === undefined
+			? undefined
+			: createComposerUnixTransport(settings.composerProxySocketPath));
 	const started = await startNodeSignInListener({
 		hostname: settings.hostname,
 		port: settings.port,
@@ -251,6 +270,7 @@ export async function startNodeSignInHost(props: {
 		clientAddress: settings.clientAddress,
 		handle: createSignInHttpHandler(configuration, {
 			deferAfterResponse,
+			...(composerProxy === undefined ? {} : { composerProxy }),
 			vaultOAuthCallback:
 				props.vaultOAuthCallback ??
 				(settings.vaultOAuthSocketPath === undefined

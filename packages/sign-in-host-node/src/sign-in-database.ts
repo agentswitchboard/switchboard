@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { chmod, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,7 +32,9 @@ export async function openNodeSignInDatabase(props: {
 	let nativeDatabase: Database.Database | undefined;
 	try {
 		await mkdir(props.stateDirectory, { recursive: true, mode: 0o700 });
-		nativeDatabase = new Database(path.join(props.stateDirectory, 'sign-in.sqlite'));
+		const dbPath = path.join(props.stateDirectory, 'sign-in.sqlite');
+		nativeDatabase = new Database(dbPath);
+		await chmod(dbPath, 0o600);
 		const connection = nativeDatabase;
 		const openDatabase: SignInDatabaseFactory = () =>
 			drizzle(connection, {

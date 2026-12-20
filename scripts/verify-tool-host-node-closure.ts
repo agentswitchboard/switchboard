@@ -329,9 +329,19 @@ export async function verifyToolHostNodeClosure(): Promise<void> {
 				label: 'binary-without-testing-entry',
 				evidence,
 			});
+			const help = await command({
+				executable: process.execPath,
+				args: ['--import', path.join(scratch, 'loader.mjs'), binaryPath, '--help'],
+				cwd: scratch,
+				label: 'binary-help-without-testing-entry',
+				evidence,
+			});
 			if (
-				binary.code !== 1 ||
-				!binary.output.includes('Usage: tool-host-node <configuration.jsonc>')
+				binary.code !== 2 ||
+				binary.output !== '{"error":"invalid-arguments","paths":[]}\n\nEXIT_CODE=2\n' ||
+				help.code !== 0 ||
+				!help.output.includes('Usage: tool-host-node <configuration.jsonc>') ||
+				!help.output.includes('tool-host-node portal --config <portal.jsonc>')
 			)
 				throw new Error('Packed Node binary did not load through the production-only closure');
 
