@@ -171,7 +171,10 @@ function PendingApprovalsChip(props: {
 		<>
 			<CircleCheckIcon className="size-topbar-chip-icon shrink-0" aria-hidden="true" />
 			<span className="max-w-chip-label truncate">
-				{`${String(props.pendingCount)} approval${props.pendingCount === 1 ? '' : 's'}`}
+				{props.pendingCount}
+				<span data-sb-compact-label="">
+					{props.pendingCount === 1 ? ' approval' : ' approvals'}
+				</span>
 			</span>
 		</>
 	);
@@ -216,11 +219,17 @@ function AgentDraftChip(props: {
 			<button
 				type="button"
 				data-sb-topbar-chip="draft"
-				className={cn(TOPBAR_CHIP_CLASS, 'border-composer-border bg-composer-tint text-composer')}
+				className={cn(
+					TOPBAR_CHIP_CLASS,
+					'min-w-0 border-composer-border bg-composer-tint text-composer',
+				)}
 				onClick={(): void => flushSync(props.onReopen)}
 			>
 				<SparklesIcon className="size-topbar-chip-icon shrink-0 text-composer" aria-hidden="true" />
-				<span className="max-w-chip-label truncate">{`Draft · ${props.draftLabel}`}</span>
+				<span
+					data-sb-compact-label=""
+					className="max-w-chip-label truncate"
+				>{`Draft · ${props.draftLabel}`}</span>
 			</button>
 		</IconTooltip>
 	);
@@ -253,7 +262,7 @@ function AgentCommandTrigger(props: {
 		>
 			<span className="flex min-w-0 items-center gap-2">
 				<CommandIcon className="size-4 shrink-0" aria-hidden="true" />
-				<span className="truncate">
+				<span data-sb-compact-label="" className="truncate">
 					{agentOpen ? 'Agent open · Esc to fold' : 'Ask Switchboard…'}
 				</span>
 			</span>
@@ -263,10 +272,8 @@ function AgentCommandTrigger(props: {
 }
 
 /**
- * The 52px desktop top bar centres `⌘K` in the space after the rail on pages without
- * `topbarTitleSlot` and on all pages from 1360px. Below 1360px, pages with a title slot
- * cap the trigger at 300px and reserve at least 16px on its right to give the title,
- * view switch and signal chips room on the left (Rules 2, 3, 7).
+ * When view controls and signals share the title cell, the right column takes only
+ * the space its actions need. Compact labels stay accessible at narrow desktop widths.
  */
 function DesktopTopBar(props: {
 	readonly shell: SwitchboardShellProps;
@@ -293,7 +300,7 @@ function DesktopTopBar(props: {
 				<OrganizationMark shell={shell} />
 			</div>
 			<div className="flex min-w-0 items-center">
-				<div className="flex min-w-0 items-center gap-3 pl-4">
+				<div data-sb-topbar-heading="" className="flex min-w-0 items-center gap-3 pl-4">
 					<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
 						{props.activeLabel}
 					</span>

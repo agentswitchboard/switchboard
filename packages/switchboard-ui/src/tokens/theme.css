@@ -29,8 +29,9 @@
 
 /* Keep view controls intact when a draft and a pending count share the title cell. */
 [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]) [data-sb-topbar-signals] {
-	flex: 1 1 min-content;
+	flex: 1 1 0%;
 	justify-content: flex-end;
+	padding-left: 0.5rem;
 }
 
 [data-sb-topbar-signals] > [data-sb-topbar-chip] {
@@ -550,6 +551,13 @@
 	align-items: center;
 }
 
+@media (min-width: 1360px) {
+	[data-sb-frame='switchboard-shell']
+		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]):has([data-sb-topbar-signals]) {
+		grid-template-columns: 56px minmax(0, 1fr) minmax(0, 420px) minmax(16px, auto);
+	}
+}
+
 @media (max-width: 1359px) {
 	[data-sb-frame='switchboard-shell']
 		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]) {
@@ -563,6 +571,31 @@
 			:has([data-workspaces-switch])
 		) {
 		grid-template-columns: 56px minmax(0, 1fr) minmax(140px, 22vw) minmax(16px, auto);
+	}
+
+	[data-sb-frame='switchboard-shell']
+		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]):has([data-sb-topbar-signals]) {
+		grid-template-columns: 56px minmax(0, 1fr) minmax(72px, 16vw) minmax(16px, auto);
+
+		[data-sb-topbar-heading] {
+			@apply gap-2 pl-3;
+		}
+
+		[data-sb-topbar-signals] {
+			@apply flex-none gap-1.5 pr-2;
+		}
+
+		[data-sb-topbar-chip] {
+			@apply gap-1 px-1.5;
+		}
+
+		[data-sb-agent-trigger] {
+			@apply justify-center px-2;
+		}
+
+		[data-sb-compact-label] {
+			@apply sr-only;
+		}
 	}
 }
 

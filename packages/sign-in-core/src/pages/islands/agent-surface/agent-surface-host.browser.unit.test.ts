@@ -399,7 +399,14 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await userEvent.click(send);
 		const working = page.getByRole('button', { name: 'Agent is thinking' });
 		await expect.element(working).toBeDisabled();
-		expect(working.element().querySelectorAll('[data-agent-working] > span')).toHaveLength(3);
+		const button = working.element();
+		const dots = button.querySelectorAll('[data-agent-working] > span');
+		expect(dots).toHaveLength(3);
+		expect(getComputedStyle(button).opacity).toBe('1');
+		for (const dot of dots)
+			expect(getComputedStyle(dot).backgroundColor).not.toBe(
+				getComputedStyle(button).backgroundColor,
+			);
 		await expect.element(page.getByText('Thinking…', { exact: true })).toBeVisible();
 		expect(requireElement('[data-agent-thinking]').hasAttribute('aria-live')).toBe(false);
 		expect(scripted.answers).toHaveLength(1);
