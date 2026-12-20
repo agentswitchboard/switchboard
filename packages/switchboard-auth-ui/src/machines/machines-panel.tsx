@@ -59,6 +59,7 @@ export interface MachinesPanelProps extends Pick<
 	readonly renderTopologyMap?: ((context: MachinesTopologyRenderContext) => ReactNode) | undefined;
 	readonly description?: string;
 	readonly pageTitleFromHost?: boolean;
+	readonly controlsFromHost?: boolean;
 	readonly view: MachinesViewState;
 	readonly stepUpSlot?: ReactNode;
 	readonly stateFilter?: MachineStateFilter;
@@ -484,20 +485,11 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 					{props.renderTopologyMap !== undefined &&
 					view.kind === 'ready' &&
 					view.machines.length > 0 ? (
-						<Tabs value={activeViewMode} onValueChange={changeViewMode}>
-							<TabsList layout="fit" aria-label="Machines view">
-								<TabsTrigger size="sm" value="list">
-									<ListIcon className="size-3.5" aria-hidden="true" />
-									List
-								</TabsTrigger>
-								<TabsTrigger size="sm" value="map">
-									<NetworkIcon className="size-3.5" aria-hidden="true" />
-									Map
-								</TabsTrigger>
-							</TabsList>
-						</Tabs>
+						<div className={props.controlsFromHost ? 'sm:hidden' : undefined}>
+							<MachinesViewSwitch value={activeViewMode} onChange={changeViewMode} />
+						</div>
 					) : null}
-					{onRefresh ? (
+					{onRefresh && !props.controlsFromHost ? (
 						<Button type="button" variant="secondary" size="sm" onClick={onRefresh}>
 							<RefreshCwIcon aria-hidden="true" />
 							Refresh
@@ -522,5 +514,31 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 				/>
 			) : null}
 		</section>
+	);
+}
+
+export function MachinesViewSwitch(props: {
+	readonly value: MachinesViewMode;
+	readonly onChange: (value: MachinesViewMode) => void;
+	readonly disabled?: boolean;
+}): ReactElement {
+	return (
+		<Tabs
+			value={props.value}
+			onValueChange={(value) => {
+				if (value === 'list' || value === 'map') props.onChange(value);
+			}}
+		>
+			<TabsList layout="fit" aria-label="Machines view">
+				<TabsTrigger phoneHitbox disabled={Boolean(props.disabled)} size="sm" value="list">
+					<ListIcon className="size-3.5" aria-hidden="true" />
+					List
+				</TabsTrigger>
+				<TabsTrigger phoneHitbox disabled={Boolean(props.disabled)} size="sm" value="map">
+					<NetworkIcon className="size-3.5" aria-hidden="true" />
+					Map
+				</TabsTrigger>
+			</TabsList>
+		</Tabs>
 	);
 }

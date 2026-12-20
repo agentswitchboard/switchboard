@@ -680,7 +680,11 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 								: 'max-w-simple-col',
 					)}
 				>
-					{props.banner}
+					{props.banner ? (
+						<div data-sb-shell-banner="" className="contents">
+							{props.banner}
+						</div>
+					) : null}
 					{isPresentSlot(props.agentPaneSlot) ? (
 						<div
 							data-sb-agent-pane={fullBleed ? 'full-bleed' : ''}

@@ -41,6 +41,7 @@ import type { AgentLocalMatch } from '#sign-in-core/pages/islands/agent-surface/
 
 import type { AgentPreview } from './agent-ask-transport';
 import { MAX_AGENT_ASK_LENGTH } from './agent-surface-lifecycle';
+import { AgentWorkingGlyph } from './agent-working-glyph';
 import type { PublishedAgentLocation } from './use-agent-location';
 
 const MATCH_LIST_ID = 'agent-surface-instant-matches';
@@ -75,7 +76,12 @@ export function AgentSurfaceAskInput(props: {
 		phase === 'no-longer-available';
 	const matches = disabled ? [] : props.matches;
 	const selected = selectedMatchIndex === null ? undefined : matches[selectedMatchIndex];
-	const label = selected === undefined ? 'Send message' : `Open ${selected.label}`;
+	const label =
+		phase === 'working'
+			? 'Agent is thinking'
+			: selected === undefined
+				? 'Send message'
+				: `Open ${selected.label}`;
 	const composing = useRef(false);
 	const empty = props.value.trim().length === 0;
 	const placeholder =
@@ -161,7 +167,7 @@ export function AgentSurfaceAskInput(props: {
 						onMouseDown={(event) => event.preventDefault()}
 						onClick={submit}
 					>
-						<ArrowUpIcon aria-hidden="true" />
+						{phase === 'working' ? <AgentWorkingGlyph /> : <ArrowUpIcon aria-hidden="true" />}
 					</Button>
 				</IconTooltip>
 			</div>
@@ -318,6 +324,7 @@ export function AgentSurfaceExchange(
 				)
 					return null;
 				const streaming = turn.turnId === props.streamingTurnId;
+				const isLatestTurn = turn.turnId === props.task.turns.at(-1)?.turnId;
 				const replyText = streaming ? props.streamingText : (turn.reply?.text ?? '');
 				return (
 					<MessageScrollerItem key={turn.turnId} messageId={turn.turnId}>
@@ -341,7 +348,22 @@ export function AgentSurfaceExchange(
 										{replyText}
 									</p>
 								) : null}
-								{turn.turnId === props.task.turns.at(-1)?.turnId ? (
+								{streaming &&
+								replyText.length === 0 &&
+								!props.preparingDetails &&
+								!(isLatestTurn && props.sections.length > 0) ? (
+									<p
+										data-agent-thinking=""
+										className="flex items-center gap-2 text-xs text-muted-foreground"
+									>
+										<span data-agent-who="" className="text-xs text-primary-text">
+											Agent
+										</span>
+										<AgentWorkingGlyph />
+										<span>Thinking…</span>
+									</p>
+								) : null}
+								{isLatestTurn ? (
 									<AgentAnswerSections sections={props.sections} callbacks={callbacks} />
 								) : null}
 								{streaming && props.preparingDetails ? (

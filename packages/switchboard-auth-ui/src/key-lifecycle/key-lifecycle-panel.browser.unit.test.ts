@@ -360,7 +360,7 @@ it('distinguishes loading, a failed read with retry, and a genuinely empty list'
 
 const staged: SigningKeySummary = {
 	kid: 'signing-id-'.repeat(12),
-	shortKid: 'signing-id',
+	shortKid: 'signing-',
 	algorithm: 'ML-DSA-65',
 	status: 'staged',
 	lifecycleGeneration: 0,
@@ -377,35 +377,68 @@ const staged: SigningKeySummary = {
 	revokedAtLabel: null,
 };
 const propagated = { ...staged, stageReady: true, stageRemainingLabel: null, retireReady: true };
+const currentKey: SigningKeySummary = {
+	...propagated,
+	kid: 'active-key',
+	shortKid: 'active-k',
+	status: 'active',
+	activatedAtLabel: 'Tuesday',
+};
+const previousKey: SigningKeySummary = {
+	...staged,
+	kid: 'previous-key',
+	shortKid: 'previous',
+	status: 'grace',
+	gracedAtLabel: 'Tuesday',
+	graceEndsAtLabel: 'Wednesday',
+	graceRemainingLabel: '43s',
+};
+const oldKey: SigningKeySummary = {
+	...previousKey,
+	kid: 'revoked-key',
+	status: 'revoked',
+	revokedAtLabel: 'Friday',
+};
 const signingStates: readonly {
 	readonly name: string;
 	readonly keys: SigningKeySummary[];
 	readonly text: string;
 	readonly blocked?: boolean;
 }[] = [
-	{ name: 'empty', keys: [], text: 'Stage first key' },
-	{ name: 'propagating', keys: [staged], text: 'Ready to activate in 1m 2s' },
-	{ name: 'ready', keys: [propagated], text: 'Ready to activate' },
+	{ name: 'empty', keys: [], text: 'Create first key' },
 	{
-		name: 'grace',
-		keys: [
-			{
-				...propagated,
-				kid: 'active-key',
-				shortKid: 'active-key',
-				status: 'active',
-				activatedAtLabel: 'Tuesday',
-			},
-			{ ...staged, status: 'grace', gracedAtLabel: 'Tuesday', graceRemainingLabel: '43s' },
-		],
-		text: 'Ready to retire in 43s',
+		name: 'propagating',
+		keys: [{ ...staged, retireReady: true }],
+		text: 'Sync to connected machines and services (1m 2s left)',
+	},
+	{ name: 'ready', keys: [propagated], text: 'Setup ready · Step 3 of 3' },
+	{ name: 'active', keys: [currentKey], text: 'Active and healthy' },
+	{ name: 'rotation', keys: [currentKey, staged], text: 'Rotation in progress · Step 2 of 3' },
+	{
+		name: 'rotation ready',
+		keys: [currentKey, propagated],
+		text: 'Rotation in progress · Step 3 of 3',
+	},
+	{ name: 'grace', keys: [currentKey, previousKey], text: 'Retirable in 43s' },
+	{
+		name: 'drained',
+		keys: [currentKey, { ...previousKey, retireReady: true, graceRemainingLabel: null }],
+		text: 'Safe to retire now.',
+	},
+	{ name: 'staged and grace', keys: [staged, previousKey], text: 'Previous key (phasing out)' },
+	{
+		name: 'rotation and grace',
+		keys: [currentKey, staged, previousKey],
+		text: 'Your current active key keeps serving Research until you activate the new key.',
 	},
 	{
-		name: 'revoked',
-		keys: [{ ...staged, status: 'revoked', revokedAtLabel: 'Friday' }],
-		text: 'Revoked Friday',
+		name: 'only grace',
+		keys: [previousKey, oldKey],
+		text: 'No active signing key — previous key phasing out',
 	},
-	{ name: 'no passkey', keys: [propagated], blocked: true, text: 'Open Security' },
+	{ name: 'revoked', keys: [oldKey], text: 'No active signing key — workspace access is paused' },
+	{ name: 'retired', keys: [{ ...oldKey, status: 'retired' }], text: 'Create new key' },
+	{ name: 'no passkey', keys: [propagated], blocked: true, text: 'Open Personal tab' },
 ];
 
 function mountSigning(state: (typeof signingStates)[number]): ReturnType<typeof vi.fn> {
@@ -417,11 +450,13 @@ function mountSigning(state: (typeof signingStates)[number]): ReturnType<typeof 
 	const onAction = vi.fn();
 	const props: SigningKeyLifecyclePanelProps = {
 		mode: 'signing',
+		syncExplanation: 'Waiting for connected machines to sync.',
+		onCopyId: vi.fn(async () => {}),
 		operation: { kind: 'idle' },
 		onAction,
 		onRefresh: vi.fn(),
 		armDelayMs: 0,
-		securityHref: '#security',
+		onOpenPasskeySetup: vi.fn(),
 		authority: state.blocked
 			? { kind: 'read_only', reason: 'Enroll a passkey.' }
 			: { kind: 'can_manage' },
@@ -452,37 +487,77 @@ for (const [width, height] of [
 			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 			for (const element of document.querySelectorAll('[data-slot="card"],li,button'))
 				expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
-			checkControls();
-			if (state.name === 'propagating' || state.blocked) {
-				await expect.element(page.getByRole('button', { name: 'Activate' })).toBeDisabled();
-				await expect.element(page.getByRole('button', { name: 'Retire' })).toBeDisabled();
+			expect(document.body.innerText).not.toContain(scope.identifier);
+			expect(document.body.innerText).not.toContain(staged.kid);
+			expect(document.body.innerText).not.toMatch(/auto[- ]?rotat|interval|cron|alarm/iu);
+			expect(
+				document.querySelector(
+					'input, textarea, select, [contenteditable], [role="switch"], [role="checkbox"]',
+				),
+			).toBeNull();
+			if (state.name === 'propagating') {
+				await expect.element(page.getByRole('button', { name: 'Ready in 1m 2s' })).toBeDisabled();
+				await expect.element(page.getByRole('button', { name: 'Cancel staged key' })).toBeEnabled();
+				expect(document.body.innerText).not.toContain('Revoke');
 			}
-			if (state.blocked)
-				await expect.element(page.getByRole('button', { name: 'Revoke' })).toBeDisabled();
-			if (state.name === 'empty') {
-				await userEvent.click(page.getByRole('button', { name: 'Stage first key' }));
-				expect(onAction).not.toHaveBeenCalled();
-				await userEvent.click(page.getByRole('button', { name: 'Confirm stage' }));
+			if (state.blocked) {
+				await expect.element(page.getByRole('button', { name: 'Activate key' })).toBeDisabled();
+				await expect
+					.element(page.getByRole('button', { name: 'Cancel staged key' }))
+					.toBeDisabled();
+			}
+			if (state.name === 'revoked') {
+				expect(document.body.innerText).not.toContain('Revoked');
+				await userEvent.click(page.getByText('Past keys (1)'));
+				await userEvent.click(page.getByText('Technical details'));
+				expect(document.body.innerText).toContain('Revoked Friday');
+				expect(document.body.innerText).toContain(oldKey.kid);
+				expect(document.body.innerText).toContain(scope.identifier);
+				await expect.element(page.getByRole('button', { name: 'Copy Key ID' })).toBeVisible();
+			}
+			if (state.name === 'empty' || state.name === 'active' || state.name === 'retired') {
+				const name =
+					state.name === 'empty'
+						? 'Create first key'
+						: state.name === 'active'
+							? 'Rotate key'
+							: 'Create new key';
+				await userEvent.click(page.getByRole('button', { name }));
 				expect(onAction).toHaveBeenCalledExactlyOnceWith({ operation: 'stage' });
 			}
 		},
 	);
-	it.each(['Activate', 'Retire', 'Revoke'])(
-		'requires arming and dialog consent for %s at ' + String(width) + 'px',
-		async (label) => {
+
+	it.each([
+		{ label: 'Activate key', operation: 'activate', item: propagated },
+		{ label: 'Cancel staged key', operation: 'retire', item: { ...staged, retireReady: true } },
+		{
+			label: 'Retire previous key',
+			operation: 'retire',
+			item: { ...previousKey, retireReady: true, graceRemainingLabel: null },
+		},
+		{ label: 'Revoke active key', operation: 'revoke', item: currentKey },
+		{ label: 'Revoke immediately', operation: 'revoke', item: previousKey },
+	])(
+		'requires arming and dialog consent for $label at ' + String(width) + 'px',
+		async ({ label, operation, item }) => {
 			await page.viewport(width, height);
-			const onAction = mountSigning({ name: 'ready', keys: [propagated], text: '' });
+			const onAction = mountSigning({ name: 'confirm', keys: [item], text: '' });
 			await userEvent.click(page.getByRole('button', { name: label, exact: true }));
 			await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
-			const operation = label.toLowerCase();
-			await userEvent.click(page.getByRole('button', { name: 'Confirm ' + operation }));
+			await userEvent.click(page.getByRole('button', { name: 'Confirm ' + label.toLowerCase() }));
 			const dialog = page.getByRole('alertdialog');
-			await expect.element(dialog).toHaveTextContent(staged.kid);
+			await expect.element(dialog).toHaveTextContent(item.kid);
+			if (label === 'Revoke active key')
+				await expect
+					.element(dialog)
+					.toHaveTextContent('at least 10 minutes unless a staged key is already ready');
+			if (label === 'Cancel staged key')
+				await expect.element(dialog).toHaveTextContent('without issuing a revocation alert');
 			expect(onAction).not.toHaveBeenCalled();
-			checkControls();
 			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
-			await userEvent.click(dialog.getByRole('button', { name: label + ' key' }));
-			expect(onAction).toHaveBeenCalledExactlyOnceWith({ operation, kid: staged.kid });
+			await userEvent.click(dialog.getByRole('button', { name: label }));
+			expect(onAction).toHaveBeenCalledExactlyOnceWith({ operation, kid: item.kid });
 		},
 	);
 }

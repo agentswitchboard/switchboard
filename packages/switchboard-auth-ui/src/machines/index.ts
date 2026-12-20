@@ -23,6 +23,7 @@ export { MachineRow, type MachineRowProps, type MachineAllowanceChange } from '.
 export { MachineRevokePicker, type MachineRevokePickerProps } from './machine-revoke-picker';
 export {
 	MachinesPanel,
+	MachinesViewSwitch,
 	type MachinesPanelProps,
 	type MachinesTopologyRenderContext,
 } from './machines-panel';

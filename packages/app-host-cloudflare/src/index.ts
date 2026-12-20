@@ -104,6 +104,12 @@ export function createAppRequestHandler(
 			if (asset !== null) return asset;
 			const oauth = await respondToAppOAuth(request, context);
 			if (oauth !== null) return oauth;
+			if (
+				request.method === 'GET' &&
+				url.pathname === '/organization-admin' &&
+				url.searchParams.get('tab') === 'signing-keys'
+			)
+				return appRedirect(new URL('/me?tab=signing-keys', configuration.authOrigin).href);
 			if (request.method === 'GET' && ['/me', '/device', '/owner-ready'].includes(url.pathname))
 				return appRedirect(new URL(url.pathname + url.search, configuration.authOrigin).href);
 			if (request.method === 'GET' && url.pathname === '/signed-out')

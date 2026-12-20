@@ -7,11 +7,12 @@ import {
 	createAgentTaskStore,
 	type AgentTaskMemory,
 } from '@agent-collaboration/switchboard-genui';
+import type { CDPSession } from '@vitest/browser-playwright';
 import { createElement, StrictMode, Profiler } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { cdp, page, userEvent } from 'vitest/browser';
 
 import {
 	signedInNavigationStateSchema,
@@ -119,6 +120,14 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 });
+function supportsMediaEmulation(session: unknown): session is Pick<CDPSession, 'send'> {
+	return (
+		typeof session === 'object' &&
+		session !== null &&
+		'send' in session &&
+		typeof session.send === 'function'
+	);
+}
 function requireElement(selector: string): HTMLElement {
 	const element = document.querySelector(selector);
 	if (!(element instanceof HTMLElement)) throw new Error(`Missing ${selector}`);
@@ -328,6 +337,26 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		expect(requireElement('[data-test-approvals-opened]').textContent).toBe('1');
 		expect(surface().dataset['agentOpenness']).toBe('open');
 	});
+	it('keeps both thinking signals steady with reduced motion and clears the row on the first text', async () => {
+		const session: unknown = cdp();
+		if (!supportsMediaEmulation(session))
+			throw new Error('Chromium media emulation requires a CDP session');
+		await session.send('Emulation.setEmulatedMedia', {
+			features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+		});
+		try {
+			mountHost();
+			await openWithShortcut();
+			const answer = await askAndStream('Explain my current workspace');
+			await expect.poll(() => document.querySelectorAll('[data-agent-working]').length).toBe(2);
+			for (const node of document.querySelectorAll('[data-agent-working] > span'))
+				expect(getComputedStyle(node).animationName).toBe('none');
+			answer.push({ type: 'reply', textDelta: 'Here it is.' });
+			await expect.poll(() => document.querySelector('[data-agent-thinking]')).toBeNull();
+		} finally {
+			await session.send('Emulation.setEmulatedMedia', { features: [] });
+		}
+	});
 	it('shows “Go to Approvals” for “appro” with no network call and goes there on Enter (R2)', async () => {
 		const fetchSpy = vi.spyOn(globalThis, 'fetch');
 		mountHost();
@@ -368,7 +397,11 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			.element()
 			.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
 		await userEvent.click(send);
-		await expect.element(send).toBeDisabled();
+		const working = page.getByRole('button', { name: 'Agent is thinking' });
+		await expect.element(working).toBeDisabled();
+		expect(working.element().querySelectorAll('[data-agent-working] > span')).toHaveLength(3);
+		await expect.element(page.getByText('Thinking…', { exact: true })).toBeVisible();
+		expect(requireElement('[data-agent-thinking]').hasAttribute('aria-live')).toBe(false);
 		expect(scripted.answers).toHaveLength(1);
 		const answer = scripted.answers[0];
 		if (!answer) throw new Error('Missing submitted ask');
@@ -882,6 +915,9 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			if (method === 'Enter') await userEvent.keyboard('{Enter}{Enter}');
 			else await userEvent.click(page.getByRole('button', { name: 'Send', exact: true }));
 			expect(boot.readOnly).toBe(true);
+			expect(
+				requireElement('button[aria-label="Agent is thinking"] [data-agent-working]').children,
+			).toHaveLength(3);
 			expect(scripted.answers).toHaveLength(0);
 			delayed.resolve({ default: AgentSurfaceHost });
 			await expect.element(askInput()).toHaveValue('');

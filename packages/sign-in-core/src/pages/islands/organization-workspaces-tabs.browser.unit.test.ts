@@ -279,8 +279,8 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			const height = element.getBoundingClientRect().height;
 			expect(Math.abs(height - bounds.height)).toBeLessThanOrEqual(1);
 			const triggers = list.getByRole('tab').elements();
-			expect(triggers).toHaveLength(3);
-			await expect.element(list.getByRole('tab', { name: 'Signing keys' })).toBeVisible();
+			expect(triggers.map((trigger) => trigger.textContent)).toEqual(['Boards & Inbox', 'Manage']);
+			await expect.element(list.getByRole('tab', { name: 'Signing keys' })).not.toBeInTheDocument();
 			for (const trigger of triggers)
 				expect(Math.abs(trigger.getBoundingClientRect().height - height)).toBeLessThanOrEqual(1);
 			await expect

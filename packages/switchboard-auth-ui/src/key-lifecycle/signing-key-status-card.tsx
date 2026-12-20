@@ -1,9 +1,8 @@
-import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
+import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { KeyRoundIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
-import { KeyScopeHeading, RefreshKeyStatus } from './key-lifecycle-status-card';
 import {
 	evaluateSigningKeyStageEligibility,
 	type SigningKeyLifecycleSummary,
@@ -14,52 +13,90 @@ export function SigningKeyStatusCard(
 	props: SigningKeyLifecyclePanelProps & { readonly summary: SigningKeyLifecycleSummary },
 ): ReactElement {
 	const { summary, operation, authority } = props;
-	const stage = evaluateSigningKeyStageEligibility(summary, authority, operation);
-	const active = summary.keys.find((item) => item.kid === summary.activeKid);
+	const { keys, scope } = summary;
+	const active = summary.activeKid !== null;
+	const staged = keys.find((item) => item.status === 'staged');
+	if (staged) {
+		const ready = staged.stageReady;
+		const heading = active ? 'Rotation in progress' : ready ? 'Setup ready' : 'Setup in progress';
+		return (
+			<Card padding="md">
+				<div className="flex flex-col gap-3">
+					<h3 className="text-sm font-semibold">
+						{heading} · Step {ready ? 3 : 2} of 3
+					</h3>
+					<ol className="flex flex-col gap-1.5 text-sm text-muted-foreground">
+						<li className="text-positive">1. Prepare key ✓</li>
+						{ready ? (
+							<li className="text-positive">2. Synced ✓</li>
+						) : (
+							<li aria-current="step" className="font-medium text-primary-text">
+								2. Sync to connected machines and services
+								{staged.stageRemainingLabel ? (
+									<span className="tabular-nums"> ({staged.stageRemainingLabel} left)</span>
+								) : null}
+							</li>
+						)}
+						<li
+							aria-current={ready ? 'step' : undefined}
+							className={ready ? 'font-medium text-primary-text' : undefined}
+						>
+							3. Activate key
+						</li>
+					</ol>
+					{!ready ? <p className="text-sm text-muted-foreground">{props.syncExplanation}</p> : null}
+					{active ? (
+						<p className="text-sm">
+							Your current active key keeps serving {scope.label} until you activate the new key.
+						</p>
+					) : null}
+				</div>
+			</Card>
+		);
+	}
+	const first = keys.length === 0;
+	const previous = keys.some((item) => item.status === 'grace');
+	const heading = active
+		? 'Active and healthy'
+		: first
+			? 'No active signing key yet'
+			: previous
+				? 'No active signing key — previous key phasing out'
+				: 'No active signing key — workspace access is paused';
+	const description = active
+		? 'Connected machines and services are using this key normally. Rotate only on a schedule or if you want a fresh key.'
+		: first
+			? 'New organizations set one up automatically when their first machine connects, or you can create your first key now.'
+			: previous
+				? 'New workspace access is paused while existing connections finish using the previous key. Create and activate a new key to restore full access.'
+				: 'Machines and agents cannot open ' +
+					scope.label +
+					' workspaces until you create and activate a new key.';
+	const allowed = evaluateSigningKeyStageEligibility(summary, authority, operation).allowed;
 	return (
 		<Card padding="md">
-			<div className="flex min-w-0 flex-col gap-4">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<KeyScopeHeading scope={summary.scope} />
-					<RefreshKeyStatus onRefresh={props.onRefresh} />
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+					<h3
+						className={
+							active ? 'text-sm font-semibold text-positive' : 'text-sm font-semibold text-warning'
+						}
+					>
+						{heading}
+					</h3>
+					<p className="text-sm text-muted-foreground">{description}</p>
 				</div>
-				<div className="flex flex-wrap items-center justify-between gap-3">
-					<div className="flex min-w-0 flex-1 flex-col gap-1">
-						<h3 className="text-sm font-semibold text-foreground">
-							{active
-								? 'Active key'
-								: summary.keys.length
-									? 'No active signing key'
-									: 'No signing keys yet'}
-						</h3>
-						{active ? (
-							<span className="font-mono text-sm wrap-anywhere">
-								{active.shortKid} · {active.algorithm}
-							</span>
-						) : null}
-						<p className="text-xs text-muted-foreground">{summary.custodySummary}</p>
-					</div>
-					<ArmedActionButton
-						key={summary.activeKid}
-						icon={<KeyRoundIcon aria-hidden="true" />}
-						label={summary.keys.length ? 'Stage next key' : 'Stage first key'}
-						armedLabel="Confirm stage"
-						pendingLabel="Staging…"
-						confirmedLabel="Staged"
-						armDelayMs={props.armDelayMs ?? 500}
-						pending={operation.kind === 'staging'}
-						disabled={!stage.allowed}
-						onConfirm={(): void => props.onAction({ operation: 'stage' })}
-					/>
-				</div>
-				<div className="flex flex-wrap justify-between gap-2 border-t border-border-subtle pt-3 text-xs text-muted-foreground">
-					<span>
-						{!stage.allowed && authority.kind === 'can_manage'
-							? stage.reason
-							: 'Stage a key, wait for propagation, then activate it.'}
-					</span>
-					<span className="tabular-nums">Updated {summary.lastUpdatedLabel}</span>
-				</div>
+				<Button
+					type="button"
+					size="sm"
+					variant={active || !allowed ? 'secondary' : 'default'}
+					disabled={!allowed}
+					aria-busy={operation.kind === 'staging' || undefined}
+					onClick={() => props.onAction({ operation: 'stage' })}
+				>
+					<KeyRoundIcon aria-hidden="true" />
+					{active ? 'Rotate key' : first ? 'Create first key' : 'Create new key'}
+				</Button>
 			</div>
 		</Card>
 	);

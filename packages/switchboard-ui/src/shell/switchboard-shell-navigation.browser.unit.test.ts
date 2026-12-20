@@ -4,11 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
+import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import {
 	SwitchboardShell,
 	type SwitchboardDestination,
 	type SwitchboardShellProps,
 } from './switchboard-shell';
+import { TopbarRefreshButton } from './topbar-refresh-button';
 
 const routeHrefs = {
 	approvals: '#approvals',
@@ -411,3 +413,48 @@ describe('SwitchboardShell extra destinations', (): void => {
 		},
 	);
 });
+
+it.each([640, 768, 1024, 1280, 1440])(
+	'keeps both Security tabs clear of approvals, a draft, the command trigger and Refresh at %ipx',
+	async (width) => {
+		await page.viewport(width, 900);
+		mountShell({
+			activeRoute: 'security',
+			agentDraftLabel: 'New workspace',
+			onOpenCommandBar: vi.fn(),
+			topbarTitleSlot: createElement(
+				Tabs,
+				{ value: 'keys' },
+				createElement(
+					TabsList,
+					{ layout: 'fit', 'aria-label': 'Security view' },
+					createElement(TabsTrigger, { size: 'sm', value: 'personal' }, 'Personal'),
+					createElement(TabsTrigger, { size: 'sm', value: 'keys' }, 'Organization keys'),
+				),
+			),
+			topbarRightSlot: createElement(TopbarRefreshButton, { onRefresh: vi.fn() }),
+		});
+		await document.fonts.ready;
+		const desktop = requireElement('[data-sb-top-bar="desktop"]');
+		const triggers = desktop.querySelectorAll<HTMLElement>('[role="tab"]');
+		expect(triggers).toHaveLength(2);
+		for (const trigger of triggers)
+			expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth);
+		const items = [
+			'[data-sb-topbar-title-slot]',
+			'[data-sb-topbar-chip="approvals"]',
+			'[data-sb-topbar-chip="draft"]',
+			'[data-sb-agent-trigger]',
+			'[data-sb-topbar-right] button',
+		];
+		let previous = 0;
+		for (const selector of items) {
+			const element = requireElement('[data-sb-top-bar="desktop"] ' + selector);
+			const bounds = element.getBoundingClientRect();
+			expect(bounds.width).toBeGreaterThan(0);
+			expect(bounds.left).toBeGreaterThanOrEqual(previous);
+			previous = bounds.right;
+		}
+		expect(previous).toBeLessThanOrEqual(width);
+	},
+);

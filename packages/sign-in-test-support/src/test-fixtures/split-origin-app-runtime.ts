@@ -119,10 +119,49 @@ export async function startSplitOriginAppRuntime(props: {
 		}),
 		fetchPersonInbox: personLinkCalls.fetchPersonInbox.answer.parse({ items: [], next: null }),
 	};
+	const signing = personLinkCalls.organizationTicketSigningKeys;
+	let stagedAtMs: number | null = null;
 	const central = await startStandInCentralApprovals({
 		views: [],
 		endedAt: new Date(clock.now()).toISOString(),
 		onCall: ({ call, body }) => {
+			if (call === 'organizationTicketSigningKeys') {
+				const request = signing.body.parse(body);
+				const nowMs = clock.now();
+				if (request.operation === 'stage' && stagedAtMs === null) stagedAtMs = nowMs;
+				else if (request.operation !== 'list') throw new Error('Unexpected signing-key mutation');
+				const key =
+					stagedAtMs === null
+						? null
+						: {
+								kid: '019f0000-0000-7000-8000-0000000000aa',
+								algorithm: 'ML-DSA-65',
+								lifecycle: 'staged',
+								lifecycleGeneration: 0,
+								stagedAtMs,
+								earliestActivateAtMs: stagedAtMs + 600000,
+								activatedAtMs: null,
+								gracedAtMs: null,
+								lastIssuedExpiresAtMs: null,
+								earliestRetireAtMs: null,
+								retiredAtMs: null,
+								revokedAtMs: null,
+							};
+				return {
+					kind: 'handled',
+					body: signing.answer.parse(
+						request.operation === 'list'
+							? {
+									result: 'listed',
+									nowMs,
+									stageIntervalMs: 600000,
+									retireSkewMs: 0,
+									keys: key ? [key] : [],
+								}
+							: { result: 'staged', key },
+					),
+				};
+			}
 			if (
 				call === 'readOrganizationChangeRecords' ||
 				call === 'listOrganizationWorkspaces' ||

@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
-import { webcrypto } from 'node:crypto';
-
+import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
 import type { OrganizationTicketSigningKeysRefusal } from '#sign-in-core/person-link/organization-ticket-signing-keys-wire';
 
-import { signedInPersonLink } from './live-switchboard-shell';
-import { renderOrganizationAdminIsland, signingKeyTabIds } from './organization-admin-island';
-import { createSigningKeyController } from './organization-admin-signing-keys';
+import OrganizationAdminSigningKeys, {
+	createSigningKeyController,
+} from './organization-admin-signing-keys';
 import {
 	formatSigningKeyRefusal,
 	formatPasskeyOutcomeForSigningKeys,
@@ -16,21 +15,12 @@ import {
 } from './organization-admin-signing-keys-adapter';
 import {
 	scriptedCentral,
-	firstOperationId,
 	organizationId,
 	type ScriptedCentral,
 } from './organization-admin-test-harness';
-import { readWorkspacesSubTab } from './organization-workspaces-tabs';
+import * as passkeyStepUp from './passkey-step-up';
 import type { PasskeyStepUpOutcome } from './passkey-step-up';
-import {
-	digestStepUpPayload,
-	pendingStepUpKey,
-	pendingStepUpSchema,
-	type PendingStepUp,
-	type StepUpHandoffPorts,
-} from './pending-step-up-handoff';
 import { createPersonLinkStore } from './person-link-store';
-import { signedInAppStateSchema } from './sign-in-island-state';
 
 const kid = 'short-id';
 const key = {
@@ -61,21 +51,7 @@ const success = {
 	key: { ...key, lifecycle: 'active' },
 	gracedPreviousKid: null,
 };
-const pendingKey = pendingStepUpKey(organizationId);
-function handoff(personId: string | undefined): StepUpHandoffPorts {
-	return {
-		personId,
-		storage: window.sessionStorage,
-		returnTo: () => '/organization-admin',
-		now: () => 1000,
-		navigate: vi.fn(),
-		digest: (payload) => digestStepUpPayload(payload, webcrypto.subtle),
-	};
-}
-function controllerFor(
-	central: ScriptedCentral,
-	stepUpHandoff?: StepUpHandoffPorts,
-): {
+function controllerFor(central: ScriptedCentral): {
 	readonly store: ReturnType<typeof createPersonLinkStore>;
 	readonly controller: ReturnType<typeof createSigningKeyController>;
 	readonly stop: () => void;
@@ -86,7 +62,6 @@ function controllerFor(
 	const store = createPersonLinkStore({
 		organizationId,
 		ports: central.ports,
-		...(stepUpHandoff ? { stepUpHandoff } : {}),
 	});
 	let clock = 700000;
 	const ticks = new Set<() => void>();
@@ -94,7 +69,6 @@ function controllerFor(
 	const controller = createSigningKeyController({
 		store,
 		organizationName: 'Research',
-		splitOrigin: stepUpHandoff !== undefined,
 		nextId: central.ports.nextId,
 		clockNow: () => clock,
 		confirm,
@@ -127,11 +101,6 @@ function centralWithRefusal(): ScriptedCentral {
 	});
 }
 
-it('admits the signing tab only for owners, including direct links', () => {
-	expect(signingKeyTabIds(false)).toEqual([]);
-	expect(readWorkspacesSubTab('?tab=signing-keys', signingKeyTabIds(false))).toBe('boards');
-	expect(readWorkspacesSubTab('?tab=signing-keys', signingKeyTabIds(true))).toBe('signing-keys');
-});
 it('forces a passkey and new socket on every confirmation, retaining only unsettled IDs', async () => {
 	let writes = 0;
 	const central = scriptedCentral({
@@ -176,82 +145,10 @@ it.each([
 	expect(controller.getSnapshot().operation).toEqual({
 		kind: 'failed',
 		message: formatPasskeyOutcomeForSigningKeys(outcome),
+		...(outcome.kind === 'no-passkey' ? { remedy: 'add-passkey' } : {}),
 	});
 	expect(JSON.stringify(controller.getSnapshot())).not.toContain('or use a code');
 	stop();
-});
-async function redirect(): Promise<PendingStepUp> {
-	sessionStorage.clear();
-	const ports = handoff('owner-a');
-	const central = centralWithRefusal();
-	const first = controllerFor(central, ports);
-	const request = vi.spyOn(first.store, 'requestStepUp');
-	expect(first.store.link.connectionGeneration()).toBe(0);
-	await first.controller.act(activate);
-	expect(request).toHaveBeenCalledWith(
-		expect.objectContaining({ generation: 1, returnTo: '/organization-admin?tab=signing-keys' }),
-	);
-	expect(ports.navigate).toHaveBeenCalledExactlyOnceWith(
-		'/auth/step-up?returnTo=%2Forganization-admin%3Ftab%3Dsigning-keys&acr_values=urn%3Aswitchboard%3A2fa%3Apasskey&fresh=1',
-	);
-	expect(central.sent.map((entry) => entry.body)).toEqual([{ operation: 'list' }]);
-	first.stop();
-	first.store.close();
-	const metadata = pendingStepUpSchema.parse(
-		JSON.parse(sessionStorage.getItem(pendingKey) ?? 'null'),
-	);
-	expect(metadata).toMatchObject({ personId: 'owner-a', freshStepUpRequested: true });
-	return metadata;
-}
-it('consumes once without sending, restores only on explicit confirmation and awaits manual retry after refusal', async () => {
-	const metadata = await redirect();
-	const central = centralWithRefusal();
-	central.ports.nextId();
-	central.ports.nextId();
-	const ports = handoff('owner-a');
-	const second = controllerFor(central, ports);
-	await second.controller.refresh();
-	expect(sessionStorage.getItem(pendingKey)).toBeNull();
-	expect(second.controller.getSnapshot().notice).toContain('Returning from passkey confirmation');
-	expect(central.sent.map((entry) => entry.body)).toEqual([{ operation: 'list' }]);
-	await second.controller.act(activate);
-	expect(central.sent[1]?.body).toEqual({ ...activate, operationId: metadata.operationId });
-	expect(second.controller.getSnapshot().notice).toBeNull();
-	expect(ports.navigate).not.toHaveBeenCalled();
-	await second.controller.act(activate);
-	expect(ports.navigate).toHaveBeenCalledOnce();
-	expect(
-		pendingStepUpSchema.parse(JSON.parse(sessionStorage.getItem(pendingKey) ?? 'null')).operationId,
-	).toBe(metadata.operationId);
-	expect(central.sent).toHaveLength(2);
-	second.stop();
-});
-it.each([
-	['owner-a', 'owner-b'],
-	[undefined, 'owner-a'],
-	['owner-a', undefined],
-	['', 'owner-a'],
-] as const)('discards a mismatched or absent binding (%s, %s)', async (stored, current) => {
-	const metadata = await redirect();
-	sessionStorage.setItem(pendingKey, JSON.stringify({ ...metadata, personId: stored }));
-	const central = centralWithRefusal();
-	const second = controllerFor(central, handoff(current));
-	expect(sessionStorage.getItem(pendingKey)).toBeNull();
-	expect(second.controller.getSnapshot().notice).toBeNull();
-	await second.controller.act(activate);
-	expect(central.sent.map((entry) => entry.body)).toEqual([{ operation: 'list' }]);
-	if (!current) expect(sessionStorage.getItem(pendingKey)).toBeNull();
-	second.stop();
-});
-it('requires a new handoff when the selected key changes', async () => {
-	await redirect();
-	const central = centralWithRefusal();
-	const ports = handoff('owner-a');
-	const second = controllerFor(central, ports);
-	await second.controller.act({ ...activate, kid: 'another' });
-	expect(ports.navigate).toHaveBeenCalledOnce();
-	expect(central.sent.map((entry) => entry.body)).toEqual([{ operation: 'list' }]);
-	second.stop();
 });
 it('uses the server clock and refreshes once per crossed boundary, including after remount', async () => {
 	let nowMs = 1000;
@@ -327,69 +224,18 @@ it('translates all refusal kinds and keeps custody reasons out of copy', () => {
 			'Signing key custody is temporarily unavailable. Try again shortly.',
 		);
 	}
-	expect(new Set(reasons.map(formatSigningKeyRefusal)).size).toBe(8);
+	for (const reason of reasons.filter((item) =>
+		['invalidTransition', 'operationConflict', 'keyNotFound'].includes(item.kind),
+	))
+		expect(formatSigningKeyRefusal(reason)).toBe(
+			"This key's state changed in another session. Refresh to see the latest status.",
+		);
+	expect(formatSigningKeyRefusal(fresh)).toBe(
+		'Passkey confirmation expired. Tap the action again and confirm within 47 seconds.',
+	);
 	for (const reason of reasons)
 		expect(formatSigningKeyRefusal(reason)).not.toMatch(/interval|use a code/iu);
 });
-
-it.each(['member', 'owner'] as const)(
-	'renders the direct link for a %s with only the permitted reads',
-	async (role) => {
-		const central = scriptedCentral({
-			reply: ({ call }) => ({
-				kind: 'answer',
-				body: call === 'organizationTicketSigningKeys' ? list : { workspaces: [], next: null },
-			}),
-		});
-		const open = vi
-			.spyOn(signedInPersonLink, 'openPersonLink')
-			.mockImplementation(central.ports.openPersonLink);
-		const container = document.createElement('div');
-		document.body.append(container);
-		const root = createRoot(container);
-		const organization = { organizationId, organizationName: 'Research', role };
-		window.history.replaceState(null, '', '/organization-admin?tab=signing-keys');
-		try {
-			root.render(
-				renderOrganizationAdminIsland(
-					signedInAppStateSchema.parse({
-						kind: 'signed-in-app',
-						centralWebSocketOrigin: null,
-						navigation: {
-							page: '/organization-admin',
-							activeOrganization: organization,
-							choices: [organization],
-							destinations: ['/me', '/approvals'],
-							showOrganizationAdmin: role === 'owner',
-							hasEnrolledPasskey: true,
-						},
-						initialRouteContext: { kind: 'organization-admin', operationId: firstOperationId },
-					}),
-				),
-			);
-			await vi.waitFor(() => expect(central.sent.length).toBeGreaterThan(0));
-			const tabs = Array.from(container.querySelectorAll('[role="tab"]'), (tab) => tab.textContent);
-			if (role === 'owner') {
-				expect(tabs).toContain('Signing keys');
-				expect(central.sent.map((entry) => entry.body)).toEqual([{ operation: 'list' }]);
-				await vi.waitFor(() => expect(container.textContent).toContain(key.algorithm));
-			} else {
-				expect(tabs).not.toContain('Signing keys');
-				expect(
-					container.querySelector('[data-workspaces-tabs]')?.getAttribute('data-workspaces-tabs'),
-				).toBe('boards');
-				expect(central.sent.map((entry) => entry.call)).not.toContain(
-					'organizationTicketSigningKeys',
-				);
-			}
-		} finally {
-			root.unmount();
-			container.remove();
-			open.mockRestore();
-			window.history.replaceState(null, '', '/');
-		}
-	},
-);
 
 it.each([
 	[{ operation: 'stage' }, 'staged'],
@@ -421,4 +267,326 @@ it.each([
 	expect(central.sent[1]).toMatchObject({ link: 2, body: action });
 	expect(controller.getSnapshot().operation.kind).toBe('succeeded');
 	stop();
+});
+
+it('publishes refresh progress independently of passkey confirmation', async () => {
+	const { controller, confirm, stop } = controllerFor(centralWithRefusal());
+	try {
+		expect(controller.getSnapshot().refreshing).toBe(true);
+		await controller.refresh();
+		expect(controller.getSnapshot().refreshing).toBe(false);
+		const reading = controller.refresh();
+		expect(controller.getSnapshot().refreshing).toBe(true);
+		await reading;
+		const pending = Promise.withResolvers<PasskeyStepUpOutcome>();
+		confirm.mockReturnValue(pending.promise);
+		const acting = controller.act(activate);
+		expect(controller.getSnapshot()).toMatchObject({
+			refreshing: false,
+			operation: { kind: 'activating' },
+		});
+		pending.resolve({ kind: 'cancelled' });
+		await acting;
+	} finally {
+		stop();
+	}
+});
+
+it.each(['list', 'stage'])(
+	'removes all actions and never suggests a passkey when demoted during %s',
+	async (denied) => {
+		const central = scriptedCentral({
+			reply: ({ body }) => ({
+				kind: 'answer',
+				body:
+					body['operation'] === denied
+						? { result: 'refused', reason: { kind: 'notPermitted' } }
+						: { ...list, keys: [] },
+			}),
+		});
+		const { controller, stop } = controllerFor(central);
+		try {
+			await controller.refresh();
+			if (denied === 'stage') await controller.act({ operation: 'stage' });
+			expect(controller.getSnapshot().view).toEqual({
+				kind: 'forbidden',
+				message: 'Only organization owners can manage signing keys.',
+			});
+			await controller.act(activate);
+			expect(central.sent.some((entry) => entry.body['operation'] === 'activate')).toBe(false);
+		} finally {
+			stop();
+		}
+	},
+);
+
+it('shows zero rescue or mutation controls on demotion, even for an unenrolled owner', async () => {
+	const pending = Promise.withResolvers<void>();
+	const central = scriptedCentral({
+		repliesHeld: pending.promise,
+		reply: () => ({
+			kind: 'answer',
+			body: { result: 'refused', reason: { kind: 'notPermitted' } },
+		}),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const host = document.createElement('div');
+	const slot = document.createElement('div');
+	const root = createRoot(host);
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	try {
+		await act(async () =>
+			root.render(
+				createElement(OrganizationAdminSigningKeys, {
+					store,
+					organizationName: 'Research',
+					enrolled: false,
+					refreshSlot: slot,
+					phoneRefreshSlot: null,
+					onOpenPasskeySetup: vi.fn(),
+				}),
+			),
+		);
+		expect(slot.querySelector('button:disabled[aria-busy="true"] .animate-spin')).not.toBeNull();
+		await act(async () => pending.resolve());
+		expect(host.textContent).toContain('Only organization owners can manage signing keys.');
+		expect(host.textContent).not.toContain('Open Personal tab');
+		expect(host.querySelector('button')).toBeNull();
+		expect(slot.querySelector('button')).toBeNull();
+	} finally {
+		await act(async () => root.unmount());
+		store.close();
+		vi.unstubAllGlobals();
+	}
+});
+
+const stagedWaiting = { ...key, earliestActivateAtMs: 601000 };
+const stagedReady = { ...key, earliestActivateAtMs: 1000 };
+const currentKey = { ...key, kid: 'current-key', lifecycle: 'active', activatedAtMs: 900 } as const;
+const previousKey = {
+	...currentKey,
+	kid: 'previous-key',
+	lifecycle: 'grace',
+	earliestRetireAtMs: 601000,
+} as const;
+const pastKey = { ...previousKey, kid: 'past-key', lifecycle: 'revoked' } as const;
+const cases: readonly {
+	readonly keys: ListedSigningKeys['keys'];
+	readonly status: string;
+	readonly action: string;
+}[] = [
+	{ keys: [], status: 'No active signing key yet', action: 'Create first key' },
+	{ keys: [stagedWaiting], status: 'Setup in progress · Step 2 of 3', action: 'Cancel staged key' },
+	{ keys: [stagedReady], status: 'Setup ready · Step 3 of 3', action: 'Activate key' },
+	{ keys: [currentKey], status: 'Active and healthy', action: 'Rotate key' },
+	{
+		keys: [currentKey, stagedWaiting],
+		status: 'Rotation in progress · Step 2 of 3',
+		action: 'Revoke active key',
+	},
+	{
+		keys: [currentKey, stagedReady],
+		status: 'Rotation in progress · Step 3 of 3',
+		action: 'Activate key',
+	},
+	{
+		keys: [previousKey, currentKey],
+		status: 'Previous key (phasing out)',
+		action: 'Revoke immediately',
+	},
+	{
+		keys: [stagedWaiting, previousKey],
+		status: 'Previous key (phasing out)',
+		action: 'Cancel staged key',
+	},
+	{
+		keys: [previousKey, pastKey],
+		status: 'No active signing key — previous key phasing out',
+		action: 'Create new key',
+	},
+	{
+		keys: [{ ...previousKey, earliestRetireAtMs: null }],
+		status: 'Safe to retire now.',
+		action: 'Retire previous key',
+	},
+	{
+		keys: [pastKey],
+		status: 'No active signing key — workspace access is paused',
+		action: 'Create new key',
+	},
+	{
+		keys: [{ ...pastKey, lifecycle: 'retired' }],
+		status: 'Past keys (1)',
+		action: 'Create new key',
+	},
+];
+it.each(cases)(
+	'presents $status with $action from the live controller',
+	async ({ keys, status, action }) => {
+		const central = scriptedCentral({ reply: () => ({ kind: 'answer', body: { ...list, keys } }) });
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		const host = document.createElement('div');
+		const root = createRoot(host);
+		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+		try {
+			await act(async () =>
+				root.render(
+					createElement(OrganizationAdminSigningKeys, {
+						store,
+						organizationName: 'Research',
+						enrolled: true,
+						refreshSlot: null,
+						phoneRefreshSlot: null,
+						onOpenPasskeySetup: vi.fn(),
+					}),
+				),
+			);
+			expect(host.textContent).toContain(status);
+			expect(host.textContent).not.toContain('Signing material stays');
+			const buttons = Array.from(host.querySelectorAll('button'), (button) => button.textContent);
+			expect(buttons).toContain(action);
+			if (keys.includes(stagedWaiting)) {
+				expect(host.textContent).toContain(
+					'Connected machines and services fetch this public key before switchover so workspace access does not fail.',
+				);
+				expect(buttons).not.toContain('Rotate key');
+				expect(buttons).not.toContain('Create first key');
+				if (keys.length === 1)
+					expect(buttons.some((label) => label.startsWith('Revoke'))).toBe(false);
+			}
+		} finally {
+			await act(async () => root.unmount());
+			store.close();
+			vi.unstubAllGlobals();
+		}
+	},
+);
+
+it('cancels the waiting key through retire only and locks both refresh buttons during the check', async () => {
+	const check = Promise.withResolvers<PasskeyStepUpOutcome>();
+	const confirm = vi.spyOn(passkeyStepUp, 'confirmWithPasskey').mockReturnValue(check.promise);
+	const central = scriptedCentral({
+		reply: ({ body }) => ({
+			kind: 'answer',
+			body:
+				body['operation'] === 'list'
+					? { ...list, keys: [stagedWaiting] }
+					: {
+							result: 'retired',
+							key: { ...stagedWaiting, lifecycle: 'retired', retiredAtMs: 2500 },
+						},
+		}),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const host = document.body.appendChild(document.createElement('div'));
+	const slots = [document.createElement('div'), document.createElement('div')] as const;
+	const root = createRoot(host);
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	async function press(label: string): Promise<void> {
+		const button = Array.from(host.querySelectorAll('button')).find(
+			(item) => item.textContent === label && !item.closest('[inert]'),
+		);
+		if (!button) throw new Error('Missing ' + label);
+		await act(async () => button.click());
+	}
+	try {
+		await act(async () =>
+			root.render(
+				createElement(OrganizationAdminSigningKeys, {
+					store,
+					organizationName: 'Research',
+					enrolled: true,
+					refreshSlot: slots[0],
+					phoneRefreshSlot: slots[1],
+					onOpenPasskeySetup: vi.fn(),
+				}),
+			),
+		);
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+		await press('Cancel staged key');
+		await act(async () => {
+			vi.advanceTimersByTime(500);
+		});
+		await press('Confirm cancel staged key');
+		expect(confirm).not.toHaveBeenCalled();
+		const submit = Array.from(
+			document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+		).find((button) => button.textContent === 'Cancel staged key');
+		if (!submit) throw new Error('Missing cancellation consent');
+		await act(async () => submit.click());
+		expect(confirm).toHaveBeenCalledOnce();
+		for (const slot of slots) {
+			expect(slot.querySelector('button')?.disabled).toBe(true);
+			expect(slot.querySelector('.animate-spin')).toBeNull();
+		}
+		await act(async () => check.resolve({ kind: 'confirmed' }));
+		expect(central.sent.map((entry) => entry.body['operation'])).toEqual([
+			'list',
+			'retire',
+			'list',
+		]);
+		expect(central.sent[1]?.body['kid']).toBe(kid);
+		for (const slot of slots) expect(slot.querySelector('button')?.disabled).toBe(false);
+	} finally {
+		vi.useRealTimers();
+		await act(async () => root.unmount());
+		host.remove();
+		store.close();
+		confirm.mockRestore();
+		vi.unstubAllGlobals();
+	}
+});
+
+it('recovers an unavailable list and offers Personal if a previously enrolled passkey is gone', async () => {
+	let offline = true;
+	const central = scriptedCentral({
+		reply: () =>
+			offline ? { kind: 'close', code: 1006 } : { kind: 'answer', body: { ...list, keys: [] } },
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const host = document.createElement('div');
+	const root = createRoot(host);
+	const setup = vi.fn();
+	const confirm = vi
+		.spyOn(passkeyStepUp, 'confirmWithPasskey')
+		.mockResolvedValue({ kind: 'no-passkey' });
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	async function press(label: string): Promise<void> {
+		const button = Array.from(host.querySelectorAll('button')).find(
+			(item) => item.textContent === label,
+		);
+		if (!button) throw new Error('Missing ' + label);
+		await act(async () => button.click());
+	}
+	try {
+		await act(async () =>
+			root.render(
+				createElement(OrganizationAdminSigningKeys, {
+					store,
+					organizationName: 'Research',
+					enrolled: true,
+					refreshSlot: null,
+					phoneRefreshSlot: null,
+					onOpenPasskeySetup: setup,
+				}),
+			),
+		);
+		expect(host.textContent).toContain(
+			'Signing keys are temporarily unavailable. Check your connection and try again.',
+		);
+		offline = false;
+		await press('Try again');
+		await press('Create first key');
+		expect(host.textContent).toContain(
+			'Add a passkey in Personal to manage organization signing keys.',
+		);
+		await press('Open Personal tab');
+		expect(setup).toHaveBeenCalledOnce();
+		expect(central.sent.map((entry) => entry.body['operation'])).toEqual(['list', 'list']);
+	} finally {
+		await act(async () => root.unmount());
+		store.close();
+		confirm.mockRestore();
+		vi.unstubAllGlobals();
+	}
 });

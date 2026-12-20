@@ -320,7 +320,6 @@ describe.runIf(jointSelected)(
 					tabs: [
 						{ label: 'Boards & Inbox', selected: true },
 						{ label: 'Manage', selected: false },
-						{ label: 'Signing keys', selected: false },
 					],
 					tabsRightAligned: true,
 					statusElements: 1,
@@ -342,7 +341,6 @@ describe.runIf(jointSelected)(
 				expect(manageHeader.tabs).toEqual([
 					{ label: 'Boards & Inbox', selected: false },
 					{ label: 'Manage', selected: true },
-					{ label: 'Signing keys', selected: false },
 				]);
 				expect(reloadedSearch).toBe('?tab=manage');
 				expect(workspaceId).toBeDefined();
@@ -376,7 +374,6 @@ describe.runIf(jointSelected)(
 					tabs: [
 						{ label: 'Boards & Inbox', selected: true },
 						{ label: 'Manage', selected: false },
-						{ label: 'Signing keys', selected: false },
 					],
 					tabsRightAligned: true,
 					statusElements: 1,
@@ -389,7 +386,6 @@ describe.runIf(jointSelected)(
 				expect(manageLinkHeader.tabs).toEqual([
 					{ label: 'Boards & Inbox', selected: false },
 					{ label: 'Manage', selected: true },
-					{ label: 'Signing keys', selected: false },
 				]);
 				expect(await manageLink.workspaceLines()).toHaveLength(1);
 
@@ -405,7 +401,6 @@ describe.runIf(jointSelected)(
 				expect(phoneHeader.tabs).toEqual([
 					{ label: 'Boards & Inbox', selected: true },
 					{ label: 'Manage', selected: false },
-					{ label: 'Signing keys', selected: false },
 				]);
 				expect(phoneHeader.headings).toEqual(['Workspaces']);
 				expect(phone.scrollWidth).toBeLessThanOrEqual(phone.innerWidth);

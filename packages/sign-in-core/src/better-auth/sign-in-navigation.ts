@@ -364,7 +364,7 @@ export async function respondToSignedInNavigation(props: {
 	}
 
 	const hasEnrolledPasskey =
-		props.page === '/organization-admin'
+		props.page === '/organization-admin' || (props.page === '/me' && contribution === undefined)
 			? activeOrganization.role === 'owner'
 				? requireStoredValue(
 						await props.store.passkeys.listForPerson(personIdSchema.parse(account.userId)),

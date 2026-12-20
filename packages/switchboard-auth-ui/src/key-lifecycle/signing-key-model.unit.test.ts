@@ -115,7 +115,7 @@ it('preserves the owner transition table across timing, status, access and busy 
 					allowed && ['grace', 'staged'].includes(status) && retireReady,
 				);
 				expect(evaluateSigningKeyRevokeEligibility(item, authority, op).allowed).toBe(
-					allowed && status !== 'revoked',
+					allowed && (status === 'active' || status === 'grace'),
 				);
 			}
 			reached.add(authority.kind);
