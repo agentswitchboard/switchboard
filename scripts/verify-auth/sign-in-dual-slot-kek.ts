@@ -18,7 +18,7 @@ Usage: pnpm exec tsx scripts/verify-auth/sign-in-dual-slot-kek.ts [options]
 
 Steps executed sequentially:
   1. Unit, golden-vector provenance, and Hegel stateful property suites (dual-slot machine, recovery auth, org key-change, custody races, token signer, worker configuration)
-  2. Dual-storage custody and recovery integration (better-sqlite3 and Miniflare workerd D1: planned rotation, intact loss, interrupted restore, replica lag, malformed-slot Worker recovery, admin retries)
+  2. Dual-storage custody and recovery integration (better-sqlite3 and Miniflare workerd D1: planned rotation, intact loss, interrupted restore, replica lag, malformed-slot Worker and Node host recovery, admin retries)
   3. Dual-leg migration schema verification (0010_sign_in_dual_slot_kek_custody.sql on better-sqlite3 and d1-workerd)
   4. Cloudflare workerd + D1 E2E (signing-key-admin.host.e2e.test.ts, when --host is both or cloudflare)
   5. Node + SQLite E2E (signing-key-admin.host.e2e.test.ts, when --host is both or node)
@@ -107,6 +107,7 @@ function buildSteps(host: SignInDualSlotKekHost): readonly VerificationStep[] {
 				'integration',
 				'packages/sign-in-test-support/src/signing-keys/dual-slot-kek-custody.integration.test.ts',
 				'packages/sign-in-test-support/src/signing-keys/signing-key-admin.integration.test.ts',
+				'packages/sign-in-host-node/src/sign-in-node-host-recovery.integration.test.ts',
 			],
 		},
 		{

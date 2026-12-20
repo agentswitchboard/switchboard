@@ -108,8 +108,8 @@ export const securityChecks: readonly SecurityCheck[] = [
 			{
 				kind: 'text',
 				file: 'packages/sign-in-core/src/signing-keys/custody-batch.ts',
-				find: "fleetState != 'ready' OR fleetStampSent IS NOT NULL",
-				replace: 'fleetStampSent IS NOT NULL',
+				find: 'o.fleetStampSent IS NOT NULL OR o.fleetStampSigningKeyId=${op.kid}',
+				replace: 'o.fleetStampSigningKeyId=${op.kid}',
 			},
 		],
 		testFiles: [
