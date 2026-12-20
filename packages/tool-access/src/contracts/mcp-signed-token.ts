@@ -1,12 +1,7 @@
-import {
-	compactVerify,
-	createRemoteJWKSet,
-	customFetch,
-	decodeProtectedHeader,
-	errors,
-	type FetchImplementation,
-} from 'jose';
+import { compactVerify, decodeProtectedHeader, errors, type FetchImplementation } from 'jose';
 import { z } from 'zod';
+
+import { createAkpJwksFetcher } from '#tool-access/contracts/akp-jwks-fetcher';
 
 export const mcpTokenType = 'at+jwt';
 export const mcpTokenIssuedAtSkewSeconds = 5;
@@ -51,15 +46,12 @@ export function createMcpSignatureCheck<Claims extends { iss: string; exp: numbe
 	options: McpTokenVerifierOptions,
 	schema: z.ZodType<Claims>,
 ): (token: string) => Promise<SignatureVerification<Claims>> {
-	const keys = createRemoteJWKSet(
-		options.jwksUrl,
-		options.jwksFetch === undefined ? {} : { [customFetch]: options.jwksFetch },
-	);
+	const keys = createAkpJwksFetcher(options);
 	return async (token) => {
 		if (token.startsWith('pcv2.')) return { kind: 'refused', reason: 'wrong-token-type' };
 		try {
 			const header = decodeProtectedHeader(token);
-			if (header.typ !== mcpTokenType || header.alg !== 'EdDSA')
+			if (header.typ !== mcpTokenType || header.alg !== 'ML-DSA-65')
 				return { kind: 'refused', reason: 'wrong-token-type' };
 		} catch {
 			return { kind: 'refused', reason: 'wrong-token-type' };
@@ -80,7 +72,7 @@ export function createMcpSignatureCheck<Claims extends { iss: string; exp: numbe
 						throw new McpKeysUnavailable();
 					}
 				},
-				{ algorithms: ['EdDSA'] },
+				{ algorithms: ['ML-DSA-65'] },
 			);
 			payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(signed.payload));
 		} catch (error) {

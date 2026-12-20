@@ -35,6 +35,7 @@ it('retires the legacy MCP address through the production Worker entry', async (
 						name: 'production-routing',
 						script,
 						modules: true,
+						compatibilityFlags: ['webcrypto_modern_algorithms'],
 						compatibilityDate: '2026-08-15',
 						bindings: {
 							SIGN_IN_ISSUER: issuer.url,
@@ -140,6 +141,7 @@ it('refuses a Host-matching hostile audience before effects in an otherwise admi
 						unsafeDirectSockets: [{ host: '127.0.0.1', port: 0 }],
 						script: production,
 						modules: true,
+						compatibilityFlags: ['webcrypto_modern_algorithms'],
 						compatibilityDate: '2026-08-15',
 						bindings: {
 							SIGN_IN_ISSUER: issuer.url,
@@ -155,6 +157,7 @@ it('refuses a Host-matching hostile audience before effects in an otherwise admi
 						name: 'seed',
 						script: seed,
 						modules: true,
+						compatibilityFlags: ['webcrypto_modern_algorithms'],
 						compatibilityDate: '2026-08-15',
 						durableObjects: {
 							WORKSPACES: {

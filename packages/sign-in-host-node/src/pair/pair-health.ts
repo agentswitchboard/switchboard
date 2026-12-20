@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { request } from 'node:https';
 
+import { signInAkpJwksDocumentSchema } from '@agent-collaboration/sign-in-core';
 import { fleetLoginDiscoveryResponseSchema } from '@agent-collaboration/sign-in-core/better-auth';
-import { z } from 'zod';
 
 import type { PairOrigins } from '#sign-in-host-node/pair/pair-settings';
 
@@ -19,9 +19,6 @@ export type HealthTarget =
 	  }
 	| { readonly kind: 'remote' };
 
-const webKeysSchema = z.looseObject({
-	keys: z.array(z.looseObject({ kid: z.string().min(1), kty: z.string().min(1) })).min(1),
-});
 // Central validates the UUID syntax before refusing an unauthenticated upgrade.
 const remoteProbeOrganization = '00000000-0000-7000-8000-000000000000';
 
@@ -97,7 +94,9 @@ export async function checkPairHealth(props: {
 		observe('jwks', async (): Promise<string | null> => {
 			const response = await read(`${origins.issuer}/api/auth/jwks`);
 			if (response.status !== 200) return `Expected HTTP 200, got ${response.status}.`;
-			return webKeysSchema.safeParse(await response.json()).success ? null : 'No usable key set.';
+			return signInAkpJwksDocumentSchema.safeParse(await response.json()).success
+				? null
+				: 'No usable key set.';
 		}),
 		observe('machine-link', async (): Promise<string | null> => {
 			const response = await read(origins.linkUrlTemplate.replace('{organization_id}', org));

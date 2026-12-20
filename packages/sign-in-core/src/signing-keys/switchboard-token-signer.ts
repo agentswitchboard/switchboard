@@ -135,15 +135,15 @@ export function createSwitchboardTokenSigner(options: {
 					'kid' in override)
 			)
 				return { ok: false, reason: 'callback-override-refused' };
-			const claims = validateProfileClaims({
-				profile,
-				claims: input.claims,
-				issuer: audiences.issuer,
-				now: now(),
-				issuing: true,
-			});
-			if (!claims) return { ok: false, reason: 'invalid-claims' };
 			try {
+				const claims = await validateProfileClaims({
+					profile,
+					claims: input.claims,
+					issuer: audiences.issuer,
+					now: now(),
+					issuing: true,
+				});
+				if (!claims) return { ok: false, reason: 'invalid-claims' };
 				const snapshot = await custody.readFreshCustodySnapshot();
 				const refusal = checkState(snapshot, identity, true);
 				if (refusal) return refusal;
@@ -201,18 +201,27 @@ export function createSwitchboardTokenSigner(options: {
 						(row.slot !== 'staged' || row.kid !== snapshot.state.recoveryStagedKid))
 				)
 					return { ok: false, reason: 'signing-key-unavailable' };
-				const checked = await custody.unwrap(row);
+				let checked;
+				try {
+					checked = await custody.unwrap(row);
+				} catch {
+					return { ok: false, reason: 'store-unavailable' };
+				}
 				if (!checked.ok) return { ok: false, reason: checked.reason };
-				if (
-					signature.length !== 3309 ||
-					!(await pqCrypto.verifyMlDsa65(
-						await pqCrypto.importMlDsa65PublicKey(checked.publicKey),
-						signature,
-						encoder.encode(head + '.' + body),
-					))
-				)
+				try {
+					if (
+						signature.length !== 3309 ||
+						!(await pqCrypto.verifyMlDsa65(
+							await pqCrypto.importMlDsa65PublicKey(checked.publicKey),
+							signature,
+							encoder.encode(head + '.' + body),
+						))
+					)
+						return { ok: false, reason: 'invalid-signature' };
+				} catch {
 					return { ok: false, reason: 'invalid-signature' };
-				const claims = validateProfileClaims({
+				}
+				const claims = await validateProfileClaims({
 					profile,
 					issuer: audiences.issuer,
 					claims: await parseSegment(body),

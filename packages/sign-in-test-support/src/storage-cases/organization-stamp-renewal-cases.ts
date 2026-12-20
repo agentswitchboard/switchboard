@@ -14,6 +14,7 @@ import { eq } from 'drizzle-orm';
 import {
 	createCentralStampModel,
 	createStatementSigner,
+	seedStampClaimKeys,
 	type CentralStampModel,
 } from '#sign-in-test-support/storage-cases/organization-stamp-central-model';
 import {
@@ -38,6 +39,7 @@ function otherInstanceStamps(context: StorageCaseContext): OrganizationStampReco
 }
 
 async function readyOrganization(context: StorageCaseContext): Promise<OrganizationId> {
+	await seedStampClaimKeys(context, currentKey, retiredKey);
 	const id = organizationIdSchema.parse(context.platform.ids.nextId());
 	// Only the B2 columns are written: the stamp record keeps its migrated defaults.
 	await context
@@ -261,8 +263,13 @@ async function lateSettlementKeepsNewerSent(context: StorageCaseContext): Promis
 	const olderFacts = await readOrganizationStatementFacts(context.platform.crypto, older);
 	const id = organizationId;
 	const now = context.platform.clock.now();
-	const claimedOlder = await stamps.claimSentStamp({ organizationId: id, statement: older });
+	const claimedOlder = await stamps.claimSentStamp({
+		signingKeyId: currentKey,
+		organizationId: id,
+		statement: older,
+	});
 	const secondClaimWhileHeld = await stamps.claimSentStamp({
+		signingKeyId: currentKey,
 		organizationId: id,
 		statement: newer,
 	});
@@ -272,7 +279,11 @@ async function lateSettlementKeepsNewerSent(context: StorageCaseContext): Promis
 		stamp: olderFacts,
 		now,
 	});
-	const claimedNewer = await stamps.claimSentStamp({ organizationId: id, statement: newer });
+	const claimedNewer = await stamps.claimSentStamp({
+		signingKeyId: currentKey,
+		organizationId: id,
+		statement: newer,
+	});
 	// A late instance settles the older statement it sent: neither write may touch the newer one.
 	const lateClear = await otherInstanceStamps(context).recordStampTry({
 		organizationId: id,

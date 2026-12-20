@@ -737,6 +737,7 @@ async function observeRelease(releaseCase: ReleaseCase): Promise<Outcome> {
 			failIf('now');
 			return currentTime;
 		},
+		verifyIntrospectedToken: async (token) => ({ ok: token === 'synthetic' }),
 		inspectSignedToken: () => {
 			failIf('inspectSignedToken');
 			return claims;
@@ -773,6 +774,7 @@ async function observeRelease(releaseCase: ReleaseCase): Promise<Outcome> {
 		const released = await releaseSignInResponse({
 			response,
 			tokenGrant: releaseCase.grant,
+			introspectedToken: 'synthetic',
 			issuedSessions,
 			createdUserIds: peopleOf(releaseCase),
 			ports,

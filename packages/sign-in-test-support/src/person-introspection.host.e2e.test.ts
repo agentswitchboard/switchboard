@@ -1,12 +1,17 @@
+import { createHash, randomBytes } from 'node:crypto';
+
 import { member, oauthClient, session } from '@agent-collaboration/sign-in-core';
 import { and, eq } from 'drizzle-orm';
-import { decodeJwt } from 'jose';
+import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { signingAdmin } from '#sign-in-test-support/signing-keys/admin-harness';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
+import { signInConfirmedPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
 import {
 	personConfirmationProbeHeader,
 	personConfirmationProbeSchema,
@@ -42,6 +47,7 @@ function introspect(
 		readonly authorization?: string;
 		readonly clientId?: string;
 		readonly confirmationProbe?: PersonConfirmationProbe;
+		readonly verificationHold?: string;
 	},
 ): Promise<Response> {
 	return harness.auth('/api/auth/oauth2/introspect', {
@@ -51,6 +57,9 @@ function introspect(
 			...(authentication?.authorization === undefined
 				? {}
 				: { authorization: authentication.authorization }),
+			...(authentication?.verificationHold === undefined
+				? {}
+				: { 'x-auth-proof-hold-verified-token': authentication.verificationHold }),
 			...(authentication?.confirmationProbe === undefined
 				? {}
 				: { [personConfirmationProbeHeader]: JSON.stringify(authentication.confirmationProbe) }),
@@ -208,4 +217,102 @@ describe('real client-authenticated Person introspection', () => {
 			}
 		},
 	);
+});
+
+/** Exercise the issuer's code exchange without creating a CLI credential file. */
+async function issueManagementToken(harness: Harness): Promise<string> {
+	await signInConfirmedPeopleBrowser({ harness, email: 'owner@example.invalid' });
+	await ensureLocalOwnerOrganization(harness);
+	const bootstrap = await harness.auth('/api/auth/owner/bootstrap', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: '{}',
+	});
+	expect(bootstrap.status).toBe(200);
+	const verifier = randomBytes(32).toString('base64url');
+	const client = {
+		client_id: harness.target.ownerCliClientId,
+		redirect_uri: harness.target.ownerCliRedirectUri,
+		resource: harness.target.managementAudience,
+	};
+	const query = new URLSearchParams({
+		...client,
+		response_type: 'code',
+		scope: 'tool-portal:management',
+		state: 'introspection-proof',
+		code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+		code_challenge_method: 'S256',
+	});
+	const authorization = await harness.auth('/api/auth/oauth2/authorize?' + query.toString(), {
+		headers: { accept: 'text/html', 'sec-fetch-mode': 'navigate' },
+	});
+	expect(authorization.status).toBe(302);
+	const callback = new URL(z.url().parse(authorization.headers.get('location')));
+	expect(callback.origin + callback.pathname).toBe(client.redirect_uri);
+	expect(callback.searchParams.get('state')).toBe(query.get('state'));
+	expect(callback.searchParams.get('iss')).toBe(harness.issuer);
+	const exchange = await harness.auth('/api/auth/oauth2/token', {
+		method: 'POST',
+		headers: { 'content-type': 'application/x-www-form-urlencoded' },
+		body: new URLSearchParams({
+			...client,
+			grant_type: 'authorization_code',
+			code: z.string().min(1).parse(callback.searchParams.get('code')),
+			code_verifier: verifier,
+		}),
+	});
+	expect(exchange.status).toBe(200);
+	return z.object({ access_token: z.string().min(1) }).parse(await exchange.json()).access_token;
+}
+
+it('V12 refuses revoked management credentials immediately on introspection', async () => {
+	const harness = await startLocalAuthHarness();
+	try {
+		const token = await issueManagementToken(harness);
+		const header = decodeProtectedHeader(token);
+		expect(header.alg).toBe('ML-DSA-65');
+		const kid = z.uuidv7().parse(header.kid);
+		const client = await createConfidentialCaller(harness);
+		const authentication = credentials(client);
+		async function checkFormTokens(active: boolean): Promise<void> {
+			for (const prefix of ['', 'Bearer ', 'DPoP ']) {
+				const response = await introspect(harness, prefix + token, authentication);
+				expect(response.status).toBe(200);
+				const body: unknown = await response.json();
+				if (active) expect(body).toMatchObject({ active: true });
+				else expect(body).toEqual({ active: false });
+			}
+		}
+		await checkFormTokens(true);
+		const json = await harness.auth('/api/auth/oauth2/introspect', {
+			method: 'POST',
+			headers: { ...authentication, 'content-type': 'application/json' },
+			body: JSON.stringify({ token }),
+		});
+		await json.arrayBuffer();
+		expect(json.status).toBe(415);
+		const admin = signingAdmin(harness);
+		// A fresh request can reject a missing key in the provider itself.
+		// Revoke during a verified request to exercise the release check independently.
+		const hold = '/__auth-proof/hold/';
+		const arm = await harness.auth(hold + 'arm?key=' + kid, { method: 'POST' });
+		expect(arm.status).toBe(200);
+		const pending = introspect(harness, token, { ...authentication, verificationHold: kid });
+		let released: Response;
+		try {
+			const entered = await harness.auth(hold + 'entered?key=' + kid);
+			expect(await entered.json()).toEqual({ point: 'provider-signature-verified' });
+			expect(
+				await admin.revoke({ opId: '019f0000-0000-7000-8000-000000000031', expectedGen: 1, kid }),
+			).toMatchObject({ kind: 'committed' });
+		} finally {
+			await harness.auth(hold + 'release?key=' + kid, { method: 'POST' });
+			released = await pending;
+		}
+		expect(released.status).toBe(200);
+		expect(await released.json()).toEqual({ active: false });
+		await checkFormTokens(false);
+	} finally {
+		await harness.close();
+	}
 });

@@ -20,18 +20,29 @@ export async function createMcpTestIssuer(): Promise<{
 	};
 	readonly sign: (claims: JWTPayload, header?: { kid?: string; typ?: string }) => Promise<string>;
 }> {
-	const { publicKey, privateKey } = await generateKeyPair('EdDSA');
-	const key = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'EdDSA' };
+	const { publicKey, privateKey } = await generateKeyPair('ML-DSA-65');
+	const key = {
+		...(await exportJWK(publicKey)),
+		kid: '01940000-0000-7000-8000-000000000004',
+		alg: 'ML-DSA-65',
+		use: 'sig',
+	};
 	return {
 		options: {
 			issuer,
 			jwksUrl: new URL('/api/auth/jwks', issuer),
 			now: () => issuedAt * 1000,
-			jwksFetch: async () => Response.json({ keys: [key] }),
+			jwksFetch: async () =>
+				Response.json({ keys: [key], key_set_order: { restore_epoch: 0, generation: 1 } }),
 		},
 		sign: async (claims, header) =>
 			new SignJWT(claims)
-				.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt', kid: 'test', ...header })
+				.setProtectedHeader({
+					alg: 'ML-DSA-65',
+					typ: 'at+jwt',
+					kid: '01940000-0000-7000-8000-000000000004',
+					...header,
+				})
 				.sign(privateKey),
 	};
 }

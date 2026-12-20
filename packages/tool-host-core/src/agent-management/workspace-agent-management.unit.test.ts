@@ -45,8 +45,18 @@ async function fixture(): Promise<{
 		unlinkMemberships: ({ readonly persona: string } | null)[];
 	};
 }> {
-	const keys = await generateKeyPair('EdDSA');
-	const jwks = { keys: [{ ...(await exportJWK(keys.publicKey)), alg: 'EdDSA', kid: 'key-one' }] };
+	const keys = await generateKeyPair('ML-DSA-65');
+	const jwks = {
+		key_set_order: { restore_epoch: 0, generation: 1 },
+		keys: [
+			{
+				use: 'sig',
+				...(await exportJWK(keys.publicKey)),
+				alg: 'ML-DSA-65',
+				kid: '01940000-0000-7000-8000-000000000004',
+			},
+		],
+	};
 	const authorities = new Map<string, ReturnType<typeof createWorkspaceAuthority>>();
 	function authority(workspaceId: string): ReturnType<typeof createWorkspaceAuthority> {
 		let current = authorities.get(workspaceId);
@@ -203,7 +213,11 @@ async function fixture(): Promise<{
 				jti: 'token-one',
 				...input.claims,
 			})
-				.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt', kid: 'key-one' })
+				.setProtectedHeader({
+					alg: 'ML-DSA-65',
+					typ: 'at+jwt',
+					kid: '01940000-0000-7000-8000-000000000004',
+				})
 				.sign(keys.privateKey);
 			const path = input.retire
 				? `organizations/${input.organizationId ?? organizationId}`

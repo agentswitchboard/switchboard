@@ -11,6 +11,10 @@ import {
 	storageCaseTime,
 	storageCaseOwnerEmail,
 } from '#sign-in-test-support/storage-cases/storage-case-context';
+import {
+	fixtureSigning,
+	initializeFixtureSigning,
+} from '#sign-in-test-support/storage-cases/storage-signing';
 
 import { createSignInProvider } from '../../../sign-in-core/src/better-auth/provider-configuration';
 import { createProviderRequestState } from '../../../sign-in-core/src/better-auth/provider-request-state';
@@ -28,7 +32,9 @@ import {
 } from '../../../sign-in-core/src/storage/sign-in-schema';
 import { createSignInStore } from '../../../sign-in-core/src/storage/sign-in-store';
 
-export async function createFirstPartyWebFixture(): Promise<{
+export async function createFirstPartyWebFixture(
+	options: { uninitializedSigningKeys?: boolean } = {},
+): Promise<{
 	readonly configuration: SignInHttpConfiguration;
 	readonly database: ReturnType<typeof drizzle<typeof signInSchema>>;
 	readonly provider: ReturnType<typeof createSignInProvider>;
@@ -65,7 +71,7 @@ export async function createFirstPartyWebFixture(): Promise<{
 	const sid = context.platform.ids.nextId();
 	const organizationId = context.platform.ids.nextId();
 	const clientSecret = 'synthetic-first-party-client-secret-'.repeat(2);
-	const configuration: SignInHttpConfiguration = {
+	const base = {
 		openDatabase: context.openDatabase,
 		store: createSignInStore({
 			openDatabase: context.openDatabase,
@@ -105,12 +111,16 @@ export async function createFirstPartyWebFixture(): Promise<{
 			],
 		}),
 		secret: 'synthetic-auth-secret-'.repeat(3),
-		turnstileSecret: { kind: 'missing' },
+		turnstileSecret: {
+			kind: 'missing',
+		} satisfies import('@agent-collaboration/sign-in-core/better-auth').SignInProviderProps['turnstileSecret'],
 		google: { clientId: 'fixture', clientSecret: 'fixture-secret' },
 		github: { clientId: 'fixture', clientSecret: 'fixture-secret' },
 		firstPartyWebClientSecrets: { 'app-web': clientSecret },
 		endSessionSigningKey: 'synthetic-end-session-signing-key-'.repeat(2),
 	};
+	const configuration: SignInHttpConfiguration = { ...base, ...fixtureSigning(base) };
+	if (!options.uninitializedSigningKeys) await initializeFixtureSigning(configuration);
 	await database.insert(user).values({
 		id: sub,
 		name: 'Fixture owner',

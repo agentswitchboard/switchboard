@@ -1,5 +1,6 @@
 import {
 	buildValidatedAkpJwks,
+	organization,
 	createAkpJwksCacheGuard,
 	createSignInSigningKeyCustody,
 	createSwitchboardTokenSigner,
@@ -392,11 +393,28 @@ export async function executeScenario(
 		}
 		await exerciseEmergency(0);
 	}
+	// An unadvanced organization keeps the statement watermark binding.
+	if (scenario.track === 'statement')
+		await old
+			.openDatabase()
+			.insert(organization)
+			.values({
+				id: id(99),
+				name: 'Pending',
+				slug: 'pending',
+				fleetState: 'settingUp',
+				createdAt: new Date(issued * 1000),
+			});
 	now = issued + duration + 29;
 	const retire = { opId: next(), kid: id(5), expectedGen: generation };
 	check((await custody.retire(retire)).kind === 'guard-rejected', 'protected watermark');
 	now++;
 	committed(await custody.retire(retire));
+	if (scenario.track === 'statement')
+		await old
+			.openDatabase()
+			.delete(organization)
+			.where(sql`id=${id(99)}`);
 	const retired = (await read()).keys.find((key) => key.kid === id(5));
 	check(
 		retired?.slot === 'retired' && retired.wrappedSeedB64url === null && retired.kekId === null,

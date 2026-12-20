@@ -39,6 +39,10 @@ async function withHost(
 			...(client ? { vaultOAuthCallback: client } : {}),
 		});
 		if (started.kind !== 'started') throw new Error(started.reason);
+		const initialized = await started.host.signingKeyAdmin.initializeEmptyStore({
+			opId: '019f0000-0000-7000-8000-000000000003',
+		});
+		if (initialized.kind !== 'committed') throw new Error('Genesis failed');
 		const { host } = started;
 		try {
 			const db = host.configuration.openDatabase();

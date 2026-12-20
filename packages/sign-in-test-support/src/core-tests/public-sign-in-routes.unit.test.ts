@@ -13,6 +13,7 @@ const ports: SignInResponseReleasePorts = {
 	requestedResource: null,
 	accessTokenSeconds: 300,
 	now: () => 1_800_000_000_000,
+	verifyIntrospectedToken: async (token) => ({ ok: token === 'synthetic' }),
 	inspectSignedToken: () => {
 		throw new Error('No token is issued by a route policy check');
 	},

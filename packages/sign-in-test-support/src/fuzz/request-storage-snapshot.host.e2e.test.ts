@@ -80,11 +80,15 @@ async function seedEveryTable(database: SignInDatabase): Promise<void> {
 
 for (const host of ['node', 'cloudflare'] as const) {
 	it(`S2 storage snapshot on ${host}: the one-statement reads equal the per-table reads, and the wipe empties every table`, async (): Promise<void> => {
-		const harness = await startLocalAuthHarness({ host, turnstileSecret: 'published-test' });
+		const harness = await startLocalAuthHarness({
+			host,
+			turnstileSecret: 'published-test',
+			uninitializedSigningKeys: true,
+		});
 		try {
 			const database = harness.database;
 			const tableNames = Object.keys(signInSchema);
-			expect(tableNames).toHaveLength(24);
+			expect(tableNames).toHaveLength(23);
 			// The one-statement form carries no blob column; a future one needs an explicit hex().
 			expect(
 				Object.values(signInSchema).flatMap((table) =>

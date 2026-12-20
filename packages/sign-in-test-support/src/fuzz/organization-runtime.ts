@@ -35,6 +35,7 @@ import {
 	resetStorageCase,
 } from '#sign-in-test-support/storage-cases/storage-case-utilities';
 import { storageProviderProperties } from '#sign-in-test-support/storage-cases/storage-provider-fixture';
+import { initializeFixtureSigning } from '#sign-in-test-support/storage-cases/storage-signing';
 import { initialSignInTestTime } from '#sign-in-test-support/test-fixtures/controlled-sign-in-time';
 
 export interface OrganizationRuntime {
@@ -424,6 +425,7 @@ export function createOrganizationRuntime(props: {
 			requestNumber = 0;
 			cookies.clear();
 			peopleByEmail.clear();
+			await initializeFixtureSigning(storageProviderProperties(context, fixtureOrganizationId));
 			const people = await Promise.all(
 				[
 					storageCaseOwnerEmail,

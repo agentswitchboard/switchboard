@@ -1,7 +1,6 @@
 import {
 	deviceCode,
 	session,
-	signInConfigurationSchema,
 	trustedSignInClientAddressHeader,
 } from '@agent-collaboration/sign-in-core';
 import {
@@ -21,6 +20,7 @@ import {
 	resetStorageCase,
 } from '#sign-in-test-support/storage-cases/storage-case-utilities';
 import { storageProviderProperties } from '#sign-in-test-support/storage-cases/storage-provider-fixture';
+import { initializeFixtureSigning } from '#sign-in-test-support/storage-cases/storage-signing';
 
 export const redemptionRaceScheduleSchema = z
 	.strictObject({
@@ -134,18 +134,15 @@ export async function raceNativeDeviceRedemption(
 	let concurrencyWindow = false;
 	const consumeConditions: boolean[] = [];
 	let mintCalls = 0;
-	const properties = storageProviderProperties(context, organizationId);
-	const configuration = signInConfigurationSchema.parse({
-		...properties.configuration,
-		machineLogin: {
-			routerClientId,
-			machineAudience: 'https://central.example.invalid/machine',
-			linkUrlTemplate: 'https://central.example.invalid/v1/organizations/{organization_id}/link',
-		},
+	const properties = storageProviderProperties(context, organizationId, {
+		routerClientId,
+		machineAudience: 'https://central.example.invalid/machine',
+		linkUrlTemplate: 'https://central.example.invalid/v1/organizations/{organization_id}/link',
 	});
+	await initializeFixtureSigning(properties);
+	const { configuration } = properties;
 	const base = createSignInProvider({
 		...properties,
-		configuration,
 		authority: { kind: 'public' },
 		machineLoginDecisions: {
 			async decideDeviceLogin() {

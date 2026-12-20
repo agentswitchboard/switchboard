@@ -1,9 +1,10 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { importJWK, jwtVerify } from 'jose';
+import { createLocalJWKSet, jwtVerify } from 'jose';
 import { it } from 'vitest';
 
+import { helperPublicJwks } from '#worker-host/deployed-checks/deploy-configuration/models/private-deploy-file';
 import {
 	readPrivateDeployFile,
 	requireOutsideGitWorkTree,
@@ -28,9 +29,10 @@ it('row 13: one approval sent concurrently to copies a and b has exactly one eff
 	await mkdir(directory, { recursive: true, mode: 0o700 });
 	const statePath = await requireOutsideGitWorkTree(path.join(directory, 'row-13-replay.json'));
 	const token = await agentToken(configuration);
-	const { d: _privateScalar, ...publicJwk } = configuration.privateSigningJwk;
+	const { keys } = helperPublicJwks(configuration);
 	const audience = `${configuration.portalA.origin}/workspaces/${configuration.workspaces[0].workspaceId}/mcp`;
-	const verified = await jwtVerify(token, await importJWK(publicJwk, 'ES256'), {
+	const verified = await jwtVerify(token, createLocalJWKSet({ keys: [...keys] }), {
+		algorithms: ['ML-DSA-65'],
 		issuer: configuration.helper.origin,
 		audience,
 	});

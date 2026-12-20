@@ -13,6 +13,7 @@ import {
 	type MachineLoginConfiguration,
 	type MachineLoginDecisions,
 } from '#sign-in-core/machine-login/machine-login-contracts';
+import type { SwitchboardTokenSigner } from '#sign-in-core/signing-keys/switchboard-token-signer';
 import { readDeviceCodeForDecision } from '#sign-in-core/storage/device-code-store';
 import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
 import {
@@ -22,6 +23,7 @@ import {
 } from '#sign-in-core/storage/models/sign-in-store';
 
 export interface MachineLoginProviderProps {
+	readonly tokenSigner: SwitchboardTokenSigner;
 	readonly configuration: MachineLoginConfiguration;
 	readonly decisions: MachineLoginDecisions;
 	readonly platform: Pick<SignInPlatform, 'clock' | 'ids' | 'crypto' | 'runAtomically'>;

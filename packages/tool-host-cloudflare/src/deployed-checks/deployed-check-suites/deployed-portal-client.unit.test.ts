@@ -1,8 +1,10 @@
+import { createAgentTokenVerifier } from '@agent-collaboration/tool-access/contracts';
 import { exportJWK, generateKeyPair, jwtVerify } from 'jose';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	privateDeployFileSchema,
+	helperPublicJwks,
 	type PrivateDeployFile,
 } from '#worker-host/deployed-checks/deploy-configuration/models/private-deploy-file';
 import { privateDeployFixture } from '#worker-host/deployed-checks/deploy-configuration/test-fixtures/private-deploy-fixture';
@@ -15,7 +17,7 @@ async function signedFixture(): Promise<{
 	readonly configuration: PrivateDeployFile;
 	readonly publicKey: CryptoKey;
 }> {
-	const keys = await generateKeyPair('ES256', { extractable: true });
+	const keys = await generateKeyPair('ML-DSA-65', { extractable: true });
 	return {
 		configuration: privateDeployFileSchema.parse({
 			...privateDeployFixture('/tmp/synthetic-client-evidence'),
@@ -26,6 +28,24 @@ async function signedFixture(): Promise<{
 }
 afterEach(() => vi.restoreAllMocks());
 describe('controlled deployed client workspace wire contract', () => {
+	it('publishes the helper key set accepted by the portal verifier', async () => {
+		const { configuration } = await signedFixture();
+		const document = helperPublicJwks(configuration);
+		expect(document.keys[0]).not.toHaveProperty('priv');
+		const { workspaceId } = configuration.workspaces[0];
+		const verifier = createAgentTokenVerifier({
+			deployment: configuration.helper.origin,
+			jwksUrl: new URL('/jwks', configuration.helper.origin),
+			jwksFetch: async () => Response.json(document),
+		});
+		const token = await agentToken(configuration);
+		expect(
+			await verifier.verify(token, {
+				workspaceId,
+				audience: `${configuration.portalA.origin}/workspaces/${workspaceId}/mcp`,
+			}),
+		).toMatchObject({ kind: 'verified', proof: { workspaceId, clientId: configuration.agentId } });
+	});
 	it('signs each workspace audience and both workspace and organization claims, including sibling workspaces', async () => {
 		const { configuration, publicKey } = await signedFixture();
 		const tokens = await Promise.all(

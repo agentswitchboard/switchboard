@@ -11,6 +11,7 @@ import {
 	type SignInRequestLimiter,
 	type RequestLimitResult,
 } from '@agent-collaboration/sign-in-core';
+import { createSignInSigningKeyAdmin } from '@agent-collaboration/sign-in-core/better-auth';
 import {
 	createSignInHttpHandler,
 	createSignInManagementBinding,
@@ -54,10 +55,10 @@ import {
 	type FleetSnapshotProbe,
 } from '#sign-in-test-support/test-fixtures/fleet-snapshot-proof';
 import { handleIntrospectionClientFixture } from '#sign-in-test-support/test-fixtures/introspection-client-fixture';
-import { createClockFreeProofJwksFetch } from '#sign-in-test-support/test-fixtures/jwks-fetch-observation';
 import { readMachineRefreshSigningProbe } from '#sign-in-test-support/test-fixtures/machine-refresh-signing-clock';
 import {
 	requireSignedAgentProjection,
+	withIntrospectionHold,
 	withNativeSigningObservation,
 } from '#sign-in-test-support/test-fixtures/native-signature-observer';
 import {
@@ -85,6 +86,10 @@ import {
 	createRecordingSignInCapabilities,
 	type RecordingSignInCapabilities,
 } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import {
+	signingSettings,
+	genesisRequest,
+} from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 import { handleWebCryptoDigestFailureControl } from '#sign-in-test-support/test-fixtures/web-crypto-digest-failure';
 
 export interface NodeAuthProofHost {
@@ -114,6 +119,8 @@ export interface NodeCapabilityRecordingOption {
 }
 
 export async function startNodeAuthProofHost(props: {
+	readonly signingDbIdentity?: string | undefined;
+	readonly uninitializedSigningKeys?: boolean | undefined;
 	readonly runtimeDirectory: string;
 	readonly centralSocketPath: string;
 	readonly configuration: unknown;
@@ -219,6 +226,8 @@ export async function startNodeAuthProofHost(props: {
 		`${JSON.stringify({ event: 'node-proof-database-settings', journal, timeout })}\n`,
 	);
 	const settings = nodeSignInSettingsSchema.parse({
+		...signingSettings,
+		dbIdentity: props.signingDbIdentity ?? signingSettings.dbIdentity,
 		stateDirectory: props.runtimeDirectory,
 		centralSocketPath: props.centralSocketPath,
 		port: 0,
@@ -302,6 +311,12 @@ export async function startNodeAuthProofHost(props: {
 		endpoint: undefined,
 	});
 
+	if (!props.uninitializedSigningKeys) {
+		const genesis =
+			await createSignInSigningKeyAdmin(configuration).initializeEmptyStore(genesisRequest);
+		if (genesis.kind !== 'committed' && genesis.kind !== 'acknowledged-prior')
+			throw new Error('Node signing keys unavailable');
+	}
 	async function barrier(
 		channel: 'hold' | 'management-hold' | 'confirmation-hold',
 		operation: 'status' | 'arrive',
@@ -414,14 +429,7 @@ export async function startNodeAuthProofHost(props: {
 				: { kind: 'none' },
 			invocationId,
 		);
-		const publicHandler = createSignInHttpHandler(current);
-		const binding = createSignInManagementBinding(current, {
-			jwksFetch: createClockFreeProofJwksFetch({
-				caller: 'node-owner-person',
-				fetch: async (input, init) => publicHandler(new Request(input, init)),
-				observe: (event) => process.stderr.write(`${JSON.stringify({ ...event, invocationId })}\n`),
-			}),
-		});
+		const binding = createSignInManagementBinding(current);
 		switch (call.method) {
 			case 'humanCheckStatus':
 				return Response.json(await binding.humanCheckStatus());
@@ -479,6 +487,16 @@ export async function startNodeAuthProofHost(props: {
 			() => configuration,
 		);
 		if (introspectionFixture !== null) return introspectionFixture;
+		const verificationHold = request.headers.get('x-auth-proof-hold-verified-token');
+		if (pathname === '/api/auth/oauth2/introspect' && verificationHold)
+			return withIntrospectionHold(
+				() => createSignInHttpHandler(configuration, { deferAfterResponse })(request),
+				async () => {
+					await barrier('hold', 'arrive', verificationHold, {
+						point: 'provider-signature-verified',
+					});
+				},
+			);
 		const organizationRead = readOrganizationReadProbe(request);
 		if (organizationRead !== null)
 			return createSignInHttpHandler(

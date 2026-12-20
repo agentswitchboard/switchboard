@@ -204,7 +204,7 @@ async function checkedMachineClaims(
 		{
 			issuer: harness.issuer,
 			audience: machineAudience,
-			algorithms: ['EdDSA'],
+			algorithms: ['ML-DSA-65'],
 			currentDate: new Date(milliseconds),
 		},
 	);
@@ -326,22 +326,22 @@ it('V2 preserves the active token on clock, signing and atomic write failures', 
 	milliseconds += 1000;
 	await requireUnchanged();
 	decision = healthyDecision;
-	const { jwks } = signInSchema;
+	const { signInSigningKeys: signingKeys } = signInSchema;
 	const keyId = z.string().parse(decodeProtectedHeader(original.access_token).kid);
 	const [signingKey] = await harness.database
-		.select({ privateKey: jwks.privateKey })
-		.from(jwks)
-		.where(eq(jwks.id, keyId));
+		.select({ wrappedSeedB64url: signingKeys.wrappedSeedB64url })
+		.from(signingKeys)
+		.where(eq(signingKeys.kid, keyId));
 	if (signingKey === undefined) throw new Error('Issued machine signing key is missing');
 	await harness.database
-		.update(jwks)
-		.set({ privateKey: 'malformed-test-key' })
-		.where(eq(jwks.id, keyId));
+		.update(signingKeys)
+		.set({ wrappedSeedB64url: 'malformed-test-key' })
+		.where(eq(signingKeys.kid, keyId));
 	try {
 		await requireRetry(await refresh(original));
 		await requireUnchanged();
 	} finally {
-		await harness.database.update(jwks).set(signingKey).where(eq(jwks.id, keyId));
+		await harness.database.update(signingKeys).set(signingKey).where(eq(signingKeys.kid, keyId));
 	}
 	await harness.database.run(sql`CREATE TRIGGER fail_machine_refresh_insert
 		BEFORE INSERT ON oauthRefreshToken

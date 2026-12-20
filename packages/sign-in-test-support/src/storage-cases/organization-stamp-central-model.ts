@@ -1,3 +1,4 @@
+import { signInSigningKeys } from '@agent-collaboration/sign-in-core';
 import {
 	readOrganizationStatementFacts,
 	type OrganizationProvisioningClient,
@@ -7,6 +8,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import { decodeJwt } from 'jose';
 
+import type { StorageCaseContext } from '#sign-in-test-support/storage-cases/storage-case-context';
 import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 /** What the next provisioning send meets. `lose-after-apply` is a reply lost after the swap. */
@@ -150,7 +152,11 @@ export function createStatementSigner(props: {
 		signatures += 1;
 		const issuedAt = Math.floor(props.now() / 1000);
 		return [
-			base64Url({ alg: 'EdDSA', typ: 'fleet-organization-stamp+jwt', kid: props.signingKeyId() }),
+			base64Url({
+				alg: 'ML-DSA-65',
+				typ: 'fleet-organization-stamp+jwt',
+				kid: props.signingKeyId(),
+			}),
 			base64Url({
 				purpose: 'fleet-organization-stamp',
 				version: 1,
@@ -166,4 +172,33 @@ export function createStatementSigner(props: {
 		].join('.');
 	};
 	return Object.assign(sign, { signatures: (): number => signatures });
+}
+
+/** Only the slot and key ID are consulted by the atomic stamp claim. */
+export async function seedStampClaimKeys(
+	context: StorageCaseContext,
+	currentKey: string,
+	graceKey?: string,
+): Promise<void> {
+	await context
+		.openDatabase()
+		.insert(signInSigningKeys)
+		.values(
+			(graceKey === undefined ? [currentKey] : [currentKey, graceKey]).map(
+				(kid): typeof signInSigningKeys.$inferInsert => ({
+					kid,
+					dbIdentity: '019f0000-0000-7000-8000-000000000001',
+					algorithm: 'ML-DSA-65',
+					keyPurpose: 'sign_in_token_signing',
+					slot: kid === currentKey ? 'active' : 'grace',
+					publicKeyB64url: 'fixture',
+					wrappedSeedB64url: 'fixture',
+					kekId: 'fixture',
+					maxOtherExpEpochSeconds: 0,
+					maxStatementExpEpochSeconds: 0,
+					createdAt: context.platform.clock.now(),
+				}),
+			),
+		)
+		.onConflictDoNothing();
 }

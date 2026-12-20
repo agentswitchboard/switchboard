@@ -1,17 +1,23 @@
 import {
 	signInConfigurationSchema,
 	createSignInStore,
+	parseSignInKekDocument,
+	type SignInKekDocument,
 	createCentralLinkClient,
 	createMachineLoginDecisionsClient,
 	isProductionSignInIssuer,
 	parseStagingVerificationSecret,
 	type SignInObservation,
 } from '@agent-collaboration/sign-in-core';
-import type { SignInHttpConfiguration } from '@agent-collaboration/sign-in-core/better-auth';
+import {
+	createSignInSigningServices,
+	type SignInHttpConfiguration,
+} from '@agent-collaboration/sign-in-core/better-auth';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 import { z } from 'zod';
 
 import { createBindingRequestLimiter } from '#sign-in-host-cloudflare/binding-request-limiter';
+import { createCloudflareSignInPqCrypto } from '#sign-in-host-cloudflare/pq-crypto-adapter';
 import {
 	openSignInDatabase,
 	createD1AtomicRunner,
@@ -20,6 +26,8 @@ import {
 export { createD1AtomicRunner, openSignInDatabase };
 
 interface WorkerStaticConfiguration {
+	readonly expectedDbIdentity: string;
+	readonly kekDocument: SignInKekDocument;
 	readonly configuration: SignInHttpConfiguration['configuration'];
 	readonly secret: SignInHttpConfiguration['secret'];
 	readonly google: SignInHttpConfiguration['google'];
@@ -52,6 +60,8 @@ function readStaticConfiguration(bindings: AuthWorkerEnv): WorkerStaticConfigura
 		.parse(bindings);
 	const key = JSON.stringify({
 		configuration: bindings.SIGN_IN_CONFIGURATION,
+		dbIdentity: bindings.SIGN_IN_DB_IDENTITY,
+		keks: bindings.SIGN_IN_KEY_WRAP_KEKS,
 		secret: bindings.AUTH_SECRET,
 		googleId: bindings.GOOGLE_CLIENT_ID,
 		googleSecret: bindings.GOOGLE_CLIENT_SECRET,
@@ -66,6 +76,8 @@ function readStaticConfiguration(bindings: AuthWorkerEnv): WorkerStaticConfigura
 	if (isProductionSignInIssuer(new URL(configuration.issuer)) && stagingSecretBinding !== undefined)
 		throw new Error('Remove the staging verification secret from the production Worker');
 	const value: WorkerStaticConfiguration = {
+		expectedDbIdentity: z.uuidv7().lowercase().parse(bindings.SIGN_IN_DB_IDENTITY),
+		kekDocument: parseSignInKekDocument(bindings.SIGN_IN_KEY_WRAP_KEKS),
 		...(optionalBindings.AUTH_END_SESSION_SIGNING_KEY === undefined
 			? {}
 			: { endSessionSigningKey: optionalBindings.AUTH_END_SESSION_SIGNING_KEY }),
@@ -124,12 +136,20 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 			}
 		},
 	};
+	const store = createSignInStore({ openDatabase, platform, ownerEmail: configuration.ownerEmail });
 	return {
 		...staticConfiguration,
+		...createSignInSigningServices({
+			...staticConfiguration,
+			platform,
+			store,
+			openDatabase,
+			pqCrypto: createCloudflareSignInPqCrypto(),
+		}),
 		openDatabase,
 		machineLoginDecisions: createMachineLoginDecisionsClient(central),
 		platform,
-		store: createSignInStore({ openDatabase, platform, ownerEmail: configuration.ownerEmail }),
+		store,
 	};
 }
 

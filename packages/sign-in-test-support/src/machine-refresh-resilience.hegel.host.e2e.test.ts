@@ -236,7 +236,7 @@ async function verifiedTokens(
 	const verified = await jwtVerify(tokens.access_token, proofJwks, {
 		issuer: harness.issuer,
 		audience: machineAudience,
-		algorithms: ['EdDSA'],
+		algorithms: ['ML-DSA-65'],
 		currentDate,
 	});
 	expect(verified.protectedHeader.typ).toBe('at+jwt');
@@ -412,18 +412,21 @@ async function withInjectedFault(
 				await harness.database.run(sql`DROP TRIGGER hegel_fail_machine_refresh_insert`);
 			}
 		case 'signing': {
-			const { jwks } = signInSchema;
-			const key = eq(jwks.id, state.signingKeyId);
+			const { signInSigningKeys: signingKeys } = signInSchema;
+			const key = eq(signingKeys.kid, state.signingKeyId);
 			const [original] = await harness.database
-				.select({ privateKey: jwks.privateKey })
-				.from(jwks)
+				.select({ wrappedSeedB64url: signingKeys.wrappedSeedB64url })
+				.from(signingKeys)
 				.where(key);
 			if (original === undefined) throw new Error('Issued machine signing key is missing');
-			await harness.database.update(jwks).set({ privateKey: 'malformed-test-key' }).where(key);
+			await harness.database
+				.update(signingKeys)
+				.set({ wrappedSeedB64url: 'malformed-test-key' })
+				.where(key);
 			try {
 				return await refresh(state.model, token);
 			} finally {
-				await harness.database.update(jwks).set(original).where(key);
+				await harness.database.update(signingKeys).set(original).where(key);
 			}
 		}
 		case 'none':

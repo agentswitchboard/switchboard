@@ -1,8 +1,7 @@
 import {
-	createPersonTokenVerifier,
+	personTokenClaimsSchema,
 	type PersonProof,
 } from '@agent-collaboration/tool-access/contracts';
-import type { FetchImplementation } from 'jose';
 import type { z } from 'zod';
 
 import type {
@@ -16,20 +15,14 @@ import type {
 } from '#sign-in-core/agent-clients/agent-registration';
 import { manageAgentClient } from '#sign-in-core/better-auth/agent-client-management';
 import { createProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
-import {
-	createSignInHttpHandler,
-	type SignInHttpConfiguration,
-} from '#sign-in-core/better-auth/sign-in-http-handler';
+import { type SignInHttpConfiguration } from '#sign-in-core/better-auth/sign-in-http-handler';
 import {
 	agentRegistrationPorts,
 	personSessionPorts,
 } from '#sign-in-core/better-auth/store-result-adapters';
 
 /** Internal named-entrypoint implementation. Public HTTP never dispatches these methods. */
-export function createSignInManagementBinding(
-	configuration: SignInHttpConfiguration,
-	verifierDependencies?: { readonly jwksFetch?: FetchImplementation },
-): {
+export function createSignInManagementBinding(configuration: SignInHttpConfiguration): {
 	readonly humanCheckStatus: () => Promise<
 		| { readonly kind: 'ready'; readonly level: 'remembered-login' }
 		| {
@@ -65,27 +58,27 @@ export function createSignInManagementBinding(
 		>,
 	) => Promise<DisableResult>;
 } {
-	const publicHandler = createSignInHttpHandler(configuration);
-	const verifier = createPersonTokenVerifier({
-		deployment: configuration.configuration.issuer,
-		audience: configuration.configuration.managementAudience,
-		jwksUrl: new URL('/api/auth/jwks', configuration.configuration.issuer),
-		now: configuration.platform.clock.now,
-		// Verify against the actual public JWKS produced by this deployment's Better Auth database.
-		jwksFetch:
-			verifierDependencies?.jwksFetch ??
-			(async (input, init) => publicHandler(new Request(input, init))),
-	});
 	const persons = personSessionPorts(configuration.store.persons);
 	async function ownerProof(token: string): Promise<PersonProof | null> {
 		if (configuration.configuration.managementHumanCheck !== 'remembered-login') return null;
-		const result = await verifier.verify(token);
-		if (
-			result.kind !== 'verified' ||
-			(await persons.readOwnerSession(result.proof.subject, result.proof.sessionRef)) === null
-		)
+		const verified = await configuration.tokenSigner.verifyToken({
+			profile: 'management-access',
+			token,
+		});
+		if (!verified.ok) return null;
+		const result = personTokenClaimsSchema.safeParse(verified.claims);
+		if (!result.success) return null;
+		const { iss, sub, sid, aud, exp, client_id } = result.data;
+		if (!sid || typeof aud !== 'string' || (await persons.readOwnerSession(sub, sid)) === null)
 			return null;
-		return result.proof;
+		return {
+			issuer: iss,
+			subject: sub,
+			sessionRef: sid,
+			audience: aud,
+			expiresAt: exp,
+			clientId: client_id,
+		};
 	}
 	async function runOperation(token: string, operation: unknown): Promise<AgentManagementResult> {
 		if (configuration.configuration.managementHumanCheck !== 'remembered-login')

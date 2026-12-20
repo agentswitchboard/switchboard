@@ -30,6 +30,7 @@ import {
 	createCentralStampModel,
 	createStatementSigner,
 } from '#sign-in-test-support/storage-cases/organization-stamp-central-model';
+import { initializeFixtureSigning } from '#sign-in-test-support/storage-cases/storage-signing';
 import { controlledSignInIds } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { fakeSecurityRunner } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
 import { unreachedDeadline } from '#sign-in-test-support/test-fixtures/manual-deadlines';
@@ -39,6 +40,7 @@ import {
 	type RecordingSignInCapabilities,
 	type SignInCapabilityRecord,
 } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { signingSettings } from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 
 // R30 / U23 (V2): the core's crypto sites run on recording capabilities with a pinned process
 // clock. The process clock is far from the injected one, so any output that carries the pinned
@@ -90,6 +92,7 @@ async function recordedSignInConfiguration(
 	const opened = await openNodeSignInDatabase({ stateDirectory });
 	if (opened.kind !== 'available') throw new Error('Database setup failed');
 	const settings = nodeSignInSettingsSchema.parse({
+		...signingSettings,
 		stateDirectory,
 		centralSocketPath: path.join(stateDirectory, 'central.sock'),
 		port: 0,
@@ -123,6 +126,7 @@ async function recordedSignInConfiguration(
 		clock: capabilities.clock,
 		log: (): void => undefined,
 	});
+	await initializeFixtureSigning(base);
 	const platform = {
 		...base.platform,
 		crypto: capabilities.crypto,
@@ -223,9 +227,12 @@ it('statement digest: stamp renewal digests exactly the statement it sent, throu
 			fleetState: 'ready',
 		});
 	const central = createCentralStampModel();
+	const snapshot = await configuration.signingKeys.readFreshCustodySnapshot();
+	const active = snapshot.keys.find((key) => key.slot === 'active');
+	if (!active) throw new Error('Fixture has no active signing key');
 	const sign = createStatementSigner({
 		now: () => capabilities.clock.now(),
-		signingKeyId: () => 'current-native-key',
+		signingKeyId: () => active.kid,
 	});
 	// A confirmed stamp central holds, recorded 59 days from expiry: inside the renewal window,
 	// so renewal signs its replacement, central provisions it and renewal reads its facts.
@@ -245,7 +252,7 @@ it('statement digest: stamp renewal digests exactly the statement it sent, throu
 		sign,
 		clock: capabilities.clock,
 		crypto: capabilities.crypto,
-		currentSigningKeyId: 'current-native-key',
+		currentSigningKeyId: active.kid,
 		deadline: unreachedDeadline(),
 	});
 	// Assert

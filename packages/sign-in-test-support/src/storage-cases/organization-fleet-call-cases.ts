@@ -26,7 +26,15 @@ import {
 	resetStorageCase,
 } from '#sign-in-test-support/storage-cases/storage-case-utilities';
 import { storageProviderProperties } from '#sign-in-test-support/storage-cases/storage-provider-fixture';
+import { initializeFixtureSigning } from '#sign-in-test-support/storage-cases/storage-signing';
 import { createManualDeadlines } from '#sign-in-test-support/test-fixtures/manual-deadlines';
+
+async function resetFleetCase(context: StorageCaseContext): Promise<void> {
+	await resetStorageCase(context);
+	await initializeFixtureSigning(
+		storageProviderProperties(context, '019f0000-0000-7000-8000-000000000004'),
+	);
+}
 
 type PushBehaviour = 'acknowledge' | 'acknowledge-older' | 'refuse-conflict' | 'hold';
 
@@ -201,7 +209,7 @@ function pushedRows(peer: ReturnType<typeof createPushPeer>, organizationId: str
 }
 
 async function deliveredBeforeTheCall(context: StorageCaseContext): Promise<unknown> {
-	await resetStorageCase(context);
+	await resetFleetCase(context);
 	const called = await pendingOrganization(context, 'no-stamp-step');
 	const other = await pendingOrganization(context, 'no-stamp-step');
 	const setup = fleetCallSetup(context, called.organizationId);
@@ -218,7 +226,7 @@ async function deliveredBeforeTheCall(context: StorageCaseContext): Promise<unkn
 }
 
 async function undeliveredHoldsTheCall(context: StorageCaseContext): Promise<unknown> {
-	await resetStorageCase(context);
+	await resetFleetCase(context);
 	const refused = await pendingOrganization(context, 'no-stamp-step');
 	const refusing = fleetCallSetup(context, refused.organizationId);
 	refusing.peer.next('refuse-conflict');
@@ -250,7 +258,7 @@ async function undeliveredHoldsTheCall(context: StorageCaseContext): Promise<unk
 }
 
 async function renewalSpendsTheBudget(context: StorageCaseContext): Promise<unknown> {
-	await resetStorageCase(context);
+	await resetFleetCase(context);
 	const due = await pendingOrganization(context, 'due');
 	const setup = fleetCallSetup(context, due.organizationId);
 	setup.central.nextBehaviours('lose-before-apply');
@@ -281,7 +289,7 @@ async function renewalSpendsTheBudget(context: StorageCaseContext): Promise<unkn
 }
 
 async function hintDrainPushesEachRowOnce(context: StorageCaseContext): Promise<unknown> {
-	await resetStorageCase(context);
+	await resetFleetCase(context);
 	const first = await pendingOrganization(context, 'no-stamp-step');
 	const second = await pendingOrganization(context, 'no-stamp-step');
 	const setup = fleetCallSetup(context, first.organizationId);
@@ -343,7 +351,7 @@ async function pairCounts(
 }
 
 async function everyBatchBeforeTheCall(context: StorageCaseContext): Promise<unknown> {
-	await resetStorageCase(context);
+	await resetFleetCase(context);
 	const organizationId = await manyPendingPairs(context, 250);
 	const setup = fleetCallSetup(context, organizationId);
 	const readiness = await createOrganizationFleetCallGuard(setup.configuration)(organizationId);
@@ -358,7 +366,7 @@ async function everyBatchBeforeTheCall(context: StorageCaseContext): Promise<unk
 }
 
 async function deadlineInALaterBatch(context: StorageCaseContext): Promise<unknown> {
-	await resetStorageCase(context);
+	await resetFleetCase(context);
 	const organizationId = await manyPendingPairs(context, 150);
 	const setup = fleetCallSetup(context, organizationId);
 	// A batch is the fence and 100 pairs; the 130th push, in the second batch, is held.
@@ -379,7 +387,7 @@ async function deadlineInALaterBatch(context: StorageCaseContext): Promise<unkno
 }
 
 async function revisionAdvancesWhileAcknowledged(context: StorageCaseContext): Promise<unknown> {
-	await resetStorageCase(context);
+	await resetFleetCase(context);
 	const { organizationId, personId } = await pendingOrganization(context, 'no-stamp-step');
 	const setup = fleetCallSetup(context, organizationId);
 	// A local change lands while central is answering the pair's revision 3.
@@ -402,7 +410,7 @@ async function revisionAdvancesWhileAcknowledged(context: StorageCaseContext): P
 }
 
 async function olderAcknowledgementEndsTheRun(context: StorageCaseContext): Promise<unknown> {
-	await resetStorageCase(context);
+	await resetFleetCase(context);
 	const { organizationId } = await pendingOrganization(context, 'no-stamp-step');
 	const setup = fleetCallSetup(context, organizationId);
 	// Central answers the pair with the revision it already held, so nothing new is recorded.
@@ -493,7 +501,7 @@ async function sessionsOf(context: StorageCaseContext, personId: string): Promis
 }
 
 async function backfillRecovery(context: StorageCaseContext): Promise<unknown> {
-	await resetStorageCase(context);
+	await resetFleetCase(context);
 	// Wholly unfenced: the fenced write backfills its own organization and lands once.
 	const unfenced = await unfencedMembership(context);
 	const recovered = await context.store.persons.deleteSession(unfenced.sessionId);

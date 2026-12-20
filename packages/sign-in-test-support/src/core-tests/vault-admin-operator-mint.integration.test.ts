@@ -9,6 +9,7 @@ import { expect, it, vi } from 'vitest';
 
 import { createFirstPartyWebFixture } from '#sign-in-test-support/core-tests/first-party-web-fixture';
 import { storageCaseTime } from '#sign-in-test-support/storage-cases/storage-case-context';
+import { fixtureSigning } from '#sign-in-test-support/storage-cases/storage-signing';
 
 import { readSignInJwksResponse } from '../../../sign-in-core/src/better-auth/sign-in-jwks-response';
 import { createVaultAdminOperatorTokenIssuer } from '../../../sign-in-core/src/better-auth/vault-admin-operator-issuer';
@@ -46,7 +47,8 @@ it('signs all six operator scopes with the published key and releases only audit
 			platform,
 			ownerEmail: configuration.ownerEmail,
 		});
-		const http = { ...fixture.configuration, configuration, platform, store };
+		const updated = { ...fixture.configuration, configuration, platform, store };
+		const http = { ...updated, ...fixtureSigning(updated) };
 		const { mintVaultAdminOperatorToken: mint } = createVaultAdminOperatorTokenIssuer(http);
 		const jwksUrl = new URL('/api/auth/jwks', issuer);
 		const verifier = createVaultAdminOperatorTokenVerifier({
@@ -71,7 +73,10 @@ it('signs all six operator scopes with the published key and releases only audit
 			if (!result.ok) throw new Error(`${action} refused: ${result.refusal.kind}`);
 			const mutation = action !== 'inspect' && action !== 'can_retire_root';
 			const organization = action === 'can_retire_root' ? null : organizationId;
-			expect(decodeProtectedHeader(result.token)).toMatchObject({ typ: 'at+jwt', alg: 'EdDSA' });
+			expect(decodeProtectedHeader(result.token)).toMatchObject({
+				typ: 'at+jwt',
+				alg: 'ML-DSA-65',
+			});
 			expect(decodeJwt(result.token)).toEqual({
 				iss: issuer,
 				aud: audience,

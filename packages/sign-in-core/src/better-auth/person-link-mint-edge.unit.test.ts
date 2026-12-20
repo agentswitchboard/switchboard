@@ -1,5 +1,4 @@
 import { isDpopProofError } from '@better-auth/core/oauth2';
-import { symmetricEncrypt } from 'better-auth/crypto';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose';
 import { expect, it, vi } from 'vitest';
@@ -10,6 +9,10 @@ import {
 } from '#sign-in-core/better-auth/person-link-mint-edge';
 import { createSignInProvider } from '#sign-in-core/better-auth/provider-configuration';
 import { createProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
+import {
+	createSignInSigningServices,
+	type SignInSigningServices,
+} from '#sign-in-core/better-auth/switchboard-jwt-plugin';
 import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
 import { personLinkTokenAnswerSchema } from '#sign-in-core/contracts/person-link-mint';
 import type { PersonLinkClient } from '#sign-in-core/contracts/person-link-token';
@@ -22,6 +25,11 @@ import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-p
 import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
 import { signPersonLinkTokenProof } from '#sign-in-core/person-link/person-link-token-proof';
 import { createPersonProofKey } from '#sign-in-core/person-link/person-proof-key';
+import {
+	bindSignInWebCrypto,
+	parseSignInKekEntries,
+	sealSignInSigningSeed,
+} from '#sign-in-core/signing-keys/index';
 import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
 import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
 
@@ -34,6 +42,7 @@ const organizationId = '22222222-2222-7222-8222-222222222222';
  * counts every read but the provider's own startup read of its OAuth resource.
  */
 function mintEdge(allowGuard = false): {
+	readonly signing: SignInSigningServices;
 	readonly provider: ReturnType<typeof createSignInProvider>;
 	readonly store: ReturnType<typeof createSignInStore>;
 	readonly storeQueries: () => number;
@@ -110,7 +119,28 @@ function mintEdge(allowGuard = false): {
 			recovery: { kind: 'not-needed' },
 		};
 	};
+	const signing = createSignInSigningServices({
+		configuration,
+		platform,
+		store,
+		openDatabase: () => database,
+		expectedDbIdentity: '019a3dce-2000-7000-8000-000000000015',
+		pqCrypto: bindSignInWebCrypto({
+			subtle: globalThis.crypto.subtle,
+			randomBytes: (size) => globalThis.crypto.getRandomValues(new Uint8Array(size)),
+			isBuffer: (value): value is ArrayBuffer => value instanceof ArrayBuffer,
+		}),
+		kekDocument: parseSignInKekEntries([
+			{
+				kek_id: '019a3dce-2000-7000-8000-000000000016',
+				role: 'write',
+				generation: 1,
+				key_b64url: 'A'.repeat(43),
+			},
+		]),
+	});
 	const provider = createSignInProvider({
+		...signing,
 		openDatabase: () => database,
 		store,
 		platform,
@@ -123,12 +153,14 @@ function mintEdge(allowGuard = false): {
 		requestState: createProviderRequestState(),
 	});
 	return {
+		signing,
 		provider,
 		store,
 		storeQueries: () => storeQueries,
 		fleetCalls: () => fleetCalls,
 		mint: async ({ client, headers, body }) =>
 			respondToPersonLinkMint({
+				tokenSigner: signing.tokenSigner,
 				request: new Request(
 					`${issuer}/api/fleet/organizations/${organizationId}/ws/${client}-token`,
 					{ method: 'POST', headers, body, duplex: 'half' },
@@ -172,7 +204,10 @@ const browserHeaders = {
 	'sec-fetch-site': 'same-origin',
 };
 /** A compact JWS whose header names a key, so verification reaches the deployment's JWKS. */
-const accessToken = [{ alg: 'EdDSA', typ: 'at+jwt', kid: 'fixture-key' }, { sub: 'fixture' }]
+const accessToken = [
+	{ alg: 'ML-DSA-65', typ: 'at+jwt', kid: '019a3dce-2000-7000-8000-000000000010' },
+	{ sub: 'fixture' },
+]
 	.map((part) => Buffer.from(JSON.stringify(part)).toString('base64url'))
 	.concat('c2lnbmF0dXJl')
 	.join('.');
@@ -197,7 +232,7 @@ async function answerOf(response: Response): Promise<{
 	};
 }
 
-it('a JWKS read the store cannot answer is 503 authorization-unavailable, not a refused proof', async (): Promise<void> => {
+it('a custody read the store cannot answer is 503 authorization-unavailable, not a refused proof', async (): Promise<void> => {
 	// Arrange
 	const edge = mintEdge();
 
@@ -330,23 +365,49 @@ const mintUrl = `${issuer}/api/fleet/organizations/${organizationId}/ws/cli-toke
 it('signs a pinned gateway token only for a proof over the gateway mint URL', async (): Promise<void> => {
 	const edge = mintEdge(true);
 	const context = await edge.provider.$context;
-	const keys = await generateKeyPair('EdDSA', { extractable: true });
+
 	const now = 2_208_988_800;
 	const keyId = '019a3dce-2000-7000-8000-000000000010';
-	vi.spyOn(context.adapter, 'findMany').mockResolvedValue([
-		{
-			id: keyId,
-			alg: 'EdDSA',
-			createdAt: new Date(now * 1000),
-			publicKey: JSON.stringify(await exportJWK(keys.publicKey)),
-			privateKey: JSON.stringify(
-				await symmetricEncrypt({
-					key: context.secretConfig,
-					data: JSON.stringify(await exportJWK(keys.privateKey)),
-				}),
-			),
+	const { pqCrypto, kekDocument, signingKeys } = edge.signing;
+	const dbIdentity = signingKeys.expectedDbIdentity;
+	const seed = pqCrypto.randomBytes(32);
+	const privateKey = await pqCrypto.importMlDsa65Seed(seed);
+	const publicKey = await pqCrypto.importMlDsa65PublicKey(
+		await pqCrypto.deriveMlDsa65PublicKey(privateKey),
+	);
+	const sealed = await sealSignInSigningSeed({
+		kid: keyId,
+		dbIdentity,
+		pqCrypto,
+		kekDocument,
+		seed,
+	});
+	vi.spyOn(signingKeys, 'readFreshCustodySnapshot').mockResolvedValue({
+		state: {
+			id: 1,
+			dbIdentity,
+			lifecycleMode: 'normal',
+			restoreEpoch: 0,
+			keySetGeneration: 1,
+			recoveryStagedKid: null,
+			fencedAt: null,
+			updatedAt: 0,
 		},
-	]);
+		keys: [
+			{
+				...sealed.row,
+				slot: 'active',
+				maxOtherExpEpochSeconds: 0,
+				maxStatementExpEpochSeconds: 0,
+				statementReSignVerifiedAt: null,
+				createdAt: 0,
+				activatedAt: 0,
+				retiredAt: null,
+				revokedAt: null,
+			},
+		],
+	});
+	vi.spyOn(signingKeys, 'advanceWatermark').mockResolvedValue(true);
 	vi.spyOn(context.internalAdapter, 'reserveVerificationValue').mockResolvedValue(true);
 	const subjectId = '019a3dce-2000-7000-8000-000000000011';
 	const sessionExpiresAt = epochMillisecondsSchema.parse((now + 3600) * 1000);
@@ -367,6 +428,10 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 	});
 	const key = await createPersonProofKey(globalThis.crypto);
 	const credential = await new SignJWT({
+		client_id: 'fleet',
+		azp: 'fleet',
+		scope: 'fleet:admin',
+		jti: 'access',
 		iss: issuer,
 		aud: 'https://central.example.invalid/admin',
 		sub: '019a3dce-2000-7000-8000-000000000012',
@@ -385,8 +450,8 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 		authorization_snapshot_valid_until_ms: (now + 300) * 1000,
 		cnf: { jkt: await calculateJwkThumbprint(key.publicJwk) },
 	})
-		.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt', kid: keyId })
-		.sign(keys.privateKey);
+		.setProtectedHeader({ alg: 'ML-DSA-65', typ: 'at+jwt', kid: keyId })
+		.sign(privateKey);
 	const targetMachineId = '019a3dce-2000-7000-8000-000000000014';
 	const mint = async (htu: string): Promise<Response> =>
 		edge.mint({
@@ -416,10 +481,10 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 	expect(response.status).toBe(200);
 	const { token, url } = personLinkTokenAnswerSchema.parse(await response.json());
 	expect(url).toBe(`wss://central.example.invalid/v1/organizations/${organizationId}/ws/cli`);
-	const verified = await jwtVerify(token, keys.publicKey, {
+	const verified = await jwtVerify(token, publicKey, {
 		issuer,
 		audience: 'https://central.example.invalid/ws-cli',
-		algorithms: ['EdDSA'],
+		algorithms: ['ML-DSA-65'],
 		currentDate: new Date(now * 1000),
 	});
 	expect(verified.payload).toMatchObject({

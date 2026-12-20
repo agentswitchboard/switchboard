@@ -23,9 +23,17 @@ export interface ControlledHostedUpstream {
 
 /** Real HTTP MCP provider and JWT/JWKS fixture; no Cloudflare runtime or sign-in service. */
 export async function startControlledHostedUpstream(): Promise<ControlledHostedUpstream> {
-	const keys = await generateKeyPair('ES256');
+	const keys = await generateKeyPair('ML-DSA-65');
 	const jwks = {
-		keys: [{ ...(await exportJWK(keys.publicKey)), kid: 'fixture', alg: 'ES256', use: 'sig' }],
+		key_set_order: { restore_epoch: 0, generation: 1 },
+		keys: [
+			{
+				...(await exportJWK(keys.publicKey)),
+				kid: '019f0000-0000-7000-8000-000000000026',
+				alg: 'ML-DSA-65',
+				use: 'sig',
+			},
+		],
 	};
 	const effects: HostedUpstreamEffect[] = [];
 	const requests: string[] = [];
@@ -126,7 +134,11 @@ export async function startControlledHostedUpstream(): Promise<ControlledHostedU
 				organization_id: '11111111-1111-4111-8111-111111111111',
 				workspace_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
 			})
-				.setProtectedHeader({ alg: 'ES256', kid: 'fixture', typ: 'at+jwt' })
+				.setProtectedHeader({
+					alg: 'ML-DSA-65',
+					kid: '019f0000-0000-7000-8000-000000000026',
+					typ: 'at+jwt',
+				})
 				.sign(keys.privateKey);
 		},
 		close: async () => {

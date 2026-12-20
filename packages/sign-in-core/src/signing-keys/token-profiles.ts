@@ -29,11 +29,17 @@ import {
 	authorizationSnapshotWindowHolds,
 } from '#sign-in-core/contracts/person-fleet-token';
 import {
+	absentFactorClaimsSchema,
+	confirmedFactorClaimsSchema,
+} from '#sign-in-core/contracts/person-identity-contracts';
+import {
 	personLinkTokenClaimsSchema,
 	personLinkTokenLifetimeSeconds,
 	personLinkTokenProfiles,
 	personLinkTokenType,
 } from '#sign-in-core/contracts/person-link-token';
+import { webSessionFactorClaimsShape } from '#sign-in-core/contracts/web-session-factors';
+import { machinePrincipalSchema } from '#sign-in-core/machine-login/machine-login-contracts';
 import { MACHINE_ACCESS_TOKEN_TTL_SECONDS } from '#sign-in-core/machine-login/machine-token-policy';
 import type { WatermarkTrack } from '#sign-in-core/signing-keys/custody-operations';
 
@@ -47,7 +53,7 @@ export interface SigningAudiences {
 	readonly centralAdminAudience: string;
 	readonly managementAudience: string;
 	readonly firstPartyWebClients?: readonly { readonly audience: string }[] | undefined;
-	readonly workspaceResourceAudiences: readonly string[];
+	readonly isWorkspaceResourceAudience: (aud: string) => boolean | Promise<boolean>;
 	readonly machineLogin?: { readonly machineAudience: string } | undefined;
 	readonly vaultAdminOperator?: { readonly allowedAudiences: readonly string[] } | undefined;
 }
@@ -59,18 +65,44 @@ const common = {
 	iat: z.int().nonnegative(),
 	exp: z.int().nonnegative(),
 };
-const management = z.strictObject({ ...common, sid: required, organization_id: z.uuidv7() });
-const web = z.strictObject({ ...common, sid: required, acr: required.optional() });
-const agent = z.strictObject({ ...common, client_id: required, organization_id: z.uuidv7() });
+const oauth = { client_id: required, azp: required, scope: required, jti: required };
+const managementBase = z.strictObject({
+	...common,
+	...oauth,
+	sid: required,
+	organization_id: z.uuidv7(),
+});
+const management = z.union([
+	managementBase.extend(absentFactorClaimsSchema.shape),
+	managementBase.extend(confirmedFactorClaimsSchema.shape),
+]);
+const web = z
+	.strictObject({
+		...common,
+		...oauth,
+		sid: required,
+		acr: required.optional(),
+		...webSessionFactorClaimsShape,
+	})
+	.refine((c) => (c.second_factor_at === undefined) === (c.second_factor_method === undefined));
+const agent = z.strictObject({
+	...common,
+	...oauth,
+	organization_id: z.uuidv7(),
+	workspace_id: z.uuidv7(),
+});
 const machine = z.strictObject({
 	...common,
-	client_id: required,
-	azp: required,
-	machine_id: z.uuidv7(),
+	...oauth,
+	client_id: z.uuidv7(),
+	azp: z.uuidv7(),
+	principal: machinePrincipalSchema,
+	organization_id: z.uuidv7(),
+	grant_expires_at: z.int().nonnegative(),
 });
 const fleet = personFleetTokenClaimsSchema
 	.strict()
-	.extend({ sub: required, sid: required })
+	.extend({ ...oauth, sub: required, sid: required })
 	.refine(authorizationSnapshotWindowHolds)
 	.refine(
 		(claims) =>
@@ -80,7 +112,7 @@ type StandardClaims = z.infer<z.ZodObject<typeof common>>;
 export interface TokenProfile {
 	readonly typ: string;
 	readonly track: WatermarkTrack;
-	readonly audiences: readonly string[];
+	readonly audiences: readonly string[] | SigningAudiences['isWorkspaceResourceAudience'];
 	readonly lifetime: { kind: 'exact' | 'maximum'; seconds: number };
 	readonly schema: z.ZodType<StandardClaims>;
 }
@@ -130,7 +162,7 @@ export function createTokenProfiles(config: SigningAudiences): ReadonlyMap<strin
 	profiles.set('agent-access', {
 		...access,
 		schema: agent,
-		audiences: config.workspaceResourceAudiences,
+		audiences: config.isWorkspaceResourceAudience,
 	});
 	profiles.set('machine-access', {
 		...access,
@@ -161,13 +193,13 @@ export function createTokenProfiles(config: SigningAudiences): ReadonlyMap<strin
 	});
 	return profiles;
 }
-export function validateProfileClaims(input: {
+export async function validateProfileClaims(input: {
 	profile: TokenProfile;
 	claims: unknown;
 	issuer: string;
 	now: number;
 	issuing: boolean;
-}): StandardClaims | null {
+}): Promise<StandardClaims | null> {
 	const { profile, now, issuing } = input;
 	const parsed = profile.schema.safeParse(input.claims);
 	if (!parsed.success) return null;
@@ -176,7 +208,9 @@ export function validateProfileClaims(input: {
 	const duration = claims.exp - claims.iat;
 	if (
 		claims.iss !== input.issuer ||
-		!profile.audiences.includes(claims.aud) ||
+		!(typeof profile.audiences === 'function'
+			? await profile.audiences(claims.aud)
+			: profile.audiences.includes(claims.aud)) ||
 		claims.iat < 0 ||
 		claims.iat > now ||
 		claims.exp <= now ||

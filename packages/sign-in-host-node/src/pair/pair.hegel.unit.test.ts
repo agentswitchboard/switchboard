@@ -35,6 +35,8 @@ const settings: PairSettings = {
 	ports: { signIn: 9200, central: 9300, httpsSignIn: 443, httpsCentral: 8443 },
 };
 const ids: PairIds = {
+	dbIdentity: '019f0000-0000-7000-8000-000000000001',
+	genesisOpId: '019f0000-0000-7000-8000-000000000003',
 	serviceId: '33333333-3333-7333-8333-333333333333',
 	organizationId: '11111111-1111-7111-8111-111111111111',
 	routerClientId: '22222222-2222-7222-8222-222222222222',

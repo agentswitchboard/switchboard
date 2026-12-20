@@ -24,7 +24,14 @@ type Entry = z.infer<typeof entrySchema>;
 export type SignInKekDocument = readonly Readonly<Entry>[];
 export function parseSignInKekDocument(rawJson: string): SignInKekDocument {
 	try {
-		const entries = z.array(entrySchema).nonempty().parse(JSON.parse(rawJson));
+		return parseSignInKekEntries(JSON.parse(rawJson));
+	} catch {
+		throw new Error('Invalid signing KEK document');
+	}
+}
+export function parseSignInKekEntries(raw: unknown): SignInKekDocument {
+	try {
+		const entries = z.array(entrySchema).nonempty().parse(raw);
 		let generation = 0;
 		const ids = new Set<string>();
 		for (const item of entries) {

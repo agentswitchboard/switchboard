@@ -24,10 +24,18 @@ const personClaims = {
 };
 
 beforeAll(async () => {
-	issuerKeys = await generateKeyPair('EdDSA');
-	forgedKeys = await generateKeyPair('EdDSA');
+	issuerKeys = await generateKeyPair('ML-DSA-65');
+	forgedKeys = await generateKeyPair('ML-DSA-65');
 	jwks = {
-		keys: [{ ...(await exportJWK(issuerKeys.publicKey)), kid: 'person-key', alg: 'EdDSA' }],
+		key_set_order: { restore_epoch: 0, generation: 1 },
+		keys: [
+			{
+				...(await exportJWK(issuerKeys.publicKey)),
+				kid: '01940000-0000-7000-8000-000000000004',
+				alg: 'ML-DSA-65',
+				use: 'sig',
+			},
+		],
 	};
 });
 
@@ -39,7 +47,11 @@ async function signToken(
 	} = {},
 ): Promise<string> {
 	return new SignJWT({ ...personClaims, ...props.changes })
-		.setProtectedHeader({ alg: 'EdDSA', kid: 'person-key', typ: props.typ ?? 'at+jwt' })
+		.setProtectedHeader({
+			alg: 'ML-DSA-65',
+			kid: '01940000-0000-7000-8000-000000000004',
+			typ: props.typ ?? 'at+jwt',
+		})
 		.sign(props.forge ? forgedKeys.privateKey : issuerKeys.privateKey);
 }
 

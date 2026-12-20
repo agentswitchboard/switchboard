@@ -24,6 +24,7 @@ import { z } from 'zod';
 
 import { openNodeSignInDatabase } from '#sign-in-host-node/sign-in-database';
 import { startNodeSignInHost } from '#sign-in-host-node/sign-in-node-host';
+import { fixtureSecrets } from '#sign-in-host-node/test-fixtures/sign-in-runner-settings';
 
 /** What a committed fence change's after-response hint runs; no timer runs it (owner, 12 Nov). */
 async function drainLikeTheHint(configuration: SignInHttpConfiguration): Promise<void> {
@@ -98,6 +99,8 @@ it('starts the production composition with migrated SQLite, serves the real prov
 	const started = await startNodeSignInHost({
 		settings: {
 			stateDirectory,
+			dbIdentity: '019f0000-0000-7000-8000-000000000001',
+			keyWrapKeks: fixtureSecrets.keyWrapKeks,
 			centralSocketPath,
 			port: 0,
 			configuration: {
@@ -157,12 +160,21 @@ it('starts the production composition with migrated SQLite, serves the real prov
 		await nextDrainSummary(count);
 	};
 	try {
+		expect((await fetch(new URL('/api/auth/jwks', started.host.address))).status).toBe(503);
+		expect((await started.host.signingKeyAdmin.status()).keys).toHaveLength(0);
+		expect(
+			(
+				await started.host.signingKeyAdmin.initializeEmptyStore({
+					opId: '019f0000-0000-7000-8000-000000000003',
+				})
+			).kind,
+		).toBe('committed');
 		const response = await fetch(new URL('/api/auth/jwks', started.host.address));
 		expect(response.status).toBe(200);
 		const keys = z
 			.object({
 				keys: z
-					.array(z.object({ kty: z.literal('OKP'), crv: z.literal('Ed25519'), kid: z.uuidv7() }))
+					.array(z.object({ kty: z.literal('AKP'), alg: z.literal('ML-DSA-65'), kid: z.uuidv7() }))
 					.min(1),
 			})
 			.parse(await response.json());
@@ -312,6 +324,8 @@ it('startup gives a store populated before the fence tables its fences before th
 	const started = await startNodeSignInHost({
 		settings: {
 			stateDirectory,
+			dbIdentity: '019f0000-0000-7000-8000-000000000001',
+			keyWrapKeks: fixtureSecrets.keyWrapKeks,
 			centralSocketPath,
 			port: 0,
 			configuration: {
@@ -348,6 +362,13 @@ it('startup gives a store populated before the fence tables its fences before th
 	});
 	try {
 		if (started.kind !== 'started') throw new Error(`Host setup failed: ${started.reason}`);
+		expect(
+			(
+				await started.host.signingKeyAdmin.initializeEmptyStore({
+					opId: '019f0000-0000-7000-8000-000000000003',
+				})
+			).kind,
+		).toBe('committed');
 		// Assert: the backfill completed, with its counts, before the listener started.
 		const events = output.map((line) =>
 			z
@@ -467,6 +488,8 @@ it('no timer drains a pending fence: the next Fleet call delivers it, and after 
 	const started = await startNodeSignInHost({
 		settings: {
 			stateDirectory,
+			dbIdentity: '019f0000-0000-7000-8000-000000000001',
+			keyWrapKeks: fixtureSecrets.keyWrapKeks,
 			centralSocketPath,
 			port: 0,
 			configuration: {
@@ -524,6 +547,13 @@ it('no timer drains a pending fence: the next Fleet call delivers it, and after 
 	};
 	try {
 		if (started.kind !== 'started') throw new Error(`Host setup failed: ${started.reason}`);
+		expect(
+			(
+				await started.host.signingKeyAdmin.initializeEmptyStore({
+					opId: '019f0000-0000-7000-8000-000000000003',
+				})
+			).kind,
+		).toBe('committed');
 		// Assert: startup backfilled the fences but pushed nothing; no timer will.
 		expect((await fetch(new URL('/api/auth/jwks', started.host.address))).status).toBe(200);
 		expect(pushedKinds).toEqual([]);
@@ -656,6 +686,8 @@ it('a renewal the central peer never answers ends at the injected deadline: the 
 		},
 		settings: {
 			stateDirectory,
+			dbIdentity: '019f0000-0000-7000-8000-000000000001',
+			keyWrapKeks: fixtureSecrets.keyWrapKeks,
 			centralSocketPath,
 			port: 0,
 			configuration: {
@@ -711,6 +743,13 @@ it('a renewal the central peer never answers ends at the injected deadline: the 
 	};
 	try {
 		if (started.kind !== 'started') throw new Error(`Host setup failed: ${started.reason}`);
+		expect(
+			(
+				await started.host.signingKeyAdmin.initializeEmptyStore({
+					opId: '019f0000-0000-7000-8000-000000000003',
+				})
+			).kind,
+		).toBe('committed');
 		const database = started.host.configuration.openDatabase();
 		async function pendFences(): Promise<void> {
 			for (const id of [validOrganizationId, expiredOrganizationId])

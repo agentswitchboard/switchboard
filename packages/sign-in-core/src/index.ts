@@ -23,6 +23,7 @@ export * from '#sign-in-core/storage/sign-in-schema';
 export * from '#sign-in-core/storage/models/sign-in-database';
 export * from '#sign-in-core/storage/models/sign-in-store';
 export { createSignInStore } from '#sign-in-core/storage/sign-in-store';
+export { createOrganizationStampStore } from '#sign-in-core/storage/organization-stamp-store';
 export * from '#sign-in-core/organizations/organization-change-record';
 export * from '#sign-in-core/central-link/central-transport';
 export * from '#sign-in-core/central-link/organization-provisioning-client';

@@ -32,7 +32,7 @@ const granted: ProviderRequestState['machineToken'] = {
 };
 
 async function tokenResponse(claimsIssuedAt = issuedAt): Promise<Response> {
-	const { privateKey } = await generateKeyPair('EdDSA');
+	const { privateKey } = await generateKeyPair('ML-DSA-65');
 	const access = await new SignJWT({
 		iss: issuer,
 		sub: enrollmentId,
@@ -45,7 +45,7 @@ async function tokenResponse(claimsIssuedAt = issuedAt): Promise<Response> {
 		organization_id: organizationId,
 		grant_expires_at: grantExpiresAt,
 	})
-		.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt' })
+		.setProtectedHeader({ alg: 'ML-DSA-65', typ: 'at+jwt' })
 		.sign(privateKey);
 	return Response.json(
 		{

@@ -96,16 +96,6 @@ export const verification = sqliteTable(
 	(table) => [index('verification_identifier_idx').on(table.identifier)],
 );
 
-export const jwks = sqliteTable('jwks', {
-	id: text('id').primaryKey(),
-	publicKey: text('publicKey').notNull(),
-	privateKey: text('privateKey').notNull(),
-	createdAt: integer('createdAt', { mode: 'timestamp_ms' }).notNull(),
-	expiresAt: integer('expiresAt', { mode: 'timestamp_ms' }),
-	alg: text('alg'),
-	crv: text('crv'),
-});
-
 export const oauthClient = sqliteTable(
 	'oauthClient',
 	{
@@ -632,7 +622,6 @@ export const signInSchema = {
 	session,
 	account,
 	verification,
-	jwks,
 	oauthClient,
 	oauthResource,
 	oauthClientResource,

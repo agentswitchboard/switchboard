@@ -25,7 +25,7 @@ const lowercaseOrganizationIdSchema = organizationIdSchema.refine(
 const organizationStatementWireSchema = z
 	.string()
 	.min(5)
-	.max(4096)
+	.max(8192)
 	.regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u);
 export const centralProvisioningRequestSchema = z.strictObject({
 	organizationId: lowercaseOrganizationIdSchema,

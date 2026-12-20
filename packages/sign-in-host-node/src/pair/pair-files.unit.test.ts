@@ -111,6 +111,14 @@ it('accepts complete private secrets and refuses a 0644 file and a symlink to a 
 		await writeFile(
 			secrets,
 			JSON.stringify({
+				keyWrapKeks: [
+					{
+						kek_id: '019f0000-0000-7000-8000-000000000002',
+						role: 'write',
+						generation: 1,
+						key_b64url: 'A'.repeat(43),
+					},
+				],
 				secret: 'fixture-auth-secret-with-sufficient-length',
 				turnstileSecretKey: 'fixture-turnstile',
 				google: { clientSecret: 'fixture-google' },

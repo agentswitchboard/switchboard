@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { analyticsText } from '#worker-host/analytics-engine-sink/analytics-engine-sink';
 import {
 	renderSelectionSchema,
+	helperPublicJwks,
 	type PrivateDeployFile,
 	type RenderSelection,
 } from '#worker-host/deployed-checks/deploy-configuration/models/private-deploy-file';
@@ -95,7 +96,6 @@ export async function renderDeployConfiguration(
 	await mkdir(destination, { recursive: true, mode: 0o700 });
 	await chmod(destination, 0o700);
 	await writeAnalyticsInputs(configuration);
-	const { ['d']: _privateScalar, ...publicKey } = configuration.privateSigningJwk;
 	const common = {
 		__WORKERS_DEV__: selection.workersDev,
 		__ACCOUNT_ID__: configuration.accountId,
@@ -112,9 +112,7 @@ export async function renderDeployConfiguration(
 			WORKSPACE_CONFIGURATIONS: JSON.stringify(portalTestConfigurations(configuration)),
 		},
 		__HELPER_VARIABLES__: {
-			TEST_PUBLIC_JWKS: JSON.stringify({
-				keys: [{ ...publicKey, kid: configuration.signingKeyId, alg: 'ES256', use: 'sig' }],
-			}),
+			TEST_PUBLIC_JWKS: JSON.stringify(helperPublicJwks(configuration)),
 		},
 	};
 	const portalSecrets = Object.fromEntries(

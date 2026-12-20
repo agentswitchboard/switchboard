@@ -134,6 +134,12 @@ import { loadProofRateLimitBindings } from '#sign-in-test-support/test-fixtures/
 import type { SignInCapabilityRecord } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 import { retainRevisionJourneyEvidence } from '#sign-in-test-support/test-fixtures/revision-journey-evidence';
 import {
+	genesisRequest,
+	signingBindings,
+	recoveryCaller,
+	initializeWorkerKeys,
+} from '#sign-in-test-support/test-fixtures/signing-key-fixture';
+import {
 	createSoftwareTotpAuthenticator,
 	type SoftwareTotpAuthenticator,
 } from '#sign-in-test-support/test-fixtures/software-totp-authenticator';
@@ -205,6 +211,8 @@ export async function startLocalAuthHarness(
 		 * CENTRAL to the hop it names.
 		 */
 		readonly workerdCentral?: (issuer: string) => Promise<WorkerdCentralRuntime>;
+		readonly signingDbIdentity?: string;
+		readonly uninitializedSigningKeys?: boolean;
 		readonly signInKeysCaller?: WorkerOptions;
 		readonly vaultOAuth?: {
 			readonly peer: WorkerOptions;
@@ -816,6 +824,8 @@ export async function startLocalAuthHarness(
 					? await startControlledCentralUnixPeer(centralProvisioning)
 					: await options.centralLink(issuer);
 			nodeHost = await startNodeAuthProofHost({
+				signingDbIdentity: options.signingDbIdentity,
+				uninitializedSigningKeys: options.uninitializedSigningKeys,
 				runtimeDirectory,
 				centralSocketPath: centralUnix.socketPath,
 				configuration,
@@ -1000,6 +1010,9 @@ export async function startLocalAuthHarness(
 											}
 										: {}),
 									...textBindings({
+										...signingBindings,
+										SIGN_IN_DB_IDENTITY:
+											options.signingDbIdentity ?? signingBindings.SIGN_IN_DB_IDENTITY,
 										SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
 										AUTH_PROOF_CONTROL_ORIGIN: issuer,
 										AUTH_SECRET: 'test-only-auth-secret-'.repeat(3),
@@ -1018,12 +1031,14 @@ export async function startLocalAuthHarness(
 							},
 							dev: { outboundService: { type: 'fetcher', handler: outbound.fetch } },
 						},
+						recoveryCaller('sign-in'),
 						...(options.signInKeysCaller === undefined ? [] : [options.signInKeysCaller]),
 						...(vaultOAuth === undefined ? [] : [vaultOAuth.peer]),
 						...['gateway-one', 'gateway-two'].map((name): WorkerOptions => ({
 							config: {
 								name,
 								manifest: gatewayManifest,
+								compatibilityFlags: ['webcrypto_modern_algorithms'],
 								compatibilityDate: '2026-08-15',
 								env: {
 									...textBindings(gatewayBindings),
@@ -1066,6 +1081,8 @@ export async function startLocalAuthHarness(
 			);
 		}
 		await raceWithAbortSignal(miniflare.ready, options.startupSignal, startupAbortMessage);
+		if (signInHost === 'cloudflare' && !options.uninitializedSigningKeys)
+			await initializeWorkerKeys(miniflare);
 		return (
 			nodeHost?.database ??
 			drizzle(
@@ -1178,7 +1195,14 @@ export async function startLocalAuthHarness(
 				observation.kind === 'request-limited' || observation.kind === 'request-limit-unavailable',
 		);
 		await recordTarget(readiness);
-		return observations;
+		// The fixture bootstrap is audited before any request under test.
+		return observations.filter(
+			(event) =>
+				event.kind !== 'signing-key-operation' ||
+				event.operation !== 'genesis' ||
+				event.opId !== genesisRequest.opId ||
+				event.outcome !== 'committed',
+		);
 	}
 	async function personToken(
 		email: string,

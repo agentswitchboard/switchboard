@@ -1,22 +1,15 @@
-import type { GenericEndpointContext } from '@better-auth/core';
-import { signJWT } from 'better-auth/plugins/jwt';
-
-import { signInJwtOptions } from '#sign-in-core/better-auth/native-jwt-options';
-import type {
-	OrganizationStampClaims_Deserialize,
-	OrganizationStampHeader,
-} from '#sign-in-core/central-link/generated/central-sign-in.gen';
+import { signProfileToken } from '#sign-in-core/better-auth/switchboard-jwt-plugin';
+import type { OrganizationStampClaims_Deserialize } from '#sign-in-core/central-link/generated/central-sign-in.gen';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import {
 	organizationStatementClaimsSchema,
-	organizationStatementType,
 	type OrganizationStatementSigningRequest,
 } from '#sign-in-core/contracts/organization-statement';
 import type { SignInClock } from '#sign-in-core/contracts/sign-in-platform';
+import type { SwitchboardTokenSigner } from '#sign-in-core/signing-keys/switchboard-token-signer';
 
-/** Called only from a native endpoint; the provider owns key selection and storage. */
 export async function signOrganizationStatement(props: {
-	readonly context: GenericEndpointContext;
+	readonly tokenSigner: SwitchboardTokenSigner;
 	readonly request: OrganizationStatementSigningRequest;
 	readonly configuration: Pick<
 		SignInConfiguration,
@@ -36,9 +29,5 @@ export async function signOrganizationStatement(props: {
 		exp: issuedAt + props.configuration.organizationStatementLifetimeSeconds,
 		...(props.request.replaces === undefined ? {} : { replaces: props.request.replaces }),
 	} satisfies OrganizationStampClaims_Deserialize);
-	return signJWT(props.context, {
-		options: signInJwtOptions(props.configuration),
-		header: { typ: organizationStatementType } satisfies Pick<OrganizationStampHeader, 'typ'>,
-		payload: claims,
-	});
+	return signProfileToken(props.tokenSigner, 'organization-statement', claims);
 }

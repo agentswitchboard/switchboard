@@ -33,14 +33,13 @@ it('boots only the helper once and proves keys, MCP secrets, admission and durab
 				logLevel: 'error',
 				vars: {
 					TEST_PUBLIC_JWKS: JSON.stringify({
+						key_set_order: { restore_epoch: 0, generation: 1 },
 						keys: [
 							{
-								kty: 'EC',
-								crv: 'P-256',
-								x: 'public-x',
-								y: 'public-y',
-								kid: 'controlled',
-								alg: 'ES256',
+								kty: 'AKP',
+								pub: 'A'.repeat(2603),
+								kid: '019f0000-0000-7000-8000-000000000025',
+								alg: 'ML-DSA-65',
 								use: 'sig',
 							},
 						],

@@ -161,7 +161,21 @@ export async function handleSignInRequest(props: {
 			return Response.json({ error: 'invitation-resend-not-allowed' }, { status: 400 });
 	}
 	let tokenGrant: 'client_credentials' | 'person' | 'introspection' | 'none' = 'none';
-	if (pathname === '/api/auth/oauth2/introspect') tokenGrant = 'introspection';
+	let introspectedToken: string | undefined;
+	if (pathname === '/api/auth/oauth2/introspect') {
+		tokenGrant = 'introspection';
+		try {
+			// Better Auth accepts form-encoded introspection requests and rejects JSON with 415.
+			const form = new URLSearchParams(await props.request.clone().text());
+			const [raw] = z.tuple([z.string()]).parse(form.getAll('token'));
+			introspectedToken = raw
+				.trim()
+				.replace(/^(?:Bearer|DPoP)\s+/iu, '')
+				.trim();
+		} catch {
+			introspectedToken = undefined;
+		}
+	}
 	if (pathname === '/api/auth/oauth2/token' && props.request.method === 'POST') {
 		const body = new URLSearchParams(await props.request.clone().text());
 		tokenGrant = body.get('grant_type') === 'client_credentials' ? 'client_credentials' : 'person';
@@ -182,6 +196,7 @@ export async function handleSignInRequest(props: {
 	const released = await releaseSignInResponse({
 		response,
 		tokenGrant,
+		introspectedToken,
 		issuedSessions: props.issuedSessions,
 		createdUserIds: props.createdUserIds,
 		ports: props.ports,

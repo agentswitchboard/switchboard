@@ -3,6 +3,7 @@
 	"name": "tool-portal-local",
 	"main": "dist/index.js",
 	"compatibility_date": "2025-09-24",
+	"compatibility_flags": ["webcrypto_modern_algorithms"],
 	"services": [
 		{
 			"binding": "SIGN_IN",

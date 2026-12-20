@@ -1,7 +1,11 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { jwks, organization, type SignInDatabase } from '@agent-collaboration/sign-in-core';
+import {
+	signInSigningKeys,
+	organization,
+	type SignInDatabase,
+} from '@agent-collaboration/sign-in-core';
 import { requirePrivateRuntimePath } from '@agent-collaboration/sign-in-owner-cli';
 import { z } from 'zod';
 
@@ -56,8 +60,8 @@ export async function retainOrganizationJourneyEvidence(props: {
 		.array(organizationStampEvidenceSchema)
 		.parse(await props.database.select().from(organization));
 	const publicKeys = await props.database
-		.select({ id: jwks.id, publicKey: jwks.publicKey })
-		.from(jwks);
+		.select({ id: signInSigningKeys.kid, publicKey: signInSigningKeys.publicKeyB64url })
+		.from(signInSigningKeys);
 	await writeFile(
 		path.join(directory, `organization-evidence-${props.receiptId}.json`),
 		JSON.stringify({

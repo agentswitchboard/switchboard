@@ -29,7 +29,20 @@ const transport: HealthTransport = {
 					}),
 				);
 			case 'https://lab.example.ts.net/api/auth/jwks':
-				return Promise.resolve(Response.json({ keys: [{ kid: 'key-id', kty: 'OKP' }] }));
+				return Promise.resolve(
+					Response.json({
+						key_set_order: { restore_epoch: 0, generation: 1 },
+						keys: [
+							{
+								kid: '019f0000-0000-7000-8000-000000000031',
+								kty: 'AKP',
+								alg: 'ML-DSA-65',
+								use: 'sig',
+								pub: 'A'.repeat(2603),
+							},
+						],
+					}),
+				);
 			case `https://lab.example.ts.net:8443/v1/organizations/${organizationId}/link`:
 			case 'https://lab.example.ts.net:8443/v1/organizations/00000000-0000-7000-8000-000000000000/link':
 				return Promise.resolve(new Response(null, { status: 426 }));

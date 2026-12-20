@@ -16,14 +16,13 @@ const organizationId = '11111111-1111-4111-8111-111111111111';
 const workspaceId = '33333333-3333-4333-8333-333333333333';
 const credential = 'controlled-test-credential';
 const publicJwks = {
+	key_set_order: { restore_epoch: 0, generation: 1 },
 	keys: [
 		{
-			kty: 'EC',
-			crv: 'P-256',
-			x: 'public-x',
-			y: 'public-y',
-			kid: 'controlled',
-			alg: 'ES256',
+			kty: 'AKP',
+			pub: 'A'.repeat(2603),
+			kid: '019f0000-0000-7000-8000-000000000025',
+			alg: 'ML-DSA-65',
 			use: 'sig',
 		},
 	],
@@ -99,16 +98,18 @@ describe('controlled helper routes and counters', () => {
 		expect(await response.text()).toBe('');
 		expect((await ports.observations('unit-run').snapshot()).calls).toEqual([]);
 	});
-	it('serves only public EC keys and rejects private signing material', async () => {
+	it('serves only public AKP keys and rejects private signing material', async () => {
 		const { ports } = fixture();
 		expect(
 			await (
 				await handleHelperRequest(request('/jwks', undefined, undefined, 'GET'), ports)
 			).json(),
 		).toEqual(publicJwks);
-		expect(() =>
-			publicJwksSchema.parse({ keys: [{ ...publicJwks.keys[0], d: 'private' }] }),
-		).toThrow();
+		expect(publicJwksSchema.parse(publicJwks)).toEqual(publicJwks);
+		for (const extra of [{ priv: 'private' }, { d: 'private' }])
+			expect(() =>
+				publicJwksSchema.parse({ ...publicJwks, keys: [{ ...publicJwks.keys[0], ...extra }] }),
+			).toThrow();
 	});
 	it.each(['/admission', '/observations?runId=unit-run', '/mcp/alpha'])(
 		'refuses an absent or wrong credential on %s without effects',

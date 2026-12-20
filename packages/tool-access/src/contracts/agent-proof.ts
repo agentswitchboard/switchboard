@@ -1,11 +1,7 @@
-import {
-	compactVerify,
-	createRemoteJWKSet,
-	customFetch,
-	decodeProtectedHeader,
-	type FetchImplementation,
-} from 'jose';
+import { compactVerify, decodeProtectedHeader, type FetchImplementation } from 'jose';
 import { z } from 'zod';
+
+import { createAkpJwksFetcher } from '#tool-access/contracts/akp-jwks-fetcher';
 
 /** E10 access-token claims; unrelated issuer claims are allowed and ignored. */
 export const agentTokenClaimsSchema = z.looseObject({
@@ -59,10 +55,7 @@ export function createAgentTokenVerifier(props: {
 	readonly now?: () => number;
 	readonly jwksFetch?: FetchImplementation;
 }): AgentTokenVerifier {
-	const keys = createRemoteJWKSet(
-		props.jwksUrl,
-		props.jwksFetch === undefined ? {} : { [customFetch]: props.jwksFetch },
-	);
+	const keys = createAkpJwksFetcher(props);
 	return {
 		async verify(
 			token: string,
@@ -79,7 +72,7 @@ export function createAgentTokenVerifier(props: {
 				// Verify the signature first, then apply E10's ordered claim checks.
 				// jwtVerify's built-in time validation would run before the audience check.
 				const signed = await compactVerify(token, keys, {
-					algorithms: ['RS256', 'ES256', 'EdDSA'],
+					algorithms: ['ML-DSA-65'],
 				});
 				claims = z
 					.record(z.string(), z.unknown())

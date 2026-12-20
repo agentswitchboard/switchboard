@@ -28,6 +28,7 @@ export interface IssuedPersonSession {
 	readonly sessionId: string;
 }
 export interface SignInResponseReleasePorts {
+	readonly verifyIntrospectedToken: (token: string) => Promise<{ ok: boolean }>;
 	readonly issuer: string;
 	readonly toolPortalOrigin: string;
 	readonly requestedResource: string | null;
@@ -55,6 +56,7 @@ export interface SignInResponseReleasePorts {
 /** This is the outermost fence, after the real provider's insert/sign/inspection and before response release. */
 export async function releaseSignInResponse(props: {
 	readonly response: Response;
+	readonly introspectedToken?: string | undefined;
 	readonly tokenGrant: 'client_credentials' | 'person' | 'introspection' | 'none';
 	readonly issuedSessions: readonly IssuedPersonSession[];
 	readonly createdUserIds: readonly string[];
@@ -93,6 +95,11 @@ export async function releaseSignInResponse(props: {
 				})
 				.parse(await props.response.clone().json());
 			if (!body.active) return props.response;
+			if (
+				!props.introspectedToken ||
+				!(await props.ports.verifyIntrospectedToken(props.introspectedToken)).ok
+			)
+				return Response.json({ active: false }, { headers: { 'cache-control': 'no-store' } });
 			const checkedAt = props.ports.now();
 			if (
 				body.sub === undefined ||

@@ -1,3 +1,4 @@
+export * from '#tool-access/contracts/akp-jwks';
 export * from '#tool-access/contracts/access-assessment';
 export * from '#tool-access/contracts/call-argument-digest';
 export * from '#tool-access/contracts/cli-allowance-policy';

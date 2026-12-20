@@ -47,6 +47,7 @@ const ports: SignInResponseReleasePorts = {
 	ownerFleetCliClientId: 'owner-fleet-cli',
 	accessTokenSeconds: 300,
 	now: () => now * 1000,
+	verifyIntrospectedToken: async (token) => ({ ok: token === 'synthetic' }),
 	inspectSignedToken: (token) => accessTokenReleaseClaimsSchema.parse(decodeJwt(token)),
 	readAgent: async () => {
 		await holdReleaseRead?.();
@@ -69,7 +70,7 @@ const ports: SignInResponseReleasePorts = {
 };
 
 beforeAll(async () => {
-	keys = await generateKeyPair('EdDSA');
+	keys = await generateKeyPair('ML-DSA-65');
 	server = createServer((request, response) => {
 		void (async (): Promise<void> => {
 			const chunks: Buffer[] = [];
@@ -112,7 +113,7 @@ beforeAll(async () => {
 						organization_id: organizationId,
 						workspace_id: workspaceId,
 					})
-						.setProtectedHeader({ typ: 'at+jwt', alg: 'EdDSA' })
+						.setProtectedHeader({ typ: 'at+jwt', alg: 'ML-DSA-65' })
 						.sign(keys.privateKey);
 					return Response.json({ access_token: token, token_type: 'Bearer' });
 				},

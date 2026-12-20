@@ -67,6 +67,7 @@ export const signInSigningKeyOperations = sqliteTable('sign_in_signing_key_opera
 	attemptId: text('attempt_id').notNull(),
 	operationKind: text('operation_kind').notNull(),
 	requestFingerprint: text('request_fingerprint').notNull(),
+	adminRequestFingerprint: text('admin_request_fingerprint'),
 	resultJson: text('result_json').notNull(),
 	createdAt: integer('created_at').notNull(),
 });

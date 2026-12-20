@@ -28,6 +28,8 @@ import { recoveryCodeCompareAndSwap } from '#sign-in-test-support/storage-cases/
 import { secondFactorRemovalCases } from '#sign-in-test-support/storage-cases/second-factor-removal-cases';
 import type { StorageCaseContext } from '#sign-in-test-support/storage-cases/storage-case-context';
 import { resetStorageCase } from '#sign-in-test-support/storage-cases/storage-case-utilities';
+import { storageProviderProperties } from '#sign-in-test-support/storage-cases/storage-provider-fixture';
+import { initializeFixtureSigning } from '#sign-in-test-support/storage-cases/storage-signing';
 import { unavailableFactoryIsClosedResult } from '#sign-in-test-support/storage-cases/unavailable-store-case';
 
 export interface StorageCaseDefinition {
@@ -195,5 +197,13 @@ export async function runStorageCase(context: StorageCaseContext, name: string):
 	const definition = storageCaseDefinitions.find((candidate) => candidate.name === name);
 	if (definition === undefined) throw new Error('Unknown storage case');
 	await resetStorageCase(context);
+	if (
+		definition.run === nativeOrganizationProvisioning ||
+		organizationStampDeadlineCases.includes(definition)
+	) {
+		await initializeFixtureSigning(
+			storageProviderProperties(context, '019f0000-0000-7000-8000-000000000004'),
+		);
+	}
 	return definition.run(context);
 }

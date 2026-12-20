@@ -15,6 +15,8 @@ interface SigningInvocation {
 }
 const invocations = new AsyncLocalStorage<SigningInvocation>();
 const nativeSign = crypto.subtle.sign.bind(crypto.subtle);
+const nativeVerify = crypto.subtle.verify.bind(crypto.subtle);
+const verificationHolds = new AsyncLocalStorage<{ afterVerify?: () => Promise<void> }>();
 const claimsSchema = z.object({
 	client_id: z.string(),
 	organization_id: z.string().optional(),
@@ -81,4 +83,24 @@ export function requireSignedAgentProjection(clientId: string): SignedAgentProje
 	if (invocation?.clientId !== clientId || invocation.projection === null)
 		throw new Error('No completed native signing observation for this invocation');
 	return invocation.projection;
+}
+
+// The first verification belongs to the provider. Pause only after it has
+// verified the signature, before the release fence reads current custody.
+crypto.subtle.verify = async (...args: Parameters<SubtleCrypto['verify']>): Promise<boolean> => {
+	const verified = await nativeVerify(...args);
+	const hold = verificationHolds.getStore();
+	if (verified && hold?.afterVerify && args[1].algorithm.name === 'ML-DSA-65') {
+		const notify = hold.afterVerify;
+		delete hold.afterVerify;
+		await notify();
+	}
+	return verified;
+};
+
+export function withIntrospectionHold(
+	operation: () => Promise<Response>,
+	afterVerify: () => Promise<void>,
+): Promise<Response> {
+	return verificationHolds.run({ afterVerify }, operation);
 }

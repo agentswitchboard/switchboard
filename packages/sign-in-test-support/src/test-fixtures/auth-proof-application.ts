@@ -33,7 +33,10 @@ import { handleFleetAdminClientProof } from '#sign-in-test-support/test-fixtures
 import { readFleetSnapshotProbe } from '#sign-in-test-support/test-fixtures/fleet-snapshot-proof';
 import { handleIntrospectionClientFixture } from '#sign-in-test-support/test-fixtures/introspection-client-fixture';
 import { readMachineRefreshSigningProbe } from '#sign-in-test-support/test-fixtures/machine-refresh-signing-clock';
-import { withNativeSigningObservation } from '#sign-in-test-support/test-fixtures/native-signature-observer';
+import {
+	withIntrospectionHold,
+	withNativeSigningObservation,
+} from '#sign-in-test-support/test-fixtures/native-signature-observer';
 import { handleOrganizationKeyChangeProofRequest } from '#sign-in-test-support/test-fixtures/organization-key-change-proof';
 import { readOrganizationReadProbe } from '#sign-in-test-support/test-fixtures/organization-read-proof';
 import { readPersonConfirmationProbe } from '#sign-in-test-support/test-fixtures/person-confirmation-proof';
@@ -121,6 +124,17 @@ export async function handleAuthProofRequest(
 			},
 			context,
 		);
+	const verificationHold = request.headers.get('x-auth-proof-hold-verified-token');
+	if (url.pathname === '/api/auth/oauth2/introspect' && verificationHold)
+		return withIntrospectionHold(invokeProduction, async () => {
+			await callAuthProofBarrier({
+				bindings,
+				channel: 'hold',
+				operation: 'arrive',
+				key: verificationHold,
+				event: { point: 'provider-signature-verified' },
+			});
+		});
 	if (url.pathname === '/api/auth/oauth2/token' && request.method === 'POST') {
 		const body = new URLSearchParams(await request.clone().text());
 		const refresh = readMachineRefreshSigningProbe(request, body);

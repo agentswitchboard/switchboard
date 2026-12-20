@@ -28,11 +28,11 @@ const commonPersonTokenClaimsSchema = personTokenClaimsSchema.extend({
 	// superseded claim so its JSON Schema and Zod parser reject the same tokens.
 	amr: z.never().optional(),
 });
-const absentFactorClaimsSchema = z.strictObject({
+export const absentFactorClaimsSchema = z.strictObject({
 	second_factor_at: z.never().optional(),
 	second_factor_method: z.never().optional(),
 });
-const confirmedFactorClaimsSchema = z.strictObject({
+export const confirmedFactorClaimsSchema = z.strictObject({
 	second_factor_at: unixSecondsSchema,
 	second_factor_method: secondFactorMethodSchema,
 });

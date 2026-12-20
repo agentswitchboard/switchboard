@@ -31,11 +31,17 @@ const claims = {
 	workspace_id: workspaceId,
 };
 beforeAll(async () => {
-	issuerKeys = await generateKeyPair('ES256');
-	forgedKeys = await generateKeyPair('ES256');
+	issuerKeys = await generateKeyPair('ML-DSA-65');
+	forgedKeys = await generateKeyPair('ML-DSA-65');
 	jwks = {
+		key_set_order: { restore_epoch: 0, generation: 1 },
 		keys: [
-			{ ...(await exportJWK(issuerKeys.publicKey)), kid: 'test-key', alg: 'ES256', use: 'sig' },
+			{
+				...(await exportJWK(issuerKeys.publicKey)),
+				kid: '01940000-0000-7000-8000-000000000004',
+				alg: 'ML-DSA-65',
+				use: 'sig',
+			},
 		],
 	};
 });
@@ -48,7 +54,11 @@ async function signToken(
 	} = {},
 ): Promise<string> {
 	return new SignJWT({ ...claims, ...props.changes })
-		.setProtectedHeader({ alg: 'ES256', kid: 'test-key', typ: props.typ ?? 'at+jwt' })
+		.setProtectedHeader({
+			alg: 'ML-DSA-65',
+			kid: '01940000-0000-7000-8000-000000000004',
+			typ: props.typ ?? 'at+jwt',
+		})
 		.sign(props.forge ? forgedKeys.privateKey : issuerKeys.privateKey);
 }
 

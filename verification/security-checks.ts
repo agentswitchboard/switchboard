@@ -62,6 +62,92 @@ function httpCheck(props: {
 /** Exact edits adopted from qualified B1-B review packet and B1-C HTTP9–16/B04 packets. */
 export const securityChecks: readonly SecurityCheck[] = [
 	{
+		id: 'PQ-JWT-ALG',
+		minimumCommit: signInVerificationBaseline,
+		edits: [
+			{
+				kind: 'text',
+				file: 'packages/tool-access/src/contracts/mcp-signed-token.ts',
+				find: "header.alg !== 'ML-DSA-65'",
+				replace: "(header.alg !== 'ML-DSA-65' && header.alg !== 'EdDSA')",
+			},
+		],
+		testFiles: ['packages/tool-access/src/contracts/mcp-portal-caller-token.unit.test.ts'],
+		testNames: ['refuses EdDSA before JWKS'],
+		expectedFailure: 'to deeply equal',
+		expectedFailures: 1,
+		project: 'unit',
+		adoptedSource: 'PQ2 DEL-04 V11 and V12',
+		editSource: 'DEL-04 Slice 2 single-guard control',
+	},
+	{
+		id: 'PQ-INTROSPECT-REVOKED',
+		minimumCommit: signInVerificationBaseline,
+		edits: [
+			{
+				kind: 'text',
+				file: 'packages/sign-in-core/src/response-release/sign-in-response-release.ts',
+				find: '!(await props.ports.verifyIntrospectedToken(props.introspectedToken)).ok',
+				replace: 'false',
+			},
+		],
+		testFiles: [
+			'packages/sign-in-test-support/src/core-tests/sign-in-response-release.unit.test.ts',
+		],
+		testNames: ['V12 suppresses an active provider reply for a revoked signing key'],
+		expectedFailure: 'to deeply equal',
+		expectedFailures: 1,
+		project: 'unit',
+		adoptedSource: 'PQ2 DEL-04 V11 and V12',
+		editSource: 'DEL-04 Slice 2 single-guard control',
+	},
+	{
+		id: 'PQ-RETIRE-STATEMENT',
+		minimumCommit: signInVerificationBaseline,
+		edits: [
+			{
+				kind: 'text',
+				file: 'packages/sign-in-core/src/signing-keys/custody-batch.ts',
+				find: "fleetState != 'ready' OR fleetStampSent IS NOT NULL",
+				replace: 'fleetStampSent IS NOT NULL',
+			},
+		],
+		testFiles: [
+			'packages/sign-in-test-support/src/signing-keys/signing-key-admin.host.e2e.test.ts',
+		],
+		testNames: [
+			'V12 serializes retirement against statement advancement and refuses retired claims',
+		],
+		expectedFailure: "expected 'committed' to be 'guard-rejected'",
+		expectedFailures: 1,
+		project: 'e2e-host',
+		adoptedSource: 'PQ2 DEL-04 V11 and V12',
+		editSource: 'DEL-04 Slice 2 single-guard control',
+	},
+	{
+		id: 'PQ-CLAIM-RETIRED-KEY',
+		minimumCommit: signInVerificationBaseline,
+		edits: [
+			{
+				kind: 'text',
+				file: 'packages/sign-in-core/src/storage/organization-stamp-store.ts',
+				find: " AND slot IN ('active', 'grace')",
+				replace: '',
+			},
+		],
+		testFiles: [
+			'packages/sign-in-test-support/src/signing-keys/signing-key-admin.host.e2e.test.ts',
+		],
+		testNames: [
+			'V12 serializes retirement against statement advancement and refuses retired claims',
+		],
+		expectedFailure: 'to deeply equal',
+		expectedFailures: 1,
+		project: 'e2e-host',
+		adoptedSource: 'PQ2 DEL-04 V11 and V12',
+		editSource: 'DEL-04 Slice 2 single-guard control',
+	},
+	{
 		id: 'V5',
 		minimumCommit: signInVerificationBaseline,
 		edits: [
@@ -249,6 +335,26 @@ export const securityChecks: readonly SecurityCheck[] = [
 export const securityAssertions: Readonly<
 	Record<string, { readonly file: string; readonly marker: string; readonly assertion: string }>
 > = {
+	'PQ-JWT-ALG': {
+		file: 'packages/tool-access/src/contracts/mcp-portal-caller-token.unit.test.ts',
+		marker: 'expect(rejectedHeader).toEqual(',
+		assertion: 'expect(',
+	},
+	'PQ-INTROSPECT-REVOKED': {
+		file: 'packages/sign-in-test-support/src/core-tests/sign-in-response-release.unit.test.ts',
+		marker: 'expect(body).toEqual({ active: false });',
+		assertion: 'expect(',
+	},
+	'PQ-RETIRE-STATEMENT': {
+		file: 'packages/sign-in-test-support/src/signing-keys/signing-key-admin.host.e2e.test.ts',
+		marker: "expect(held.kind).toBe('guard-rejected');",
+		assertion: 'expect(',
+	},
+	'PQ-CLAIM-RETIRED-KEY': {
+		file: 'packages/sign-in-test-support/src/signing-keys/signing-key-admin.host.e2e.test.ts',
+		marker: "expect(claimed).toEqual({ kind: 'available', value: false });",
+		assertion: 'expect(',
+	},
 	V5: {
 		file: 'packages/sign-in-test-support/src/people-passkey-sign-in.host.e2e.test.ts',
 		marker: 'expect(await harness.lastSessionInsert()).toEqual(lastInsert);',

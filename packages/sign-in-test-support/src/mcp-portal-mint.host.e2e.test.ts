@@ -47,7 +47,7 @@ it('verifies both signers at live JWKS with exact scope, expiry and fresh grant 
 	const options = { issuer, jwksUrl: new URL('/api/auth/jwks', issuer), now: fixture.io.now };
 	const portal = await mintPortalCaller(fixture, workspaceId);
 	expect(portal.portalUrl).toBe(`https://portal-test.invalid/workspaces/${workspaceId}/mcp`);
-	expect(decodeProtectedHeader(portal.token)).toMatchObject({ typ: 'at+jwt', alg: 'EdDSA' });
+	expect(decodeProtectedHeader(portal.token)).toMatchObject({ typ: 'at+jwt', alg: 'ML-DSA-65' });
 	const portalCheck = createMcpPortalCallerTokenVerifier(options);
 	const verified = await portalCheck.verify(portal.token, { workspaceId });
 	if (verified.kind !== 'verified' || verified.proof.caller.kind !== 'person')

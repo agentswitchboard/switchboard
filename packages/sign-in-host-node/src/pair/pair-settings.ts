@@ -58,6 +58,8 @@ export const tailnetStatusSchema = z.looseObject({
 });
 
 export const pairIdsSchema = z.strictObject({
+	dbIdentity: z.uuidv7(),
+	genesisOpId: z.uuidv7(),
 	serviceId: z.uuidv7(),
 	organizationId: z.uuidv7(),
 	routerClientId: z.uuidv7(),
@@ -117,6 +119,8 @@ export function resolvePairRoot(input: Pick<PairInput, 'root' | 'name'>, home: s
 export function mintPairIds(name: string): PairIds {
 	const { ids } = createWebSignInCapabilities();
 	return {
+		dbIdentity: ids.nextId(),
+		genesisOpId: ids.nextId(),
 		serviceId: ids.nextId(),
 		organizationId: ids.nextId(),
 		routerClientId: ids.nextId(),
@@ -242,6 +246,7 @@ export function derivePairConfigs(
 			},
 		},
 		signIn: {
+			dbIdentity: ids.dbIdentity,
 			stateDirectory: paths.signInDirectory,
 			centralSocketPath: paths.socket,
 			secretsFile: paths.secrets,

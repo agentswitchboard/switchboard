@@ -11,6 +11,7 @@ import {
 import { it, expect } from 'vitest';
 import { z } from 'zod';
 
+import { initializePairSigningKeys } from '#sign-in-host-node/pair/initialize-pair-signing-keys';
 import {
 	apiKey,
 	ring,
@@ -225,6 +226,7 @@ it('joins three Node CLIs through a local Central stand-in, controlled OAuth, MC
 				config,
 				JSON.stringify({ ...settings, ...(enabled ? { composerProxySocketPath } : {}) }),
 			);
+			await initializePairSigningKeys(config, '019f0000-0000-7000-8000-000000000003');
 			const child = launch([binaries.signIn, 'serve', '--config', config]);
 			expect(await child.waitForLine('sign-in listening: ')).toContain(issuer);
 			return child;

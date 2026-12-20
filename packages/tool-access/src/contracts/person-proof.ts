@@ -1,12 +1,7 @@
-import {
-	compactVerify,
-	createRemoteJWKSet,
-	customFetch,
-	decodeProtectedHeader,
-	errors,
-	type FetchImplementation,
-} from 'jose';
+import { compactVerify, decodeProtectedHeader, errors, type FetchImplementation } from 'jose';
 import { z } from 'zod';
+
+import { createAkpJwksFetcher } from '#tool-access/contracts/akp-jwks-fetcher';
 
 /** Raw E7 claims; only the verifier may project these into a PersonProof. */
 export const personTokenClaimsSchema = z.looseObject({
@@ -72,10 +67,7 @@ export function createPersonTokenVerifier(props: {
 	readonly now?: () => number;
 	readonly jwksFetch?: FetchImplementation;
 }): PersonTokenVerifier {
-	const keys = createRemoteJWKSet(
-		props.jwksUrl,
-		props.jwksFetch === undefined ? {} : { [customFetch]: props.jwksFetch },
-	);
+	const keys = createAkpJwksFetcher(props);
 	return {
 		async verify(token: string): Promise<PersonProofVerification> {
 			try {
@@ -100,7 +92,7 @@ export function createPersonTokenVerifier(props: {
 							throw new PersonProofKeysUnavailable();
 						}
 					},
-					{ algorithms: ['RS256', 'ES256', 'EdDSA'] },
+					{ algorithms: ['ML-DSA-65'] },
 				);
 				claims = z
 					.record(z.string(), z.unknown())

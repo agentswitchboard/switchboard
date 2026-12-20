@@ -1,3 +1,4 @@
+import { createSwitchboardTokenSigner } from '@agent-collaboration/sign-in-core';
 import {
 	accessTokenReleaseClaimsSchema,
 	agentRegistrationSchema,
@@ -9,6 +10,9 @@ import { decodeJwt, generateKeyPair, SignJWT } from 'jose';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { audiences, issued } from '#sign-in-test-support/signing-keys/profile-examples';
+import { pqCrypto } from '#sign-in-test-support/signing-keys/signing-fixtures';
+import { unitCustody, platform } from '#sign-in-test-support/signing-keys/unit-custody';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { expectNoIssuedCredentials } from '#sign-in-test-support/test-fixtures/credential-free-refusal';
 
@@ -23,7 +27,7 @@ const organizationId = '11111111-1111-7111-8111-111111111111';
 const now = 1_800_000_000;
 let keys: Awaited<ReturnType<typeof generateKeyPair>>;
 beforeAll(async () => {
-	keys = await generateKeyPair('EdDSA');
+	keys = await generateKeyPair('ML-DSA-65');
 });
 const agentClaims = {
 	iss: issuer,
@@ -47,6 +51,7 @@ function ports(changes: Partial<SignInResponseReleasePorts> = {}): SignInRespons
 		ownerFleetCliClientId: 'owner-fleet-cli',
 		accessTokenSeconds: 300,
 		now: () => now * 1000,
+		verifyIntrospectedToken: async (token) => ({ ok: token === 'synthetic' }),
 		inspectSignedToken: (token: string): AccessTokenReleaseClaims =>
 			accessTokenReleaseClaimsSchema.parse(decodeJwt(token)),
 		readAgent: async () =>
@@ -79,7 +84,7 @@ function ports(changes: Partial<SignInResponseReleasePorts> = {}): SignInRespons
 }
 async function tokenResponse(changes: Readonly<Record<string, unknown>> = {}): Promise<Response> {
 	const token = await new SignJWT({ ...agentClaims, ...changes })
-		.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt' })
+		.setProtectedHeader({ alg: 'ML-DSA-65', typ: 'at+jwt' })
 		.sign(keys.privateKey);
 	return Response.json({ access_token: token, token_type: 'Bearer', expires_in: 300 });
 }
@@ -98,6 +103,7 @@ describe('outer response release after the signing effect', () => {
 				organization_id: organizationId,
 			}),
 			tokenGrant: 'introspection',
+			introspectedToken: 'synthetic',
 			issuedSessions: [],
 			createdUserIds: [],
 			ports: ports({
@@ -192,7 +198,7 @@ describe('outer response release after the signing effect', () => {
 				azp: client,
 				organization_id: organizationId,
 			})
-				.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt' })
+				.setProtectedHeader({ alg: 'ML-DSA-65', typ: 'at+jwt' })
 				.sign(keys.privateKey);
 			const refused = await releaseSignInResponse({
 				response: Response.json({ access_token: token, refresh_token: 'refresh-credential' }),
@@ -349,7 +355,7 @@ describe('outer response release of a person-fleet token', () => {
 			authorization_snapshot_valid_until_ms: nowMilliseconds + 200_000,
 			...changes,
 		})
-			.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt' })
+			.setProtectedHeader({ alg: 'ML-DSA-65', typ: 'at+jwt' })
 			.sign(keys.privateKey);
 		return Response.json({ access_token: token, token_type: 'DPoP', expires_in: 300 });
 	}
@@ -546,4 +552,48 @@ describe('outer response release of a person-fleet token', () => {
 			expect([deletedSessions, cleanedPersons]).toEqual([['issued-session'], ['created-person']]);
 		},
 	);
+});
+
+it('V12 suppresses an active provider reply for a revoked signing key', async () => {
+	const custody = await unitCustody();
+	const signer = createSwitchboardTokenSigner({
+		custody,
+		platform,
+		pqCrypto,
+		audiences: { ...audiences, managementAudience },
+	});
+	const profile = 'management-access';
+	const claims = {
+		iss: audiences.issuer,
+		sub: 'owner-person',
+		sid: 'owner-session',
+		aud: managementAudience,
+		iat: issued,
+		exp: issued + 300,
+		organization_id: '019f0000-0000-7000-8000-000000000009',
+		client_id: 'owner-cli',
+		azp: 'owner-cli',
+		scope: 'tool-portal:management',
+		jti: 'proof',
+	};
+	const signed = await signer.signToken({ profile, claims });
+	if (!signed.ok) throw new Error(signed.reason);
+	const release = (): Promise<Response> =>
+		releaseSignInResponse({
+			response: Response.json({ ...claims, active: true }),
+			tokenGrant: 'introspection',
+			introspectedToken: signed.token,
+			issuedSessions: [],
+			createdUserIds: [],
+			ports: ports({
+				now: platform.clock.now,
+				verifyIntrospectedToken: (token) => signer.verifyToken({ profile, token }),
+			}),
+		});
+	expect(await (await release()).json()).toMatchObject({ active: true });
+	custody.key.slot = 'revoked';
+	const released = await release();
+	const body: unknown = await released.json();
+	expect(body).toEqual({ active: false });
+	expect(released.headers.get('cache-control')).toBe('no-store');
 });

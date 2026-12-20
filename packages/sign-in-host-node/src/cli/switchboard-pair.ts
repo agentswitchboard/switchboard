@@ -5,6 +5,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { initializePairSigningKeys } from '#sign-in-host-node/pair/initialize-pair-signing-keys';
 import { runPairCommand } from '#sign-in-host-node/pair/pair-commands';
 import {
 	assertCompletedSecrets,
@@ -233,6 +234,7 @@ async function runLocalPair(args: ReturnType<typeof parsePairArgs>): Promise<voi
 	};
 	if (command === 'start') {
 		await assertCompletedSecrets(initialized.paths.secrets);
+		await initializePairSigningKeys(initialized.paths.signInConfig, initialized.ids.genesisOpId);
 		await runStart(pair, options.foreground === true, options['no-serve'] === true);
 		return;
 	}
