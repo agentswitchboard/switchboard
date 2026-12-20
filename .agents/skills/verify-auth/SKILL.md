@@ -1,6 +1,6 @@
 ---
 name: verify-auth
-description: "Verify Switchboard's passkey, organization, CLI, agent, machine-login, split-origin hosted app and D167 hygiene, self-hosted pair and deployed smoke sign-in journeys, UI taste/feel/flow storyboards (Chromium and WebKit), and Bombadil UI exploration, on Node, workerd and hosted Cloudflare deployments. Use for changes to those flows, UI shell/layout/mobile polish, app-host-cloudflare, switchboard-pair, post-deploy verification, the B2 evidence routes or a guard's sensitivity check."
+description: "Verify Switchboard's passkey, organization, CLI, agent, machine-login, split-origin hosted app and D167 hygiene, self-hosted pair, self-hosted loopback staging and deployed smoke sign-in journeys, UI taste/feel/flow storyboards (Chromium and WebKit), and Bombadil UI exploration, on Node, workerd and hosted Cloudflare deployments. Use for changes to those flows, UI shell/layout/mobile polish, app-host-cloudflare, switchboard-pair, self-hosted Node daemons, post-deploy verification, the B2 evidence routes or a guard's sensitivity check."
 ---
 
 # Verify Switchboard sign-in
@@ -19,6 +19,7 @@ The permanent tests start the harness and establish readiness with a usable JWKS
 | CLI sign-in | Bootstrap, Continue, trusted click or keyboard activation changes | `scripts/verify-auth/cli-sign-in.ts` · [CLI sign-in](references/cli-sign-in.md) |
 | Agents | Registration, workspace binding or credential use changes | `scripts/verify-auth/agents.ts` · [agents](references/agents.md) |
 | Self-hosted pair, one command | `switchboard-pair`, LaunchAgent, Tailscale Serve or pair health changes | `scripts/verify-auth/self-hosted-pair.ts` · [self-hosted pair](references/self-hosted-pair.md) |
+| Self-hosted loopback staging (Tier 3) | Self-hosted Node sign-in, MCP portal, Composer proxy, local Tokio Central pairing or loopback staging wiring changes | `pnpm verify:self-hosted:staging --central-bin <path> [--composer]` (`scripts/verify-auth/self-hosted-staging-gate.ts`) · [self-hosted loopback staging](references/self-hosted-staging.md) |
 | B2 organization and revision fence | Statement, key retention or fence behavior changes | `pnpm verify:sign-in organization` or `revision-fence` with a private `--target-file` · [organization statements](references/organization-statements.md), [revision fences](references/revision-fences.md) |
 | Security checks | A guarded path, its test, oracle or driver changes | `scripts/verify-auth/security-checks.ts` · [scope and exact red/restore rule](references/security-checks.md) |
 | Deployed sign-in smoke | After a Cloudflare or hosted sign-in deploy, or when public routes, CSP, assets, error page or JWKS change | `scripts/verify-auth/deployed-smoke.ts` · [deployed smoke](references/deployed-smoke.md) |
