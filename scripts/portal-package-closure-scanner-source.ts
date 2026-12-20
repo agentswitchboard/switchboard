@@ -99,12 +99,12 @@ import { build, version, stop } from ${JSON.stringify(props.esbuildUrl)};
 import ts from ${JSON.stringify(props.typescriptUrl)};
 const portableBuiltinNames = new Set(${JSON.stringify(builtinModules.map((name) => name.replace(/^node:/u, '')))});
 const isForbiddenToolEngineImport = ${props.forbiddenImportSource};
-// Wrangler 4.124.0: wrangler-dist/cli.js:252816-252834,252997; its published manifest pins esbuild 0.28.1.
+// Wrangler 4.176.0: wrangler-dist/cli.js:252816-252834,252997; its published manifest pins esbuild 0.28.2.
 // Mirror bundleWorker's unset platform and default mainFields, not only its export conditions.
 const workerConditions = ['workerd', 'worker', 'browser'];
 const workerPlatform = undefined;
 const workerMainFields = undefined;
-const wranglerEsbuildVersion = '0.28.1';
+const wranglerEsbuildVersion = '0.28.2';
 if (version !== wranglerEsbuildVersion) throw new Error('Worker closure esbuild version drift: ' + version);
 const entries = JSON.parse(process.argv[2]);
 const evidence = process.argv[3];
@@ -149,7 +149,7 @@ try {
   } catch (error) { resolveErrors.push({entry, error: error instanceof Error ? error.message : String(error)}); }
  }
 } finally { stop(); }
-await writeFile(path.join(evidence, 'resolution.json'), JSON.stringify({bundler: ${JSON.stringify(props.bundlerProvenance)}, wrangler: '4.124.0', esbuild: version, conditions: workerConditions, platform: 'unset', mainFields: 'default', entries, deniedImports, nonliteralImports, resolveErrors}, null, 2));
+await writeFile(path.join(evidence, 'resolution.json'), JSON.stringify({bundler: ${JSON.stringify(props.bundlerProvenance)}, wrangler: '4.176.0', esbuild: version, conditions: workerConditions, platform: 'unset', mainFields: 'default', entries, deniedImports, nonliteralImports, resolveErrors}, null, 2));
 for (const denied of deniedImports) process.stderr.write('tool-engine forbidden import ' + denied.specifier + ' from ' + denied.importer + ' [worker scan]\\n');
 for (const denied of nonliteralImports) process.stderr.write('tool-engine nonliteral ' + denied.kind + ' cannot be closed: ' + denied.file + ' [worker scan] at ' + denied.line + ':' + denied.column + '\\n');
 for (const failure of resolveErrors) process.stderr.write(failure.error + '\\n');

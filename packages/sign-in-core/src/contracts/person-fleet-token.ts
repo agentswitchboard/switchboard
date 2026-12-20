@@ -27,8 +27,9 @@ const revisionClaimSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER)
  * `cnf` stay the AS's. The person-link token (C8) carries the same authorization facts under its own
  * profile.
  */
+export const personFleetTokenProfile = 'person-fleet';
 export const personFleetApplicationClaimsShape = {
-	token_profile: z.literal('person-fleet'),
+	token_profile: z.literal(personFleetTokenProfile),
 	organization_id: organizationIdSchema,
 	authorization_subject_id: uuid7Schema,
 	person_revision: revisionClaimSchema,
@@ -101,7 +102,7 @@ export type PersonFleetTokenClaims = Omit<
 	| 'second_factor_method'
 > & {
 	aud: Extract<PersonClaims_Deserialize['aud'], string>;
-	token_profile: 'person-fleet';
+	token_profile: typeof personFleetTokenProfile;
 	organization_id: OrganizationId;
 	authorization_subject_id: Uuid7;
 	permissions: readonly FleetPermission[];

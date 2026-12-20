@@ -916,7 +916,6 @@ export async function startLocalAuthHarness(
 							: ([
 									{
 										config: {
-											type: 'worker',
 											name: 'node-management-bridge',
 											manifest: clockedWorkerManifest({
 												kind: 'storage-proof',
@@ -930,7 +929,7 @@ export async function startLocalAuthHarness(
 												...textBindings({ NODE_SIGN_IN_ORIGIN: nodeHost.address.origin }),
 												SELF_MANAGEMENT: {
 													type: 'worker',
-													workerName: 'node-management-bridge',
+													worker: 'node-management-bridge',
 													exportName: 'NodeAgentClientManagement',
 												},
 											},
@@ -940,11 +939,10 @@ export async function startLocalAuthHarness(
 								] satisfies WorkerOptions[])),
 						{
 							config: {
-								type: 'worker',
 								name: 'sign-in',
 								manifest: authManifest,
 								compatibilityDate: '2026-08-15',
-								compatibilityFlags: ['nodejs_compat'],
+								compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 								env: {
 									DB: { type: 'd1', id: localSignInDatabaseId },
 									CENTRAL: workerdCentral?.centralBinding ?? {
@@ -1026,7 +1024,6 @@ export async function startLocalAuthHarness(
 						...(vaultOAuth === undefined ? [] : [vaultOAuth.peer]),
 						...['gateway-one', 'gateway-two'].map((name): WorkerOptions => ({
 							config: {
-								type: 'worker',
 								name,
 								manifest: gatewayManifest,
 								compatibilityDate: '2026-08-15',
@@ -1034,13 +1031,13 @@ export async function startLocalAuthHarness(
 									...textBindings(gatewayBindings),
 									SIGN_IN: {
 										type: 'worker',
-										workerName: signInHost === 'node' ? 'node-management-bridge' : 'sign-in',
+										worker: signInHost === 'node' ? 'node-management-bridge' : 'sign-in',
 										exportName:
 											signInHost === 'node' ? 'NodeAgentClientManagement' : 'AgentClientManagement',
 									},
 									WORKSPACES: {
 										type: 'durable-object',
-										workerName: 'gateway-one',
+										worker: 'gateway-one',
 										exportName: 'WorkspaceAuthority',
 									},
 									CALL_ANALYTICS: { type: 'analytics-engine-dataset', name: 'auth-proof-calls' },

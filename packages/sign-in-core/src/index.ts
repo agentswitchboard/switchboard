@@ -80,10 +80,12 @@ export {
 	type PersonLinkTokenClaims,
 } from '#sign-in-core/contracts/person-link-token';
 export {
+	personFleetTokenProfile,
 	personFleetTokenBindingSchema,
 	type PersonFleetTokenClaims,
 } from '#sign-in-core/contracts/person-fleet-token';
 export * from '#sign-in-core/contracts/mcp-portal-mint';
+export * from '#sign-in-core/signing-keys/index';
 export {
 	connectorOAuthCallbackPath,
 	type VaultOAuthCallbackClient,

@@ -14,9 +14,12 @@ export async function fetchAuthProofOutbound(request: {
 	readonly text: () => Promise<string>;
 	readonly signal: AbortSignal;
 }): Promise<Response> {
+	// Miniflare can combine repeated lengths. The native sender frames the reconstructed body.
+	const headers = new Headers(Object.fromEntries(request.headers));
+	headers.delete('content-length');
 	return fetch(request.url, {
 		method: request.method,
-		headers: Object.fromEntries(request.headers),
+		headers,
 		...(['GET', 'HEAD'].includes(request.method) ? {} : { body: await request.text() }),
 		redirect: 'manual',
 		signal: request.signal,

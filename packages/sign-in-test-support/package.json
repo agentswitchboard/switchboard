@@ -37,9 +37,9 @@
 		"better-auth": "1.7.11",
 		"better-sqlite3": "13.0.3",
 		"drizzle-orm": "0.45.2",
-		"esbuild": "0.28.1",
+		"esbuild": "0.28.2",
 		"jose": "6.2.12",
-		"miniflare": "5.20260815.0-alpha",
+		"miniflare": "5.20261216.0",
 		"zod": "4.4.3"
 	},
 	"devDependencies": {
@@ -65,6 +65,6 @@
 		"typescript": "6.0.3",
 		"uqr": "0.1.3",
 		"vitest": "4.1.5",
-		"wrangler": "4.124.0"
+		"wrangler": "4.176.0"
 	}
 }

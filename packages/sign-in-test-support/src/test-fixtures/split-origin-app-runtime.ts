@@ -310,23 +310,21 @@ export async function startSplitOriginAppRuntime(props: {
 			workers: [
 				{
 					config: {
-						type: 'worker',
 						name: 'split-origin-router',
 						manifest: workerManifest(splitOriginRouterSource),
 						compatibilityDate: '2026-08-15',
 						env: {
-							APP: { type: 'worker', workerName: 'app-worker' },
-							AUTH: { type: 'worker', workerName: 'auth-worker' },
+							APP: { type: 'worker', worker: 'app-worker' },
+							AUTH: { type: 'worker', worker: 'auth-worker' },
 						},
 					},
 				},
 				{
 					config: {
-						type: 'worker',
 						name: 'auth-worker',
 						manifest: workerManifest(controlledWorkerDateScript() + '\n' + authBundle),
 						compatibilityDate: '2026-08-15',
-						compatibilityFlags: ['nodejs_compat'],
+						compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 						env: {
 							DB: { type: 'd1', id: '00000000-0000-4000-8000-000000000005' },
 							...rateLimits,
@@ -370,15 +368,14 @@ export async function startSplitOriginAppRuntime(props: {
 				},
 				{
 					config: {
-						type: 'worker',
 						name: 'app-worker',
 						manifest: workerManifest(controlledWorkerDateScript() + '\n' + appBundle),
 						compatibilityDate: '2026-08-15',
 						compatibilityFlags: ['nodejs_compat'],
 						env: {
-							AUTH_HTTP: { type: 'worker', workerName: 'auth-worker' },
-							AUTH_BFF: { type: 'worker', workerName: 'auth-worker', exportName: 'AuthBff' },
-							AUTH_JWKS: { type: 'worker', workerName: 'auth-worker', exportName: 'SignInJwks' },
+							AUTH_HTTP: { type: 'worker', worker: 'auth-worker' },
+							AUTH_BFF: { type: 'worker', worker: 'auth-worker', exportName: 'AuthBff' },
+							AUTH_JWKS: { type: 'worker', worker: 'auth-worker', exportName: 'SignInJwks' },
 							COMPOSER_PROXY: {
 								type: 'fetcher',
 								handler: async () => {

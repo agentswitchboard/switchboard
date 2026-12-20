@@ -56,7 +56,6 @@ export function buildOrganizationSequenceMiniflareOptions(props: {
 		workers: [
 			{
 				config: {
-					type: 'worker',
 					name: 'organization-sequences',
 					manifest: clockedWorkerManifest({
 						kind: 'storage-proof',
@@ -65,7 +64,7 @@ export function buildOrganizationSequenceMiniflareOptions(props: {
 						clock,
 					}),
 					compatibilityDate: '2026-08-15',
-					compatibilityFlags: ['nodejs_compat'],
+					compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 					env: {
 						DB: { type: 'd1', id: localSignInDatabaseId },
 						...Object.fromEntries(

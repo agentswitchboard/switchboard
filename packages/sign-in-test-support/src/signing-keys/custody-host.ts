@@ -1,0 +1,154 @@
+import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+	openNodeSignInDatabase,
+	createNodeSignInPqCrypto,
+	type NodeSignInDatabase,
+} from '@agent-collaboration/sign-in-host-node';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { build } from 'esbuild';
+import { Miniflare } from 'miniflare';
+
+import {
+	executeScenario,
+	type Scenario,
+} from '#sign-in-test-support/signing-keys/custody-scenarios';
+
+export type Leg = 'node' | 'workerd';
+export interface CustodyHost {
+	run(scenario: Scenario): Promise<unknown>;
+	restart(): Promise<void>;
+	scan(patterns: readonly Buffer[]): Promise<boolean[]>;
+	close(): Promise<void>;
+}
+const migrationsFolder = fileURLToPath(new URL('../../../sign-in-core/drizzle', import.meta.url));
+async function nodeDatabase(root: string, name: string): Promise<NodeSignInDatabase> {
+	const result = await openNodeSignInDatabase({
+		stateDirectory: path.join(root, name),
+		migrationsFolder,
+	});
+	if (result.kind !== 'available') throw new Error('Node custody migration failed');
+	return result.database;
+}
+async function nodeRuntime(root: string): Promise<Pick<CustodyHost, 'run' | 'close'>> {
+	const old = await nodeDatabase(root, 'old');
+	const restored = await nodeDatabase(root, 'restored');
+	const pqCrypto = createNodeSignInPqCrypto();
+	return {
+		run: (scenario) => executeScenario({ old, restored, pqCrypto }, scenario),
+		async close() {
+			old.close();
+			restored.close();
+		},
+	};
+}
+async function workerRuntime(
+	root: string,
+	migrate: boolean,
+): Promise<Pick<CustodyHost, 'run' | 'close'>> {
+	const bundle = await build({
+		entryPoints: [fileURLToPath(new URL('./custody-worker.ts', import.meta.url))],
+		write: false,
+		bundle: true,
+		format: 'esm',
+		platform: 'neutral',
+		target: 'es2022',
+		conditions: ['workerd', 'worker', 'browser'],
+		mainFields: ['module', 'main'],
+		external: ['cloudflare:workers', 'node:*'],
+	});
+	const module = bundle.outputFiles[0];
+	if (!module) throw new Error('Missing custody worker');
+	const runtime = new Miniflare({
+		resourcePersistencePath: root,
+		unsafeDevRegistryPath: path.join(root, 'registry'),
+		telemetry: { enabled: false },
+		logRequests: false,
+		workers: [
+			{
+				config: {
+					name: 'custody',
+					compatibilityDate: '2026-08-15',
+					compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
+					manifest: {
+						mainModule: 'custody.mjs',
+						modules: { 'custody.mjs': { type: 'esm', contents: module.text } },
+					},
+					env: {
+						OLD: { type: 'd1', id: '019f0000-0000-7000-8000-000000000021' },
+						RESTORED: { type: 'd1', id: '019f0000-0000-7000-8000-000000000022' },
+					},
+				},
+			},
+		],
+	});
+	try {
+		await runtime.ready;
+		if (migrate) {
+			const migrations = readMigrationFiles({ migrationsFolder });
+			await Promise.all(
+				['OLD', 'RESTORED'].map(async (name) => {
+					const binding = await runtime.getD1Database(name, 'custody');
+					const statements = migrations
+						.flatMap((migration) => migration.sql)
+						.filter((query) => query.trim())
+						.map((query) => binding.prepare(query));
+					await binding.batch(statements);
+				}),
+			);
+		}
+		const worker = await runtime.getWorker('custody');
+		return {
+			async run(scenario) {
+				const response = await worker.fetch('https://custody.example.invalid/', {
+					method: 'POST',
+					body: JSON.stringify(scenario),
+				});
+				if (!response.ok) throw new Error('workerd custody scenario failed: ' + response.status);
+				return response.json();
+			},
+			close: () => runtime.dispose(),
+		};
+	} catch (error) {
+		await runtime.dispose();
+		throw error;
+	}
+}
+export async function startCustodyHost(leg: Leg): Promise<CustodyHost> {
+	const root = await mkdtemp(path.join(tmpdir(), 'signing-keys-'));
+	const start = (migrate: boolean): ReturnType<typeof nodeRuntime> =>
+		leg === 'node' ? nodeRuntime(root) : workerRuntime(root, migrate);
+	const cleanup = (): Promise<void> => rm(root, { recursive: true, force: true });
+	try {
+		let current = await start(true);
+		return {
+			run: (scenario) => current.run(scenario),
+			async restart() {
+				await current.close();
+				current = await start(false);
+			},
+			async scan(patterns) {
+				const paths = (await readdir(root, { recursive: true })).filter((file) =>
+					/\.sqlite(?:-wal|-journal)?$/u.test(file),
+				);
+				const files = await Promise.all(paths.map((file) => readFile(path.join(root, file))));
+				if (!files.some((bytes) => bytes.includes('sign_in_signing_keys')))
+					throw new Error('No migrated SQLite file scanned');
+				return patterns.map((pattern) => files.some((bytes) => bytes.includes(pattern)));
+			},
+			async close() {
+				try {
+					await current.close();
+				} finally {
+					await cleanup();
+				}
+			},
+		};
+	} catch (error) {
+		await cleanup();
+		throw error;
+	}
+}

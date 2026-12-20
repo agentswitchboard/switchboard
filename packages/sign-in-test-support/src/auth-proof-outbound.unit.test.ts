@@ -26,3 +26,25 @@ it('carries cancellation from the incoming proof request into native HTTP withou
 		fetch.mockRestore();
 	}
 });
+
+it('recomputes body framing while preserving application headers and the forwarded payload', async () => {
+	const body = 'controlled verification body';
+	const forward = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValue(new Response(null, { status: 204 }));
+	try {
+		const request = new Request('https://auth.example.invalid/verify', {
+			method: 'POST',
+			body,
+			headers: { 'content-length': '28, 28', 'content-type': 'text/plain' },
+		});
+		await fetchAuthProofOutbound(request);
+		const options = forward.mock.calls[0]?.[1];
+		expect(options?.body).toBe(body);
+		const headers = new Headers(options?.headers);
+		expect(headers.get('content-type')).toBe('text/plain');
+		expect(headers.has('content-length')).toBe(false);
+	} finally {
+		forward.mockRestore();
+	}
+});
