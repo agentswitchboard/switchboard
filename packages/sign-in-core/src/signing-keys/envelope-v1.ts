@@ -103,40 +103,66 @@ export class SealedSignInSeed {
 		return typeof value === 'object' && value !== null && #sealedEnvelope in value;
 	}
 	static async seal(input: SealInput): Promise<SealedSignInSeed> {
-		const { pqCrypto, kid, dbIdentity } = input;
+		const { pqCrypto } = input;
 		const seed = input.seed ?? pqCrypto.randomBytes(32);
 		try {
-			const entry = input.kekDocument.find((item) => item.role === 'write');
-			if (!entry || seed.length !== 32) throw new Error('Invalid sealing inputs');
-			const kekId = entry.kek_id;
-			const aad = buildSignInEnvelopeV1Aad({ kid, dbIdentity, kekId });
-			const key = await importKek(pqCrypto, entry);
-			const nonce = pqCrypto.randomBytes(12);
+			if (seed.length !== 32) throw new Error('Invalid sealing inputs');
 			const privateKey = await pqCrypto.importMlDsa65Seed(seed);
 			const raw = await pqCrypto.deriveMlDsa65PublicKey(privateKey);
-			const ciphertext = await pqCrypto.encryptAes256Gcm({ key, nonce, aad, data: seed });
-			if (raw.length !== 1952 || nonce.length !== 12 || ciphertext.length !== 48)
-				throw new Error('Incorrect signing key dimensions');
-			const envelope = new Uint8Array([
-				1,
-				1,
-				36,
-				...encoder.encode(kekId),
-				...nonce,
-				...ciphertext,
-			]);
-			return new SealedSignInSeed(sealAuthority, {
-				kid,
-				dbIdentity,
-				kekId,
-				keyPurpose: purpose,
-				algorithm: mlDsa65Algorithm,
-				publicKeyB64url: encodeSigningBytes(raw),
-				wrappedSeedB64url: encodeSigningBytes(envelope),
-			});
+			return await SealedSignInSeed.#sealVerified(input, seed, raw);
 		} finally {
 			seed.fill(0);
 		}
+	}
+	static rewrap(input: UnwrapInput): Promise<RewrapResult> {
+		return withVerifiedSigningSeed<RewrapResult>(input, async ({ seed, publicKey, stages }) => {
+			try {
+				const sealedSeed = await SealedSignInSeed.#sealVerified(
+					{
+						pqCrypto: input.pqCrypto,
+						kekDocument: input.kekDocument,
+						kid: input.row.kid,
+						dbIdentity: input.expectedDbIdentity,
+					},
+					seed,
+					publicKey,
+				);
+				return { ok: true, sealedSeed, stages };
+			} catch {
+				return {
+					ok: false,
+					reason: 'kek-unavailable',
+					failedStage: 'kek-lookup-attempted',
+					stages,
+				};
+			}
+		});
+	}
+	static async #sealVerified(
+		input: KeyEnvironment & Scope,
+		seed: SigningBytes,
+		raw: SigningBytes,
+	): Promise<SealedSignInSeed> {
+		const { pqCrypto, kid, dbIdentity } = input;
+		const entry = input.kekDocument.find((item) => item.role === 'write');
+		if (!entry) throw new Error('Invalid sealing inputs');
+		const kekId = entry.kek_id;
+		const aad = buildSignInEnvelopeV1Aad({ kid, dbIdentity, kekId });
+		const key = await importKek(pqCrypto, entry);
+		const nonce = pqCrypto.randomBytes(12);
+		const ciphertext = await pqCrypto.encryptAes256Gcm({ key, nonce, aad, data: seed });
+		if (raw.length !== 1952 || nonce.length !== 12 || ciphertext.length !== 48)
+			throw new Error('Incorrect signing key dimensions');
+		const envelope = new Uint8Array([1, 1, 36, ...encoder.encode(kekId), ...nonce, ...ciphertext]);
+		return new SealedSignInSeed(sealAuthority, {
+			kid,
+			dbIdentity,
+			kekId,
+			keyPurpose: purpose,
+			algorithm: mlDsa65Algorithm,
+			publicKeyB64url: encodeSigningBytes(raw),
+			wrappedSeedB64url: encodeSigningBytes(envelope),
+		});
 	}
 }
 export function sealSignInSigningSeed(input: SealInput): Promise<SealedSignInSeed> {
@@ -170,9 +196,39 @@ export type UnwrapResult = { readonly stages: readonly SignInUnwrapStage[] } & (
 			failedStage: SignInUnwrapStage;
 	  }
 );
-export async function unwrapAndDeriveSignInKey(
-	input: KeyEnvironment & { row: StoredSigningSeed; expectedDbIdentity: string },
-): Promise<UnwrapResult> {
+interface UnwrapInput extends KeyEnvironment {
+	readonly row: StoredSigningSeed;
+	readonly expectedDbIdentity: string;
+}
+type UnwrapFailure = Extract<UnwrapResult, { ok: false }>;
+export type RewrapResult =
+	| UnwrapFailure
+	| {
+			readonly ok: true;
+			readonly sealedSeed: SealedSignInSeed;
+			readonly stages: readonly SignInUnwrapStage[];
+	  };
+export function rewrapSignInSigningSeed(input: UnwrapInput): Promise<RewrapResult> {
+	return SealedSignInSeed.rewrap(input);
+}
+export function unwrapAndDeriveSignInKey(input: UnwrapInput): Promise<UnwrapResult> {
+	return withVerifiedSigningSeed<UnwrapResult>(input, ({ privateKey, publicKey, stages }) => ({
+		ok: true,
+		privateKey,
+		publicKey,
+		stages,
+	}));
+}
+interface VerifiedSeed {
+	readonly seed: SigningBytes;
+	readonly privateKey: MlDsa65PrivateKeyHandle;
+	readonly publicKey: SigningBytes;
+	readonly stages: readonly SignInUnwrapStage[];
+}
+async function withVerifiedSigningSeed<TResult>(
+	input: UnwrapInput,
+	consume: (verified: VerifiedSeed) => TResult | Promise<TResult>,
+): Promise<TResult | UnwrapFailure> {
 	const { row, pqCrypto } = input;
 	const stages: SignInUnwrapStage[] = [];
 	let failedStage: SignInUnwrapStage = 'row-scope-checked';
@@ -222,7 +278,8 @@ export async function unwrapAndDeriveSignInKey(
 			!equalSigningBytes(publicKey, decodeSigningBytes(row.publicKeyB64url))
 		)
 			throw new Error();
-		return { ok: true, privateKey, publicKey, stages };
+		// Wait for encryption to finish before the finally block wipes the decrypted bytes.
+		return await consume({ seed, privateKey, publicKey, stages });
 	} catch {
 		return { ok: false, reason: 'signing-key-tampered', failedStage, stages };
 	} finally {

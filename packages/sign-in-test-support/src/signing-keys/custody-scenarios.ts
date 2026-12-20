@@ -5,6 +5,7 @@ import {
 	createSwitchboardTokenSigner,
 	epochMillisecondsSchema,
 	parseSignInKekDocument,
+	rewrapSignInSigningSeed,
 	sealSignInSigningSeed,
 	signInSigningKeys,
 	signInSigningKeyState,
@@ -133,16 +134,12 @@ export async function executeScenario(
 		});
 	const custody = make(old, id(3));
 	const signer = createSwitchboardTokenSigner({ custody, pqCrypto, audiences, platform });
-	const seal = (
-		key: number,
-		identity = id(3),
-		rewrap = false,
-	): ReturnType<typeof sealSignInSigningSeed> =>
+	const seal = (key: number, identity = id(3)): ReturnType<typeof sealSignInSigningSeed> =>
 		sealSignInSigningSeed({
 			kid: id(key),
 			dbIdentity: identity,
 			pqCrypto,
-			kekDocument: rewrap ? rotated : original,
+			kekDocument: original,
 			seed: key === 5 ? seed() : new Uint8Array(32).fill(key),
 		});
 	const next = caps.ids.nextId;
@@ -153,17 +150,27 @@ export async function executeScenario(
 		check(first, 'missing durable key');
 		if (scenario.step === 'rewrap') {
 			check(first.wrappedSeedB64url, 'original envelope');
+			const rewrapped = await rewrapSignInSigningSeed({
+				row: first,
+				pqCrypto,
+				expectedDbIdentity: custody.expectedDbIdentity,
+				kekDocument: rotated,
+			});
+			check(rewrapped.ok, 'verified seed rewrap');
 			committed(
 				await custody.rewrap({
 					opId: next(),
 					expectedGen: 1,
 					expectedOldEnvelope: first.wrappedSeedB64url,
-					sealedSeed: await seal(5, id(3), true),
+					sealedSeed: rewrapped.sealedSeed,
 				}),
 			);
 			const snapshot = await read();
 			check(
-				snapshot.keys[0]?.kekId === secondary.kek_id && snapshot.state?.keySetGeneration === 1,
+				snapshot.keys[0]?.kekId === secondary.kek_id &&
+					snapshot.keys[0].publicKeyB64url === first.publicKeyB64url &&
+					snapshot.keys[0].wrappedSeedB64url !== first.wrappedSeedB64url &&
+					snapshot.state?.keySetGeneration === 1,
 				'rewrap preserves order',
 			);
 			check((await signer.signToken(webInput)).ok, 'rewrapped signing');

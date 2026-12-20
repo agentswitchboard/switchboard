@@ -7,7 +7,7 @@ import {
 	emptyCustodyState,
 	advancePureWatermark,
 	type PureCustodyState,
-} from '#sign-in-core/signing-keys/signing-key-custody-transitions';
+} from '#sign-in-test-support/signing-keys/signing-key-custody-transitions';
 
 type Request = Parameters<typeof transitionCustody>[1];
 type StripMetadata<TRequest> = TRequest extends Request

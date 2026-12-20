@@ -35,6 +35,26 @@ it('binds published keys to identity, recovery stage and derived public bytes', 
 	custody.key.publicKeyB64url = 'AA';
 	expect(await publish()).toEqual({ ok: false, reason: 'signing-key-tampered' });
 });
+it('excludes revoked and retired keys before unwrapping normal-mode JWKS rows', async () => {
+	const custody = await unitCustody();
+	const unwrap = vi.spyOn(custody, 'unwrap');
+	const cleared = { ...custody.key, wrappedSeedB64url: null, kekId: null };
+	const published = await buildValidatedAkpJwks({
+		...custody,
+		readFreshCustodySnapshot: async () => ({
+			state: custody.state,
+			keys: [
+				{ ...cleared, kid: fixtureId(5), slot: 'revoked' },
+				custody.key,
+				{ ...cleared, kid: fixtureId(6), slot: 'retired' },
+			],
+		}),
+	});
+	if (!published.ok) throw new Error(published.reason);
+	expect(published.document.keys.map((key) => key.kid)).toEqual([kid]);
+	expect(unwrap).toHaveBeenCalledTimes(1);
+});
+
 it('rejects a bad set as a whole without refreshing, replacing or lowering the freshness floor', async () => {
 	expect(() => createAkpJwksCacheGuard({ maxCacheAgeMs: 60001 })).toThrow();
 	const cache = createAkpJwksCacheGuard();

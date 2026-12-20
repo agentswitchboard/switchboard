@@ -12,6 +12,7 @@ export interface WrapInput {
 }
 export interface SignInPqCrypto {
 	randomBytes(size: number): SigningBytes;
+	sha512(data: SigningBytes): Promise<SigningBytes>;
 	importAes256GcmKek(bytes: SigningBytes): Promise<Aes256GcmKekHandle>;
 	encryptAes256Gcm(input: WrapInput): Promise<SigningBytes>;
 	decryptAes256Gcm(input: WrapInput): Promise<SigningBytes>;

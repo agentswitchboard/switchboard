@@ -99,7 +99,7 @@ import { build, version, stop } from ${JSON.stringify(props.esbuildUrl)};
 import ts from ${JSON.stringify(props.typescriptUrl)};
 const portableBuiltinNames = new Set(${JSON.stringify(builtinModules.map((name) => name.replace(/^node:/u, '')))});
 const isForbiddenToolEngineImport = ${props.forbiddenImportSource};
-// Wrangler 4.176.0: wrangler-dist/cli.js:252816-252834,252997; its published manifest pins esbuild 0.28.2.
+// Wrangler 4.176.0: wrangler-dist/cli.js:79435-79453,79548-79549; its published manifest pins esbuild 0.28.2.
 // Mirror bundleWorker's unset platform and default mainFields, not only its export conditions.
 const workerConditions = ['workerd', 'worker', 'browser'];
 const workerPlatform = undefined;

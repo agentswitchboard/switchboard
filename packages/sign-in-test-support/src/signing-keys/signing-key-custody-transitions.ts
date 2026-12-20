@@ -1,5 +1,4 @@
-import { canonicalJson } from '#sign-in-core/contracts/canonical-json';
-import type { WatermarkInput } from '#sign-in-core/signing-keys/custody-operations';
+import type { WatermarkInput } from '@agent-collaboration/sign-in-core';
 
 interface ModelKey {
 	kid: string;
@@ -59,7 +58,8 @@ export function transitionCustody(
 	command: ModelCommand,
 	nowSec: number,
 ): Transition {
-	const fingerprint = canonicalJson({ ...command });
+	// Model commands contain only scalar fields. Compare them independently of the store digest.
+	const fingerprint = JSON.stringify(command, Object.keys(command).toSorted());
 	const prior = state.operations.get(command.opId);
 	if (prior !== undefined)
 		return { state, outcome: prior === fingerprint ? 'acknowledged-prior' : 'operation-id-reused' };

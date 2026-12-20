@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { canonicalJsonSha256Hex } from '#sign-in-core/contracts/canonical-json';
+import { canonicalJson } from '#sign-in-core/contracts/canonical-json';
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import { buildCustodyBatch } from '#sign-in-core/signing-keys/custody-batch';
 import {
@@ -31,7 +31,7 @@ import {
 
 interface CustodyOptions {
 	readonly openDatabase: SignInDatabaseFactory;
-	readonly platform: Pick<SignInPlatform, 'clock' | 'crypto' | 'ids' | 'runAtomically'>;
+	readonly platform: Pick<SignInPlatform, 'clock' | 'ids' | 'runAtomically'>;
 	readonly pqCrypto: SignInPqCrypto;
 	readonly expectedDbIdentity: string;
 	readonly kekDocument: SignInKekDocument;
@@ -127,7 +127,7 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 				(op.kind === 'beginRecovery' && !generation.safeParse(op.attestedOldRestoreEpoch).success)
 			)
 				return { kind: 'guard-rejected', reason: 'invalid-request' };
-			const fingerprint = await canonicalJsonSha256Hex(platform.crypto, {
+			const request = canonicalJson({
 				kind: op.kind,
 				expectedDbIdentity,
 				kid,
@@ -136,6 +136,8 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 				expectedOldEnvelope: op.kind === 'rewrap' ? op.expectedOldEnvelope : null,
 				attestedOldRestoreEpoch: op.kind === 'beginRecovery' ? op.attestedOldRestoreEpoch : null,
 			});
+			const digest = await options.pqCrypto.sha512(new TextEncoder().encode(request));
+			const fingerprint = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 			const snapshot = await readSnapshot();
 			const current = snapshot.state;
 			let verified = true;
@@ -151,15 +153,19 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 					(await unwrap(staged)).ok;
 			}
 			const now = platform.clock.now();
-			const receipt: OperationReceipt =
-				kid === null
-					? {
-							oldDbIdentity: expectedDbIdentity,
-							fencedAt: now,
-							lastRestoreEpoch: current?.restoreEpoch ?? 0,
-							lastKeySetGeneration: current?.keySetGeneration ?? 0,
-						}
-					: { kid };
+			const expectedRestoreEpoch = current?.restoreEpoch ?? 0;
+			let receipt: OperationReceipt;
+			if (op.kind === 'fenceOldDatabase') {
+				receipt = {
+					oldDbIdentity: expectedDbIdentity,
+					fencedAt: now,
+					lastRestoreEpoch: expectedRestoreEpoch,
+					lastKeySetGeneration: op.expectedGen,
+				};
+			} else {
+				if (kid === null) return { kind: 'guard-rejected', reason: 'invalid-request' };
+				receipt = { kid };
+			}
 			const attemptId = platform.ids.nextId();
 			const { group, counts } = buildCustodyBatch({
 				op,
@@ -168,6 +174,7 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 				now,
 				database: openDatabase(),
 				expectedDbIdentity,
+				expectedRestoreEpoch,
 				fingerprint,
 				verified,
 			});

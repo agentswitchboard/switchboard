@@ -15,6 +15,7 @@ type CipherParameters = {
 	tagLength: 128;
 };
 interface ModernSubtle {
+	digest(algorithm: 'SHA-512', data: SigningBytes): Promise<ArrayBuffer>;
 	importKey(
 		format: 'raw' | 'raw-seed' | 'raw-public',
 		bytes: SigningBytes,
@@ -36,6 +37,8 @@ interface ModernSubtle {
 }
 function hasSigningMethods(value: object): value is ModernSubtle {
 	return (
+		'digest' in value &&
+		typeof value.digest === 'function' &&
 		'getPublicKey' in value &&
 		typeof value.getPublicKey === 'function' &&
 		'importKey' in value &&
@@ -108,6 +111,9 @@ export function bindSignInWebCrypto(host: {
 	}
 	return {
 		randomBytes: host.randomBytes,
+		async sha512(data) {
+			return result(await subtle.digest('SHA-512', data), 64);
+		},
 		async importAes256GcmKek(bytes) {
 			const key = await subtle.importKey(
 				'raw',

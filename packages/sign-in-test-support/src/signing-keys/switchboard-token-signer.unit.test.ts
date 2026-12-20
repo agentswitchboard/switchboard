@@ -122,6 +122,23 @@ it.each(['revoked', 'retired', 'fenced', 'recovering', 'grace'] as const)(
 		else expect(result).toEqual({ ok: false, reason: 'signing-key-revoked-or-fenced' });
 	},
 );
+it.each(['revoked', 'retired'] as const)(
+	'refuses a valid signature immediately after its key becomes %s',
+	async (slot) => {
+		const custody = await unitCustody();
+		const signer = createSwitchboardTokenSigner({ custody, platform, pqCrypto, audiences });
+		const signed = await signer.signToken(webInput);
+		if (!signed.ok) throw new Error(signed.reason);
+		const input = { profile: webInput.profile, token: signed.token };
+		expect((await signer.verifyToken(input)).ok).toBe(true);
+		custody.key.slot = slot;
+		expect(await signer.verifyToken(input)).toEqual({
+			ok: false,
+			reason: 'signing-key-unavailable',
+		});
+	},
+);
+
 it('distinguishes a failed verification snapshot read from malformed token input', async () => {
 	const custody = await unitCustody();
 	const signer = createSwitchboardTokenSigner({ custody, platform, pqCrypto, audiences });

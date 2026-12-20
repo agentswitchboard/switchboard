@@ -1,4 +1,8 @@
 import { createCloudflareSignInPqCrypto } from '@agent-collaboration/sign-in-host-cloudflare';
+import {
+	createD1AtomicRunner,
+	openSignInDatabase,
+} from '@agent-collaboration/sign-in-host-cloudflare/configuration';
 
 import {
 	executeScenario,
@@ -6,10 +10,6 @@ import {
 	type DatabasePort,
 } from '#sign-in-test-support/signing-keys/custody-scenarios';
 
-import {
-	openSignInDatabase,
-	createD1AtomicRunner,
-} from '../../../sign-in-host-cloudflare/src/sign-in-database';
 function port(binding: AuthWorkerEnv['DB']): DatabasePort {
 	const openDatabase = (): ReturnType<typeof openSignInDatabase> => openSignInDatabase(binding);
 	return { openDatabase, runAtomically: createD1AtomicRunner(openDatabase) };

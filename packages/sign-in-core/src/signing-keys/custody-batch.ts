@@ -19,6 +19,7 @@ interface BatchInput {
 	readonly database: SignInDatabase;
 	readonly op: LifecycleOperation;
 	readonly expectedDbIdentity: string;
+	readonly expectedRestoreEpoch: number;
 	readonly attemptId: string;
 	readonly fingerprint: string;
 	readonly receipt: OperationReceipt;
@@ -70,7 +71,8 @@ function eligibility(input: BatchInput): SQL {
 			return sql`${normal} AND EXISTS (SELECT 1 FROM ${keys} WHERE kid=${op.sealedSeed.row.kid} AND slot IN ('active','staged','grace')
  AND wrapped_seed_b64url=${op.expectedOldEnvelope} AND public_key_b64url=${op.sealedSeed.row.publicKeyB64url})`;
 		case 'fenceOldDatabase':
-			return normal;
+			return sql`EXISTS (SELECT 1 FROM ${state} WHERE ${scoped}
+ AND lifecycle_mode='normal' AND restore_epoch=${input.expectedRestoreEpoch})`;
 		default:
 			return op satisfies never;
 	}

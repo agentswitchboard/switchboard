@@ -1,6 +1,8 @@
 import {
 	isSealedSignInSeed,
 	parseSignInKekDocument,
+	rewrapSignInSigningSeed,
+	sealSignInSigningSeed,
 	unwrapAndDeriveSignInKey,
 	signInUnwrapStages,
 	type SignInPqCrypto,
@@ -12,6 +14,7 @@ import {
 	kekDocument,
 	dbIdentity,
 	fixtureId,
+	kid,
 	pqCrypto,
 	wrap,
 } from '#sign-in-test-support/signing-keys/signing-fixtures';
@@ -41,6 +44,67 @@ it('seals the independent AES-GCM vector and clears input even on failure', asyn
 	).rejects.toThrow();
 	expect(seed).toEqual(new Uint8Array(32));
 });
+it('rotates a verified envelope without requiring the caller to supply or recover the seed', async () => {
+	const { row } = await sealSignInSigningSeed({ kid, dbIdentity, pqCrypto, kekDocument });
+	const next = {
+		...entry,
+		generation: 2,
+		kek_id: fixtureId(4),
+		key_b64url: Buffer.alloc(32, 7).toString('base64url'),
+	};
+	const rotating = parseSignInKekDocument(JSON.stringify([{ ...entry, role: 'read' }, next]));
+	const newOnly = parseSignInKekDocument(JSON.stringify([next]));
+	const opened: Uint8Array[] = [];
+	let writes = 0;
+	const port: SignInPqCrypto = {
+		...pqCrypto,
+		async decryptAes256Gcm(input) {
+			const bytes = await pqCrypto.decryptAes256Gcm(input);
+			opened.push(bytes);
+			return bytes;
+		},
+		async encryptAes256Gcm(input) {
+			writes++;
+			return pqCrypto.encryptAes256Gcm(input);
+		},
+	};
+	const input = { row, expectedDbIdentity: dbIdentity, pqCrypto: port, kekDocument: rotating };
+	const result = await rewrapSignInSigningSeed(input);
+	if (!result.ok) throw new Error(result.reason);
+	expect(result.stages).toEqual(signInUnwrapStages);
+	expect(isSealedSignInSeed(result.sealedSeed)).toBe(true);
+	const rotated = result.sealedSeed.row;
+	expect(rotated).toMatchObject({
+		kid,
+		dbIdentity,
+		kekId: next.kek_id,
+		publicKeyB64url: row.publicKeyB64url,
+	});
+	expect(rotated.wrappedSeedB64url).not.toBe(row.wrappedSeedB64url);
+	const verified = await unwrapAndDeriveSignInKey({
+		row: rotated,
+		expectedDbIdentity: dbIdentity,
+		pqCrypto,
+		kekDocument: newOnly,
+	});
+	expect(verified.ok).toBe(true);
+	expect(await rewrapSignInSigningSeed({ ...input, kekDocument: newOnly })).toMatchObject({
+		ok: false,
+		reason: 'kek-unavailable',
+		failedStage: 'kek-lookup-attempted',
+	});
+	const mismatched = { ...row, publicKeyB64url: Buffer.alloc(1952).toString('base64url') };
+	expect(await rewrapSignInSigningSeed({ ...input, row: mismatched })).toEqual({
+		ok: false,
+		reason: 'signing-key-tampered',
+		failedStage: 'public-key-compared',
+		stages: signInUnwrapStages,
+	});
+	expect(writes).toBe(1);
+	expect(opened).toHaveLength(2);
+	for (const bytes of opened) expect(bytes.every((byte) => byte === 0)).toBe(true);
+});
+
 it('refuses invalid key rings without echoing secret data', () => {
 	const read = { ...entry, role: 'read', generation: 2, kek_id: fixtureId(4) };
 	expect(parseSignInKekDocument(JSON.stringify([entry, read]))).toHaveLength(2);
