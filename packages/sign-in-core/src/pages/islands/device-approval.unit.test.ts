@@ -435,26 +435,7 @@ it('lists nothing in the server fallback, which shows the workspaces loading', a
 
 it('when the decision needs a recent factor, a confirmed passkey resubmits the same decision', async () => {
 	// Arrange: the factor prompt is Better Auth UI's, so it renders under the page's provider.
-	vi.stubGlobal('matchMedia', (query: string): MediaQueryList => ({
-		matches: false,
-		media: query,
-		onchange: null,
-		addListener: (): void => {},
-		removeListener: (): void => {},
-		addEventListener: (): void => {},
-		removeEventListener: (): void => {},
-		dispatchEvent: (): boolean => true,
-	}));
-	vi.stubGlobal(
-		'ResizeObserver',
-		class {
-			observe(): void {}
-			unobserve(): void {}
-			disconnect(): void {}
-		},
-	);
-	// input-otp probes the caret position after focus; jsdom has no layout to answer with.
-	document.elementFromPoint = (): Element | null => null;
+	installStepUpBrowserPrimitives();
 	const central = scriptedCentral({
 		reply: () => ({ kind: 'answer', body: { workspaces: [], next: null } }),
 	});
@@ -499,6 +480,9 @@ it('when the decision needs a recent factor, a confirmed passkey resubmits the s
 	await React.act(async (): Promise<void> => {
 		button('device-approve').click();
 	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
 	await until('the factor is asked for', () =>
 		Array.from(document.querySelectorAll('button')).some(
 			(candidate) => candidate.textContent === 'Confirm with passkey',
@@ -517,4 +501,126 @@ it('when the decision needs a recent factor, a confirmed passkey resubmits the s
 		{ userCode: 'ABCDEFGH', allowedWorkspaces: [] },
 		{ userCode: 'ABCDEFGH', allowedWorkspaces: [] },
 	]);
+});
+
+function installStepUpBrowserPrimitives(): void {
+	vi.stubGlobal('matchMedia', (query: string): MediaQueryList => ({
+		matches: false,
+		media: query,
+		onchange: null,
+		addListener: (): void => {},
+		removeListener: (): void => {},
+		addEventListener: (): void => {},
+		removeEventListener: (): void => {},
+		dispatchEvent: (): boolean => true,
+	}));
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe(): void {}
+			unobserve(): void {}
+			disconnect(): void {}
+		},
+	);
+	// input-otp probes the caret position after focus; jsdom has no layout to answer with.
+	document.elementFromPoint = (): Element | null => null;
+}
+
+const cliReview = {
+	kind: 'review',
+	organizationId,
+	organizationName: 'Research',
+	userCode: 'ABCDEFGH',
+	startedAtMs: 1893456000000,
+	requestIp: '192.0.2.1',
+	requestUserAgent: 'Test CLI',
+	enrollment: 'enrolled',
+	recentSecondFactor: false,
+};
+
+async function enterCliCode(replies: Response[]): Promise<string[]> {
+	const calls: string[] = [];
+	vi.stubGlobal('fetch', async (url: string, init: RequestInit): Promise<Response> => {
+		if (typeof init.body !== 'string') throw new Error('Expected JSON request body');
+		calls.push([init.method, url, init.body].join(' '));
+		const reply = replies.shift();
+		if (!reply) throw new Error('Unexpected device request');
+		return reply;
+	});
+	const central = scriptedCentral({ reply: () => ({ kind: 'answer', body: null }) });
+	await render(
+		{ kind: 'enter', pending: [], canApproveMachines: false },
+		{
+			kind: 'interactive',
+			personLink: central.ports,
+			onSessionEnded: vi.fn(),
+			confirmPasskey: async () => true,
+		},
+	);
+	expect(calls).toEqual([]);
+	expect(pageText()).not.toContain('Machine login requests');
+	const input = document.getElementById('device-code-entry');
+	if (!(input instanceof HTMLInputElement) || !input.form) throw new Error('Missing manual entry');
+	input.value = 'ABCD-EFGH';
+	await React.act(async () => {
+		input.form?.requestSubmit();
+	});
+	expect(calls).toEqual(['POST /api/auth/cli-device/lookup {"userCode":"ABCD-EFGH"}']);
+	return calls;
+}
+
+it('switches organization, repeats manual lookup, and retries approval only after confirmation', async () => {
+	installStepUpBrowserPrimitives();
+	const calls = await enterCliCode([
+		Response.json({
+			kind: 'wrong-organization',
+			targetOrganizationId: organizationId,
+			targetOrganizationName: 'Research',
+			canSwitch: true,
+			userCode: cliReview.userCode,
+		}),
+		Response.json({ id: organizationId }),
+		Response.json(cliReview),
+		Response.json(
+			{ error: 'access_denied', reason: { kind: 'secondFactorRequired', withinSeconds: 900 } },
+			{ status: 403 },
+		),
+		Response.json({ kind: 'approved', organizationName: 'Research', userCode: cliReview.userCode }),
+	]);
+	await React.act(async () => {
+		button('cli-device-switch-org').click();
+	});
+	expect(pageText()).toContain('Test CLI');
+	expect(pageText()).toContain('ABCD-EFGH');
+	await React.act(async () => {
+		button('cli-device-approve').click();
+	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	expect(calls).toHaveLength(4);
+	await React.act(async () => {
+		button('step-up-passkey').click();
+	});
+	await until('CLI approved', () => pageText().includes('CLI sign-in approved'));
+	expect(calls.slice(1)).toEqual([
+		'POST /api/auth/organization/set-active ' + JSON.stringify({ organizationId }),
+		'POST /api/auth/cli-device/lookup {"userCode":"ABCDEFGH"}',
+		'POST /api/auth/cli-device/approve {"userCode":"ABCDEFGH"}',
+		'POST /api/auth/cli-device/approve {"userCode":"ABCDEFGH"}',
+	]);
+});
+
+it('shows enrolled-factor guidance and keeps denial available without enrollment', async () => {
+	const calls = await enterCliCode([
+		Response.json({ ...cliReview, enrollment: 'never-enrolled' }),
+		Response.json({ kind: 'denied' }),
+	]);
+	expect(button('cli-device-approve').disabled).toBe(true);
+	expect(document.querySelector('a')?.getAttribute('href')).toBe('/me');
+	await React.act(async () => {
+		button('cli-device-deny').click();
+	});
+	expect(pageText()).toContain('CLI sign-in denied');
+	expect(calls[1]).toBe('POST /api/auth/cli-device/deny {"userCode":"ABCDEFGH"}');
 });

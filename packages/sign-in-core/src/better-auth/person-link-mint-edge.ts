@@ -246,7 +246,7 @@ export async function verifyPersonLinkMintProof(props: {
  * Remove when upstream aligns acceptance and retention. The defect, its evidence, how to recreate
  * it and the removal check are in `dpop-replay-window.workaround.md` beside this file.
  */
-function replayStoreCoveringLastAcceptedSecond(store: DpopReplayStore): DpopReplayStore {
+export function replayStoreCoveringLastAcceptedSecond(store: DpopReplayStore): DpopReplayStore {
 	return {
 		reserve: (reservation) =>
 			store.reserve({

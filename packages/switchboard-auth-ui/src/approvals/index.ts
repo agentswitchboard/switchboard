@@ -16,6 +16,9 @@ export {
 } from './approval-request-badges';
 export {
 	ApprovalsHomeView,
+	CliDeviceLoginApprovalCard,
+	CliDeviceWrongOrganizationCard,
+	CliDeviceApprovedCard,
 	DeviceApprovedCard,
 	DeviceDecisionMessageCard,
 	MachineLoginApprovalCard,

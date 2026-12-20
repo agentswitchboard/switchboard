@@ -16,6 +16,11 @@ import {
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import {
 	ArrowLeftIcon,
+	TerminalIcon,
+	ShieldAlertIcon,
+	Building2Icon,
+	ClockIcon,
+	GlobeIcon,
 	ArrowRightIcon,
 	CheckCircle2Icon,
 	CheckIcon,
@@ -434,6 +439,11 @@ export interface ApprovalsHomeViewProps {
 	 * passes `false` and offers a link to `/device` instead.
 	 */
 	readonly showCodeEntry?: boolean;
+	readonly showManualCodeEntry?: boolean;
+	readonly codeEntryLabel?: string;
+	readonly codeEntryPending?: boolean;
+	readonly codeEntryError?: string | null;
+	readonly onSubmitCode?: (userCode: string) => void;
 }
 
 export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
@@ -446,27 +456,32 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 			<div className="flex flex-col gap-0.5">
 				<h1 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h1>
 				<p className="text-xs text-muted-foreground">
-					Machine login requests in {props.organizationName}.
+					{props.canApproveMachines ? (
+						<>Machine login requests in {props.organizationName}.</>
+					) : (
+						'Enter the code from your terminal to review a CLI sign-in.'
+					)}
 				</p>
 			</div>
 
-			{props.pendingLogins.length > 0 ? (
-				<PendingMachineLoginsCard pendingLogins={props.pendingLogins} deviceHref={deviceHref} />
-			) : (
-				<Card padding="md">
-					<div className="flex items-start gap-3">
-						<span className="grid size-9 shrink-0 place-items-center rounded-lg border border-positive-border bg-positive-tint text-positive">
-							<CheckCircle2Icon className="size-4" aria-hidden="true" />
-						</span>
-						<div className="flex flex-col gap-1">
-							<h2 className="text-sm font-semibold text-foreground">No pending approvals</h2>
-							<p className="text-xs text-muted-foreground">
-								New machine login requests in {props.organizationName} will appear here.
-							</p>
+			{props.canApproveMachines &&
+				(props.pendingLogins.length > 0 ? (
+					<PendingMachineLoginsCard pendingLogins={props.pendingLogins} deviceHref={deviceHref} />
+				) : (
+					<Card padding="md">
+						<div className="flex items-start gap-3">
+							<span className="grid size-9 shrink-0 place-items-center rounded-lg border border-positive-border bg-positive-tint text-positive">
+								<CheckCircle2Icon className="size-4" aria-hidden="true" />
+							</span>
+							<div className="flex flex-col gap-1">
+								<h2 className="text-sm font-semibold text-foreground">No pending approvals</h2>
+								<p className="text-xs text-muted-foreground">
+									New machine login requests in {props.organizationName} will appear here.
+								</p>
+							</div>
 						</div>
-					</div>
-				</Card>
-			)}
+					</Card>
+				))}
 
 			{props.canApproveMachines && !showCodeEntry ? (
 				<div className="flex">
@@ -477,19 +492,31 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 				</div>
 			) : null}
 
-			{props.canApproveMachines && showCodeEntry ? (
+			{(props.canApproveMachines || props.showManualCodeEntry) && showCodeEntry ? (
 				<Card padding="md">
-					<form method="get" action={deviceHref} className="flex flex-col gap-3">
+					<form
+						method="get"
+						action={deviceHref}
+						aria-busy={props.codeEntryPending}
+						onSubmit={(event) => {
+							if (!props.onSubmitCode) return;
+							event.preventDefault();
+							const code = new FormData(event.currentTarget).get('user_code');
+							if (!props.codeEntryPending && typeof code === 'string') props.onSubmitCode(code);
+						}}
+						className="flex flex-col gap-3"
+					>
 						<div className="flex flex-col gap-1.5">
 							<label
 								htmlFor="device-code-entry"
 								className="text-xs font-medium text-muted-foreground"
 							>
-								Code shown on your machine
+								{props.codeEntryLabel ?? 'Code shown on your machine'}
 							</label>
 							<Input
 								id="device-code-entry"
 								name="user_code"
+								readOnly={props.codeEntryPending}
 								autoComplete="off"
 								typography="code"
 								placeholder="XXXX-XXXX"
@@ -497,7 +524,8 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 							/>
 						</div>
 						<div className="flex">
-							<Button type="submit">
+							{props.codeEntryError ? <p role="alert">{props.codeEntryError}</p> : null}
+							<Button type="submit" disabled={props.codeEntryPending}>
 								<span>Continue</span>
 								<ArrowRightIcon className="size-4" aria-hidden="true" />
 							</Button>
@@ -590,6 +618,216 @@ export function DeviceDecisionMessageCard(props: {
 						</a>
 					)}
 				</div>
+			</div>
+		</Card>
+	);
+}
+
+export function CliDeviceLoginApprovalCard(props: {
+	readonly userCode: string;
+	readonly organizationName: string;
+	readonly startedAtLabel: string;
+	readonly requestIp: string | null;
+	readonly requestUserAgent: string | null;
+	readonly secondFactorEnrolled: boolean;
+	readonly securityHref?: string;
+	readonly status: 'waiting' | 'approved' | 'denied';
+	readonly disabled?: boolean;
+	readonly onApprove: () => void;
+	readonly onDeny: () => void;
+}): ReactElement {
+	const disabled = props.disabled || props.status !== 'waiting';
+	return (
+		<Card
+			emphasis="strong"
+			padding="md"
+			data-sb-view="device-approval"
+			data-device-page-state="cli-review"
+		>
+			<div className="flex min-w-0 flex-col gap-4">
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<Badge variant="neutral">
+						<TerminalIcon className="size-3.5" aria-hidden="true" />
+						<span>CLI Sign-in</span>
+					</Badge>
+					<span className="text-xs text-faint-foreground">Verify code matches terminal</span>
+				</div>
+				<Alert variant="warning">
+					<ShieldAlertIcon aria-hidden="true" />
+					<div>
+						<AlertTitle>Only approve if you just ran codex-router central login</AlertTitle>
+						<AlertDescription>
+							Never enter or approve a code someone else sent you.
+						</AlertDescription>
+					</div>
+				</Alert>
+				<div className="rounded-lg border border-border bg-input py-4 text-center font-mono text-2xl font-bold tracking-widest text-foreground tabular-nums">
+					{props.userCode}
+				</div>
+				<dl className="flex min-w-0 flex-col gap-3 text-sm">
+					{(
+						[
+							['Organization', Building2Icon, props.organizationName],
+							['Requested', ClockIcon, props.startedAtLabel],
+							['Client IP', GlobeIcon, props.requestIp],
+							['Client', TerminalIcon, props.requestUserAgent],
+						] as const
+					).map(([label, Icon, value]) => (
+						<div key={label} className="flex min-w-0 flex-col gap-0.5">
+							<dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
+								<Icon aria-hidden="true" className="size-3.5" />
+								{label}
+							</dt>
+							<dd className={label === 'Client IP' ? 'font-mono break-words' : 'break-words'}>
+								{value ?? 'Not reported'}
+							</dd>
+						</div>
+					))}
+				</dl>
+				{!props.secondFactorEnrolled ? (
+					<Alert variant="destructive">
+						<div>
+							<AlertTitle>Set up a second factor before approving CLI sign-in.</AlertTitle>
+							<AlertDescription>
+								<a className="underline" href={props.securityHref ?? '/me'}>
+									Open Account Security
+								</a>
+							</AlertDescription>
+						</div>
+					</Alert>
+				) : null}
+				<div className="flex flex-wrap justify-end gap-2">
+					<ConfirmActionButton
+						id="cli-device-deny"
+						type="button"
+						variant="destructive-outline"
+						tone="destructive"
+						confirmedLabel="Denied"
+						state={props.status === 'denied' ? 'confirmed' : 'idle'}
+						disabled={disabled}
+						onClick={props.onDeny}
+					>
+						<XIcon aria-hidden="true" />
+						Deny
+					</ConfirmActionButton>
+					<ConfirmActionButton
+						id="cli-device-approve"
+						type="button"
+						variant="positive"
+						confirmedLabel="Approved"
+						state={props.status === 'approved' ? 'confirmed' : 'idle'}
+						disabled={disabled || !props.secondFactorEnrolled}
+						onClick={props.onApprove}
+					>
+						<CheckIcon aria-hidden="true" />
+						Approve sign-in
+					</ConfirmActionButton>
+				</div>
+			</div>
+		</Card>
+	);
+}
+
+export function CliDeviceWrongOrganizationCard(props: {
+	readonly userCode: string;
+	readonly activeOrganizationName: string;
+	readonly targetOrganizationName: string;
+	readonly canSwitch: boolean;
+	readonly switching?: boolean;
+	readonly switchError?: string | null;
+	readonly deviceHref?: string;
+	readonly onSwitchOrganization?: () => void;
+	readonly onEnterDifferentCode?: () => void;
+}): ReactElement {
+	return (
+		<Card
+			padding="md"
+			data-sb-view="device-approval"
+			data-device-page-state="cli-wrong-organization"
+		>
+			<div className="flex flex-col gap-4">
+				<Alert variant={props.canSwitch ? 'warning' : 'destructive'}>
+					<Building2Icon aria-hidden="true" />
+					<div>
+						<AlertTitle>This sign-in is for another organization</AlertTitle>
+						<AlertDescription>
+							<span className="break-words">
+								You’re signed in to {props.activeOrganizationName}.{' '}
+								{props.canSwitch ? (
+									<>
+										Switch to {props.targetOrganizationName} to review code {props.userCode}.
+									</>
+								) : (
+									'This account is not a member of the requested organization.'
+								)}
+							</span>
+						</AlertDescription>
+					</div>
+				</Alert>
+				{props.switchError ? <p role="alert">{props.switchError}</p> : null}
+				{props.canSwitch ? (
+					<Button
+						type="button"
+						id="cli-device-switch-org"
+						disabled={props.switching}
+						onClick={props.onSwitchOrganization}
+					>
+						<span className="truncate">Switch to {props.targetOrganizationName}</span>
+						<ArrowRightIcon aria-hidden="true" />
+					</Button>
+				) : null}
+				{props.onEnterDifferentCode ? (
+					<Button
+						type="button"
+						variant="secondary"
+						disabled={props.switching}
+						onClick={props.onEnterDifferentCode}
+					>
+						Enter a different code
+					</Button>
+				) : (
+					<a
+						href={props.deviceHref ?? '/device'}
+						className={buttonVariants({ variant: 'secondary' })}
+					>
+						Enter a different code
+					</a>
+				)}
+			</div>
+		</Card>
+	);
+}
+
+export function CliDeviceApprovedCard(props: {
+	readonly organizationName: string;
+	readonly userCode: string;
+	readonly approvalsHref?: string;
+}): ReactElement {
+	return (
+		<Card
+			emphasis="strong"
+			padding="md"
+			data-sb-view="device-approval"
+			data-device-page-state="cli-approved"
+		>
+			<div className="flex flex-col gap-3">
+				<h2 className="flex items-center gap-2 text-base font-semibold">
+					<CheckCircle2Icon aria-hidden="true" className="size-5 text-positive" />
+					CLI sign-in approved
+				</h2>
+				<p className="text-sm break-words">
+					{props.organizationName} · <span className="font-mono">{props.userCode}</span>
+				</p>
+				<p className="text-sm text-muted-foreground">
+					Return to your terminal to continue. You can close this page.
+				</p>
+				<a
+					className={buttonVariants({ variant: 'secondary' })}
+					href={props.approvalsHref ?? '/approvals'}
+				>
+					<ArrowLeftIcon aria-hidden="true" />
+					Back to Approvals
+				</a>
 			</div>
 		</Card>
 	);

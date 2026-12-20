@@ -9,6 +9,7 @@ import {
 	readBaselineUpgrade,
 	readUpgradeAdditions,
 } from '#sign-in-test-support/storage-cases/baseline-upgrade-case';
+import { exerciseDeviceCodeConstraints } from '#sign-in-test-support/storage-cases/device-code-constraints';
 import {
 	readDeviceCode0005,
 	seedDeviceCode0004,
@@ -55,6 +56,7 @@ export const restartStateSchema = z.strictObject({
 export type RestartState = z.infer<typeof restartStateSchema>;
 export const storageCommandSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('case'), name: z.string() }),
+	z.strictObject({ kind: z.literal('device-code-constraints') }),
 	z.strictObject({ kind: z.literal('seed-baseline') }),
 	z.strictObject({ kind: z.literal('read-upgrade') }),
 	z.strictObject({
@@ -108,6 +110,8 @@ export async function executeStorageCommand(
 				challenge: command.challenge,
 				assertion: command.assertion,
 			});
+		case 'device-code-constraints':
+			return exerciseDeviceCodeConstraints(context.openDatabase());
 		case 'seed-baseline':
 			return seedBaselineUpgrade(context);
 		case 'read-upgrade':

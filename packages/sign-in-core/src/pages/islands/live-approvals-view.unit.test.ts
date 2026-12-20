@@ -50,6 +50,15 @@ it('refreshes both deadlines every 30 seconds without fetching again and stops o
 			ports: central.ports,
 			now: () => Date.parse('2026-11-23T12:00:30Z') + elapsed,
 		});
+		// The initial session listing imports the machine inventory before its last read.
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		expect(central.calls.map(({ call }) => call)).toEqual([
+			'listPersonApprovals',
+			'listPersonApprovals',
+			'listOrganizationMachines',
+		]);
 		const callCount = central.calls.length;
 		expect(card(approvalId)?.textContent).toContain('Expires in 59m');
 		expect(card(admissionApproval.approvalId)?.textContent).toContain('Expires in 8m');

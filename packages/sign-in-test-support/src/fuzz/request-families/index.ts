@@ -40,7 +40,7 @@ import { requestFamily as passkeyRemoveFamily } from './passkey-remove';
 import { requestFamily as passkeyUpdateFamily } from './passkey-update';
 import { requestFamily as passkeyVerifyRegistrationFamily } from './passkey-verify-registration';
 import { requestFamily as jwksFamily } from './public-jwks';
-import { queryFamily } from './request-family';
+import { jsonFamily, queryFamily } from './request-family';
 import { requestFamily as rootRedirectFamily } from './root-redirect';
 import {
 	deeplinkRequestFamily as shellApprovalsDeeplinkFamily,
@@ -126,5 +126,8 @@ export const requestFamilies = [
 	shellMachinesFamily,
 	uiComposeFamily,
 	...machineLoginFamilies,
+	jsonFamily('/api/auth/cli-device/lookup', () => ({ userCode: 'ABCD-EFGH' })),
+	jsonFamily('/api/auth/cli-device/approve', () => ({ userCode: 'ABCD-EFGH' })),
+	jsonFamily('/api/auth/cli-device/deny', () => ({ userCode: 'ABCD-EFGH' })),
 	connectorCallbackFamily,
 ] as const;
