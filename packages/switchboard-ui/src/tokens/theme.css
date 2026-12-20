@@ -552,9 +552,14 @@
 }
 
 @media (min-width: 1360px) {
-	[data-sb-frame='switchboard-shell']
-		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]):has([data-sb-topbar-signals]) {
-		grid-template-columns: 56px minmax(0, 1fr) minmax(0, 420px) minmax(16px, auto);
+	/* Fit both signals in the left track without moving the centred command trigger. */
+	[data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot])
+		[data-sb-topbar-signals]:has([data-sb-topbar-chip] + [data-sb-topbar-chip]) {
+		@apply gap-1.5;
+
+		[data-sb-topbar-chip] {
+			@apply px-2;
+		}
 	}
 }
 
@@ -572,7 +577,9 @@
 		) {
 		grid-template-columns: 56px minmax(0, 1fr) minmax(140px, 22vw) minmax(16px, auto);
 	}
+}
 
+@media (min-width: 640px) and (max-width: 820px) {
 	[data-sb-frame='switchboard-shell']
 		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]):has([data-sb-topbar-signals]) {
 		grid-template-columns: 56px minmax(0, 1fr) minmax(72px, 16vw) minmax(16px, auto);

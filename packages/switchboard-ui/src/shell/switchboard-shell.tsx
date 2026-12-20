@@ -165,16 +165,14 @@ function PendingApprovalsChip(props: {
 	if (props.href === undefined && props.onSelectRoute === undefined) return null;
 	const className = cn(
 		TOPBAR_CHIP_CLASS,
-		'sb-phone-hitbox border-warning-border bg-warning-tint text-warning',
+		'sb-phone-hitbox min-w-0 border-warning-border bg-warning-tint text-warning',
 	);
 	const content = (
 		<>
 			<CircleCheckIcon className="size-topbar-chip-icon shrink-0" aria-hidden="true" />
 			<span className="max-w-chip-label truncate">
-				{props.pendingCount}
-				<span data-sb-compact-label="">
-					{props.pendingCount === 1 ? ' approval' : ' approvals'}
-				</span>
+				{props.pendingCount}{' '}
+				<span data-sb-compact-label="">{props.pendingCount === 1 ? 'approval' : 'approvals'}</span>
 			</span>
 		</>
 	);
