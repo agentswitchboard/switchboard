@@ -6,6 +6,25 @@ import type { createAuthProofBarrierServer } from '#sign-in-test-support/test-fi
 type SiteVerifyTransportFailure = 'connection-refused' | 'unexpected-transport-error';
 const connectionRefusalSchema = z.object({ cause: z.object({ code: z.literal('ECONNREFUSED') }) });
 
+export function forwardNodeAuthRequest(
+	url: URL,
+	request: {
+		readonly method: string;
+		readonly headers: Readonly<Record<string, string>>;
+		readonly body?: Uint8Array<ArrayBuffer>;
+		readonly redirect: 'manual';
+	},
+): Promise<Response> {
+	// The edge has consumed the incoming framing. Fetch sets its own length for the
+	// buffered bytes, and forwarding the first length would send two values.
+	const headers = new Headers(request.headers);
+	headers.delete('content-length');
+	headers.delete('transfer-encoding');
+	headers.delete('connection');
+	headers.delete('keep-alive');
+	return fetch(url, { ...request, headers });
+}
+
 /** Preserve the incoming protocol request when crossing the test's native HTTP boundary. */
 export async function fetchAuthProofOutbound(request: {
 	readonly url: string;

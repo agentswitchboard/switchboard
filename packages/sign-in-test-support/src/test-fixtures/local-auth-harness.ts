@@ -43,7 +43,10 @@ import {
 	authProofHoldTokenHeader,
 	createAuthProofHttpResponseHolds,
 } from '#sign-in-test-support/test-fixtures/auth-proof-http-response-holds';
-import { createAuthProofOutbound } from '#sign-in-test-support/test-fixtures/auth-proof-outbound';
+import {
+	createAuthProofOutbound,
+	forwardNodeAuthRequest,
+} from '#sign-in-test-support/test-fixtures/auth-proof-outbound';
 import { recordAuthProofPhase } from '#sign-in-test-support/test-fixtures/auth-proof-phase-recording';
 import { observeAuthProofForwarder } from '#sign-in-test-support/test-fixtures/auth-proof-transport-events';
 import {
@@ -491,7 +494,7 @@ export async function startLocalAuthHarness(
 					(matchMcpPortalMintPath(pathnameOnly) !== null ||
 						matchPersonLinkTokenPath(pathnameOnly) !== null ||
 						pathnameOnly === stagingVerificationOwnerSessionPath);
-				const workerFetch = {
+				const forwardedRequest = {
 					method: request.method ?? 'GET',
 					headers,
 					...forwardedBody,
@@ -509,17 +512,12 @@ export async function startLocalAuthHarness(
 					: nodeRequest && nodeHost !== undefined
 						? browserNavigation
 							? await navigateLocalBrowser(new URL(pathname, issuer), headers, nodeHost.address)
-							: await fetch(new URL(pathname, nodeHost.address), {
-									method: request.method ?? 'GET',
-									headers,
-									...forwardedBody,
-									redirect: 'manual',
-								})
+							: await forwardNodeAuthRequest(new URL(pathname, nodeHost.address), forwardedRequest)
 						: browserNavigation
 							? await navigateLocalBrowser(new URL(pathname, issuer), headers, await runtime.ready)
 							: !gatewayRequest && workerPublicIssuer !== null
 								? await runtime.dispatchFetch(new URL(pathname, workerPublicIssuer), {
-										...workerFetch,
+										...forwardedRequest,
 										// Keep foreign Origin values intact so the Worker can refuse them.
 										headers: {
 											...headers,
@@ -529,7 +527,7 @@ export async function startLocalAuthHarness(
 									})
 								: await (
 										await runtime.getWorker(gatewayRequest ? 'gateway-one' : 'sign-in')
-									).fetch(`${issuer}${pathname}`, workerFetch);
+									).fetch(`${issuer}${pathname}`, forwardedRequest);
 				transport.headersReceived(result.status);
 				if (!gatewayRequest) browserAddresses.rememberResponse(result.headers, browserAddress);
 				const isStreamingNdjson =
