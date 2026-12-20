@@ -1,5 +1,6 @@
 import {
-	parseSignInKekDocument,
+	parseSignInDualSlotBindings,
+	identifyKek,
 	sealSignInSigningSeed,
 	type SignInPqCrypto,
 } from '@agent-collaboration/sign-in-core';
@@ -9,10 +10,18 @@ export const fixtureId = (ordinal: number): string =>
 export const entry = {
 	kek_id: fixtureId(1),
 	generation: 1,
-	role: 'write',
+
 	key_b64url: Buffer.alloc(32, 1).toString('base64url'),
 };
-export const kekDocument = parseSignInKekDocument(JSON.stringify([entry]));
+export async function readingKeys(): Promise<{
+	bindings: Awaited<ReturnType<typeof parseSignInDualSlotBindings>>;
+	readableIdentities: Awaited<ReturnType<typeof identifyKek>>[];
+}> {
+	return {
+		bindings: await parseSignInDualSlotBindings({ slotA: entry }, pqCrypto),
+		readableIdentities: [await identifyKek('slotA', entry, pqCrypto)],
+	};
+}
 export const dbIdentity = fixtureId(2);
 export const kid = fixtureId(3);
 export const pqCrypto = createNodeSignInPqCrypto();
@@ -23,7 +32,7 @@ export const wrap = (
 	sealSignInSigningSeed({
 		kid,
 		dbIdentity,
-		kekDocument,
+		authorizedWriteSlot: entry,
 		seed,
 		pqCrypto: { ...port, randomBytes: (size) => new Uint8Array(size).fill(4) },
 	});

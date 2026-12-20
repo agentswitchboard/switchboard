@@ -53,14 +53,14 @@ function callWorker(binding?: unknown): Promise<Response> {
 		CENTRAL: { fetch: unexpected, connect: unexpected },
 		AUTH_REQUESTS: limit,
 		SIGN_IN_DB_IDENTITY: '019f0000-0000-7000-8000-000000000001',
-		SIGN_IN_KEY_WRAP_KEKS: JSON.stringify([
-			{
-				kek_id: '019f0000-0000-7000-8000-000000000002',
-				generation: 1,
-				role: 'write',
-				key_b64url: 'A'.repeat(43),
-			},
-		]),
+		SIGN_IN_RECOVERY_OPERATOR_PUBLIC_KEYS: '[]',
+		SIGN_IN_KEY_WRAP_KEK_SLOT_B: '',
+		SIGN_IN_KEY_WRAP_KEK_SLOT_A: JSON.stringify({
+			kek_id: '019f0000-0000-7000-8000-000000000002',
+			generation: 1,
+
+			key_b64url: 'A'.repeat(43),
+		}),
 		SIGN_IN_ATTEMPTS: limit,
 		PERSON_LINK_TOKENS: limit,
 		SIGN_IN_CONFIGURATION: '{}',

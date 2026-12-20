@@ -16,9 +16,16 @@ import {
 	executeScenario,
 	type Scenario,
 } from '#sign-in-test-support/signing-keys/custody-scenarios';
+import { controlledWorkerDateScript } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import { textBindings } from '#sign-in-test-support/test-fixtures/local-auth-configuration';
+import {
+	recoveryCaller,
+	signingBindings,
+} from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 
 export type Leg = 'node' | 'workerd';
 export interface CustodyHost {
+	readonly recoveryRuntime?: Miniflare;
 	run(scenario: Scenario): Promise<unknown>;
 	restart(): Promise<void>;
 	scan(patterns: readonly Buffer[]): Promise<boolean[]>;
@@ -33,7 +40,9 @@ async function nodeDatabase(root: string, name: string): Promise<NodeSignInDatab
 	if (result.kind !== 'available') throw new Error('Node custody migration failed');
 	return result.database;
 }
-async function nodeRuntime(root: string): Promise<Pick<CustodyHost, 'run' | 'close'>> {
+async function nodeRuntime(
+	root: string,
+): Promise<Pick<CustodyHost, 'run' | 'close' | 'recoveryRuntime'>> {
 	const old = await nodeDatabase(root, 'old');
 	const restored = await nodeDatabase(root, 'restored');
 	const pqCrypto = createNodeSignInPqCrypto();
@@ -48,7 +57,7 @@ async function nodeRuntime(root: string): Promise<Pick<CustodyHost, 'run' | 'clo
 async function workerRuntime(
 	root: string,
 	migrate: boolean,
-): Promise<Pick<CustodyHost, 'run' | 'close'>> {
+): Promise<Pick<CustodyHost, 'run' | 'close' | 'recoveryRuntime'>> {
 	const bundle = await build({
 		entryPoints: [fileURLToPath(new URL('./custody-worker.ts', import.meta.url))],
 		write: false,
@@ -68,6 +77,7 @@ async function workerRuntime(
 		telemetry: { enabled: false },
 		logRequests: false,
 		workers: [
+			recoveryCaller('custody'),
 			{
 				config: {
 					name: 'custody',
@@ -75,9 +85,20 @@ async function workerRuntime(
 					compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 					manifest: {
 						mainModule: 'custody.mjs',
-						modules: { 'custody.mjs': { type: 'esm', contents: module.text } },
+						modules: {
+							'custody.mjs': {
+								type: 'esm',
+								contents: controlledWorkerDateScript() + '\n' + module.text,
+							},
+						},
 					},
 					env: {
+						DB: { type: 'd1', id: '019f0000-0000-7000-8000-000000000021' },
+						...textBindings({
+							...signingBindings,
+							SIGN_IN_DB_IDENTITY: '019f0000-0000-7000-8000-000000000010',
+							SIGN_IN_KEY_WRAP_KEK_SLOT_A: 'malformed',
+						}),
 						OLD: { type: 'd1', id: '019f0000-0000-7000-8000-000000000021' },
 						RESTORED: { type: 'd1', id: '019f0000-0000-7000-8000-000000000022' },
 					},
@@ -102,6 +123,7 @@ async function workerRuntime(
 		}
 		const worker = await runtime.getWorker('custody');
 		return {
+			recoveryRuntime: runtime,
 			async run(scenario) {
 				const response = await worker.fetch('https://custody.example.invalid/', {
 					method: 'POST',
@@ -125,6 +147,7 @@ export async function startCustodyHost(leg: Leg): Promise<CustodyHost> {
 	try {
 		let current = await start(true);
 		return {
+			...(current.recoveryRuntime ? { recoveryRuntime: current.recoveryRuntime } : {}),
 			run: (scenario) => current.run(scenario),
 			async restart() {
 				await current.close();

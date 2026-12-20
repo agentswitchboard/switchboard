@@ -105,7 +105,7 @@ it('refuses every secret key in the plain config, including one in an overwritte
 		kind: 'refused',
 		error: 'config-contains-secret',
 		paths: [
-			['keyWrapKeks'],
+			['keyWrapKekSlotA'],
 			['secret'],
 			['stagingVerificationSecret'],
 			['google', 'clientSecret'],
@@ -142,7 +142,7 @@ it('refuses malformed JSON, unknown secret keys, and public subfields', async ()
 	await writeFile(
 		secretsFile,
 		JSON.stringify({
-			keyWrapKeks: fixtureSecrets.keyWrapKeks,
+			keyWrapKekSlotA: fixtureSecrets.keyWrapKekSlotA,
 			google: { clientId: fixtureSecrets.secret },
 		}),
 	);
@@ -207,4 +207,17 @@ it('refuses 0644, a foreign uid, and a directory', async (): Promise<void> => {
 	getuid.mockRestore();
 	await writeFile(configPath, JSON.stringify({ secretsFile: directory }));
 	expect(await loadSignInSettings(configPath)).toEqual(refusal);
+});
+
+it('directs legacy configs and private documents to the two named slots without echoing material', async () => {
+	const legacy = { keyWrapKeks: [{ ...fixtureSecrets.keyWrapKekSlotA, role: 'write' }] };
+	await writeFile(secretsFile, JSON.stringify(legacy));
+	const privateResult = await loadSignInSettings(configPath);
+	expect(privateResult).toMatchObject({ kind: 'refused', error: 'secrets-file-refused' });
+	expect(JSON.stringify(privateResult)).toMatch(/keyWrapKekSlotA.*keyWrapKekSlotB/u);
+	expect(JSON.stringify(privateResult)).not.toContain(fixtureSecrets.keyWrapKekSlotA.key_b64url);
+	await writeFile(configPath, JSON.stringify(legacy));
+	expect(JSON.stringify(await loadSignInSettings(configPath))).toMatch(
+		/keyWrapKekSlotA.*keyWrapKekSlotB/u,
+	);
 });

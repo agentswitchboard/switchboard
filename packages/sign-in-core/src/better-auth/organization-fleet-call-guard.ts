@@ -9,7 +9,10 @@ import {
 	type PrepareOrganizationFleetCall,
 	type RunOrganizationFleetCall,
 } from '#sign-in-core/organizations/organization-fleet-call';
-import type { OrganizationKeyChangeRun } from '#sign-in-core/organizations/organization-key-change';
+import type {
+	OrganizationKeyChangeOptions,
+	OrganizationKeyChangeRun,
+} from '#sign-in-core/organizations/organization-key-change';
 
 /** Each guard run enters native server-only dispatch with fresh request state, so signing
  * keeps the provider's own key selection. A failed dispatch never lets the call out. */
@@ -87,13 +90,13 @@ export function createOrganizationFleetCallRunner(
 /** B2 rule 6's server-only entry, for the operator's key change; no host schedules it. */
 export function createOrganizationKeyChangeResign(
 	configuration: SignInHttpConfiguration,
-): () => Promise<OrganizationKeyChangeRun> {
-	return async () =>
+): (options?: OrganizationKeyChangeOptions) => Promise<OrganizationKeyChangeRun> {
+	return async (options = {}) =>
 		createSignInProvider({
 			...configuration,
 			authority: { kind: 'public' },
 			requestState: createProviderRequestState(),
-		}).api.reSignOrganizationsForKeyChange({ body: {} });
+		}).api.reSignOrganizationsForKeyChange({ body: options });
 }
 
 /** Background hints enter native signing dispatch without granting Fleet readiness. */

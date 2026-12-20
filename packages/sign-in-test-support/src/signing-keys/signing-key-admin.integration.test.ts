@@ -1,16 +1,23 @@
 import {
+	dispatchSigningRecovery,
+	createOrganizationKeyChangeResign,
 	createSignInSigningKeyAdmin,
 	createSignInSigningServices,
 	createSwitchboardJwtPlugin,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { createFirstPartyWebFixture } from '#sign-in-test-support/core-tests/first-party-web-fixture';
+import {
+	operatorPins,
+	signRecoveryCall,
+} from '#sign-in-test-support/signing-keys/recovery-operator';
 import { fixtureId } from '#sign-in-test-support/signing-keys/signing-fixtures';
 
 type Admin = ReturnType<typeof createSignInSigningKeyAdmin>;
-type Call = (admin: Admin) => ReturnType<Admin['stage']>;
+type Call = (admin: Admin) => Promise<unknown>;
 async function concurrentRetry(
 	configuration: SignInHttpConfiguration,
 	call: Call,
@@ -30,7 +37,9 @@ async function concurrentRetry(
 	const delayed = call(admin);
 	try {
 		await paused.promise;
-		const winner = await call(admin);
+		const winner = z
+			.object({ kind: z.literal('committed'), result: z.object({ kid: z.uuidv7() }) })
+			.parse(await call(admin));
 		if (winner.kind !== 'committed' || !('kid' in winner.result))
 			throw new Error('Concurrent request did not commit');
 		const after = await admin.status();
@@ -64,8 +73,38 @@ it('V11 returns the winning receipt after both seal attempts observed no operati
 			...original,
 			...createSignInSigningServices({ ...original, expectedDbIdentity: fixtureId(26) }),
 		};
-		await concurrentRetry(restored, (other) =>
-			other.beginRecovery({ opId: fixtureId(24), expectedGen: 2, attestedOldRestoreEpoch: 0 }),
+		const store = restored.signingKeys.kekStore;
+		const ledger = await store.readDualSlotState();
+		if (ledger.phase === 'uninitialized') throw new Error('Missing ledger');
+		expect(
+			(
+				await store.transition({
+					kind: 'enterRecoveryFence',
+					opId: fixtureId(27),
+					predecessorOperationId: ledger.operationId,
+					externalRecoveryEpoch: 1,
+					slotLossAssessment: { kind: 'restore' },
+					runtimeSlotProbeProof: await store.runtimeSlotIdentity(),
+				})
+			).kind,
+		).toBe('committed');
+		const action = 'beginRecovery';
+		const payload = { opId: fixtureId(24), expectedGen: 2, attestedOldRestoreEpoch: 0 };
+		const auth = signRecoveryCall({
+			action,
+			payload,
+			targetId: fixtureId(26),
+			now: restored.platform.clock.now(),
+		});
+		await concurrentRetry(restored, () =>
+			dispatchSigningRecovery(
+				{
+					...restored,
+					recoveryOperatorPublicKeys: operatorPins,
+					reSign: createOrganizationKeyChangeResign(restored),
+				},
+				{ auth, action, payload },
+			),
 		);
 	} finally {
 		fixture.close();

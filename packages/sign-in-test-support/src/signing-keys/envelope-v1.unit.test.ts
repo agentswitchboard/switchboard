@@ -1,6 +1,7 @@
 import {
 	isSealedSignInSeed,
-	parseSignInKekDocument,
+	parseSignInDualSlotBindings,
+	identifyKek,
 	rewrapSignInSigningSeed,
 	sealSignInSigningSeed,
 	unwrapAndDeriveSignInKey,
@@ -11,7 +12,7 @@ import { expect, it } from 'vitest';
 
 import {
 	entry,
-	kekDocument,
+	readingKeys,
 	dbIdentity,
 	fixtureId,
 	kid,
@@ -45,15 +46,24 @@ it('seals the independent AES-GCM vector and clears input even on failure', asyn
 	expect(seed).toEqual(new Uint8Array(32));
 });
 it('rotates a verified envelope without requiring the caller to supply or recover the seed', async () => {
-	const { row } = await sealSignInSigningSeed({ kid, dbIdentity, pqCrypto, kekDocument });
+	const { row } = await sealSignInSigningSeed({
+		kid,
+		dbIdentity,
+		pqCrypto,
+		authorizedWriteSlot: entry,
+	});
 	const next = {
 		...entry,
 		generation: 2,
 		kek_id: fixtureId(4),
 		key_b64url: Buffer.alloc(32, 7).toString('base64url'),
 	};
-	const rotating = parseSignInKekDocument(JSON.stringify([{ ...entry, role: 'read' }, next]));
-	const newOnly = parseSignInKekDocument(JSON.stringify([next]));
+	const rotating = await parseSignInDualSlotBindings({ slotA: entry, slotB: next }, pqCrypto);
+	const newOnly = await parseSignInDualSlotBindings({ slotB: next }, pqCrypto);
+	const readableIdentities = [
+		await identifyKek('slotA', entry, pqCrypto),
+		await identifyKek('slotB', next, pqCrypto),
+	];
 	const opened: Uint8Array[] = [];
 	let writes = 0;
 	const port: SignInPqCrypto = {
@@ -68,7 +78,14 @@ it('rotates a verified envelope without requiring the caller to supply or recove
 			return pqCrypto.encryptAes256Gcm(input);
 		},
 	};
-	const input = { row, expectedDbIdentity: dbIdentity, pqCrypto: port, kekDocument: rotating };
+	const input = {
+		row,
+		expectedDbIdentity: dbIdentity,
+		pqCrypto: port,
+		bindings: rotating,
+		readableIdentities,
+		authorizedWriteSlot: next,
+	};
 	const result = await rewrapSignInSigningSeed(input);
 	if (!result.ok) throw new Error(result.reason);
 	expect(result.stages).toEqual(signInUnwrapStages);
@@ -85,10 +102,13 @@ it('rotates a verified envelope without requiring the caller to supply or recove
 		row: rotated,
 		expectedDbIdentity: dbIdentity,
 		pqCrypto,
-		kekDocument: newOnly,
+		bindings: newOnly,
+		readableIdentities,
 	});
 	expect(verified.ok).toBe(true);
-	expect(await rewrapSignInSigningSeed({ ...input, kekDocument: newOnly })).toMatchObject({
+	expect(
+		await rewrapSignInSigningSeed({ ...input, bindings: newOnly, readableIdentities }),
+	).toMatchObject({
 		ok: false,
 		reason: 'kek-unavailable',
 		failedStage: 'kek-lookup-attempted',
@@ -105,28 +125,36 @@ it('rotates a verified envelope without requiring the caller to supply or recove
 	for (const bytes of opened) expect(bytes.every((byte) => byte === 0)).toBe(true);
 });
 
-it('refuses invalid key rings without echoing secret data', () => {
-	const read = { ...entry, role: 'read', generation: 2, kek_id: fixtureId(4) };
-	expect(parseSignInKekDocument(JSON.stringify([entry, read]))).toHaveLength(2);
-	for (const doc of [
-		[],
-		[read],
-		[entry, entry],
-		[entry, { ...read, kek_id: entry.kek_id }],
-		[entry, { ...read, generation: 1 }],
-		[entry, { ...read, role: 'write' }],
-		...[
-			{ extra: true },
-			{ generation: 0 },
-			{ key_b64url: 'A'.repeat(42) + 'B' },
-			{ key_b64url: 'AAAA' },
-			{ key_b64url: entry.key_b64url + '=' },
-			{ kek_id: entry.kek_id.toUpperCase() },
-		].map((change) => [{ ...entry, ...change }]),
-	])
-		expect(() => parseSignInKekDocument(JSON.stringify(doc))).toThrow(
-			/^Invalid signing KEK document$/u,
-		);
+const slots = (slotB: unknown): ReturnType<typeof parseSignInDualSlotBindings> =>
+	parseSignInDualSlotBindings({ slotA: entry, slotB }, pqCrypto);
+
+it('rejects legacy roles, malformed key material and collisions without disclosing bytes', async () => {
+	const read = { ...entry, generation: 2, kek_id: fixtureId(4) };
+	expect((await slots(read)).slotB.kind).toBe('present');
+	await Promise.all(
+		[
+			[],
+			[read],
+			[entry, entry],
+			{ ...read, kek_id: entry.kek_id },
+			{ ...read, generation: 1 },
+			...[
+				{ role: 'read' },
+				{ role: 'write' },
+				{ extra: true },
+				{ generation: 0 },
+				{ generation: 0x1_0000_0000 },
+				{ key_b64url: 'A'.repeat(42) + 'B' },
+				{ key_b64url: 'AAAA' },
+				{ key_b64url: entry.key_b64url + '=' },
+				{ kek_id: entry.kek_id.toUpperCase() },
+			].map((change) => ({ ...read, ...change })),
+		].map(async (value) => {
+			const { slotB } = await slots(value);
+			expect(slotB.kind).toBe('malformed');
+			expect(JSON.stringify(slotB)).not.toContain(entry.key_b64url);
+		}),
+	);
 });
 it('stops at the first failed stage and wipes decrypted bytes', async () => {
 	const { row } = await wrap(new Uint8Array(32).fill(2));
@@ -156,7 +184,7 @@ it('stops at the first failed stage and wipes decrypted bytes', async () => {
 			return opened;
 		},
 	};
-	const input = { row, pqCrypto: port, kekDocument, expectedDbIdentity: dbIdentity };
+	const input = { row, pqCrypto: port, ...(await readingKeys()), expectedDbIdentity: dbIdentity };
 	expect(await unwrapAndDeriveSignInKey(input)).toMatchObject({ ok: true, stages });
 	expect(opened).toEqual(new Uint8Array(32));
 	const cases = [
@@ -177,10 +205,13 @@ it('stops at the first failed stage and wipes decrypted bytes', async () => {
 			const result = await unwrapAndDeriveSignInKey({
 				...input,
 				row: { ...row, ...change },
-				kekDocument:
+				bindings:
 					index === 6
-						? parseSignInKekDocument(JSON.stringify([{ ...entry, kek_id: fixtureId(9) }]))
-						: kekDocument,
+						? await parseSignInDualSlotBindings(
+								{ slotA: { ...entry, kek_id: fixtureId(9) } },
+								pqCrypto,
+							)
+						: input.bindings,
 				pqCrypto:
 					index === 8
 						? {

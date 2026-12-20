@@ -33,14 +33,14 @@ function fixtureBindings(
 		},
 		CENTRAL: { fetch: unexpectedStorage, connect: unexpectedStorage },
 		SIGN_IN_DB_IDENTITY: '019f0000-0000-7000-8000-000000000001',
-		SIGN_IN_KEY_WRAP_KEKS: JSON.stringify([
-			{
-				kek_id: '019f0000-0000-7000-8000-000000000002',
-				generation: 1,
-				role: 'write',
-				key_b64url: 'A'.repeat(43),
-			},
-		]),
+		SIGN_IN_RECOVERY_OPERATOR_PUBLIC_KEYS: '[]',
+		SIGN_IN_KEY_WRAP_KEK_SLOT_B: '',
+		SIGN_IN_KEY_WRAP_KEK_SLOT_A: JSON.stringify({
+			kek_id: '019f0000-0000-7000-8000-000000000002',
+			generation: 1,
+
+			key_b64url: 'A'.repeat(43),
+		}),
 		SIGN_IN_ATTEMPTS: limiter,
 		AUTH_REQUESTS: limiter,
 		PERSON_LINK_TOKENS: limiter,
@@ -124,6 +124,14 @@ it.each([
 		expect(withSession).toHaveBeenCalledTimes(1);
 		expect(secondRequest.openDatabase()).not.toBe(firstRequest.openDatabase());
 		expect(withSession).toHaveBeenCalledTimes(2);
+		expect(firstRequest.openFreshPrimaryDatabase()).not.toBe(
+			firstRequest.openFreshPrimaryDatabase(),
+		);
+		expect(withSession).toHaveBeenCalledTimes(4);
+		expect(withSession).toHaveBeenLastCalledWith('first-primary');
+		expect(() =>
+			signInWorkerConfiguration(Object.assign({}, bindings, { SIGN_IN_KEY_WRAP_KEKS: '[]' })),
+		).toThrow(/SLOT_A.*SLOT_B/u);
 		expect(secondRequest.configuration).toBe(firstRequest.configuration);
 		expect(Object.isFrozen(firstRequest.configuration)).toBe(true);
 	},
@@ -206,6 +214,16 @@ it('shares one primary session across store reads and atomic batches per request
 		['select', 'delete'],
 		['select', 'delete'],
 	]);
+	expect(await firstRequest.signingKeys.readFreshCustodySnapshot()).toEqual({
+		state: null,
+		keys: [],
+	});
+	expect(await firstRequest.signingKeys.readFreshCustodySnapshot()).toEqual({
+		state: null,
+		keys: [],
+	});
+	expect(withSession.mock.calls.slice(2)).toEqual([['first-primary'], ['first-primary']]);
+	expect(recordings.slice(2).map((record) => record.reads)).toEqual([1, 1]);
 });
 
 function emptyResult<TValue>(): D1Result<TValue> {

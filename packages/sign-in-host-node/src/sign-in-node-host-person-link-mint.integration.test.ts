@@ -110,7 +110,7 @@ async function withHost(
 	const started = await startNodeSignInHost({
 		settings: {
 			dbIdentity: '019f0000-0000-7000-8000-000000000001',
-			keyWrapKeks: fixtureSecrets.keyWrapKeks,
+			keyWrapKekSlotA: fixtureSecrets.keyWrapKekSlotA,
 			stateDirectory,
 			centralSocketPath,
 			port: 0,

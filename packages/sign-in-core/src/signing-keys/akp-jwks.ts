@@ -28,6 +28,7 @@ type Publication =
 				| 'fenced'
 				| 'key-set-cardinality-exceeded'
 				| 'signing-key-tampered'
+				| 'material-identity-mismatch'
 				| 'kek-unavailable'
 				| 'signing-key-unavailable'
 				| 'store-unavailable';

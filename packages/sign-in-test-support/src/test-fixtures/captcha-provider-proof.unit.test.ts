@@ -7,7 +7,13 @@ const unusedBindings = {
 	get SIGN_IN_DB_IDENTITY(): never {
 		throw new Error('Unrelated request inspected signing identity');
 	},
-	get SIGN_IN_KEY_WRAP_KEKS(): never {
+	get SIGN_IN_KEY_WRAP_KEK_SLOT_B(): never {
+		throw new Error('Unrelated request inspected slot B');
+	},
+	get SIGN_IN_RECOVERY_OPERATOR_PUBLIC_KEYS(): never {
+		throw new Error('Unrelated request inspected recovery configuration');
+	},
+	get SIGN_IN_KEY_WRAP_KEK_SLOT_A(): never {
 		throw new Error('Unrelated request inspected key configuration');
 	},
 	get DB(): never {

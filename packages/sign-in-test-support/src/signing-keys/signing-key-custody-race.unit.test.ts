@@ -17,7 +17,7 @@ import { z } from 'zod';
 import {
 	dbIdentity,
 	fixtureId,
-	kekDocument,
+	entry,
 	kid,
 	pqCrypto,
 	wrap,
@@ -38,10 +38,10 @@ function custodyOptions(
 		return { kind: 'committed', rows: execute.immediate() };
 	};
 	return {
-		openDatabase: () => database,
+		openFreshPrimaryDatabase: () => database,
 		platform: { ...createWebSignInCapabilities(platform.clock), runAtomically },
 		expectedDbIdentity: dbIdentity,
-		kekDocument,
+		slots: { slotA: entry },
 		pqCrypto,
 	};
 }
@@ -51,9 +51,15 @@ it('persists the SHA-512 hex digest of the canonical operation bytes', async () 
 	try {
 		const options = custodyOptions(sqlite);
 		const custody = createSignInSigningKeyCustody(options);
+		expect((await custody.kekStore.initializeDualSlot(fixtureId(100))).kind).toBe('committed');
 		const sealedSeed = await wrap(new Uint8Array(32).fill(2));
 		const opId = fixtureId(5);
 		expect((await custody.genesis({ opId, sealedSeed })).kind).toBe('committed');
+		expect((await custody.readFreshCustodySnapshot()).state).toMatchObject({
+			minKekGeneration: 1,
+			recoveryAttemptCount: 0,
+			updatedAt: platform.clock.now(),
+		});
 		expect(
 			await custody.genesis({ opId, sealedSeed, adminRequestFingerprint: 'e'.repeat(128) }),
 		).toEqual({ kind: 'operation-id-reused' });
@@ -86,6 +92,7 @@ it.each(['generation', 'epoch'])('binds the fence receipt to the committed %s', 
 	try {
 		const options = custodyOptions(sqlite);
 		const custody = createSignInSigningKeyCustody(options);
+		expect((await custody.kekStore.initializeDualSlot(fixtureId(100))).kind).toBe('committed');
 		const sealedSeed = await wrap(new Uint8Array(32).fill(2));
 		expect((await custody.genesis({ opId: fixtureId(5), sealedSeed })).kind).toBe('committed');
 		const afterSnapshot: AtomicRunner = async (statements) => {
@@ -94,7 +101,7 @@ it.each(['generation', 'epoch'])('binds the fence receipt to the committed %s', 
 					kid: fixtureId(4),
 					dbIdentity,
 					pqCrypto,
-					kekDocument,
+					authorizedWriteSlot: entry,
 				});
 				const result = await custody.stage({
 					opId: fixtureId(6),
@@ -151,20 +158,21 @@ it('reports committed activation when revocation removes the active key after th
 		const options = custodyOptions(sqlite);
 		const { runAtomically } = options.platform;
 		const custody = createSignInSigningKeyCustody(options);
+		expect((await custody.kekStore.initializeDualSlot(fixtureId(100))).kind).toBe('committed');
 		const stagedKid = fixtureId(4);
 		const initial = await wrap(new Uint8Array(32).fill(2));
 		const staged = await sealSignInSigningSeed({
 			kid: stagedKid,
 			dbIdentity,
 			pqCrypto,
-			kekDocument,
+			authorizedWriteSlot: entry,
 		});
 		expect((await custody.genesis({ opId: fixtureId(5), sealedSeed: initial })).kind).toBe(
 			'committed',
 		);
-		expect(
-			(await custody.stage({ opId: fixtureId(6), expectedGen: 1, sealedSeed: staged })).kind,
-		).toBe('committed');
+		expect(await custody.stage({ opId: fixtureId(6), expectedGen: 1, sealedSeed: staged })).toEqual(
+			{ kind: 'committed', result: { kid: stagedKid } },
+		);
 
 		// The activation batch is prepared against generation 2, then runs at generation 3.
 		let activationCounts: number[] = [];
@@ -191,3 +199,67 @@ it('reports committed activation when revocation removes the active key after th
 		sqlite.close();
 	}
 });
+
+it.each(['floor', 'quota'] as const)(
+	'refuses a prepared stage if the KEK %s changes before commit',
+	async (change) => {
+		const sqlite = new Database(':memory:');
+		try {
+			const options = custodyOptions(sqlite);
+			const custody = createSignInSigningKeyCustody(options);
+			expect((await custody.kekStore.initializeDualSlot(fixtureId(100))).kind).toBe('committed');
+			expect(
+				(
+					await custody.genesis({
+						opId: fixtureId(5),
+						sealedSeed: await wrap(new Uint8Array(32).fill(2)),
+					})
+				).kind,
+			).toBe('committed');
+			const writer = createSignInSigningKeyCustody({
+				...options,
+				platform: {
+					...options.platform,
+					runAtomically: async (group) => {
+						// Change only the predicate being tested, after preflight and before SQLite sees the claim.
+						if (change === 'quota')
+							sqlite
+								.prepare(
+									'UPDATE sign_in_kek_generation_reservations SET reservations_committed=268435456',
+								)
+								.run();
+						else
+							sqlite
+								.prepare('UPDATE sign_in_kek_dual_slot_state SET write_floor_generation=2')
+								.run();
+						return options.platform.runAtomically(group);
+					},
+				},
+			});
+			const opId = fixtureId(6);
+			const outcome = await writer.stage({
+				opId,
+				expectedGen: 1,
+				sealedSeed: await sealSignInSigningSeed({
+					kid: fixtureId(4),
+					dbIdentity,
+					pqCrypto,
+					authorizedWriteSlot: entry,
+				}),
+			});
+			expect(outcome).toEqual({
+				kind: 'guard-rejected',
+				reason: change === 'quota' ? 'KekQuotaExhausted' : 'stale-or-ineligible',
+			});
+			expect(await custody.readOperation(opId)).toBeUndefined();
+			expect((await custody.readFreshCustodySnapshot()).keys.map((row) => row.kid)).toEqual([kid]);
+			expect(
+				sqlite
+					.prepare('SELECT reservations_committed FROM sign_in_kek_generation_reservations')
+					.get(),
+			).toEqual({ reservations_committed: change === 'quota' ? 268435456 : 1 });
+		} finally {
+			sqlite.close();
+		}
+	},
+);

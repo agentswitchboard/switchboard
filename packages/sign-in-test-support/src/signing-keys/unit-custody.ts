@@ -9,7 +9,7 @@ import {
 import { issued } from '#sign-in-test-support/signing-keys/profile-examples';
 import {
 	dbIdentity,
-	kekDocument,
+	readingKeys,
 	pqCrypto,
 	wrap,
 } from '#sign-in-test-support/signing-keys/signing-fixtures';
@@ -17,6 +17,7 @@ export const platform = { clock: { now: () => epochMillisecondsSchema.parse(issu
 export async function unitCustody(): Promise<
 	SigningCustody & { key: SigningKeyRow; state: NonNullable<CustodySnapshot['state']> }
 > {
+	const readable = await readingKeys();
 	const sealed = await wrap(new Uint8Array(32).fill(2));
 	const key: SigningKeyRow = {
 		...sealed.row,
@@ -35,6 +36,8 @@ export async function unitCustody(): Promise<
 		lifecycleMode: 'normal',
 		restoreEpoch: 0,
 		keySetGeneration: 1,
+		minKekGeneration: 1,
+		recoveryAttemptCount: 0,
 		updatedAt: 0,
 		recoveryStagedKid: null,
 		fencedAt: null,
@@ -45,7 +48,7 @@ export async function unitCustody(): Promise<
 		expectedDbIdentity: dbIdentity,
 		readFreshCustodySnapshot: async () => ({ keys: [{ ...key }], state: { ...state } }),
 		unwrap: (row) =>
-			unwrapAndDeriveSignInKey({ row, pqCrypto, kekDocument, expectedDbIdentity: dbIdentity }),
+			unwrapAndDeriveSignInKey({ row, pqCrypto, ...readable, expectedDbIdentity: dbIdentity }),
 		advanceWatermark: async () => true,
 	};
 }

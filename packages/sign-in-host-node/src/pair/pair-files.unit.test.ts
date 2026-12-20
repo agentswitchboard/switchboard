@@ -1,4 +1,5 @@
 import { chmod, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { expect, it } from 'vitest';
@@ -69,7 +70,7 @@ it('does no writes on re-init and preserves installed IDs and secrets on rewrite
 });
 
 it('leaves no pair root when the derived Sign-in settings refuse the issuer', async (): Promise<void> => {
-	const home = await mkdtemp('/tmp/del08-init-');
+	const home = await mkdtemp(join(tmpdir(), 'del08-init-'));
 	try {
 		const root = join(home, 'missing', 'pair');
 		await expect(
@@ -86,7 +87,7 @@ it('leaves no pair root when the derived Sign-in settings refuse the issuer', as
 });
 
 it('refuses a root reached through a dangling symlink', async (): Promise<void> => {
-	const home = await mkdtemp('/tmp/del08-link-');
+	const home = await mkdtemp(join(tmpdir(), 'del08-link-'));
 	try {
 		const link = join(home, 'alias');
 		const missingTarget = join(home, '.codex-router', 'missing');
@@ -105,20 +106,18 @@ it('refuses a root reached through a dangling symlink', async (): Promise<void> 
 });
 
 it('accepts complete private secrets and refuses a 0644 file and a symlink to a private file', async (): Promise<void> => {
-	const home = await mkdtemp('/tmp/del08-secrets-');
+	const home = await mkdtemp(join(tmpdir(), 'del08-secrets-'));
 	try {
 		const secrets = join(home, 'sign-in.secrets.json');
 		await writeFile(
 			secrets,
 			JSON.stringify({
-				keyWrapKeks: [
-					{
-						kek_id: '019f0000-0000-7000-8000-000000000002',
-						role: 'write',
-						generation: 1,
-						key_b64url: 'A'.repeat(43),
-					},
-				],
+				keyWrapKekSlotA: {
+					kek_id: '019f0000-0000-7000-8000-000000000002',
+
+					generation: 1,
+					key_b64url: 'A'.repeat(43),
+				},
 				secret: 'fixture-auth-secret-with-sufficient-length',
 				turnstileSecretKey: 'fixture-turnstile',
 				google: { clientSecret: 'fixture-google' },

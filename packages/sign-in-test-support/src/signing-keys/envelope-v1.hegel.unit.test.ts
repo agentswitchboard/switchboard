@@ -10,7 +10,7 @@ import {
 	wrap,
 	pqCrypto,
 	dbIdentity,
-	kekDocument,
+	readingKeys,
 	entry,
 	kid,
 } from '#sign-in-test-support/signing-keys/signing-fixtures';
@@ -38,7 +38,7 @@ it('authenticates all 99 envelope bytes and all six length-prefixed AAD fields',
 			const draw = (): number => trial.draw(generators.integers({ minValue: 1, maxValue: 255 }));
 			const mask = draw();
 			const { row } = await wrap(new Uint8Array(32).fill(draw()));
-			const input = { row, kekDocument, pqCrypto, expectedDbIdentity: dbIdentity };
+			const input = { row, ...(await readingKeys()), pqCrypto, expectedDbIdentity: dbIdentity };
 			expect((await unwrapAndDeriveSignInKey(input)).ok).toBe(true);
 			const source = Buffer.from(row.wrappedSeedB64url, 'base64url');
 			const start = trial.draw(generators.integers({ minValue: 0, maxValue: 98 }));

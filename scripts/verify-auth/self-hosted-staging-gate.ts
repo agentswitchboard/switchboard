@@ -295,14 +295,12 @@ async function stage(opts: Options): Promise<void> {
 		const settings = loopbackSettings({ root, ...ports, portalOrigin: portal.origin });
 		const config = settings.configuration;
 		await save(settings.secretsFile, {
-			keyWrapKeks: [
-				{
-					kek_id: createWebSignInCapabilities().ids.nextId(),
-					role: 'write',
-					generation: 1,
-					key_b64url: randomBytes(32).toString('base64url'),
-				},
-			],
+			keyWrapKekSlotA: {
+				kek_id: createWebSignInCapabilities().ids.nextId(),
+
+				generation: 1,
+				key_b64url: randomBytes(32).toString('base64url'),
+			},
 			secret: secret(),
 			stagingVerificationSecret,
 			google: { clientSecret: secret() },

@@ -1,62 +1,58 @@
 import {
-	createSignInSigningKeyAdmin,
+	dispatchSigningRecovery,
+	createOrganizationKeyChangeResign,
 	type SignInSigningKeyAdmin,
 } from '@agent-collaboration/sign-in-core/better-auth';
 
+import {
+	signRecoveryCall,
+	operatorPins,
+} from '#sign-in-test-support/signing-keys/recovery-operator';
 import type { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
-import { invokeRecovery } from '#sign-in-test-support/test-fixtures/signing-key-fixture';
-
+import {
+	invokeRecovery,
+	signingSettings,
+} from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 export type SigningHarness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 type TestAdmin = {
-	[M in keyof SignInSigningKeyAdmin]: (
-		...args: Parameters<SignInSigningKeyAdmin[M]>
+	[Method in keyof SignInSigningKeyAdmin]: (
+		...args: Parameters<SignInSigningKeyAdmin[Method]>
 	) => Promise<unknown>;
 };
-export function signingAdmin(harness: SigningHarness): TestAdmin {
-	const node =
-		harness.providerConfiguration && createSignInSigningKeyAdmin(harness.providerConfiguration);
+export function signingAdmin(
+	harness: SigningHarness,
+	targetId = signingSettings.dbIdentity,
+): TestAdmin {
+	const config = harness.providerConfiguration;
+	function call(action: string, payload: unknown = {}): Promise<unknown> {
+		const now = harness.currentHostClockMs();
+		const auth = signRecoveryCall({ action, payload, targetId, now });
+		return config
+			? dispatchSigningRecovery(
+					{
+						...config,
+						recoveryOperatorPublicKeys: operatorPins,
+						reSign: createOrganizationKeyChangeResign(config),
+					},
+					{ action, payload, auth },
+				)
+			: invokeRecovery(harness.miniflare, action, payload, targetId, now, auth);
+	}
 	return {
-		initializeEmptyStore: (
-			...args: Parameters<SignInSigningKeyAdmin['initializeEmptyStore']>
-		): Promise<unknown> =>
-			node
-				? node.initializeEmptyStore(...args)
-				: invokeRecovery(harness.miniflare, 'initializeEmptyStore', ...args),
-		status: (...args: Parameters<SignInSigningKeyAdmin['status']>): Promise<unknown> =>
-			node ? node.status(...args) : invokeRecovery(harness.miniflare, 'status', ...args),
-		activate: (...args: Parameters<SignInSigningKeyAdmin['activate']>): Promise<unknown> =>
-			node ? node.activate(...args) : invokeRecovery(harness.miniflare, 'activate', ...args),
-		stage: (...args: Parameters<SignInSigningKeyAdmin['stage']>): Promise<unknown> =>
-			node ? node.stage(...args) : invokeRecovery(harness.miniflare, 'stage', ...args),
-		retire: (...args: Parameters<SignInSigningKeyAdmin['retire']>): Promise<unknown> =>
-			node ? node.retire(...args) : invokeRecovery(harness.miniflare, 'retire', ...args),
-		revoke: (...args: Parameters<SignInSigningKeyAdmin['revoke']>): Promise<unknown> =>
-			node ? node.revoke(...args) : invokeRecovery(harness.miniflare, 'revoke', ...args),
-		rewrap: (...args: Parameters<SignInSigningKeyAdmin['rewrap']>): Promise<unknown> =>
-			node ? node.rewrap(...args) : invokeRecovery(harness.miniflare, 'rewrap', ...args),
-		fenceOldDatabase: (
-			...args: Parameters<SignInSigningKeyAdmin['fenceOldDatabase']>
-		): Promise<unknown> =>
-			node
-				? node.fenceOldDatabase(...args)
-				: invokeRecovery(harness.miniflare, 'fenceOldDatabase', ...args),
-		beginRecovery: (
-			...args: Parameters<SignInSigningKeyAdmin['beginRecovery']>
-		): Promise<unknown> =>
-			node
-				? node.beginRecovery(...args)
-				: invokeRecovery(harness.miniflare, 'beginRecovery', ...args),
-		completeRecovery: (
-			...args: Parameters<SignInSigningKeyAdmin['completeRecovery']>
-		): Promise<unknown> =>
-			node
-				? node.completeRecovery(...args)
-				: invokeRecovery(harness.miniflare, 'completeRecovery', ...args),
-		reSignOrganizationsForKeyChange: (
-			...args: Parameters<SignInSigningKeyAdmin['reSignOrganizationsForKeyChange']>
-		): Promise<unknown> =>
-			node
-				? node.reSignOrganizationsForKeyChange(...args)
-				: invokeRecovery(harness.miniflare, 'reSignOrganizationsForKeyChange', ...args),
+		status: (...args) => call('status', ...args),
+		runtimeSlotIdentity: (...args) => call('runtimeSlotIdentity', ...args),
+		initializeEmptyStore: (...args) => call('initializeEmptyStore', ...args),
+		stage: (...args) => call('stage', ...args),
+		activate: (...args) => call('activate', ...args),
+		retire: (...args) => call('retire', ...args),
+		revoke: (...args) => call('revoke', ...args),
+		rewrap: (...args) => call('rewrap', ...args),
+		fenceOldDatabase: (...args) => call('fenceOldDatabase', ...args),
+		beginRecovery: (...args) => call('beginRecovery', ...args),
+		replaceRecoveryStage: (...args) => call('replaceRecoveryStage', ...args),
+		stageRecoveryReplacement: (...args) => call('stageRecoveryReplacement', ...args),
+		completeRecovery: (...args) => call('completeRecovery', ...args),
+		reSignOrganizationsForKeyChange: (...args) => call('reSignOrganizationsForKeyChange', ...args),
+		transition: (...args) => call('transition', ...args),
 	};
 }

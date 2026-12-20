@@ -38,6 +38,8 @@ export const signInObservationSchema = z
 				'status',
 				'genesis',
 				'stage',
+				'stageRecoveryReplacement',
+				'replaceRecoveryStage',
 				'beginRecovery',
 				'completeRecovery',
 				'activate',

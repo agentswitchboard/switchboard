@@ -36,7 +36,10 @@ export function decodeSigningBytes(value: string): SigningBytes {
 	if (!/^[a-zA-Z0-9_-]+$/u.test(value)) throw new Error('Invalid base64url');
 	const binary = atob(value.replaceAll('-', '+').replaceAll('_', '/'));
 	const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-	if (encodeSigningBytes(bytes) !== value) throw new Error('Noncanonical base64url');
+	if (encodeSigningBytes(bytes) !== value) {
+		bytes.fill(0);
+		throw new Error('Noncanonical base64url');
+	}
 	return bytes;
 }
 export function u32be(value: number): SigningBytes {

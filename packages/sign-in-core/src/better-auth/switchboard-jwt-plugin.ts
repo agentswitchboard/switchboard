@@ -13,7 +13,7 @@ import {
 	signInAccessTokenType,
 	type SignInAkpJwksDocument,
 	type SignInPqCrypto,
-	type SignInKekDocument,
+	type SignInSlotInputs,
 	type SignInSigningKeyCustody,
 	type SwitchboardTokenSigner,
 	type SigningAudiences,
@@ -26,18 +26,20 @@ export interface SignInSigningServices {
 	readonly tokenSigner: SwitchboardTokenSigner;
 	readonly isWorkspaceResourceAudience: SigningAudiences['isWorkspaceResourceAudience'];
 	readonly pqCrypto: SignInPqCrypto;
-	readonly kekDocument: SignInKekDocument;
+	readonly slots: SignInSlotInputs;
+	readonly openFreshPrimaryDatabase: SignInDatabaseFactory;
 }
 export function createSignInSigningServices(input: {
 	configuration: SignInConfiguration;
 	openDatabase: SignInDatabaseFactory;
+	openFreshPrimaryDatabase: SignInDatabaseFactory;
 	platform: SignInPlatform;
 	store: SignInStore;
 	expectedDbIdentity: string;
 	pqCrypto: SignInPqCrypto;
-	kekDocument: SignInKekDocument;
+	slots: SignInSlotInputs;
 }): SignInSigningServices {
-	const { configuration, platform, pqCrypto, kekDocument } = input;
+	const { configuration, platform, pqCrypto, slots } = input;
 	const resources = workspaceResourcePorts(input.store);
 	const isWorkspaceResourceAudience = async (aud: string): Promise<boolean> =>
 		(await resources.read(aud)) !== null;
@@ -48,7 +50,14 @@ export function createSignInSigningServices(input: {
 		pqCrypto,
 		audiences: { ...configuration, isWorkspaceResourceAudience },
 	});
-	return { signingKeys, tokenSigner, isWorkspaceResourceAudience, pqCrypto, kekDocument };
+	return {
+		signingKeys,
+		tokenSigner,
+		isWorkspaceResourceAudience,
+		pqCrypto,
+		slots,
+		openFreshPrimaryDatabase: input.openFreshPrimaryDatabase,
+	};
 }
 
 export async function signProfileToken(

@@ -91,37 +91,43 @@ it('rejects unlisted profiles and protected overrides before reading custody', a
 	expect(read).not.toHaveBeenCalled();
 	expect(await signer.signToken(webInput)).toEqual({ ok: false, reason: 'uninitialized' });
 });
-it.each(['revoked', 'retired', 'fenced', 'recovering', 'grace'] as const)(
-	'watermark precedes signing and %s is checked before release',
-	async (mode) => {
-		const custody = await unitCustody();
-		const events: string[] = [];
-		const signing = vi.fn<typeof pqCrypto.signMlDsa65>(async (key, data) => {
-			events.push('sign');
-			const signature = await pqCrypto.signMlDsa65(key, data);
-			if (mode === 'fenced' || mode === 'recovering') custody.state.lifecycleMode = mode;
-			else custody.key.slot = mode;
-			return signature;
-		});
-		const signer = createSwitchboardTokenSigner({
-			platform,
-			pqCrypto: { ...pqCrypto, signMlDsa65: signing },
-			audiences,
-			custody: {
-				...custody,
-				advanceWatermark: async (input) => {
-					expect(input).toEqual({ kid, track: 'other', exp: issued + 300 });
-					events.push('committed');
-					return true;
-				},
+it.each([
+	'revoked',
+	'retired',
+	'fenced',
+	'recovering',
+	'keySetGeneration',
+	'restoreEpoch',
+	'grace',
+] as const)('watermark precedes signing and %s is checked before release', async (mode) => {
+	const custody = await unitCustody();
+	const events: string[] = [];
+	const signing = vi.fn<typeof pqCrypto.signMlDsa65>(async (key, data) => {
+		events.push('sign');
+		const signature = await pqCrypto.signMlDsa65(key, data);
+		if (mode === 'fenced' || mode === 'recovering') custody.state.lifecycleMode = mode;
+		else if (mode === 'restoreEpoch' || mode === 'keySetGeneration') custody.state[mode] += 1;
+		else custody.key.slot = mode;
+		return signature;
+	});
+	const signer = createSwitchboardTokenSigner({
+		platform,
+		pqCrypto: { ...pqCrypto, signMlDsa65: signing },
+		audiences,
+		custody: {
+			...custody,
+			advanceWatermark: async (input) => {
+				expect(input).toEqual({ kid, track: 'other', exp: issued + 300 });
+				events.push('committed');
+				return true;
 			},
-		});
-		const result = await signer.signToken(webInput);
-		expect(events).toEqual(['committed', 'sign']);
-		if (mode === 'grace') expect(result.ok).toBe(true);
-		else expect(result).toEqual({ ok: false, reason: 'signing-key-revoked-or-fenced' });
-	},
-);
+		},
+	});
+	const result = await signer.signToken(webInput);
+	expect(events).toEqual(['committed', 'sign']);
+	if (mode === 'grace') expect(result.ok).toBe(true);
+	else expect(result).toEqual({ ok: false, reason: 'signing-key-revoked-or-fenced' });
+});
 it.each(['revoked', 'retired'] as const)(
 	'refuses a valid signature immediately after its key becomes %s',
 	async (slot) => {

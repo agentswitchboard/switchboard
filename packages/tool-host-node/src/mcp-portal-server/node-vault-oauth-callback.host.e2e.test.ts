@@ -280,9 +280,7 @@ it.each(['connected', 'pending', 'wrong signature', 'private JWKS'] as const)(
 		onTestFinished(async () => await listener.close());
 		const settings = {
 			dbIdentity: syntheticUuidV7(706),
-			keyWrapKeks: [
-				{ kek_id: syntheticUuidV7(707), generation: 1, role: 'write', key_b64url: 'A'.repeat(43) },
-			],
+			keyWrapKekSlotA: { kek_id: syntheticUuidV7(707), generation: 1, key_b64url: 'A'.repeat(43) },
 			vaultOAuthSocketPath,
 			stateDirectory: join(root, 'state'),
 			centralSocketPath: join(root, 'signin.sock'),

@@ -459,9 +459,15 @@ async function keyChange(context: StorageCaseContext): Promise<unknown> {
 		...setup.props,
 		startDeadline: () => ({ signal: unreachedDeadline(), cancel: (): void => undefined }),
 		organizations: {
-			readyOrganizationIds: async () => ({
+			stampedOrganizationRecords: async () => ({
 				kind: 'available',
-				value: [inDoubt, idle, current],
+				value: [inDoubt, idle, current].map((id) => ({
+					id,
+					fleetState: 'ready' as const,
+					revisionState: null,
+					fleetStampSent: id === inDoubt ? 'pending' : null,
+					fleetStampSigningKeyId: id === current ? currentKey : retiredKey,
+				})),
 			}),
 		},
 	});

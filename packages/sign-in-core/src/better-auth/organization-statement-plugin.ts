@@ -17,6 +17,7 @@ import {
 	type OrganizationFleetCallReadiness,
 } from '#sign-in-core/organizations/organization-fleet-call';
 import {
+	keyChangeSchema,
 	reSignOrganizationsForKeyChange,
 	type OrganizationKeyChangeRun,
 } from '#sign-in-core/organizations/organization-key-change';
@@ -24,7 +25,7 @@ import type { OrganizationStampRenewalProps } from '#sign-in-core/organizations/
 import { organizationIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 
 const fleetCallSchema = z.strictObject({ organizationId: organizationIdSchema });
-const keyChangeSchema = z.strictObject({});
+
 type FleetCallEndpoint = ReturnType<
 	typeof createAuthEndpoint.serverOnly<
 		string,
@@ -179,15 +180,18 @@ export function createOrganizationStatementPlugin(
 			),
 			reSignOrganizationsForKeyChange: createAuthEndpoint.serverOnly(
 				{ method: 'POST', body: keyChangeSchema },
-				async () =>
-					reSignOrganizationsForKeyChange({
-						...(await stampRenewalProps(new AbortController().signal)),
-						organizations: props.store.organizations,
-						startDeadline: () =>
-							props.platform.deadlines.start(
-								props.configuration.organizationStampRenewalDeadlineMilliseconds,
-							),
-					}),
+				async (context) =>
+					reSignOrganizationsForKeyChange(
+						{
+							...(await stampRenewalProps(new AbortController().signal)),
+							organizations: props.store.organizations,
+							startDeadline: () =>
+								props.platform.deadlines.start(
+									props.configuration.organizationStampRenewalDeadlineMilliseconds,
+								),
+						},
+						context.body,
+					),
 			),
 		},
 	};

@@ -8,14 +8,23 @@ import type {
 	LifecycleOperation,
 	OperationReceipt,
 } from '#sign-in-core/signing-keys/custody-operations';
+import { MAX_RESERVATIONS_PER_KEK_GENERATION } from '#sign-in-core/signing-keys/dual-slot-kek-machine';
+import { authorizesRecoverySeal } from '#sign-in-core/signing-keys/independent-recovery-auth';
 import type { SignInDatabase } from '#sign-in-core/storage/models/sign-in-database';
-import { organization } from '#sign-in-core/storage/sign-in-schema';
 import {
+	organization,
+	organizationAuthorizationRevisions as revisions,
+} from '#sign-in-core/storage/sign-in-schema';
+import {
+	signInKekRotationOperations as rotations,
+	signInKekGenerationReservations as quotas,
+	signInKekDualSlotState as ledger,
 	signInSigningKeys as keys,
 	signInSigningKeyOperations as operations,
 	signInSigningKeyState as state,
 } from '#sign-in-core/storage/sign-in-signing-key-schema';
 interface BatchInput {
+	readonly writeSlot?: string | undefined;
 	readonly database: SignInDatabase;
 	readonly op: LifecycleOperation;
 	readonly expectedDbIdentity: string;
@@ -54,8 +63,12 @@ function eligibility(input: BatchInput): SQL {
  AND lifecycle_mode='recovering' AND recovery_staged_kid=${op.stagedKid})
  AND ${noActive} AND ${Number(input.verified)}=1
  AND EXISTS (SELECT 1 FROM ${keys} WHERE slot='staged' AND kid=${op.stagedKid} AND db_identity=${identity})`;
+	if (op.kind === 'replaceRecoveryStage')
+		return sql`EXISTS(SELECT 1 FROM ${state} WHERE ${scoped} AND lifecycle_mode='recovering' AND recovery_staged_kid=${op.failedStagedKid}) AND EXISTS(SELECT 1 FROM ${keys} WHERE slot='staged' AND kid=${op.failedStagedKid} AND db_identity=${identity})`;
 	const normal = sql`EXISTS (SELECT 1 FROM ${state} WHERE ${scoped} AND lifecycle_mode='normal')`;
 	switch (op.kind) {
+		case 'stageRecoveryReplacement':
+			return sql`${normal} AND ${noActive} AND NOT EXISTS(SELECT 1 FROM ${keys} WHERE slot='staged')`;
 		case 'stage':
 			return sql`${normal} AND ${roomForRotation} AND NOT EXISTS (SELECT 1 FROM ${keys} WHERE slot='staged')`;
 		case 'activate':
@@ -64,9 +77,9 @@ function eligibility(input: BatchInput): SQL {
 			const nowSec = Math.floor(input.now / 1000);
 			return sql`${normal} AND EXISTS (SELECT 1 FROM ${keys} WHERE slot='grace' AND kid=${op.kid}
  AND ${nowSec}>=max_other_exp_epoch_seconds+30 AND (${nowSec}>=max_statement_exp_epoch_seconds+30
- OR NOT EXISTS (SELECT 1 FROM ${organization}
- WHERE fleetState != 'ready' OR fleetStampSent IS NOT NULL OR fleetStampSigningKeyId IS NULL
- OR (fleetStampSigningKeyId=${op.kid} AND (fleetStampExpiresAt IS NULL OR fleetStampExpiresAt+30>${nowSec})))))`;
+ OR NOT EXISTS (SELECT 1 FROM ${organization} o LEFT JOIN ${revisions} r ON r.id=o.id
+ WHERE (r.state IS NULL OR r.state NOT IN ('stopped','deleted'))
+ AND (o.fleetStampSent IS NOT NULL OR o.fleetStampSigningKeyId=${op.kid}))))`;
 		}
 		case 'revoke':
 			return sql`${normal} AND EXISTS (SELECT 1 FROM ${keys} WHERE kid=${op.kid} AND slot IN ('active','staged','grace'))`;
@@ -81,12 +94,33 @@ function eligibility(input: BatchInput): SQL {
 	}
 }
 
+function reservationGuard(input: BatchInput): SQL {
+	const { op } = input;
+	const rotation = op.rotationId === undefined ? sql`1` : sql`operation_id=${op.rotationId}`;
+	if (!('sealedSeed' in op))
+		return op.rotationId === undefined
+			? sql`1`
+			: sql`EXISTS(SELECT 1 FROM ${ledger} WHERE ${rotation})`;
+	const row = op.sealedSeed.row;
+	const recovery =
+		op.kind === 'beginRecovery' ||
+		op.kind === 'replaceRecoveryStage' ||
+		op.kind === 'stageRecoveryReplacement' ||
+		(op.kind === 'rewrap' && op.recoveryAuthorization);
+	const phase = recovery
+		? sql`phase='recoveryFenced' AND ${Number(authorizesRecoverySeal(op.recoveryAuthorization, op, input.expectedDbIdentity))}=1`
+		: sql`phase IN ('steady','prepared','promoted','fenced','sweeping','drained')`;
+	return sql`EXISTS(SELECT 1 FROM ${ledger} WHERE singleton_slot='global' AND ${rotation} AND ${phase}
+ AND write_slot=${input.writeSlot ?? null} AND write_kek_id=${row.kekId} AND write_generation=${row.kekGeneration} AND write_fingerprint=${row.kekFingerprint} AND write_floor_generation<=${row.kekGeneration})
+ AND NOT EXISTS(SELECT 1 FROM ${state} WHERE min_kek_generation>${row.kekGeneration})
+ AND EXISTS(SELECT 1 FROM ${quotas} WHERE kek_id=${row.kekId} AND kek_generation=${row.kekGeneration} AND kek_fingerprint=${row.kekFingerprint} AND reservations_committed>=0 AND reservations_committed<${MAX_RESERVATIONS_PER_KEK_GENERATION})`;
+}
 export function buildCustodyBatch(input: BatchInput): CustodyBatch {
 	const { database, op, attemptId, now, expectedDbIdentity: identity } = input;
 	const claim = database
 		.insert(operations)
-		.select(sql`SELECT ${op.opId},${attemptId},${op.kind},${input.fingerprint},${op.adminRequestFingerprint ?? null},${JSON.stringify(input.receipt)},${now}
- WHERE NOT EXISTS (SELECT 1 FROM ${operations} WHERE op_id=${op.opId}) AND ${eligibility(input)}`)
+		.select(sql`SELECT ${op.opId},${attemptId},${op.kind},${input.fingerprint},${op.adminRequestFingerprint ?? null},${JSON.stringify({ ...input.receipt, ...(op.sourceKekId ? { sourceKekId: op.sourceKekId } : {}) })},${now}
+ WHERE NOT EXISTS (SELECT 1 FROM ${operations} WHERE op_id=${op.opId}) AND NOT EXISTS(SELECT 1 FROM ${rotations} WHERE op_id=${op.opId}) AND ${reservationGuard(input)} AND ${eligibility(input)}`)
 		.returning({ opId: operations.opId, attemptId: operations.attemptId });
 	// An earlier successful attempt with the same operation id cannot authorize this batch.
 	const won = sql`EXISTS (SELECT 1 FROM ${operations} WHERE op_id=${op.opId} AND attempt_id=${attemptId})`;
@@ -96,8 +130,26 @@ export function buildCustodyBatch(input: BatchInput): CustodyBatch {
 		group.push(statement);
 		counts.push(bound);
 	}
+	if ('sealedSeed' in op)
+		append(
+			database
+				.update(quotas)
+				.set({ reservationsCommitted: sql`reservations_committed+1`, updatedAt: now })
+				.where(sql`kek_id=${op.sealedSeed.row.kekId} AND ${won}`)
+				.returning({ id: quotas.id }),
+		);
 	function insertKey(
-		request: Extract<LifecycleOperation, { kind: 'genesis' | 'stage' | 'beginRecovery' }>,
+		request: Extract<
+			LifecycleOperation,
+			{
+				kind:
+					| 'genesis'
+					| 'stage'
+					| 'beginRecovery'
+					| 'stageRecoveryReplacement'
+					| 'replaceRecoveryStage';
+			}
+		>,
 		slot: 'active' | 'staged',
 	): void {
 		const row = request.sealedSeed.row;
@@ -109,7 +161,9 @@ export function buildCustodyBatch(input: BatchInput): CustodyBatch {
 				.returning({ kid: keys.kid }),
 		);
 	}
-	function changeState(change: Partial<typeof state.$inferInsert>): void {
+	function changeState(change: {
+		[Field in keyof typeof state.$inferInsert]?: (typeof state.$inferInsert)[Field] | SQL;
+	}): void {
 		append(
 			database
 				.update(state)
@@ -137,10 +191,32 @@ export function buildCustodyBatch(input: BatchInput): CustodyBatch {
 			append(
 				database
 					.insert(state)
-					.select(sql`SELECT 1,${identity},'normal',0,1,NULL,NULL,${now} WHERE ${won}`)
+					.select(
+						sql`SELECT 1,${identity},'normal',0,1,NULL,NULL,${now},${op.sealedSeed.row.kekGeneration},0 WHERE ${won}`,
+					)
 					.returning({ id: state.id }),
 			);
 			insertKey(op, 'active');
+			break;
+		case 'replaceRecoveryStage':
+			changeKeys(
+				{ slot: 'revoked', wrappedSeedB64url: null, kekId: null, revokedAt: now },
+				sql`kid=${op.failedStagedKid} AND slot='staged'`,
+			);
+			insertKey(op, 'staged');
+			changeState({
+				recoveryStagedKid: op.sealedSeed.row.kid,
+				keySetGeneration: op.expectedGen + 1,
+				minKekGeneration: sql`MAX(min_kek_generation,${op.sealedSeed.row.kekGeneration})`,
+				recoveryAttemptCount: sql`recovery_attempt_count+1`,
+			});
+			break;
+		case 'stageRecoveryReplacement':
+			insertKey(op, 'staged');
+			changeState({
+				keySetGeneration: op.expectedGen + 1,
+				minKekGeneration: sql`MAX(min_kek_generation,${op.sealedSeed.row.kekGeneration})`,
+			});
 			break;
 		case 'stage':
 			insertKey(op, 'staged');
