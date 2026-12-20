@@ -134,6 +134,7 @@ import { loadProofRateLimitBindings } from '#sign-in-test-support/test-fixtures/
 import type { SignInCapabilityRecord } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 import { retainRevisionJourneyEvidence } from '#sign-in-test-support/test-fixtures/revision-journey-evidence';
 import {
+	genesisRequest,
 	signingBindings,
 	recoveryCaller,
 	initializeWorkerKeys,
@@ -1194,7 +1195,14 @@ export async function startLocalAuthHarness(
 				observation.kind === 'request-limited' || observation.kind === 'request-limit-unavailable',
 		);
 		await recordTarget(readiness);
-		return observations;
+		// The fixture bootstrap is audited before any request under test.
+		return observations.filter(
+			(event) =>
+				event.kind !== 'signing-key-operation' ||
+				event.operation !== 'genesis' ||
+				event.opId !== genesisRequest.opId ||
+				event.outcome !== 'committed',
+		);
 	}
 	async function personToken(
 		email: string,

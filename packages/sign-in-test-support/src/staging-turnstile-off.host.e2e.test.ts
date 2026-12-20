@@ -74,6 +74,7 @@ it.each(turnstileModes)(
 		const harness = await startLocalAuthHarness({
 			host: 'cloudflare',
 			turnstile: { kind, issuer: productionShapedIssuer },
+			uninitializedSigningKeys: kind === 'disabled-for-staging',
 			turnstileSecret: 'published-test',
 		});
 		try {

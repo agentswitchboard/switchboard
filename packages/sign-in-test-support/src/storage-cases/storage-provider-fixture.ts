@@ -15,12 +15,14 @@ import {
 export function storageProviderProperties(
 	context: StorageCaseContext,
 	organizationId: string,
+	machineLogin?: SignInProviderProps['configuration']['machineLogin'],
 ): Omit<SignInProviderProps, 'authority' | 'generatedClientId'> {
 	const base = {
 		openDatabase: context.openDatabase,
 		store: context.store,
 		platform: context.platform,
 		configuration: signInConfigurationSchema.parse({
+			machineLogin,
 			issuer: 'https://storage-sign-in.invalid',
 			mode: 'private',
 			ownerEmail: storageCaseOwnerEmail,

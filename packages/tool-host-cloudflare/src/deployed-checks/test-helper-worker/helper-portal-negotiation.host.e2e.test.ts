@@ -123,7 +123,7 @@ it('negotiates with the actual deployed helper before an allowed portal call and
 	let runtime: Miniflare | undefined;
 	try {
 		// Arrange: real deployment templates, fresh synthetic signing key, two real Worker heaps.
-		const keys = await generateKeyPair('ES256', { extractable: true });
+		const keys = await generateKeyPair('ML-DSA-65', { extractable: true });
 		const configuration = privateDeployFileSchema.parse({
 			...privateDeployFixture(directory),
 			privateSigningJwk: await exportJWK(keys.privateKey),
@@ -265,6 +265,7 @@ it('negotiates with the actual deployed helper before an allowed portal call and
 			const token = await agentToken(configuration, { workspace: selected, agentId });
 			const audience = `${configuration.portalA.origin}/workspaces/${selected.workspaceId}/mcp`;
 			const verified = await jwtVerify(token, keys.publicKey, {
+				algorithms: ['ML-DSA-65'],
 				issuer: configuration.helper.origin,
 				audience,
 			});

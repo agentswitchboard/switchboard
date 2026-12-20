@@ -2,7 +2,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import {
 	centralAccountRequestSchema,
@@ -143,7 +143,8 @@ async function begin(directory: string): Promise<{ state: string; challenge: str
 it.each(['connected', 'pending', 'wrong signature', 'private JWKS'] as const)(
 	'completes a live cookie callback through Node Vault and reopens %s state',
 	async (outcome) => {
-		const root = await mkdtemp(join(tmpdir(), 'node-connector-'));
+		// Leave space for the listener's private bind name under the Unix socket path limit.
+		const root = await mkdtemp(tmpdir() + sep);
 		onTestFinished(async () => await rm(root, { recursive: true, force: true }));
 		await chmod(root, 0o700);
 		const { state, challenge } = await begin(root);
@@ -278,6 +279,10 @@ it.each(['connected', 'pending', 'wrong signature', 'private JWKS'] as const)(
 		});
 		onTestFinished(async () => await listener.close());
 		const settings = {
+			dbIdentity: syntheticUuidV7(706),
+			keyWrapKeks: [
+				{ kek_id: syntheticUuidV7(707), generation: 1, role: 'write', key_b64url: 'A'.repeat(43) },
+			],
 			vaultOAuthSocketPath,
 			stateDirectory: join(root, 'state'),
 			centralSocketPath: join(root, 'signin.sock'),

@@ -23,6 +23,7 @@ import {
 	wipeAndRestoreRequestStorage,
 	wipeRequestStorage,
 } from '#sign-in-test-support/fuzz/request-storage-snapshot';
+import { signingAdmin } from '#sign-in-test-support/signing-keys/admin-harness';
 import type { ControlledCentralStateSnapshot } from '#sign-in-test-support/test-fixtures/controlled-central-provisioning';
 import {
 	controlledSignInClock,
@@ -39,6 +40,7 @@ import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
 } from '#sign-in-test-support/test-fixtures/people-browser-login';
+import { genesisRequest } from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 import { createSoftwarePasskeyAuthenticator } from '#sign-in-test-support/test-fixtures/software-passkey-authenticator';
 import {
 	createSoftwareTotpAuthenticator,
@@ -205,7 +207,13 @@ export async function createRequestCaseFixture(props: {
 		} else {
 			if (canReuseBaseline && existingBaseline !== undefined)
 				nativeBaselineByHarness.delete(ownedHarness);
-			if (props.existingHarness !== undefined) await resetRequestHarness(harness);
+			if (props.existingHarness !== undefined) {
+				await resetRequestHarness(harness);
+				// Capture the initialized key and its receipt in the same baseline as the native users.
+				z.object({ kind: z.literal('committed') }).parse(
+					await signingAdmin(harness).initializeEmptyStore(genesisRequest),
+				);
+			}
 			ownerId = await signInConfirmedPeopleBrowser({ harness, email: ownerEmail });
 			organizationId = await ensureLocalOwnerOrganization(harness);
 			foreignOrganizationId = await requireId(

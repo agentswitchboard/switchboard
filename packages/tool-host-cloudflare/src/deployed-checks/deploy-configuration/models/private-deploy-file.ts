@@ -1,3 +1,8 @@
+import {
+	akpMlDsa65PublicJwkSchema,
+	validateAkpJwksDocument,
+	type SignInAkpJwksDocument,
+} from '@agent-collaboration/tool-access/contracts';
 import { z } from 'zod';
 
 import { expectedWorkspaceRecordsSchema } from '#worker-host/deployed-checks/deployed-check-suites/analytics-observations';
@@ -41,14 +46,16 @@ export const privateDeployFileSchema = z
 		analyticsDataset: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/u),
 		agentId: z.string().min(1),
 		otherAgentId: z.string().min(1),
-		signingKeyId: z.string().min(1),
-		privateSigningJwk: z.strictObject({
-			kty: z.literal('EC'),
-			crv: z.literal('P-256'),
-			['x']: z.string().min(1),
-			['y']: z.string().min(1),
-			['d']: z.string().min(1),
-		}),
+		signingKeyId: akpMlDsa65PublicJwkSchema.unwrap().shape.kid,
+		privateSigningJwk: akpMlDsa65PublicJwkSchema
+			.unwrap()
+			.pick({ kty: true, alg: true, pub: true })
+			.extend({
+				priv: z
+					.string()
+					.length(43)
+					.regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u),
+			}),
 		admissionSecret: z.string().min(16),
 		access: z.strictObject({
 			clientId: z.string().min(1),
@@ -84,6 +91,14 @@ export const privateDeployFileSchema = z
 			});
 	});
 export type PrivateDeployFile = z.infer<typeof privateDeployFileSchema>;
+/** One ephemeral issuer per helper run. Publish only the public projection. */
+export function helperPublicJwks(configuration: PrivateDeployFile): SignInAkpJwksDocument {
+	const { kty, alg, pub } = configuration.privateSigningJwk;
+	return validateAkpJwksDocument({
+		key_set_order: { restore_epoch: 0, generation: 1 },
+		keys: [{ kty, alg, pub, kid: configuration.signingKeyId, use: 'sig' }],
+	});
+}
 export type PrivateOrganization = z.infer<typeof privateOrganizationSchema>;
 export type PrivateWorkspace = z.infer<typeof privateWorkspaceSchema>;
 

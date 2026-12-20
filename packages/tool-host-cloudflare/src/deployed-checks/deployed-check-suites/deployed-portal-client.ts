@@ -54,8 +54,8 @@ export async function agentToken(
 	const agentId = options.agentId ?? configuration.agentId;
 	const now = Math.floor(Date.now() / 1000);
 	const key = options.forged
-		? (await generateKeyPair('ES256')).privateKey
-		: await importJWK(configuration.privateSigningJwk, 'ES256');
+		? (await generateKeyPair('ML-DSA-65')).privateKey
+		: await importJWK(configuration.privateSigningJwk, 'ML-DSA-65');
 	return new SignJWT({
 		iss: configuration.helper.origin,
 		sub: agentId,
@@ -73,7 +73,7 @@ export async function agentToken(
 		organization_id: (options.workspace ?? configuration.workspaces[0]).organizationId,
 		...options.changes,
 	})
-		.setProtectedHeader({ alg: 'ES256', kid: configuration.signingKeyId, typ: 'at+jwt' })
+		.setProtectedHeader({ alg: 'ML-DSA-65', kid: configuration.signingKeyId, typ: 'at+jwt' })
 		.sign(key);
 }
 export async function portalRpc(

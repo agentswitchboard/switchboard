@@ -1,3 +1,4 @@
+import { signInAkpJwksDocumentSchema } from '@agent-collaboration/tool-access/contracts';
 import { z } from 'zod';
 
 export const helperWorkspacesSchema = z.record(
@@ -8,21 +9,7 @@ export const helperWorkspacesSchema = z.record(
 		credential: z.string().min(16),
 	}),
 );
-export const publicJwksSchema = z.strictObject({
-	keys: z
-		.array(
-			z.strictObject({
-				kty: z.literal('EC'),
-				crv: z.literal('P-256'),
-				['x']: z.string().min(1),
-				['y']: z.string().min(1),
-				kid: z.string().min(1),
-				alg: z.literal('ES256'),
-				use: z.literal('sig'),
-			}),
-		)
-		.min(1),
-});
+export const publicJwksSchema = signInAkpJwksDocumentSchema;
 export const admissionInputSchema = z.discriminatedUnion('state', [
 	z.strictObject({
 		workspaceId: z.uuid(),

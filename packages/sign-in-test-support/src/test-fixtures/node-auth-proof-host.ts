@@ -58,6 +58,7 @@ import { handleIntrospectionClientFixture } from '#sign-in-test-support/test-fix
 import { readMachineRefreshSigningProbe } from '#sign-in-test-support/test-fixtures/machine-refresh-signing-clock';
 import {
 	requireSignedAgentProjection,
+	withIntrospectionHold,
 	withNativeSigningObservation,
 } from '#sign-in-test-support/test-fixtures/native-signature-observer';
 import {
@@ -486,6 +487,16 @@ export async function startNodeAuthProofHost(props: {
 			() => configuration,
 		);
 		if (introspectionFixture !== null) return introspectionFixture;
+		const verificationHold = request.headers.get('x-auth-proof-hold-verified-token');
+		if (pathname === '/api/auth/oauth2/introspect' && verificationHold)
+			return withIntrospectionHold(
+				() => createSignInHttpHandler(configuration, { deferAfterResponse })(request),
+				async () => {
+					await barrier('hold', 'arrive', verificationHold, {
+						point: 'provider-signature-verified',
+					});
+				},
+			);
 		const organizationRead = readOrganizationReadProbe(request);
 		if (organizationRead !== null)
 			return createSignInHttpHandler(
