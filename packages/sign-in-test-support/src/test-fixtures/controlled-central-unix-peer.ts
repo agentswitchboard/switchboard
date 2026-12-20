@@ -12,7 +12,9 @@ export async function startControlledCentralUnixPeer(
 	readonly socketPath: string;
 	readonly close: () => Promise<void>;
 }> {
-	const directory = await mkdtemp(join(tmpdir(), 'central-'));
+	const socketRoot =
+		Buffer.byteLength(join(tmpdir(), 'central-XXXXXX', 'central.sock')) < 100 ? tmpdir() : '/tmp';
+	const directory = await mkdtemp(join(socketRoot, 'central-'));
 	await chmod(directory, 0o700);
 	const socketPath = join(directory, 'central.sock');
 	const server = createServer((incoming: IncomingMessage, outgoing: ServerResponse): void => {

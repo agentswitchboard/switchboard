@@ -24,7 +24,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import { dispatchSigningRecovery } from '@agent-collaboration/sign-in-core/better-auth';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { ScenarioContext } from '#sign-in-test-support/signing-keys/custody-scenarios';
@@ -55,6 +55,19 @@ function material(generation: number): SignInKekSlotEntry {
 		key_b64url: encodeSigningBytes(new Uint8Array(32).fill(generation)),
 	};
 }
+const revisionRow = (
+	orgId: string,
+	revisionState: 'active' | 'stopped' | 'deleted',
+): typeof revisions.$inferInsert => ({
+	id: orgId,
+	state: revisionState,
+	revision: 1,
+	permissionPolicyDigest: 'a'.repeat(64),
+	nextAttemptAt: 0,
+	createdAt: 0,
+	updatedAt: 0,
+});
+
 interface Journey {
 	context: ScenarioContext;
 	platform: SignInPlatform;
@@ -95,17 +108,9 @@ async function reconciliation({ context, platform, signer, kid }: Journey): Prom
 		beforeAnswer?.maxStatementExpEpochSeconds === statement.claims.exp,
 		'watermark before answer',
 	);
-	await db.insert(revisions).values(
-		['stopped', 'deleted'].map((value, index) => ({
-			id: id(23 + index),
-			state: value === 'stopped' ? ('stopped' as const) : ('deleted' as const),
-			revision: 1,
-			permissionPolicyDigest: 'a'.repeat(64),
-			nextAttemptAt: 0,
-			createdAt: 0,
-			updatedAt: 0,
-		})),
-	);
+	await db
+		.insert(revisions)
+		.values([revisionRow(id(23), 'stopped'), revisionRow(id(24), 'deleted')]);
 	const run = (
 		mode: 'recovery' | 'routine-retire',
 	): ReturnType<typeof reSignOrganizationsForKeyChange> =>
@@ -198,8 +203,9 @@ export async function runDualSlotHistory(
 ): Promise<string> {
 	const { old, pqCrypto } = context;
 	const db = old.openDatabase();
+	let nowSeconds = issued;
 	const platform: SignInPlatform = {
-		...createWebSignInCapabilities({ now: () => epochMillisecondsSchema.parse(issued * 1000) }),
+		...createWebSignInCapabilities({ now: () => epochMillisecondsSchema.parse(nowSeconds * 1000) }),
 		runAtomically: old.runAtomically,
 		log: () => undefined,
 		requestLimiter: { allow: async () => ({ kind: 'allowed' }) },
@@ -244,6 +250,8 @@ export async function runDualSlotHistory(
 			.object({ kind: z.string(), reason: z.string().optional() })
 			.parse(await call('transition', { kind, predecessorOperationId, opId: next(), ...fields }));
 		check(result.kind === expected, [kind, expected, result.kind, result.reason].join(' '));
+		if (kind === 'completeRecovery' && expected === 'guard-rejected')
+			check(result.reason === 'IncompleteInventory', 'wrong recovery inventory refusal');
 	}
 	const probe = (): ReturnType<typeof custody.kekStore.runtimeSlotIdentity> =>
 		custody.kekStore.runtimeSlotIdentity();
@@ -257,12 +265,16 @@ export async function runDualSlotHistory(
 		return release(journey, history === 'staleControl');
 	const previous = await signer.signToken(webInput);
 	check(previous.ok, 'initial token');
-	const finish = async (): Promise<void> =>
-		rotate('completeRecovery', {
-			verifiedInventoryComplete: true,
-			verifiedIssuanceAndReconciliation: true,
-			runtimeSlotProbeProof: await probe(),
-		});
+	const finish = async (expected = 'committed'): Promise<void> =>
+		rotate(
+			'completeRecovery',
+			{
+				verifiedInventoryComplete: true,
+				verifiedIssuanceAndReconciliation: true,
+				runtimeSlotProbeProof: await probe(),
+			},
+			expected,
+		);
 	const writerLoss = async (): Promise<void> =>
 		rotate('enterRecoveryFence', {
 			externalRecoveryEpoch: 1,
@@ -372,6 +384,20 @@ export async function runDualSlotHistory(
 	} else await promote();
 	await apply('rewrap', { opId: operation, kid, expectedGen: 1 }, 'operation-id-reused');
 	if (history === 'intact') {
+		const statement = profileExamples[0];
+		check(statement?.profile === 'organization-statement', 'statement profile');
+		const ready = id(80);
+		const pending = id(81);
+		const signStamp = async (orgId: string): Promise<string> => {
+			const signed = await signer.signToken({
+				...statement,
+				claims: { ...statement.claims, sub: orgId, organization_id: orgId },
+			});
+			check(signed.ok && signed.kid === kid, 'statement under the future grace key');
+			return signed.token;
+		};
+		const readyStamp = await signStamp(ready);
+		const pendingStamp = await signStamp(pending);
 		const lost = await apply('stage', { expectedGen: 1 });
 		await apply('activate', { expectedGen: 2, stagedKid: lost });
 		delete slots.slotB;
@@ -422,7 +448,72 @@ export async function runDualSlotHistory(
 		);
 		check(!/wrappedSeed|key_b64url/u.test(JSON.stringify(status)), 'nonsecret status');
 		delete slots.slotA;
+
+		const stopped = id(82);
+		const deleted = id(83);
+		const orgIds = [ready, pending, stopped, deleted];
+		await db.insert(organization).values(
+			orgIds.map((orgId) => ({
+				id: orgId,
+				name: orgId,
+				slug: orgId,
+				createdAt: new Date(issued * 1000),
+				fleetState: orgId === pending ? 'settingUp' : 'ready',
+				fleetStampSigningKeyId: orgId === ready ? lost : kid,
+			})),
+		);
+		await db
+			.insert(revisions)
+			.values([revisionRow(stopped, 'stopped'), revisionRow(deleted, 'deleted')]);
+		// The runner presents a complete inventory even while the database disagrees.
+		await finish('guard-rejected');
+		await db.insert(revisions).values(revisionRow(ready, 'active'));
+		await finish('guard-rejected');
+		await db
+			.update(organization)
+			.set({ fleetStampSigningKeyId: newKid, fleetStampSent: readyStamp })
+			.where(eq(organization.id, ready));
+		await finish('guard-rejected');
+		check(
+			(await custody.kekStore.readDualSlotState()).phase === 'recoveryFenced',
+			'premature recovery',
+		);
+		await db.update(organization).set({ fleetStampSent: null }).where(eq(organization.id, ready));
 		await finish();
+		check((await custody.kekStore.readDualSlotState()).phase === 'steady', 'recovery still fenced');
+
+		// The same setup stamp that can survive recovery must block routine retirement.
+		const snapshot = await custody.readFreshCustodySnapshot();
+		const grace = snapshot.keys.find((row) => row.kid === kid);
+		check(grace?.slot === 'grace' && snapshot.state?.lifecycleMode === 'normal', 'expected grace');
+		nowSeconds = grace.maxOtherExpEpochSeconds + 30;
+		check(nowSeconds < grace.maxStatementExpEpochSeconds + 30, 'statement protection expired');
+		const expectedGen = snapshot.state.keySetGeneration;
+		async function blockedRetirement(): Promise<void> {
+			const outcome = await custody.retire({ opId: next(), kid, expectedGen });
+			check(
+				outcome.kind === 'guard-rejected' && outcome.reason === 'stale-or-ineligible',
+				'live stamp must block retirement',
+			);
+		}
+		await blockedRetirement();
+		await db.insert(revisions).values(revisionRow(pending, 'active'));
+		await blockedRetirement();
+		await db
+			.update(organization)
+			.set({ fleetStampSigningKeyId: null, fleetStampSent: pendingStamp })
+			.where(eq(organization.id, pending));
+		await blockedRetirement();
+		await db.update(revisions).set({ state: 'stopped' }).where(eq(revisions.id, pending));
+		const retired = await custody.retire({ opId: next(), kid, expectedGen });
+		check(retired.kind === 'committed', 'terminal stamps must permit early retirement');
+		const [tombstone] = await db.select().from(keys).where(eq(keys.kid, kid));
+		check(
+			tombstone?.slot === 'retired' && tombstone.statementReSignVerifiedAt === nowSeconds * 1000,
+			'early retirement not recorded',
+		);
+		await db.delete(revisions).where(inArray(revisions.id, orgIds));
+		await db.delete(organization).where(inArray(organization.id, orgIds));
 		return history;
 	}
 	await rotate('startSweep');
