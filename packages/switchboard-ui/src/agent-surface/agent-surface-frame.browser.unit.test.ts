@@ -779,7 +779,7 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 			expect(main.contains(surface())).toBe(true);
 			expect(getComputedStyle(surface()).position).toBe('relative');
 			expect(surface().dataset['agentPresentation']).toBe('pane');
-			expect(getComputedStyle(surface(), '::before').width).toBe('2px');
+			expect(getComputedStyle(surface(), '::before').width).toBe('10px');
 			expect(requireElement('[data-agent-surface-exchange]').clientHeight).toBeGreaterThan(190);
 			const input = requireElement('[data-agent-surface-autofocus]');
 			const tabBar = requireElement('[data-sb-phone-tab-bar]');
@@ -878,4 +878,22 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		expect(surface().dataset['agentLocation']).toBe('docked');
 		await expect.element(page.getByRole('button', { name: 'Agent location' })).toBeVisible();
 	});
+});
+
+it('opens a static phone pane and connector with reduced motion', async () => {
+	const session = cdp();
+	if (!canSendBrowserCommand(session)) throw new Error('Missing media emulation');
+	await session.send('Emulation.setEmulatedMedia', {
+		features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+	});
+	try {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		mountHarness();
+		await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
+		expect(surface().dataset['agentTier']).toBe('phone');
+		expect(getComputedStyle(surface()).animationName).toBe('none');
+		expect(getComputedStyle(surface(), '::before').animationName).toBe('none');
+	} finally {
+		await session.send('Emulation.setEmulatedMedia', { features: [] });
+	}
 });

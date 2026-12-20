@@ -383,7 +383,12 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				assignDocument(new URL(href, appOrigin).href);
 				return;
 			}
-			void router.navigate({ to: href });
+			const destination = new URL(href, location.origin);
+			void router.navigate({
+				to: destination.pathname,
+				search: Object.fromEntries(destination.searchParams),
+				hash: destination.hash.slice(1),
+			});
 		};
 		const extraNavItems: ShellExtraNavDescriptor[] = [];
 		for (const item of extraRoutes) {
@@ -461,7 +466,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		createRoute({
 			getParentRoute: () => root,
 			path: entry.path,
-			shouldReload: true,
+			shouldReload: entry.path === '/me' ? ({ cause }) => cause !== 'stay' : true,
 			loader: async ({ location: destination, abortController }): Promise<SignedInRouteAnswer> => {
 				if (disposed || session?.store.isActive() === false) return { kind: 'refused' };
 				const first = bootstrap;

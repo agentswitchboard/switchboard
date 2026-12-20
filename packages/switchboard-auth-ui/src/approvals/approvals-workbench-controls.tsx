@@ -1,5 +1,5 @@
 import { Alert, AlertDescription, Button, Spinner } from '@agent-collaboration/switchboard-ui';
-import { cn } from 'cn';
+import { TopbarRefreshButton } from '@agent-collaboration/switchboard-ui/shell';
 import { ChevronDownIcon, RefreshCwIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
@@ -61,34 +61,24 @@ export function RefreshApprovals(props: {
 	readonly refreshing: boolean;
 	readonly onRefresh: () => void;
 }): ReactElement {
-	if (props.iconOnly) {
+	if (props.iconOnly || !props.compactOnPhone)
 		return (
-			<Button
-				type="button"
-				variant="topbar-control"
-				size="phone-control"
-				phoneHitbox
-				disabled={props.refreshing}
-				onClick={props.onRefresh}
-			>
-				<RefreshCwIcon
-					className={cn('size-4', props.refreshing && 'animate-spin motion-reduce:animate-none')}
-					aria-hidden="true"
-				/>
-				<span className="sr-only">Refresh</span>
-			</Button>
+			<TopbarRefreshButton
+				iconOnly={Boolean(props.iconOnly)}
+				refreshing={props.refreshing}
+				onRefresh={props.onRefresh}
+			/>
 		);
-	}
 	return (
 		<Button
 			type="button"
-			size={props.compactOnPhone ? 'xs' : 'sm'}
+			size="xs"
 			variant="secondary"
 			disabled={props.refreshing}
 			onClick={props.onRefresh}
 		>
 			<RefreshCwIcon className="size-3.5" aria-hidden="true" />
-			<span className={props.compactOnPhone ? 'max-sm:sr-only' : undefined}>Refresh</span>
+			<span className="max-sm:sr-only">Refresh</span>
 		</Button>
 	);
 }

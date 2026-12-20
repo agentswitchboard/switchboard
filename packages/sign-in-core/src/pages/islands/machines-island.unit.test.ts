@@ -11,6 +11,7 @@ import {
 	type PublishedAgentLocation,
 } from './agent-surface/use-agent-location';
 import { usePublishedValue } from './island-subscriptions';
+import { SignedInAppShell } from './live-switchboard-shell';
 import { renderMachinesIsland } from './machines-island';
 import {
 	scriptedCentral,
@@ -108,8 +109,12 @@ async function mount(central: ScriptedCentral, id = organizationId): Promise<voi
 					createElement(
 						Suspense,
 						{ fallback: 'Loading route' },
-						renderMachinesIsland(state),
-						createElement(MachineLocationReader),
+						createElement(
+							SignedInAppShell,
+							{ navigation: state.navigation },
+							renderMachinesIsland(state),
+							createElement(MachineLocationReader),
+						),
 					),
 				),
 			),
@@ -154,7 +159,17 @@ it('drops the old cursor page while Refresh is outstanding and keeps Load more l
 	await mount(central);
 	await click('Load more');
 	expect(reads).toBe(2);
+	const refreshButton = element(
+		'[data-sb-top-bar="desktop"] button:has(.lucide-refresh-cw)',
+		HTMLButtonElement,
+	);
+	expect(refreshButton.disabled).toBe(false);
+	expect(refreshButton.hasAttribute('aria-busy')).toBe(false);
+	expect(refreshButton.querySelector('.animate-spin')).toBeNull();
 	await click('Refresh');
+	expect(refreshButton.disabled).toBe(true);
+	expect(refreshButton.getAttribute('aria-busy')).toBe('true');
+	expect(refreshButton.querySelector('.animate-spin')).not.toBeNull();
 	await act(async () => oldPage.resolve());
 	expect(reads).toBe(3);
 	expect(document.body.textContent).not.toContain('Laptop');
@@ -222,6 +237,37 @@ it('retires pending pages when the organization changes', async () => {
 	await act(async () => pending.resolve());
 	expect(document.body.textContent).toContain('Next office');
 	expect(document.body.textContent).not.toContain('Laptop');
+});
+
+it('locks both refresh controls without spinning during an allowance update', async () => {
+	const pending = Promise.withResolvers<void>();
+	const central = scriptedCentral({
+		reply: ({ call }) => ({
+			kind: 'answer',
+			body:
+				call === 'listOrganizationMachines'
+					? first
+					: call === 'setMachineWorkspaceAllowance'
+						? { result: 'applied', allowance: { workspaceId, state: 'active', updatedAtMillis: 3 } }
+						: catalog,
+		}),
+		holdReply: ({ call }) =>
+			call === 'setMachineWorkspaceAllowance' ? pending.promise : undefined,
+	});
+	await mount(central);
+	await act(async () =>
+		element('[aria-label="Studio"] button[aria-label="Design"]', HTMLButtonElement).click(),
+	);
+	const controls = Array.from(
+		document.querySelectorAll<HTMLButtonElement>('[data-sb-top-bar] button'),
+	).filter((button) => button.textContent === 'Refresh');
+	expect(controls).toHaveLength(2);
+	for (const button of controls) {
+		expect(button.disabled).toBe(true);
+		expect(button.hasAttribute('aria-busy')).toBe(false);
+	}
+	await act(async () => pending.resolve());
+	for (const button of controls) expect(button.disabled).toBe(false);
 });
 
 it('deduplicates enrollments and reconciles a toggle and revoke without losing the next page', async () => {

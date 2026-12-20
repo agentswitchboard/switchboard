@@ -37,6 +37,7 @@ import {
 	AgentSurfaceWorkbenchBridgeProvider,
 	type AgentSurfaceWorkbenchSlots,
 } from './agent-surface-workbench-bridge';
+import { AgentWorkingGlyph } from './agent-working-glyph';
 
 type HostModule = { default: typeof AgentSurfaceHost };
 let hostPromise: Promise<HostModule> | undefined;
@@ -149,12 +150,12 @@ function DeferredAgentAskShell(props: {
 								type="button"
 								shape="pill"
 								size="icon-xs"
-								aria-label="Send"
+								aria-label={props.pending ? 'Agent is thinking' : 'Send'}
 								disabled={props.pending || !text.trim()}
 								onMouseDown={(event) => event.preventDefault()}
 								onClick={props.submit}
 							>
-								<ArrowUpIcon aria-hidden="true" />
+								{props.pending ? <AgentWorkingGlyph /> : <ArrowUpIcon aria-hidden="true" />}
 							</Button>
 						</div>
 						{text.length > 0 ? (

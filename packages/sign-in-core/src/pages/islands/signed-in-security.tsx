@@ -2,7 +2,16 @@ import type {
 	KnownPasskeySummary,
 	PasskeyListItem,
 } from '@agent-collaboration/switchboard-auth-ui';
-import { useState, useCallback, useMemo, type ReactElement } from 'react';
+import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
+import {
+	lazy,
+	Suspense,
+	useSyncExternalStore,
+	useState,
+	useCallback,
+	useMemo,
+	type ReactElement,
+} from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
@@ -14,18 +23,86 @@ import {
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
+import { noSnapshot } from './island-subscriptions';
+import { usePersonLinkStore } from './person-link-store';
+
+const OrganizationSigningKeys = lazy(() => import('./organization-admin-signing-keys'));
+export type SecurityTab = 'personal' | 'signing-keys';
+
 export function SignedInSecurity(props: {
+	readonly tab?: string | null;
+	readonly onSelectTab?: (tab: SecurityTab) => void;
 	readonly navigation: SignedInNavigationState;
 	readonly passkeyPorts: PasskeyManagementPorts;
 	readonly linkedAccountsPorts: LinkedAccountsPorts;
 	/** Central's person link: the shell's composer posts and nudges over it. */
 	readonly personLink?: PersonLinkCallPorts;
 }): ReactElement {
-	const { navigation, passkeyPorts } = props;
+	const { navigation, passkeyPorts, tab, onSelectTab } = props;
+	const store = usePersonLinkStore();
+	const canShowOrganizationKeys =
+		navigation.showOrganizationAdmin &&
+		store !== null &&
+		store.getSnapshot().organizationId === navigation.activeOrganization.organizationId;
+	const [localTab, setLocalTab] = useState<SecurityTab>('personal');
+	const selectTab = onSelectTab ?? setLocalTab;
+	const activeTab =
+		canShowOrganizationKeys && (tab === undefined ? localTab : tab) === 'signing-keys'
+			? 'signing-keys'
+			: 'personal';
+	const stripUnavailableTab = useCallback(() => {
+		if (!canShowOrganizationKeys) {
+			if (tab === 'signing-keys' && onSelectTab) onSelectTab('personal');
+			else if (
+				tab === undefined &&
+				new URLSearchParams(window.location.search).get('tab') === 'signing-keys'
+			) {
+				const url = new URL(window.location.href);
+				url.searchParams.delete('tab');
+				window.history.replaceState(window.history.state, '', url);
+			}
+		}
+		return (): void => {};
+	}, [canShowOrganizationKeys, tab, onSelectTab]);
+	useSyncExternalStore(stripUnavailableTab, noSnapshot, noSnapshot);
+	const [refreshSlot, setRefreshSlot] = useState<HTMLDivElement | null>(null);
+	const [phoneRefreshSlot, setPhoneRefreshSlot] = useState<HTMLDivElement | null>(null);
+	const refreshHost = useMemo(() => <div ref={setRefreshSlot} />, []);
+	const phoneRefreshHost = useMemo(
+		() => <div className="contents" ref={setPhoneRefreshSlot} />,
+		[],
+	);
+	const switcher = useMemo(
+		() =>
+			canShowOrganizationKeys ? (
+				<Tabs
+					value={activeTab}
+					onValueChange={(value) => {
+						if (value === 'personal' || value === 'signing-keys') selectTab(value);
+					}}
+				>
+					<TabsList layout="fit" aria-label="Security view">
+						<TabsTrigger phoneHitbox size="sm" value="personal">
+							Personal
+						</TabsTrigger>
+						<TabsTrigger phoneHitbox size="sm" value="signing-keys">
+							Organization keys
+						</TabsTrigger>
+					</TabsList>
+				</Tabs>
+			) : null,
+		[activeTab, canShowOrganizationKeys, selectTab],
+	);
+	const [passkeysLoaded, setPasskeysLoaded] = useState(false);
+
 	const [loadedPasskeys, setLoadedPasskeys] = useState<readonly KnownPasskeySummary[]>([]);
+	const hasEnrolledPasskey = passkeysLoaded
+		? loadedPasskeys.length > 0
+		: navigation.hasEnrolledPasskey === true;
 	const [passkeyRefreshVersion, setPasskeyRefreshVersion] = useState(0);
 
 	const handlePasskeysChanged = useCallback((items: readonly PasskeyListItem[]): void => {
+		setPasskeysLoaded(true);
 		setLoadedPasskeys(
 			items.map((item) => ({
 				id: item.id,
@@ -51,6 +128,9 @@ export function SignedInSecurity(props: {
 
 	return (
 		<LiveSwitchboardShell
+			topbarTitleSlot={switcher}
+			topbarRightSlot={activeTab === 'signing-keys' ? refreshHost : null}
+			phoneTopbarRightSlot={activeTab === 'signing-keys' ? phoneRefreshHost : null}
 			navigation={navigation}
 			knownPasskeys={loadedPasskeys}
 			passkeyPorts={agentPasskeyPorts}
@@ -71,12 +151,26 @@ export function SignedInSecurity(props: {
 						: ['removePasskey']
 				}
 			/>
-			<LiveSecurityView
-				passkeyPorts={passkeyPorts}
-				linkedAccountsPorts={props.linkedAccountsPorts}
-				onPasskeysChanged={handlePasskeysChanged}
-				refreshVersion={passkeyRefreshVersion}
-			/>
+			{switcher ? <div className="sm:hidden">{switcher}</div> : null}
+			{activeTab === 'signing-keys' && store ? (
+				<Suspense fallback={<p role="status">Loading signing keys…</p>}>
+					<OrganizationSigningKeys
+						store={store}
+						organizationName={navigation.activeOrganization.organizationName}
+						enrolled={hasEnrolledPasskey}
+						onOpenPasskeySetup={() => selectTab('personal')}
+						refreshSlot={refreshSlot}
+						phoneRefreshSlot={phoneRefreshSlot}
+					/>
+				</Suspense>
+			) : (
+				<LiveSecurityView
+					passkeyPorts={passkeyPorts}
+					linkedAccountsPorts={props.linkedAccountsPorts}
+					onPasskeysChanged={handlePasskeysChanged}
+					refreshVersion={passkeyRefreshVersion}
+				/>
+			)}
 		</LiveSwitchboardShell>
 	);
 }

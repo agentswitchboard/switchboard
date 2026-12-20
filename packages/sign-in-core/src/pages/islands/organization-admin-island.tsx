@@ -7,7 +7,6 @@ import type {
 import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { useRouter } from '@tanstack/react-router';
-import { KeyRoundIcon } from 'lucide-react';
 import {
 	lazy,
 	useMemo,
@@ -228,15 +227,9 @@ export function withoutHiddenBoardWorkspaces(
 	return previous.filter((workspace) => !hiddenWorkspaceIds.has(workspace.workspaceId));
 }
 
-type AdminSubTab = WorkspacesSubTab | 'signing-keys';
-const LazyOrganizationAdminSigningKeys = lazy(
-	async () => import('./organization-admin-signing-keys'),
-);
-export function signingKeyTabIds(owner: boolean): readonly 'signing-keys'[] {
-	return owner ? ['signing-keys'] : [];
-}
+const signingKeysDestination = '/me?tab=signing-keys';
 function WorkspaceRoute(props: {
-	readonly authOrigin?: string | undefined;
+	readonly redirectToSigningKeys?: () => void;
 	readonly machines?: OrganizationAdminProps['machines'];
 	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }> & {
 		readonly navigation?: SignedInNavigationState;
@@ -264,13 +257,10 @@ function WorkspaceRoute(props: {
 	);
 	const owner = canJoinWorkspacesAsOwnerForState(state);
 	const [initialSubTab] = useState(() =>
-		readWorkspacesSubTab(
-			typeof window === 'undefined' ? '' : window.location.search,
-			signingKeyTabIds(owner),
-		),
+		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
 	);
 	// Boards & Inbox is a multi-pane Workbench that uses the full width; Manage keeps the column.
-	const [activeSubTab, setActiveSubTab] = useState<AdminSubTab>(initialSubTab);
+	const [activeSubTab, setActiveSubTab] = useState<WorkspacesSubTab>(initialSubTab);
 
 	const handleWorkspacesChanged = useCallback(
 		(
@@ -301,9 +291,18 @@ function WorkspaceRoute(props: {
 	const [directory] = useState(() => createIslandStore(''));
 
 	const store = usePersonLinkStore();
+	const { redirectToSigningKeys } = props;
+	const legacySigningKeys =
+		typeof window !== 'undefined' &&
+		new URLSearchParams(window.location.search).get('tab') === 'signing-keys';
 	const subscribeBoards = useCallback(
 		(notify: () => void) => {
 			const unsubscribe = directory.subscribe(notify);
+			if (legacySigningKeys) {
+				if (redirectToSigningKeys) redirectToSigningKeys();
+				else location.assign(signingKeysDestination);
+				return unsubscribe;
+			}
 			if (initialDraft && readCreateWorkspaceDraftFromSearch(window.location.search) !== null) {
 				window.history.replaceState(
 					window.history.state,
@@ -339,14 +338,24 @@ function WorkspaceRoute(props: {
 				unsubscribe();
 			};
 		},
-		[activeSubTab, boardWorkspaces, store, owner, handleWorkspacesChanged, initialDraft, directory],
+		[
+			activeSubTab,
+			boardWorkspaces,
+			store,
+			owner,
+			handleWorkspacesChanged,
+			initialDraft,
+			directory,
+			legacySigningKeys,
+			redirectToSigningKeys,
+		],
 	);
 	const directoryStatus = useSyncExternalStore(
 		subscribeBoards,
 		directory.getSnapshot,
 		directory.getSnapshot,
 	);
-	const handleSubTabChange = useCallback((tab: AdminSubTab): void => {
+	const handleSubTabChange = useCallback((tab: WorkspacesSubTab): void => {
 		setActiveSubTab(tab);
 		if (tab === 'manage') setManageOpened(true);
 		window.history.replaceState(
@@ -391,6 +400,7 @@ function WorkspaceRoute(props: {
 			{directoryStatus}
 		</div>
 	);
+	if (legacySigningKeys) return <></>;
 	return state.navigation === undefined ? (
 		<CeremonyFrame wide>{admin}</CeremonyFrame>
 	) : (
@@ -417,26 +427,7 @@ function WorkspaceRoute(props: {
 				/>
 			) : null}
 			<AgentBoardsActive.Provider value={activeSubTab === 'boards'}>
-				<OrganizationWorkspacesTabs<'signing-keys'>
-					extraTabs={
-						store
-							? signingKeyTabIds(owner).map((id) => ({
-									id,
-									label: 'Signing keys',
-									icon: <KeyRoundIcon className="size-3.5" aria-hidden="true" />,
-									content: (
-										<Suspense fallback={<Skeleton size="md" />}>
-											<LazyOrganizationAdminSigningKeys
-												store={store}
-												organizationName={state.organizationName}
-												authOrigin={props.authOrigin}
-												enrolled={state.navigation?.hasEnrolledPasskey === true}
-											/>
-										</Suspense>
-									),
-								}))
-							: []
-					}
+				<OrganizationWorkspacesTabs
 					initialTab={initialSubTab}
 					topbarSlot={tabSlot}
 					manage={admin}
@@ -458,6 +449,12 @@ function SignedInOrganizationAdminRoute({
 	readonly documentEntry: boolean;
 }): ReactElement | null {
 	const router = useRouter({ warn: false });
+	const { authOrigin } = state;
+	const redirectToSigningKeys = useCallback((): void => {
+		if (authOrigin !== undefined || !router)
+			location.assign((authOrigin ?? '') + signingKeysDestination);
+		else void router.navigate({ to: '/me', search: { tab: 'signing-keys' }, replace: true });
+	}, [router, authOrigin]);
 	// Updating ?tab=manage revalidates route data without changing how the page opened.
 	const [openedAsDocument] = useState(documentEntry);
 	const machines = useMemo(
@@ -482,7 +479,7 @@ function SignedInOrganizationAdminRoute({
 	return (
 		<OrganizationAdminShellRoute
 			machines={machines}
-			authOrigin={state.authOrigin}
+			redirectToSigningKeys={redirectToSigningKeys}
 			state={{
 				...state.initialRouteContext,
 				organizationId,

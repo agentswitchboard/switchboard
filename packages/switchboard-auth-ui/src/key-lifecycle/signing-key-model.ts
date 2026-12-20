@@ -23,6 +23,8 @@ export const signingKeySummarySchema = z.strictObject({
 	activatedAtLabel: optionalLabel,
 	gracedAtLabel: optionalLabel,
 	graceEndsAtLabel: optionalLabel,
+	lastIssuedExpiresAtLabel: optionalLabel.optional(),
+	earliestRetireAtLabel: optionalLabel.optional(),
 	graceRemainingLabel: optionalLabel,
 	retireReady: z.boolean(),
 	retiredAtLabel: optionalLabel,
@@ -48,11 +50,13 @@ export type SigningKeyOperationState =
 	| {
 			readonly kind: 'failed';
 			readonly message: string;
+			readonly remedy?: 'add-passkey';
 			readonly retryAction?: SigningKeyAction['operation'];
 			readonly kid?: string;
 	  };
 export type SigningKeyViewState =
 	| { readonly kind: 'loading' }
+	| { readonly kind: 'forbidden'; readonly message: string }
 	| { readonly kind: 'unavailable'; readonly message: string }
 	| { readonly kind: 'uninitialized' | 'ready'; readonly summary: SigningKeyLifecycleSummary };
 
@@ -132,6 +136,8 @@ export function evaluateSigningKeyRevokeEligibility(
 	return eligibility(
 		authority,
 		operation,
-		key.status === 'revoked' ? 'This key is already revoked.' : null,
+		key.status === 'active' || key.status === 'grace'
+			? null
+			: 'Only active and previous keys can be revoked.',
 	);
 }

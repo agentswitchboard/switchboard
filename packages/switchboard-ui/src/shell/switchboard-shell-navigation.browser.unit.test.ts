@@ -4,11 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
+import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import {
 	SwitchboardShell,
 	type SwitchboardDestination,
 	type SwitchboardShellProps,
 } from './switchboard-shell';
+import { TopbarRefreshButton } from './topbar-refresh-button';
 
 const routeHrefs = {
 	approvals: '#approvals',
@@ -411,3 +413,74 @@ describe('SwitchboardShell extra destinations', (): void => {
 		},
 	);
 });
+
+it.each([640, 768, 844, 1024, 1280, 1360, 1440, 1680])(
+	'keeps both Security tabs clear of approvals, a draft, the command trigger and Refresh at %ipx',
+	async (width) => {
+		await page.viewport(width, 900);
+		mountShell({
+			activeRoute: 'security',
+			agentDraftLabel: 'New workspace',
+			onOpenCommandBar: vi.fn(),
+			topbarTitleSlot: createElement(
+				Tabs,
+				{ value: 'keys' },
+				createElement(
+					TabsList,
+					{ layout: 'fit', 'aria-label': 'Security view' },
+					createElement(TabsTrigger, { size: 'sm', value: 'personal' }, 'Personal'),
+					createElement(TabsTrigger, { size: 'sm', value: 'keys' }, 'Organization keys'),
+				),
+			),
+			topbarRightSlot: createElement(TopbarRefreshButton, { onRefresh: vi.fn() }),
+		});
+		await document.fonts.ready;
+		const desktop = requireElement('[data-sb-top-bar="desktop"]');
+		const triggers = desktop.querySelectorAll<HTMLElement>('[role="tab"]');
+		expect(triggers).toHaveLength(2);
+		for (const trigger of triggers)
+			expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth);
+		const chipLabels = desktop.querySelectorAll<HTMLElement>('[data-sb-topbar-chip] .truncate');
+		expect(chipLabels).toHaveLength(2);
+		for (const label of chipLabels)
+			expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+		const bar = page.elementLocator(desktop);
+		await expect.element(bar.getByRole('link', { name: '2 approvals', exact: true })).toBeVisible();
+		await expect
+			.element(bar.getByRole('button', { name: 'Draft · New workspace', exact: true }))
+			.toBeVisible();
+		const compactChips = width < 1024 || (width >= 1360 && width < 1680);
+		const words = desktop.querySelectorAll('[data-sb-topbar-chip] [data-sb-compact-label]');
+		expect(words).toHaveLength(2);
+		for (const word of words) expect(getComputedStyle(word).clipPath !== 'none').toBe(compactChips);
+		const command = requireElement('[data-sb-top-bar="desktop"] [data-sb-agent-trigger]');
+		const icon = command.querySelector('span > svg');
+		if (!icon) throw new Error('Missing command icon');
+		expect(getComputedStyle(icon).display === 'none').toBe(width <= 820);
+		if (width >= 1360) {
+			const triggerBounds = command.getBoundingClientRect();
+			expect((triggerBounds.left + triggerBounds.right) / 2).toBeCloseTo((width + 56) / 2, 0);
+			const prompt = requireElement(
+				'[data-sb-top-bar="desktop"] [data-sb-agent-trigger] [data-sb-compact-label]',
+			);
+			expect(getComputedStyle(prompt).clipPath).toBe('none');
+			expect(prompt.scrollWidth).toBeLessThanOrEqual(prompt.clientWidth);
+		}
+		const items = [
+			'[data-sb-topbar-title-slot]',
+			'[data-sb-topbar-chip="approvals"]',
+			'[data-sb-topbar-chip="draft"]',
+			'[data-sb-agent-trigger]',
+			'[data-sb-topbar-right] button',
+		];
+		let previous = 0;
+		for (const selector of items) {
+			const element = requireElement('[data-sb-top-bar="desktop"] ' + selector);
+			const bounds = element.getBoundingClientRect();
+			expect(bounds.width).toBeGreaterThan(0);
+			expect(bounds.left).toBeGreaterThanOrEqual(previous);
+			previous = bounds.right;
+		}
+		expect(previous).toBeLessThanOrEqual(width);
+	},
+);
