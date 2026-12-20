@@ -1,22 +1,21 @@
 import type { WorkerOptions, Miniflare } from 'miniflare';
 import { z } from 'zod';
-export const signingSettings = {
-	dbIdentity: '019f0000-0000-7000-8000-000000000001',
-	keyWrapKeks: [
-		{
-			kek_id: '019f0000-0000-7000-8000-000000000002',
-			role: 'write',
-			generation: 1,
-			key_b64url: 'A'.repeat(43),
-		},
-	],
-};
-export const signingBindings = {
-	SIGN_IN_DB_IDENTITY: signingSettings.dbIdentity,
-	SIGN_IN_KEY_WRAP_KEKS: JSON.stringify(signingSettings.keyWrapKeks),
-};
-export const genesisRequest = { opId: '019f0000-0000-7000-8000-000000000003' };
 
+import {
+	operatorPins,
+	signRecoveryCall,
+} from '#sign-in-test-support/signing-keys/recovery-operator';
+import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import {
+	signingSettings,
+	genesisRequest,
+} from '#sign-in-test-support/test-fixtures/signing-key-settings';
+export { signingSettings, genesisRequest };
+export const signingBindings = {
+	SIGN_IN_RECOVERY_OPERATOR_PUBLIC_KEYS: JSON.stringify(operatorPins),
+	SIGN_IN_DB_IDENTITY: signingSettings.dbIdentity,
+	SIGN_IN_KEY_WRAP_KEK_SLOT_A: JSON.stringify(signingSettings.keyWrapKekSlotA),
+};
 export function recoveryCaller(worker: string): WorkerOptions {
 	return {
 		config: {
@@ -28,21 +27,8 @@ export function recoveryCaller(worker: string): WorkerOptions {
 					'caller.mjs': {
 						type: 'esm',
 						contents: `export default {async fetch(request,env){
- const {method,input}=await request.json();
- switch(method){
- case 'initializeEmptyStore':return Response.json(await env.ADMIN.initializeEmptyStore(input));
-case 'status':return Response.json(await env.ADMIN.status());
-case 'activate':return Response.json(await env.ADMIN.activate(input));
-case 'stage':return Response.json(await env.ADMIN.stage(input));
-case 'retire':return Response.json(await env.ADMIN.retire(input));
-case 'revoke':return Response.json(await env.ADMIN.revoke(input));
-case 'rewrap':return Response.json(await env.ADMIN.rewrap(input));
-case 'fenceOldDatabase':return Response.json(await env.ADMIN.fenceOldDatabase(input));
-case 'beginRecovery':return Response.json(await env.ADMIN.beginRecovery(input));
-case 'completeRecovery':return Response.json(await env.ADMIN.completeRecovery(input));
-case 'reSignOrganizationsForKeyChange':return Response.json(await env.ADMIN.reSignOrganizationsForKeyChange());
- default:return new Response(null,{status:404});
- }
+const {method,input,auth}=await request.json();
+return Response.json(await env.ADMIN[method](auth,input));
  }};`,
 					},
 				},
@@ -54,12 +40,15 @@ case 'reSignOrganizationsForKeyChange':return Response.json(await env.ADMIN.reSi
 export async function invokeRecovery(
 	runtime: Miniflare,
 	method: string,
-	input?: unknown,
+	input: unknown = {},
+	targetId = signingSettings.dbIdentity,
+	now: number = controlledSignInClock.now(),
+	auth: unknown = signRecoveryCall({ action: method, payload: input, targetId, now }),
 ): Promise<unknown> {
 	const caller = await runtime.getWorker('signing-key-caller');
 	const response = await caller.fetch('https://fixture.invalid/', {
 		method: 'POST',
-		body: JSON.stringify({ method, input }),
+		body: JSON.stringify({ method, input, auth }),
 	});
 	if (!response.ok) throw new Error('Recovery caller failed: ' + response.status);
 	return response.json();

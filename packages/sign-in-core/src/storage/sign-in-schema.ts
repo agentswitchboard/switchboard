@@ -14,12 +14,22 @@ import {
 } from 'drizzle-orm/sqlite-core';
 
 import {
+	signInKekDualSlotState,
+	signInKekGenerationReservations,
+	signInKekRotationOperations,
 	signInSigningKeys,
 	signInSigningKeyState,
 	signInSigningKeyOperations,
 } from '#sign-in-core/storage/sign-in-signing-key-schema';
 
-export { signInSigningKeys, signInSigningKeyState, signInSigningKeyOperations };
+export {
+	signInKekDualSlotState,
+	signInKekGenerationReservations,
+	signInKekRotationOperations,
+	signInSigningKeys,
+	signInSigningKeyState,
+	signInSigningKeyOperations,
+};
 
 export const user = sqliteTable(
 	'user',
@@ -643,6 +653,9 @@ export const personOrganizationAuthorizationRevisions = sqliteTable(
 );
 
 export const signInSchema = {
+	signInKekDualSlotState,
+	signInKekGenerationReservations,
+	signInKekRotationOperations,
 	signInSigningKeys,
 	signInSigningKeyState,
 	signInSigningKeyOperations,

@@ -1,16 +1,11 @@
 import { z } from 'zod';
 
 import type { SignInClock } from '#sign-in-core/contracts/sign-in-platform';
-import {
-	liveKey,
-	type SigningKeyRow,
-	type CustodySnapshot,
-} from '#sign-in-core/signing-keys/custody-operations';
+import { liveKey, type CustodySnapshot } from '#sign-in-core/signing-keys/custody-operations';
 import {
 	decodeSigningBytes,
 	encodeSigningBytes,
 	equalSigningBytes,
-	type MlDsa65PrivateKeyHandle,
 	type SignInPqCrypto,
 } from '#sign-in-core/signing-keys/pq-crypto-port';
 import type { SigningCustody } from '#sign-in-core/signing-keys/signing-key-custody-store';
@@ -37,6 +32,7 @@ type Refusal = {
 		| 'signing-key-unavailable'
 		| 'signing-key-revoked-or-fenced'
 		| 'signing-key-tampered'
+		| 'material-identity-mismatch'
 		| 'kek-unavailable'
 		| 'invalid-token'
 		| 'unsupported-algorithm'
@@ -88,39 +84,6 @@ export function createSwitchboardTokenSigner(options: {
 	const profiles = createTokenProfiles(audiences);
 	const now = (): number => Math.floor(options.platform.clock.now() / 1000);
 	const identity = custody.expectedDbIdentity;
-	let cached:
-		| { kid: string; envelope: string; pub: string; kekId: string; key: MlDsa65PrivateKeyHandle }
-		| undefined;
-	async function signingKey(
-		row: SigningKeyRow,
-	): Promise<Refusal | { ok: true; key: MlDsa65PrivateKeyHandle }> {
-		if (
-			!row.wrappedSeedB64url ||
-			!row.kekId ||
-			row.dbIdentity !== identity ||
-			row.algorithm !== mlDsa65Algorithm ||
-			row.keyPurpose !== 'sign_in_token_signing'
-		)
-			return { ok: false, reason: 'signing-key-tampered' };
-		if (
-			cached &&
-			cached.kid === row.kid &&
-			cached.envelope === row.wrappedSeedB64url &&
-			cached.pub === row.publicKeyB64url &&
-			cached.kekId === row.kekId
-		)
-			return { ok: true, key: cached.key };
-		const unlocked = await custody.unwrap(row);
-		if (!unlocked.ok) return { ok: false, reason: unlocked.reason };
-		cached = {
-			kid: row.kid,
-			envelope: row.wrappedSeedB64url,
-			pub: row.publicKeyB64url,
-			kekId: row.kekId,
-			key: unlocked.privateKey,
-		};
-		return { ok: true, key: cached.key };
-	}
 	return {
 		async signToken(input) {
 			const profile = profiles.get(input.profile);
@@ -149,17 +112,19 @@ export function createSwitchboardTokenSigner(options: {
 				if (refusal) return refusal;
 				const active = snapshot.keys.find((row) => row.slot === 'active');
 				if (!active) return { ok: false, reason: 'signing-key-unavailable' };
-				const key = await signingKey(active);
-				if (!key.ok) return key;
+				const key = await custody.unwrap(active);
+				if (!key.ok) return { ok: false, reason: key.reason };
 				const kid = active.kid;
 				if (!(await custody.advanceWatermark({ kid, track: profile.track, exp: claims.exp })))
 					return { ok: false, reason: 'watermark-refused' };
 				const message =
 					segment({ alg: mlDsa65Algorithm, kid, typ: profile.typ }) + '.' + segment(claims);
-				const signature = await pqCrypto.signMlDsa65(key.key, encoder.encode(message));
+				const signature = await pqCrypto.signMlDsa65(key.privateKey, encoder.encode(message));
 				const fresh = await custody.readFreshCustodySnapshot();
 				if (
 					checkState(fresh, identity, true) ||
+					fresh.state?.restoreEpoch !== snapshot.state?.restoreEpoch ||
+					fresh.state?.keySetGeneration !== snapshot.state?.keySetGeneration ||
 					!fresh.keys.some(
 						(row) =>
 							row.kid === kid &&

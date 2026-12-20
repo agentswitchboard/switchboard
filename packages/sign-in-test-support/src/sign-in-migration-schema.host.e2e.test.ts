@@ -46,7 +46,9 @@ function assertApprovedOrganizationSchema(snapshot: SchemaReadback): void {
 								? "'member'"
 								: name === 'invitation' && column.name === 'status'
 									? "'pending'"
-									: column.name === 'acknowledged_revision' ||
+									: column.name === 'min_kek_generation' ||
+										  column.name === 'recovery_attempt_count' ||
+										  column.name === 'acknowledged_revision' ||
 										  column.name === 'fleetStampUnansweredTries' ||
 										  column.name === 'fleetStampRefusedTries'
 										? '0'

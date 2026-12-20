@@ -1,4 +1,4 @@
-import { bindSignInWebCrypto, parseSignInKekEntries } from '@agent-collaboration/sign-in-core';
+import { bindSignInWebCrypto } from '@agent-collaboration/sign-in-core';
 import {
 	createSignInSigningServices,
 	createSignInSigningKeyAdmin,
@@ -8,7 +8,7 @@ import {
 import {
 	signingSettings,
 	genesisRequest,
-} from '#sign-in-test-support/test-fixtures/signing-key-fixture';
+} from '#sign-in-test-support/test-fixtures/signing-key-settings';
 
 type Inputs = Parameters<typeof createSignInSigningServices>[0];
 export function fixtureSigning(
@@ -23,7 +23,8 @@ export function fixtureSigning(
 		...input,
 		pqCrypto,
 		expectedDbIdentity: signingSettings.dbIdentity,
-		kekDocument: parseSignInKekEntries(signingSettings.keyWrapKeks),
+		openFreshPrimaryDatabase: input.openDatabase,
+		slots: { slotA: signingSettings.keyWrapKekSlotA },
 	});
 }
 export async function initializeFixtureSigning(input: SignInHttpConfiguration): Promise<void> {

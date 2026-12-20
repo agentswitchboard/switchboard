@@ -27,7 +27,7 @@ import { signPersonLinkTokenProof } from '#sign-in-core/person-link/person-link-
 import { createPersonProofKey } from '#sign-in-core/person-link/person-proof-key';
 import {
 	bindSignInWebCrypto,
-	parseSignInKekEntries,
+	unwrapAndDeriveSignInKey,
 	sealSignInSigningSeed,
 } from '#sign-in-core/signing-keys/index';
 import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
@@ -130,14 +130,15 @@ function mintEdge(allowGuard = false): {
 			randomBytes: (size) => globalThis.crypto.getRandomValues(new Uint8Array(size)),
 			isBuffer: (value): value is ArrayBuffer => value instanceof ArrayBuffer,
 		}),
-		kekDocument: parseSignInKekEntries([
-			{
+		openFreshPrimaryDatabase: () => database,
+		slots: {
+			slotA: {
 				kek_id: '019a3dce-2000-7000-8000-000000000016',
-				role: 'write',
+
 				generation: 1,
 				key_b64url: 'A'.repeat(43),
 			},
-		]),
+		},
 	});
 	const provider = createSignInProvider({
 		...signing,
@@ -368,7 +369,19 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 
 	const now = 2_208_988_800;
 	const keyId = '019a3dce-2000-7000-8000-000000000010';
-	const { pqCrypto, kekDocument, signingKeys } = edge.signing;
+	const { pqCrypto, signingKeys } = edge.signing;
+	const bindings = await signingKeys.kekStore.bindings();
+	const writer = bindings.slotA;
+	if (writer.kind !== 'present') throw new Error('Missing test KEK');
+	vi.spyOn(signingKeys, 'unwrap').mockImplementation((row) =>
+		unwrapAndDeriveSignInKey({
+			row,
+			pqCrypto,
+			bindings,
+			readableIdentities: [writer.identity],
+			expectedDbIdentity: signingKeys.expectedDbIdentity,
+		}),
+	);
 	const dbIdentity = signingKeys.expectedDbIdentity;
 	const seed = pqCrypto.randomBytes(32);
 	const privateKey = await pqCrypto.importMlDsa65Seed(seed);
@@ -379,7 +392,7 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 		kid: keyId,
 		dbIdentity,
 		pqCrypto,
-		kekDocument,
+		authorizedWriteSlot: writer.entry,
 		seed,
 	});
 	vi.spyOn(signingKeys, 'readFreshCustodySnapshot').mockResolvedValue({
@@ -389,6 +402,8 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 			lifecycleMode: 'normal',
 			restoreEpoch: 0,
 			keySetGeneration: 1,
+			minKekGeneration: 1,
+			recoveryAttemptCount: 0,
 			recoveryStagedKid: null,
 			fencedAt: null,
 			updatedAt: 0,

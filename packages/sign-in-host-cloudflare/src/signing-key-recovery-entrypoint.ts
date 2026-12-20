@@ -1,75 +1,104 @@
-import {
-	createSignInSigningKeyAdmin,
-	type SignInSigningKeyAdmin,
-} from '@agent-collaboration/sign-in-core/better-auth';
+import { dispatchSigningRecovery } from '@agent-collaboration/sign-in-core/better-auth';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
-import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
-export class SignInSigningKeyRecovery
-	extends WorkerEntrypoint<AuthWorkerEnv>
-	implements SignInSigningKeyAdmin
-{
-	async status(
-		...args: Parameters<SignInSigningKeyAdmin['status']>
-	): ReturnType<SignInSigningKeyAdmin['status']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).status(...args);
+import { readRecoveryBootstrapConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
+
+export class SignInSigningKeyRecovery extends WorkerEntrypoint<AuthWorkerEnv> {
+	async #dispatch(action: string, auth: unknown, payload: unknown): Promise<unknown> {
+		return dispatchSigningRecovery(readRecoveryBootstrapConfiguration(this.env), {
+			action,
+			auth,
+			payload,
+		});
 	}
-	async initializeEmptyStore(
-		...args: Parameters<SignInSigningKeyAdmin['initializeEmptyStore']>
-	): ReturnType<SignInSigningKeyAdmin['initializeEmptyStore']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).initializeEmptyStore(
-			...args,
-		);
+	status(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('status', auth, payload);
 	}
-	async stage(
-		...args: Parameters<SignInSigningKeyAdmin['stage']>
-	): ReturnType<SignInSigningKeyAdmin['stage']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).stage(...args);
+	runtimeSlotIdentity(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('runtimeSlotIdentity', auth, payload);
 	}
-	async activate(
-		...args: Parameters<SignInSigningKeyAdmin['activate']>
-	): ReturnType<SignInSigningKeyAdmin['activate']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).activate(...args);
+	initializeEmptyStore(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('initializeEmptyStore', auth, payload);
 	}
-	async retire(
-		...args: Parameters<SignInSigningKeyAdmin['retire']>
-	): ReturnType<SignInSigningKeyAdmin['retire']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).retire(...args);
+	stage(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('stage', auth, payload);
 	}
-	async revoke(
-		...args: Parameters<SignInSigningKeyAdmin['revoke']>
-	): ReturnType<SignInSigningKeyAdmin['revoke']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).revoke(...args);
+	activate(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('activate', auth, payload);
 	}
-	async rewrap(
-		...args: Parameters<SignInSigningKeyAdmin['rewrap']>
-	): ReturnType<SignInSigningKeyAdmin['rewrap']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).rewrap(...args);
+	retire(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('retire', auth, payload);
 	}
-	async fenceOldDatabase(
-		...args: Parameters<SignInSigningKeyAdmin['fenceOldDatabase']>
-	): ReturnType<SignInSigningKeyAdmin['fenceOldDatabase']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).fenceOldDatabase(
-			...args,
-		);
+	revoke(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('revoke', auth, payload);
 	}
-	async beginRecovery(
-		...args: Parameters<SignInSigningKeyAdmin['beginRecovery']>
-	): ReturnType<SignInSigningKeyAdmin['beginRecovery']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).beginRecovery(...args);
+	rewrap(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('rewrap', auth, payload);
 	}
-	async completeRecovery(
-		...args: Parameters<SignInSigningKeyAdmin['completeRecovery']>
-	): ReturnType<SignInSigningKeyAdmin['completeRecovery']> {
-		return createSignInSigningKeyAdmin(signInWorkerConfiguration(this.env)).completeRecovery(
-			...args,
-		);
+	fenceOldDatabase(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('fenceOldDatabase', auth, payload);
 	}
-	async reSignOrganizationsForKeyChange(
-		...args: Parameters<SignInSigningKeyAdmin['reSignOrganizationsForKeyChange']>
-	): ReturnType<SignInSigningKeyAdmin['reSignOrganizationsForKeyChange']> {
-		return createSignInSigningKeyAdmin(
-			signInWorkerConfiguration(this.env),
-		).reSignOrganizationsForKeyChange(...args);
+	beginRecovery(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('beginRecovery', auth, payload);
+	}
+	replaceRecoveryStage(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('replaceRecoveryStage', auth, payload);
+	}
+	stageRecoveryReplacement(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('stageRecoveryReplacement', auth, payload);
+	}
+	completeRecovery(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('completeRecovery', auth, payload);
+	}
+	reSignOrganizationsForKeyChange(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('reSignOrganizationsForKeyChange', auth, payload);
+	}
+	transition(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('transition', auth, payload);
+	}
+	initializeDualSlot(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('initializeDualSlot', auth, payload);
+	}
+	bootstrapReplacement(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('bootstrapReplacement', auth, payload);
+	}
+	beginPrepare(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('beginPrepare', auth, payload);
+	}
+	abortPrepare(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('abortPrepare', auth, payload);
+	}
+	promoteWriter(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('promoteWriter', auth, payload);
+	}
+	installWriteBarrier(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('installWriteBarrier', auth, payload);
+	}
+	startSweep(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('startSweep', auth, payload);
+	}
+	advanceSweepPage(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('advanceSweepPage', auth, payload);
+	}
+	completeSweep(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('completeSweep', auth, payload);
+	}
+	finalizeRetirement(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('finalizeRetirement', auth, payload);
+	}
+	enterRecoveryFence(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('enterRecoveryFence', auth, payload);
+	}
+	bindRecoverySlot(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('bindRecoverySlot', auth, payload);
+	}
+	markRecoveryProgress(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('markRecoveryProgress', auth, payload);
+	}
+	abandonFailedRecoverySlot(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('abandonFailedRecoverySlot', auth, payload);
+	}
+	completeDualSlotRecovery(auth: unknown, payload: unknown = {}): Promise<unknown> {
+		return this.#dispatch('completeDualSlotRecovery', auth, payload);
 	}
 }

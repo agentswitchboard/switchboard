@@ -1,8 +1,9 @@
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { loadSignInSettings } from '#sign-in-host-node/cli/load-sign-in-settings';
 import { nodeSignInSettingsSchema } from '#sign-in-host-node/sign-in-node-host';
@@ -105,7 +106,7 @@ it('refuses every secret key in the plain config, including one in an overwritte
 		kind: 'refused',
 		error: 'config-contains-secret',
 		paths: [
-			['keyWrapKeks'],
+			['keyWrapKekSlotA'],
 			['secret'],
 			['stagingVerificationSecret'],
 			['google', 'clientSecret'],
@@ -142,7 +143,7 @@ it('refuses malformed JSON, unknown secret keys, and public subfields', async ()
 	await writeFile(
 		secretsFile,
 		JSON.stringify({
-			keyWrapKeks: fixtureSecrets.keyWrapKeks,
+			keyWrapKekSlotA: fixtureSecrets.keyWrapKekSlotA,
 			google: { clientId: fixtureSecrets.secret },
 		}),
 	);
@@ -207,4 +208,57 @@ it('refuses 0644, a foreign uid, and a directory', async (): Promise<void> => {
 	getuid.mockRestore();
 	await writeFile(configPath, JSON.stringify({ secretsFile: directory }));
 	expect(await loadSignInSettings(configPath)).toEqual(refusal);
+});
+
+it('directs legacy configs and private documents to the two named slots without echoing material', async () => {
+	const legacy = { keyWrapKeks: [{ ...fixtureSecrets.keyWrapKekSlotA, role: 'write' }] };
+	await writeFile(secretsFile, JSON.stringify(legacy));
+	const privateResult = await loadSignInSettings(configPath);
+	expect(privateResult).toMatchObject({ kind: 'refused', error: 'secrets-file-refused' });
+	expect(JSON.stringify(privateResult)).toMatch(/keyWrapKekSlotA.*keyWrapKekSlotB/u);
+	expect(JSON.stringify(privateResult)).not.toContain(fixtureSecrets.keyWrapKekSlotA.key_b64url);
+	await writeFile(configPath, JSON.stringify(legacy));
+	expect(JSON.stringify(await loadSignInSettings(configPath))).toMatch(
+		/keyWrapKekSlotA.*keyWrapKekSlotB/u,
+	);
+});
+
+it('accepts the private example after replacing its slot and recovery key placeholders', async () => {
+	const example = z
+		.looseObject({
+			recoveryOperatorPublicKeys: z.tuple([
+				z.strictObject({ keyId: z.uuidv7(), publicKeyB64url: z.string().startsWith('replace-') }),
+			]),
+		})
+		.parse(
+			JSON.parse(
+				await readFile(
+					new URL('../../examples/sign-in-host-node.secrets.example.json', import.meta.url),
+					'utf8',
+				),
+			),
+		);
+	const pin = {
+		keyId: example.recoveryOperatorPublicKeys[0].keyId,
+		publicKeyB64url: Buffer.alloc(1952, 7).toString('base64url'),
+	};
+	await writeFile(
+		secretsFile,
+		JSON.stringify({
+			...example,
+			keyWrapKekSlotA: fixtureSecrets.keyWrapKekSlotA,
+			recoveryOperatorPublicKeys: [pin],
+		}),
+	);
+	const loaded = await loadSignInSettings(configPath);
+	if (loaded.kind !== 'loaded') throw new Error('Expected valid recovery pins');
+	expect(nodeSignInSettingsSchema.parse(loaded.settings).recoveryOperatorPublicKeys).toEqual([pin]);
+	await writeFile(
+		secretsFile,
+		JSON.stringify({ ...fixtureSecrets, recoveryOperatorPublicKeys: [pin, pin] }),
+	);
+	expect(await loadSignInSettings(configPath)).toMatchObject({
+		kind: 'refused',
+		error: 'secrets-file-refused',
+	});
 });

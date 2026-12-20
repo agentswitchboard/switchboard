@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { expect, it } from 'vitest';
@@ -52,7 +53,7 @@ function fakeSystem(
 		readonly pairSettings?: PairSettings;
 	} = {},
 ): { readonly pair: PairLifecycle; readonly mutations: readonly string[][] } {
-	const home = '/Users/test';
+	const home = '/fixture-home';
 	const pairSettings = options.pairSettings ?? settings;
 	const services = pairServices(pairSettings, '/switchboard/dist/sign-in-host-node.js');
 	const running = new Map<string, number>();
@@ -167,12 +168,12 @@ it('writes only its two LaunchAgent and Serve commands, with idempotent repeats'
 		[
 			'bootstrap',
 			'gui/501',
-			'/Users/test/Library/LaunchAgents/dev.switchboard.pair.lab.central.plist',
+			'/fixture-home/Library/LaunchAgents/dev.switchboard.pair.lab.central.plist',
 		],
 		[
 			'bootstrap',
 			'gui/501',
-			'/Users/test/Library/LaunchAgents/dev.switchboard.pair.lab.signin.plist',
+			'/fixture-home/Library/LaunchAgents/dev.switchboard.pair.lab.signin.plist',
 		],
 		['serve', '--bg', '--https=8443', 'http://127.0.0.1:9300'],
 		['serve', '--https=443', 'off'],
@@ -188,7 +189,7 @@ const pairBootouts = [
 ];
 
 it('stops both agents and returns 1 when Tailscale discovery fails and the initialized pair supplies its name', async (): Promise<void> => {
-	const home = await mkdtemp('/tmp/del08-offline-');
+	const home = await mkdtemp(join(tmpdir(), 'del08-offline-'));
 	try {
 		const initialized = { ...settings, root: join(home, 'pair') };
 		await initializePair({
@@ -278,7 +279,7 @@ it.each([
 			[
 				'bootstrap',
 				'gui/501',
-				'/Users/test/Library/LaunchAgents/dev.switchboard.pair.lab.central.plist',
+				'/fixture-home/Library/LaunchAgents/dev.switchboard.pair.lab.central.plist',
 			],
 			['bootout', 'gui/501/dev.switchboard.pair.lab.central'],
 		]);
@@ -303,12 +304,12 @@ it('starts both services when an unrelated loopback listener uses the Tailscale 
 		[
 			'bootstrap',
 			'gui/501',
-			'/Users/test/Library/LaunchAgents/dev.switchboard.pair.lab.central.plist',
+			'/fixture-home/Library/LaunchAgents/dev.switchboard.pair.lab.central.plist',
 		],
 		[
 			'bootstrap',
 			'gui/501',
-			'/Users/test/Library/LaunchAgents/dev.switchboard.pair.lab.signin.plist',
+			'/fixture-home/Library/LaunchAgents/dev.switchboard.pair.lab.signin.plist',
 		],
 		['serve', '--bg', '--https=443', 'http://127.0.0.1:9200'],
 		['serve', '--bg', '--https=8443', 'http://127.0.0.1:9300'],

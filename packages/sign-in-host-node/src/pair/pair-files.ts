@@ -19,7 +19,7 @@ import {
 	type PairPaths,
 	type PairSettings,
 } from '#sign-in-host-node/pair/pair-settings';
-import { signingKeksSchema } from '#sign-in-host-node/sign-in-node-host';
+import { slotSettings, validSlots } from '#sign-in-host-node/sign-in-node-host';
 
 const filesystemErrorSchema = z.looseObject({ code: z.string() });
 
@@ -209,14 +209,11 @@ export function createPairFileStore(home: string): PairFileStore {
 				await writeFile(
 					path,
 					jsonFile({
-						keyWrapKeks: [
-							{
-								kek_id: createWebSignInCapabilities().ids.nextId(),
-								generation: 1,
-								role: 'write',
-								key_b64url: randomBytes(32).toString('base64url'),
-							},
-						],
+						keyWrapKekSlotA: {
+							kek_id: createWebSignInCapabilities().ids.nextId(),
+							generation: 1,
+							key_b64url: randomBytes(32).toString('base64url'),
+						},
 						secret: randomBytes(48).toString('base64'),
 						turnstileSecretKey: '',
 						google: { clientSecret: '' },
@@ -322,13 +319,15 @@ export async function readInitializedPair(
 	};
 }
 
-const completedSecretsSchema = z.strictObject({
-	keyWrapKeks: signingKeksSchema,
-	secret: z.string().trim().min(32),
-	turnstileSecretKey: z.string().trim().min(1),
-	google: z.strictObject({ clientSecret: z.string().trim().min(1) }),
-	github: z.strictObject({ clientSecret: z.string().trim().min(1) }),
-});
+const completedSecretsSchema = z
+	.strictObject({
+		...slotSettings,
+		secret: z.string().trim().min(32),
+		turnstileSecretKey: z.string().trim().min(1),
+		google: z.strictObject({ clientSecret: z.string().trim().min(1) }),
+		github: z.strictObject({ clientSecret: z.string().trim().min(1) }),
+	})
+	.refine(validSlots, { path: ['keyWrapKekSlotA', 'keyWrapKekSlotB'] });
 
 export async function assertCompletedSecrets(path: string): Promise<void> {
 	const contents = await readPrivatePairFile(path);

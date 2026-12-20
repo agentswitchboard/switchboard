@@ -1,7 +1,10 @@
+import { resignForKeyChange } from '#sign-in-core/better-auth/organization-statement-plugin';
 import { createSignInProvider } from '#sign-in-core/better-auth/provider-configuration';
 import { createProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
 import type { SignInHttpConfiguration } from '#sign-in-core/better-auth/sign-in-http-handler';
-import type { SignInDeadlines } from '#sign-in-core/contracts/sign-in-platform';
+import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
+import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
+import type { SignInDeadlines, SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import type { OrganizationRevisionDelivery } from '#sign-in-core/organizations/authorization-revision-drainer';
 import {
 	runOrganizationFleetCall,
@@ -9,7 +12,20 @@ import {
 	type PrepareOrganizationFleetCall,
 	type RunOrganizationFleetCall,
 } from '#sign-in-core/organizations/organization-fleet-call';
-import type { OrganizationKeyChangeRun } from '#sign-in-core/organizations/organization-key-change';
+import type {
+	OrganizationKeyChangeOptions,
+	OrganizationKeyChangeRun,
+} from '#sign-in-core/organizations/organization-key-change';
+import {
+	createSwitchboardTokenSigner,
+	type SignInSigningKeyCustody,
+	type SignInPqCrypto,
+} from '#sign-in-core/signing-keys/index';
+import { createAuthorizationRevisionDeliveryStore } from '#sign-in-core/storage/authorization-revision-delivery-store';
+import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
+import { createOrganizationMembershipStore } from '#sign-in-core/storage/organization-membership-store';
+import { createOrganizationStampStore } from '#sign-in-core/storage/organization-stamp-store';
+import { createWorkspaceResourceStore } from '#sign-in-core/storage/workspace-resource-store';
 
 /** Each guard run enters native server-only dispatch with fresh request state, so signing
  * keeps the provider's own key selection. A failed dispatch never lets the call out. */
@@ -84,16 +100,73 @@ export function createOrganizationFleetCallRunner(
 	};
 }
 
+async function withGraceWatermark(
+	custody: SignInSigningKeyCustody,
+	options: OrganizationKeyChangeOptions,
+): Promise<OrganizationKeyChangeOptions> {
+	if (options.mode === 'recovery') return options;
+	const { keys } = await custody.readFreshCustodySnapshot();
+	const grace = keys.find((key) => key.slot === 'grace');
+	// Only the stored watermark can establish that every grace statement has expired.
+	return {
+		mode: 'routine-retire',
+		retiredKeyMaxStatementExpEpochSeconds: grace?.maxStatementExpEpochSeconds,
+	};
+}
+
+export async function resignWithRecoveryBindings(
+	props: {
+		readonly configuration: SignInConfiguration;
+		readonly openDatabase: SignInDatabaseFactory;
+		readonly signingKeys: SignInSigningKeyCustody;
+		readonly pqCrypto: SignInPqCrypto;
+		readonly platform: Pick<
+			SignInPlatform,
+			'crypto' | 'clock' | 'deadlines' | 'centralClient' | 'runAtomically'
+		>;
+	},
+	options: OrganizationKeyChangeOptions = {},
+): Promise<OrganizationKeyChangeRun> {
+	const { openDatabase, platform, configuration, signingKeys, pqCrypto } = props;
+	const resources = createWorkspaceResourceStore(openDatabase);
+	const tokenSigner = createSwitchboardTokenSigner({
+		custody: signingKeys,
+		platform,
+		pqCrypto,
+		audiences: {
+			...configuration,
+			isWorkspaceResourceAudience: async (audience) =>
+				requireStoredValue(await resources.read(audience)) !== null,
+		},
+	});
+	return resignForKeyChange(
+		{
+			configuration,
+			platform,
+			signingKeys,
+			tokenSigner,
+			store: {
+				organizations: createOrganizationMembershipStore({ openDatabase, platform }),
+				organizationStamps: createOrganizationStampStore(openDatabase),
+				revisionDelivery: createAuthorizationRevisionDeliveryStore({ openDatabase, platform }),
+			},
+		},
+		await withGraceWatermark(signingKeys, options),
+	);
+}
+
 /** B2 rule 6's server-only entry, for the operator's key change; no host schedules it. */
 export function createOrganizationKeyChangeResign(
 	configuration: SignInHttpConfiguration,
-): () => Promise<OrganizationKeyChangeRun> {
-	return async () =>
+): (options?: OrganizationKeyChangeOptions) => Promise<OrganizationKeyChangeRun> {
+	return async (options = {}) =>
 		createSignInProvider({
 			...configuration,
 			authority: { kind: 'public' },
 			requestState: createProviderRequestState(),
-		}).api.reSignOrganizationsForKeyChange({ body: {} });
+		}).api.reSignOrganizationsForKeyChange({
+			body: await withGraceWatermark(configuration.signingKeys, options),
+		});
 }
 
 /** Background hints enter native signing dispatch without granting Fleet readiness. */

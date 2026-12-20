@@ -3,7 +3,10 @@ import type { Writable } from 'node:stream';
 
 import {
 	createSignInStore,
-	parseSignInKekEntries,
+	createSignInSigningKeyCustody,
+	type SignInSlotInputs,
+	signInKekSlotSchema,
+	recoveryOperatorKeysSchema,
 	type CustodyOutcome,
 	createCentralLinkClient,
 	createMachineLoginDecisionsClient,
@@ -22,7 +25,10 @@ import {
 	createSignInHttpHandler,
 	createSignInSigningServices,
 	createSignInSigningKeyAdmin,
+	dispatchSigningRecovery,
+	createOrganizationKeyChangeResign,
 	type SignInSigningKeyAdmin,
+	type SigningRecoveryBootstrap,
 	createSignInManagementBinding,
 	createVaultAdminOperatorTokenIssuer,
 	type VaultAdminOperatorTokenIssuer,
@@ -55,14 +61,21 @@ import {
 	trustedClientAddressSchema,
 } from '#sign-in-host-node/trusted-client-address';
 import { createNodeVaultOAuthUnixClient } from '#sign-in-host-node/vault-oauth-unix-client';
-export const signingKeksSchema = z.unknown().transform((value, ctx) => {
-	try {
-		return parseSignInKekEntries(value);
-	} catch {
-		ctx.addIssue({ code: 'custom', message: 'Invalid signing KEK document' });
-		return z.NEVER;
-	}
-});
+export const slotSettings = {
+	keyWrapKekSlotA: signInKekSlotSchema.optional(),
+	keyWrapKekSlotB: signInKekSlotSchema.optional(),
+	recoveryOperatorPublicKeys: recoveryOperatorKeysSchema.optional(),
+	keyWrapKeks: z
+		.never({ error: 'Replace keyWrapKeks with keyWrapKekSlotA and keyWrapKekSlotB' })
+		.optional(),
+};
+export function validSlots(settings: z.infer<typeof slotPair>): boolean {
+	const { keyWrapKekSlotA: first, keyWrapKekSlotB: second } = settings;
+	return first && second
+		? first.kek_id !== second.kek_id && first.generation !== second.generation
+		: Boolean(first ?? second);
+}
+const slotPair = z.object(slotSettings);
 const providerCredentialsSchema = z.strictObject({
 	clientId: z.string().min(1),
 	clientSecret: z.string().min(1),
@@ -70,7 +83,7 @@ const providerCredentialsSchema = z.strictObject({
 export const nodeSignInSettingsSchema = z
 	.strictObject({
 		dbIdentity: z.uuidv7().lowercase(),
-		keyWrapKeks: signingKeksSchema,
+		...slotSettings,
 		stateDirectory: z.string().min(1),
 		centralSocketPath: z
 			.string()
@@ -97,6 +110,10 @@ export const nodeSignInSettingsSchema = z
 		github: providerCredentialsSchema,
 		clientAddress: trustedClientAddressSchema.default({ kind: 'socket-peer' }),
 		otlpEndpoint: z.url().optional(),
+	})
+	.refine(validSlots, {
+		message: 'Provide distinct keyWrapKekSlotA or keyWrapKekSlotB values',
+		path: ['keyWrapKekSlotA'],
 	})
 	.superRefine((settings, context): void => {
 		if (
@@ -143,8 +160,79 @@ export const nodeSignInSettingsSchema = z
 	});
 export type NodeSignInSettings = z.infer<typeof nodeSignInSettingsSchema>;
 
+function refuseLegacySlots(input: unknown): void {
+	if (input && typeof input === 'object' && 'keyWrapKeks' in input)
+		throw new Error('Replace keyWrapKeks with slotA and slotB');
+}
+function readSigningSlots(input: unknown): SignInSlotInputs {
+	refuseLegacySlots(input);
+	return z
+		.strictObject({ slotA: z.unknown().optional(), slotB: z.unknown().optional() })
+		.parse(input);
+}
+
+export interface NodeSignInRecoveryBootstrap {
+	readonly dispatch: (call: Parameters<typeof dispatchSigningRecovery>[1]) => Promise<unknown>;
+	readonly close: () => void;
+}
+
+/** Opens only the custody store. Authentication and slot inspection remain available without the HTTP host. */
+export async function openNodeSignInRecoveryBootstrap(props: {
+	readonly stateDirectory: string;
+	readonly dbIdentity: string;
+	readonly recoveryOperatorPublicKeys: unknown;
+	readonly slots: SignInSlotInputs;
+	readonly clock?: SignInClock;
+	readonly log?: (observation: SignInObservation) => void;
+	readonly reSign?: SigningRecoveryBootstrap['reSign'];
+}): Promise<NodeSignInRecoveryBootstrap> {
+	refuseLegacySlots(props);
+	const slots = readSigningSlots(props.slots);
+	const expectedDbIdentity = z.uuidv7().lowercase().parse(props.dbIdentity);
+	const recoveryOperatorPublicKeys = recoveryOperatorKeysSchema.parse(
+		props.recoveryOperatorPublicKeys,
+	);
+	const pqCrypto = createNodeSignInPqCrypto();
+	const capabilities = createWebSignInCapabilities(props.clock);
+	const opened = await openNodeSignInDatabase({
+		stateDirectory: z.string().min(1).parse(props.stateDirectory),
+	});
+	if (opened.kind !== 'available') throw new Error('Signing recovery database unavailable');
+	const { openDatabase: openFreshPrimaryDatabase, runAtomically, close } = opened.database;
+	try {
+		const platform = { ...capabilities, runAtomically, log: props.log ?? (() => undefined) };
+		const signingKeys = createSignInSigningKeyCustody({
+			slots,
+			platform,
+			pqCrypto,
+			expectedDbIdentity,
+			openFreshPrimaryDatabase,
+		});
+		const config: SigningRecoveryBootstrap = {
+			openFreshPrimaryDatabase,
+			platform,
+			signingKeys,
+			pqCrypto,
+			recoveryOperatorPublicKeys,
+			reSign:
+				props.reSign ??
+				(async () => {
+					throw new Error('Organization reconciliation is not configured');
+				}),
+		};
+		return { dispatch: (call) => dispatchSigningRecovery(config, call), close };
+	} catch (error) {
+		close();
+		throw error;
+	}
+}
+
 export interface NodeSignInHost extends NodeSignInListener {
-	readonly signingKeyAdmin: SignInSigningKeyAdmin;
+	readonly signingKeyAdmin: Pick<SignInSigningKeyAdmin, 'initializeEmptyStore' | 'status'>;
+	readonly signingKeyRecovery: (
+		call: Parameters<typeof dispatchSigningRecovery>[1],
+	) => Promise<unknown>;
+	readonly reloadSigningSlots: (input: unknown) => void;
 	readonly operatorTokenIssuer: VaultAdminOperatorTokenIssuer;
 	readonly management: ReturnType<typeof createSignInManagementBinding>;
 	readonly configuration: SignInHttpConfiguration;
@@ -192,7 +280,8 @@ export function createNodeSignInConfiguration(props: {
 			platform,
 			store,
 			expectedDbIdentity: props.settings.dbIdentity,
-			kekDocument: props.settings.keyWrapKeks,
+			openFreshPrimaryDatabase: props.database.openDatabase,
+			slots: { slotA: props.settings.keyWrapKekSlotA, slotB: props.settings.keyWrapKekSlotB },
 			pqCrypto: createNodeSignInPqCrypto(),
 		}),
 		openDatabase: props.database.openDatabase,
@@ -289,6 +378,7 @@ export async function startNodeSignInHost(props: {
 		(settings.composerProxySocketPath === undefined
 			? undefined
 			: createComposerUnixTransport(settings.composerProxySocketPath));
+	const localAdmin = createSignInSigningKeyAdmin(configuration);
 	const started = await startNodeSignInListener({
 		hostname: settings.hostname,
 		port: settings.port,
@@ -320,7 +410,23 @@ export async function startNodeSignInHost(props: {
 			configuration,
 			operatorTokenIssuer: createVaultAdminOperatorTokenIssuer(configuration),
 			management: createSignInManagementBinding(configuration),
-			signingKeyAdmin: createSignInSigningKeyAdmin(configuration),
+			signingKeyAdmin: {
+				initializeEmptyStore: (input) => localAdmin.initializeEmptyStore(input),
+				status: () => localAdmin.status(),
+			},
+			signingKeyRecovery: (call) =>
+				dispatchSigningRecovery(
+					{
+						...configuration,
+						recoveryOperatorPublicKeys: settings.recoveryOperatorPublicKeys ?? [],
+						reSign: createOrganizationKeyChangeResign(configuration),
+					},
+					call,
+				),
+			reloadSigningSlots(input) {
+				const next = readSigningSlots(input);
+				Object.assign(configuration.slots, { slotA: next.slotA, slotB: next.slotB });
+			},
 			close(): Promise<void> {
 				closing ??= (async (): Promise<void> => {
 					await started.listener.close();

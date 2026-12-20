@@ -1,5 +1,9 @@
 import {
 	createOrganizationStampStore,
+	runtimeSlotsSchema,
+	signInKekDualSlotState,
+	signInKekRotationOperations,
+	signInKekGenerationReservations,
 	organization,
 	organizationIdSchema,
 	signInSigningKeys,
@@ -90,15 +94,35 @@ it('V11 and V13 replay sealed operations and recover a fenced snapshot under a n
 		expect(await admin.revoke({ opId: next(), expectedGen: 2, kid })).toMatchObject({
 			kind: 'guard-rejected',
 		});
+		const restoredId = next();
 		const restored = await startLocalAuthHarness({
 			turnstileSecret: 'published-test',
 			uninitializedSigningKeys: true,
-			signingDbIdentity: next(),
+			signingDbIdentity: restoredId,
 		});
 		try {
 			await restored.database.insert(signInSigningKeyState).values(state);
 			await restored.database.insert(signInSigningKeys).values(keys);
-			const recovery = signingAdmin(restored);
+			const recovery = signingAdmin(restored, restoredId);
+			const [ledger] = await original.database.select().from(signInKekDualSlotState);
+			if (!ledger) throw new Error('Missing ledger');
+			await restored.database.insert(signInKekDualSlotState).values(ledger);
+			await restored.database
+				.insert(signInKekRotationOperations)
+				.values(await original.database.select().from(signInKekRotationOperations));
+			await restored.database
+				.insert(signInKekGenerationReservations)
+				.values(await original.database.select().from(signInKekGenerationReservations));
+			expect(
+				await recovery.transition({
+					kind: 'enterRecoveryFence',
+					opId: next(),
+					predecessorOperationId: ledger.operationId,
+					externalRecoveryEpoch: 1,
+					slotLossAssessment: { kind: 'restore' },
+					runtimeSlotProbeProof: runtimeSlotsSchema.parse(await recovery.runtimeSlotIdentity()),
+				}),
+			).toMatchObject({ kind: 'committed' });
 			const issue = (): Promise<Response> =>
 				restored.auth('/__auth-proof/organization-statement', {
 					method: 'POST',
@@ -258,9 +282,9 @@ it('V12 serializes retirement against statement advancement and refuses retired 
 			const held = z.object({ kind: z.string() }).parse(await admin.retire(retire));
 			expect(held.kind).toBe('guard-rejected');
 		}
-		await hold({ fleetState: 'settingUp' });
+		await hold({ fleetState: 'settingUp', fleetStampSigningKeyId: kid });
 		await hold({ fleetStampSent: 'in-flight' });
-		await hold({ fleetStampSigningKeyId: null });
+		await hold({ fleetStampSigningKeyId: null, fleetStampSent: 'unconfirmed' });
 		await hold({ fleetStampSigningKeyId: kid });
 		await host.database.update(organization).set(ready).where(eq(organization.id, organizationId));
 		expect(await admin.retire(retire)).toMatchObject({ kind: 'committed' });

@@ -1,0 +1,375 @@
+{
+	"edgeCount": 20,
+	"refusalCount": 17,
+	"schemaVersion": 1,
+	"states": {
+		"aborted": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000107\",\"phase\":\"steady\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000106\",\"recovery\":null,\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"}}",
+		"bootstrap": "{\"burnedGenerations\":[3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":9,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000101\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":null,\"recovery\":{\"bound\":true,\"from\":\"steady\",\"loss\":\"both\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"}}",
+		"caseB": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000131\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000115\",\"recovery\":{\"bound\":false,\"from\":\"sweeping\",\"loss\":\"secondary\",\"target\":\"slotA\"},\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"caseBBound": "{\"burnedGenerations\":[1,2,3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000148\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000131\",\"recovery\":{\"bound\":true,\"from\":\"sweeping\",\"loss\":\"secondary\",\"target\":null},\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"}}",
+		"caseC": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000132\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000113\",\"recovery\":{\"bound\":false,\"from\":\"promoted\",\"loss\":\"both\",\"target\":\"slotA\"},\"retiredGenerationFloor\":0,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"caseCBound": "{\"burnedGenerations\":[1,2,3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000143\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000132\",\"recovery\":{\"bound\":true,\"from\":\"promoted\",\"loss\":\"both\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"}}",
+		"drained": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000119\",\"phase\":\"drained\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000118\",\"recovery\":null,\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":true,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"drainedLoss": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000130\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000119\",\"recovery\":{\"bound\":false,\"from\":\"drained\",\"loss\":\"writer\",\"target\":\"slotA\"},\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":true,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"drainedLossBound": "{\"burnedGenerations\":[1,2,3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000145\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000130\",\"recovery\":{\"bound\":true,\"from\":\"drained\",\"loss\":\"writer\",\"target\":null},\"retiredGenerationFloor\":1,\"secondaryIdentity\":null,\"sweepCompleted\":true,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"}}",
+		"empty": "{\"phase\":\"uninitialized\"}",
+		"fenced": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000114\",\"phase\":\"fenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000113\",\"recovery\":null,\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"fencedLoss": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000128\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000114\",\"recovery\":{\"bound\":false,\"from\":\"fenced\",\"loss\":\"writer\",\"target\":\"slotB\"},\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"fencedLossBound": "{\"burnedGenerations\":[1,2,3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000139\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000128\",\"recovery\":{\"bound\":true,\"from\":\"fenced\",\"loss\":\"writer\",\"target\":null},\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"}}",
+		"last": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000118\",\"phase\":\"sweeping\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000116\",\"recovery\":null,\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"page": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000116\",\"phase\":\"sweeping\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000115\",\"recovery\":null,\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":\"019f0000-0000-7000-8000-000000000077\",\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"prepared": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000106\",\"phase\":\"prepared\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\",\"recovery\":null,\"retiredGenerationFloor\":0,\"secondaryIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"}}",
+		"preparedLoss": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000126\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000106\",\"recovery\":{\"bound\":false,\"from\":\"prepared\",\"loss\":\"writer\",\"target\":\"slotB\"},\"retiredGenerationFloor\":0,\"secondaryIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"}}",
+		"preparedLossBound": "{\"burnedGenerations\":[1,2,3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000135\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000126\",\"recovery\":{\"bound\":true,\"from\":\"prepared\",\"loss\":\"writer\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"}}",
+		"preserved": "{\"burnedGenerations\":[1,2,3,4],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\",\"019f0000-0000-7000-8000-000000000004\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":4,\"operationId\":\"019f0000-0000-7000-8000-000000000151\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000137\",\"recovery\":{\"bound\":true,\"from\":\"promoted\",\"loss\":\"writer\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":4,\"writeIdentity\":{\"fingerprintB64url\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEA\",\"generation\":4,\"kekId\":\"019f0000-0000-7000-8000-000000000004\",\"slot\":\"slotB\"}}",
+		"progress": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000149\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000133\",\"recovery\":{\"bound\":true,\"from\":\"steady\",\"loss\":\"writer\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"promoted": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000113\",\"phase\":\"promoted\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000106\",\"recovery\":null,\"retiredGenerationFloor\":0,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"promotedLoss": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000127\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000113\",\"recovery\":{\"bound\":false,\"from\":\"promoted\",\"loss\":\"writer\",\"target\":\"slotB\"},\"retiredGenerationFloor\":0,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"promotedLossBound": "{\"burnedGenerations\":[1,2,3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000137\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000127\",\"recovery\":{\"bound\":true,\"from\":\"promoted\",\"loss\":\"writer\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"}}",
+		"recovered": "{\"burnedGenerations\":[1,2,3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000153\",\"phase\":\"steady\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000150\",\"recovery\":null,\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"}}",
+		"replaced": "{\"burnedGenerations\":[1,2,3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000150\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000149\",\"recovery\":{\"bound\":true,\"from\":\"steady\",\"loss\":\"writer\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"}}",
+		"replacedRetainedWriter": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000202\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000201\",\"recovery\":{\"bound\":true,\"from\":\"steady\",\"loss\":\"restore\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"restoreBeforeBarrier": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000203\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000113\",\"recovery\":{\"bound\":false,\"from\":\"promoted\",\"loss\":\"restore\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"restoreWithRetainedWriter": "{\"burnedGenerations\":[1],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":1,\"operationId\":\"019f0000-0000-7000-8000-000000000201\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\",\"recovery\":{\"bound\":false,\"from\":\"steady\",\"loss\":\"restore\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"}}",
+		"retired": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000121\",\"phase\":\"steady\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000119\",\"recovery\":null,\"retiredGenerationFloor\":1,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"steady": "{\"burnedGenerations\":[1],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":1,\"operationId\":\"019f0000-0000-7000-8000-000000000100\",\"phase\":\"steady\",\"predecessorOperationId\":null,\"recovery\":null,\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"}}",
+		"steadyAfterRestore": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000204\",\"phase\":\"steady\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000203\",\"recovery\":null,\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"steadyLoss": "{\"burnedGenerations\":[1],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":1,\"operationId\":\"019f0000-0000-7000-8000-000000000125\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\",\"recovery\":{\"bound\":false,\"from\":\"steady\",\"loss\":\"writer\",\"target\":\"slotB\"},\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":1,\"writeIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"}}",
+		"steadyLossBound": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000133\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000125\",\"recovery\":{\"bound\":true,\"from\":\"steady\",\"loss\":\"writer\",\"target\":null},\"retiredGenerationFloor\":0,\"secondaryIdentity\":null,\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"sweeping": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":0,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000115\",\"phase\":\"sweeping\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000114\",\"recovery\":null,\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"sweepingLoss": "{\"burnedGenerations\":[1,2],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":2,\"operationId\":\"019f0000-0000-7000-8000-000000000129\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000115\",\"recovery\":{\"bound\":false,\"from\":\"sweeping\",\"loss\":\"writer\",\"target\":\"slotB\"},\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":2,\"writeIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"}}",
+		"sweepingLossBound": "{\"burnedGenerations\":[1,2,3],\"burnedKekIds\":[\"019f0000-0000-7000-8000-000000000001\",\"019f0000-0000-7000-8000-000000000002\",\"019f0000-0000-7000-8000-000000000003\"],\"fleetRecoveryEpoch\":1,\"maxSeenGeneration\":3,\"operationId\":\"019f0000-0000-7000-8000-000000000141\",\"phase\":\"recoveryFenced\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000129\",\"recovery\":{\"bound\":true,\"from\":\"sweeping\",\"loss\":\"writer\",\"target\":null},\"retiredGenerationFloor\":1,\"secondaryIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"sweepCompleted\":false,\"sweepCursor\":null,\"writeFloorGeneration\":3,\"writeIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"}}"
+	},
+	"vectors": [
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"initialize\",\"opId\":\"019f0000-0000-7000-8000-000000000100\",\"predecessorOperationId\":null}",
+			"expected": "steady",
+			"from": "empty"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bootstrapReplacement\",\"maxFleetRecoveryEpoch\":2,\"maxOrgMinRecoveryEpoch\":8,\"maxSeenGeneration\":2,\"opId\":\"019f0000-0000-7000-8000-000000000101\",\"predecessorOperationId\":null,\"seedEpoch\":9}",
+			"expected": "bootstrap",
+			"from": "empty"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bootstrapReplacement\",\"maxFleetRecoveryEpoch\":2,\"maxOrgMinRecoveryEpoch\":8,\"maxSeenGeneration\":2,\"opId\":\"019f0000-0000-7000-8000-000000000102\",\"predecessorOperationId\":null,\"seedEpoch\":8}",
+			"expected": "NonMonotonicRecoveryEpoch",
+			"from": "empty"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"initialize\",\"opId\":\"019f0000-0000-7000-8000-000000000103\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\"}",
+			"expected": "AlreadyInitialized",
+			"from": "steady"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"beginPrepare\",\"opId\":\"019f0000-0000-7000-8000-000000000104\",\"predecessorOperationId\":null}",
+			"expected": "PredecessorMismatch",
+			"from": "steady"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"beginPrepare\",\"opId\":\"019f0000-0000-7000-8000-000000000105\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\"}",
+			"expected": "SlotCollision",
+			"from": "steady"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"beginPrepare\",\"opId\":\"019f0000-0000-7000-8000-000000000106\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\"}",
+			"expected": "prepared",
+			"from": "steady"
+		},
+		{
+			"eventJson": "{\"kind\":\"abortPrepare\",\"opId\":\"019f0000-0000-7000-8000-000000000107\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000106\"}",
+			"expected": "aborted",
+			"from": "prepared"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"beginPrepare\",\"opId\":\"019f0000-0000-7000-8000-000000000108\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000107\"}",
+			"expected": "DuplicateKekId",
+			"from": "aborted"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"},\"kind\":\"beginPrepare\",\"opId\":\"019f0000-0000-7000-8000-000000000109\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000107\"}",
+			"expected": "NonMonotonicGeneration",
+			"from": "aborted"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bootstrapReplacement\",\"maxFleetRecoveryEpoch\":2,\"maxOrgMinRecoveryEpoch\":8,\"maxSeenGeneration\":4294967295,\"opId\":\"019f0000-0000-7000-8000-000000000110\",\"predecessorOperationId\":null,\"seedEpoch\":9}",
+			"expected": "GenerationExhausted",
+			"from": "empty"
+		},
+		{
+			"eventJson": "{\"kind\":\"promoteWriter\",\"opId\":\"019f0000-0000-7000-8000-000000000111\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000106\"}",
+			"expected": "ReadersNotReady",
+			"from": "prepared"
+		},
+		{
+			"eventJson": "{\"deploymentSingleVersionProof\":{\"singleVersion\":true,\"versionId\":\"fixture\"},\"kind\":\"promoteWriter\",\"opId\":\"019f0000-0000-7000-8000-000000000112\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000106\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}",
+			"expected": "MaterialIdentityMismatch",
+			"from": "prepared"
+		},
+		{
+			"eventJson": "{\"deploymentSingleVersionProof\":{\"singleVersion\":true,\"versionId\":\"fixture\"},\"kind\":\"promoteWriter\",\"opId\":\"019f0000-0000-7000-8000-000000000113\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000106\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}",
+			"expected": "promoted",
+			"from": "prepared"
+		},
+		{
+			"eventJson": "{\"kind\":\"installWriteBarrier\",\"opId\":\"019f0000-0000-7000-8000-000000000114\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000113\"}",
+			"expected": "fenced",
+			"from": "promoted"
+		},
+		{
+			"eventJson": "{\"kind\":\"startSweep\",\"opId\":\"019f0000-0000-7000-8000-000000000115\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000114\"}",
+			"expected": "sweeping",
+			"from": "fenced"
+		},
+		{
+			"eventJson": "{\"cursor\":\"019f0000-0000-7000-8000-000000000077\",\"kind\":\"advanceSweepPage\",\"opId\":\"019f0000-0000-7000-8000-000000000116\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000115\"}",
+			"expected": "page",
+			"from": "sweeping"
+		},
+		{
+			"eventJson": "{\"cursor\":null,\"kind\":\"completeSweep\",\"opId\":\"019f0000-0000-7000-8000-000000000117\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000116\",\"remainingOldRows\":0}",
+			"expected": "IncompleteInventory",
+			"from": "page"
+		},
+		{
+			"eventJson": "{\"cursor\":null,\"kind\":\"advanceSweepPage\",\"opId\":\"019f0000-0000-7000-8000-000000000118\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000116\"}",
+			"expected": "last",
+			"from": "page"
+		},
+		{
+			"eventJson": "{\"cursor\":null,\"kind\":\"completeSweep\",\"opId\":\"019f0000-0000-7000-8000-000000000119\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000118\",\"remainingOldRows\":0}",
+			"expected": "drained",
+			"from": "last"
+		},
+		{
+			"eventJson": "{\"deploymentSingleVersionProof\":{\"singleVersion\":true,\"versionId\":\"fixture\"},\"kind\":\"finalizeRetirement\",\"opId\":\"019f0000-0000-7000-8000-000000000120\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000119\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}",
+			"expected": "RollbackUnsafe",
+			"from": "drained"
+		},
+		{
+			"eventJson": "{\"deploymentSingleVersionProof\":{\"singleVersion\":true,\"versionId\":\"fixture\"},\"kind\":\"finalizeRetirement\",\"opId\":\"019f0000-0000-7000-8000-000000000121\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000119\",\"runtimeSlotProbeProof\":{\"slotA\":{\"kind\":\"absent\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}",
+			"expected": "retired",
+			"from": "drained"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000122\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\",\"runtimeSlotProbeProof\":{\"slotA\":{\"kind\":\"absent\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"transient\"}}",
+			"expected": "TransientErrorCannotTriggerDestructiveRecovery",
+			"from": "steady"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000123\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"writer\"}}",
+			"expected": "RuntimeSlotDrift",
+			"from": "steady"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000124\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000106\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"secondary\"}}",
+			"expected": "InvalidTransition",
+			"from": "prepared"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000125\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\",\"runtimeSlotProbeProof\":{\"slotA\":{\"kind\":\"absent\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"writer\"}}",
+			"expected": "steadyLoss",
+			"from": "steady"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000126\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000106\",\"runtimeSlotProbeProof\":{\"slotA\":{\"kind\":\"absent\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}},\"slotLossAssessment\":{\"kind\":\"writer\"}}",
+			"expected": "preparedLoss",
+			"from": "prepared"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000127\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000113\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"writer\"}}",
+			"expected": "promotedLoss",
+			"from": "promoted"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000128\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000114\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"writer\"}}",
+			"expected": "fencedLoss",
+			"from": "fenced"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000129\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000115\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"writer\"}}",
+			"expected": "sweepingLoss",
+			"from": "sweeping"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000130\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000119\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"writer\"}}",
+			"expected": "drainedLoss",
+			"from": "drained"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000131\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000115\",\"runtimeSlotProbeProof\":{\"slotA\":{\"kind\":\"absent\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}},\"slotLossAssessment\":{\"kind\":\"secondary\"}}",
+			"expected": "caseB",
+			"from": "sweeping"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000132\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000113\",\"runtimeSlotProbeProof\":{\"slotA\":{\"kind\":\"absent\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"both\"}}",
+			"expected": "caseC",
+			"from": "promoted"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000133\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000125\"}",
+			"expected": "steadyLossBound",
+			"from": "steadyLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotA\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000134\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000125\"}",
+			"expected": "SlotCollision",
+			"from": "steadyLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000135\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000126\"}",
+			"expected": "preparedLossBound",
+			"from": "preparedLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000136\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000126\"}",
+			"expected": "SlotCollision",
+			"from": "preparedLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000137\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000127\"}",
+			"expected": "promotedLossBound",
+			"from": "promotedLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000138\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000127\"}",
+			"expected": "SlotCollision",
+			"from": "promotedLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000139\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000128\"}",
+			"expected": "fencedLossBound",
+			"from": "fencedLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000140\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000128\"}",
+			"expected": "SlotCollision",
+			"from": "fencedLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000141\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000129\"}",
+			"expected": "sweepingLossBound",
+			"from": "sweepingLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000142\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000129\"}",
+			"expected": "SlotCollision",
+			"from": "sweepingLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000143\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000132\"}",
+			"expected": "caseCBound",
+			"from": "caseC"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000144\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000132\"}",
+			"expected": "SlotCollision",
+			"from": "caseC"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000145\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000130\"}",
+			"expected": "drainedLossBound",
+			"from": "drainedLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000146\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000130\"}",
+			"expected": "SlotCollision",
+			"from": "drainedLoss"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bindRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000147\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000131\"}",
+			"expected": "IncompleteInventory",
+			"from": "caseB"
+		},
+		{
+			"eventJson": "{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"bindRecoverySlot\",\"oldRowsRevoked\":true,\"opId\":\"019f0000-0000-7000-8000-000000000148\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000131\"}",
+			"expected": "caseBBound",
+			"from": "caseB"
+		},
+		{
+			"eventJson": "{\"cursor\":null,\"kind\":\"markRecoveryProgress\",\"opId\":\"019f0000-0000-7000-8000-000000000149\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000133\",\"restagedCount\":1,\"revokedCount\":1}",
+			"expected": "progress",
+			"from": "steadyLossBound"
+		},
+		{
+			"eventJson": "{\"failedGeneration\":2,\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"abandonFailedRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000150\",\"oppositeLiveRows\":0,\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000149\",\"runtimeSlotProbeProof\":{\"slotA\":{\"kind\":\"absent\"},\"slotB\":{\"kind\":\"absent\"}}}",
+			"expected": "replaced",
+			"from": "progress"
+		},
+		{
+			"eventJson": "{\"failedGeneration\":3,\"identity\":{\"fingerprintB64url\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEA\",\"generation\":4,\"kekId\":\"019f0000-0000-7000-8000-000000000004\",\"slot\":\"slotB\"},\"kind\":\"abandonFailedRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000151\",\"oppositeLiveRows\":1,\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000137\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}}}",
+			"expected": "preserved",
+			"from": "promotedLossBound"
+		},
+		{
+			"eventJson": "{\"kind\":\"completeRecovery\",\"opId\":\"019f0000-0000-7000-8000-000000000152\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000150\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}},\"verifiedInventoryComplete\":true,\"verifiedIssuanceAndReconciliation\":false}",
+			"expected": "IncompleteInventory",
+			"from": "replaced"
+		},
+		{
+			"eventJson": "{\"kind\":\"completeRecovery\",\"opId\":\"019f0000-0000-7000-8000-000000000153\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000150\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}},\"verifiedInventoryComplete\":true,\"verifiedIssuanceAndReconciliation\":true}",
+			"expected": "recovered",
+			"from": "replaced"
+		},
+		{
+			"expected": "authorized",
+			"from": "prepared",
+			"reservationJson": "{\"purpose\":\"normalCustody\",\"requestedIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"reservationsCommitted\":0,\"runtimeSlots\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}"
+		},
+		{
+			"expected": "UnauthorizedWriter",
+			"from": "prepared",
+			"reservationJson": "{\"purpose\":\"normalCustody\",\"requestedIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"reservationsCommitted\":0,\"runtimeSlots\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}"
+		},
+		{
+			"expected": "KekQuotaExhausted",
+			"from": "steady",
+			"reservationJson": "{\"purpose\":\"normalCustody\",\"requestedIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"reservationsCommitted\":268435456,\"runtimeSlots\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}"
+		},
+		{
+			"expected": "authorized",
+			"from": "steady",
+			"reservationJson": "{\"purpose\":\"normalCustody\",\"requestedIdentity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"reservationsCommitted\":268435455,\"runtimeSlots\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}"
+		},
+		{
+			"expected": "StaleDeployment",
+			"from": "promoted",
+			"reservationJson": "{\"purpose\":\"normalCustody\",\"requestedIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"reservationsCommitted\":0,\"runtimeSlots\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}}}"
+		},
+		{
+			"expected": "UnauthorizedWriter",
+			"from": "progress",
+			"reservationJson": "{\"purpose\":\"normalCustody\",\"requestedIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"reservationsCommitted\":0,\"runtimeSlots\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}"
+		},
+		{
+			"expected": "authorized",
+			"from": "progress",
+			"reservationJson": "{\"purpose\":\"recoveryAdminSealing\",\"requestedIdentity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"reservationsCommitted\":0,\"runtimeSlots\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}"
+		},
+		{
+			"expected": "authorized",
+			"from": "promotedLossBound",
+			"reservationJson": "{\"purpose\":\"rotationRewrap\",\"requestedIdentity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"},\"reservationsCommitted\":0,\"runtimeSlots\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA\",\"generation\":3,\"kekId\":\"019f0000-0000-7000-8000-000000000003\",\"slot\":\"slotB\"},\"kind\":\"present\"}}}"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000201\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000100\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"kind\":\"absent\"}},\"slotLossAssessment\":{\"kind\":\"restore\"}}",
+			"expected": "restoreWithRetainedWriter",
+			"from": "steady"
+		},
+		{
+			"eventJson": "{\"failedGeneration\":1,\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"abandonFailedRecoverySlot\",\"opId\":\"019f0000-0000-7000-8000-000000000202\",\"oppositeLiveRows\":0,\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000201\",\"runtimeSlotProbeProof\":{\"slotA\":{\"kind\":\"absent\"},\"slotB\":{\"kind\":\"absent\"}}}",
+			"expected": "replacedRetainedWriter",
+			"from": "restoreWithRetainedWriter"
+		},
+		{
+			"eventJson": "{\"externalRecoveryEpoch\":1,\"kind\":\"enterRecoveryFence\",\"opId\":\"019f0000-0000-7000-8000-000000000203\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000113\",\"runtimeSlotProbeProof\":{\"slotA\":{\"identity\":{\"fingerprintB64url\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA\",\"generation\":1,\"kekId\":\"019f0000-0000-7000-8000-000000000001\",\"slot\":\"slotA\"},\"kind\":\"present\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}},\"slotLossAssessment\":{\"kind\":\"restore\"}}",
+			"expected": "restoreBeforeBarrier",
+			"from": "promoted"
+		},
+		{
+			"eventJson": "{\"kind\":\"completeRecovery\",\"opId\":\"019f0000-0000-7000-8000-000000000204\",\"predecessorOperationId\":\"019f0000-0000-7000-8000-000000000203\",\"runtimeSlotProbeProof\":{\"slotA\":{\"kind\":\"absent\"},\"slotB\":{\"identity\":{\"fingerprintB64url\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA\",\"generation\":2,\"kekId\":\"019f0000-0000-7000-8000-000000000002\",\"slot\":\"slotB\"},\"kind\":\"present\"}},\"verifiedInventoryComplete\":true,\"verifiedIssuanceAndReconciliation\":true}",
+			"expected": "steadyAfterRestore",
+			"from": "restoreBeforeBarrier"
+		}
+	]
+}

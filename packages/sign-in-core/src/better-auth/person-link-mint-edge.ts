@@ -106,6 +106,7 @@ export function createPersonMintPorts(props: PersonMintEdge): PersonLinkMintPort
 					case 'recovery-required':
 					case 'signer-recovering-or-fenced':
 					case 'signing-key-tampered':
+					case 'material-identity-mismatch':
 					case 'kek-unavailable':
 					case 'store-unavailable':
 						return { kind: 'unavailable' };

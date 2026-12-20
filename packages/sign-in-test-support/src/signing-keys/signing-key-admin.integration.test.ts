@@ -1,16 +1,25 @@
+import { organization, signInSigningKeys } from '@agent-collaboration/sign-in-core';
 import {
+	dispatchSigningRecovery,
+	createOrganizationKeyChangeResign,
 	createSignInSigningKeyAdmin,
 	createSignInSigningServices,
 	createSwitchboardJwtPlugin,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
+import { eq } from 'drizzle-orm';
 import { expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { createFirstPartyWebFixture } from '#sign-in-test-support/core-tests/first-party-web-fixture';
+import {
+	operatorPins,
+	signRecoveryCall,
+} from '#sign-in-test-support/signing-keys/recovery-operator';
 import { fixtureId } from '#sign-in-test-support/signing-keys/signing-fixtures';
 
 type Admin = ReturnType<typeof createSignInSigningKeyAdmin>;
-type Call = (admin: Admin) => ReturnType<Admin['stage']>;
+type Call = (admin: Admin) => Promise<unknown>;
 async function concurrentRetry(
 	configuration: SignInHttpConfiguration,
 	call: Call,
@@ -30,7 +39,9 @@ async function concurrentRetry(
 	const delayed = call(admin);
 	try {
 		await paused.promise;
-		const winner = await call(admin);
+		const winner = z
+			.object({ kind: z.literal('committed'), result: z.object({ kid: z.uuidv7() }) })
+			.parse(await call(admin));
 		if (winner.kind !== 'committed' || !('kid' in winner.result))
 			throw new Error('Concurrent request did not commit');
 		const after = await admin.status();
@@ -64,8 +75,38 @@ it('V11 returns the winning receipt after both seal attempts observed no operati
 			...original,
 			...createSignInSigningServices({ ...original, expectedDbIdentity: fixtureId(26) }),
 		};
-		await concurrentRetry(restored, (other) =>
-			other.beginRecovery({ opId: fixtureId(24), expectedGen: 2, attestedOldRestoreEpoch: 0 }),
+		const store = restored.signingKeys.kekStore;
+		const ledger = await store.readDualSlotState();
+		if (ledger.phase === 'uninitialized') throw new Error('Missing ledger');
+		expect(
+			(
+				await store.transition({
+					kind: 'enterRecoveryFence',
+					opId: fixtureId(27),
+					predecessorOperationId: ledger.operationId,
+					externalRecoveryEpoch: 1,
+					slotLossAssessment: { kind: 'restore' },
+					runtimeSlotProbeProof: await store.runtimeSlotIdentity(),
+				})
+			).kind,
+		).toBe('committed');
+		const action = 'beginRecovery';
+		const payload = { opId: fixtureId(24), expectedGen: 2, attestedOldRestoreEpoch: 0 };
+		const auth = signRecoveryCall({
+			action,
+			payload,
+			targetId: fixtureId(26),
+			now: restored.platform.clock.now(),
+		});
+		await concurrentRetry(restored, () =>
+			dispatchSigningRecovery(
+				{
+					...restored,
+					recoveryOperatorPublicKeys: operatorPins,
+					reSign: createOrganizationKeyChangeResign(restored),
+				},
+				{ auth, action, payload },
+			),
 		);
 	} finally {
 		fixture.close();
@@ -159,3 +200,41 @@ it.each(['app', 'recoveryCode', 'passkey'])(
 		}
 	},
 );
+
+it('uses the stored grace watermark and ignores an earlier caller value', async () => {
+	const fixture = await createFirstPartyWebFixture();
+	try {
+		const { configuration, database } = fixture;
+		const admin = createSignInSigningKeyAdmin(configuration);
+		const grace = (await admin.status()).keys.find((row) => row.slot === 'active');
+		if (!grace) throw new Error('Expected active signer');
+		const now = Math.floor(configuration.platform.clock.now() / 1000);
+		const stage = await admin.stage({ opId: fixtureId(310), expectedGen: 1 });
+		if (stage.kind !== 'committed' || !('kid' in stage.result))
+			throw new Error('Expected staged signer');
+		expect(
+			(await admin.activate({ opId: fixtureId(311), expectedGen: 2, stagedKid: stage.result.kid }))
+				.kind,
+		).toBe('committed');
+		await database
+			.update(organization)
+			.set({ fleetState: 'settingUp', fleetStampSigningKeyId: grace.kid });
+		const setExpiry = async (exp: number): Promise<void> => {
+			await database
+				.update(signInSigningKeys)
+				.set({ maxStatementExpEpochSeconds: exp })
+				.where(eq(signInSigningKeys.kid, grace.kid));
+		};
+		await setExpiry(now - 29);
+		expect(
+			await admin.reSignOrganizationsForKeyChange({ retiredKeyMaxStatementExpEpochSeconds: 0 }),
+		).toMatchObject({ kind: 'unfinished', organizations: [{ kind: 'unfinished' }] });
+		await setExpiry(now - 30);
+		expect(await admin.reSignOrganizationsForKeyChange()).toMatchObject({
+			kind: 'complete',
+			organizations: [{ kind: 'statement-expired' }],
+		});
+	} finally {
+		fixture.close();
+	}
+});

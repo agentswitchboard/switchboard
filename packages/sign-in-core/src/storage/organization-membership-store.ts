@@ -29,7 +29,13 @@ import {
 	type OrganizationId,
 	type PersonId,
 } from '#sign-in-core/storage/models/sign-in-store';
-import { invitation, member, organization, user } from '#sign-in-core/storage/sign-in-schema';
+import {
+	invitation,
+	member,
+	organization,
+	user,
+	organizationAuthorizationRevisions as revisions,
+} from '#sign-in-core/storage/sign-in-schema';
 import {
 	availableStoreValue,
 	readStoreValue,
@@ -39,6 +45,14 @@ import {
 /** An active member of one organization, as the workspace Add member lookup releases them. */
 export type ActiveOrganizationMember = z.infer<typeof workspaceMemberCandidateSchema>;
 
+const stampedRecord = z.strictObject({
+	id: organizationIdSchema,
+	fleetState: z.enum(['ready', 'settingUp']),
+	fleetStampSent: z.string().nullable(),
+	fleetStampSigningKeyId: z.string().nullable(),
+	revisionState: z.enum(['active', 'stopped', 'deleted']).nullable(),
+});
+export type StampedOrganization = z.infer<typeof stampedRecord>;
 export interface OrganizationMembershipRecords extends OrganizationProvisioningStore {
 	readonly readPersonMembershipFacts: (request: {
 		readonly organizationId: OrganizationId;
@@ -56,6 +70,9 @@ export interface OrganizationMembershipRecords extends OrganizationProvisioningS
 		readonly organizationId: OrganizationId;
 		readonly email: string;
 	}) => Promise<SignInStoreResult<ActiveOrganizationMember | null>>;
+	readonly stampedOrganizationRecords: () => Promise<
+		SignInStoreResult<readonly StampedOrganization[]>
+	>;
 	readonly readyOrganizationIds: () => Promise<SignInStoreResult<readonly OrganizationId[]>>;
 	readonly readMemberRole: (request: {
 		readonly organizationId: OrganizationId;
@@ -221,6 +238,25 @@ export function createOrganizationMembershipStore(props: {
 							.limit(1)
 					)[0] ?? null,
 				workspaceMemberCandidateSchema.nullable(),
+			);
+		},
+		async stampedOrganizationRecords() {
+			return readStoreValue(
+				async () =>
+					openDatabase()
+						.select({
+							id: organization.id,
+							fleetState: organization.fleetState,
+							fleetStampSent: organization.fleetStampSent,
+							fleetStampSigningKeyId: organization.fleetStampSigningKeyId,
+							revisionState: revisions.state,
+						})
+						.from(organization)
+						.leftJoin(revisions, eq(revisions.id, organization.id))
+						.where(
+							sql`${organization.fleetState} = 'ready' OR ${organization.fleetStampSent} IS NOT NULL OR ${organization.fleetStampSigningKeyId} IS NOT NULL`,
+						),
+				z.array(stampedRecord),
 			);
 		},
 		async readyOrganizationIds(): Promise<SignInStoreResult<readonly OrganizationId[]>> {

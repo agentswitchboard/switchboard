@@ -1,6 +1,14 @@
 import { z } from 'zod';
 
 import {
+	kekFingerprint,
+	identifyKek,
+	sameKek,
+	type KekMaterialIdentity,
+	type SignInKekSlotEntry,
+	type SignInKekBindings,
+} from '#sign-in-core/signing-keys/dual-slot-kek-slots';
+import {
 	decodeSigningBytes,
 	encodeSigningBytes,
 	equalSigningBytes,
@@ -14,42 +22,10 @@ import {
 import { mlDsa65Algorithm } from '#sign-in-core/signing-keys/webcrypto-signing';
 
 const keyId = z.uuidv7().lowercase();
-const entrySchema = z.strictObject({
-	kek_id: keyId,
-	generation: z.int().positive(),
-	role: z.enum(['write', 'read']),
-	key_b64url: z.string().length(43),
-});
-type Entry = z.infer<typeof entrySchema>;
-export type SignInKekDocument = readonly Readonly<Entry>[];
-export function parseSignInKekDocument(rawJson: string): SignInKekDocument {
-	try {
-		return parseSignInKekEntries(JSON.parse(rawJson));
-	} catch {
-		throw new Error('Invalid signing KEK document');
-	}
-}
-export function parseSignInKekEntries(raw: unknown): SignInKekDocument {
-	try {
-		const entries = z.array(entrySchema).nonempty().parse(raw);
-		let generation = 0;
-		const ids = new Set<string>();
-		for (const item of entries) {
-			if (ids.has(item.kek_id) || item.generation <= generation) throw new Error();
-			ids.add(item.kek_id);
-			generation = item.generation;
-			const bytes = decodeSigningBytes(item.key_b64url);
-			bytes.fill(0);
-			if (bytes.length !== 32) throw new Error();
-			Object.freeze(item);
-		}
-		if (entries.filter((item) => item.role === 'write').length !== 1) throw new Error();
-		return Object.freeze(entries);
-	} catch {
-		throw new Error('Invalid signing KEK document');
-	}
-}
-async function importKek(port: SignInPqCrypto, item: Entry): Promise<Aes256GcmKekHandle> {
+async function importKek(
+	port: SignInPqCrypto,
+	item: SignInKekSlotEntry,
+): Promise<Aes256GcmKekHandle> {
 	const bytes = decodeSigningBytes(item.key_b64url);
 	try {
 		return await port.importAes256GcmKek(bytes);
@@ -83,7 +59,7 @@ export function buildSignInEnvelopeV1Aad(scope: Scope & { readonly kekId: string
 }
 interface KeyEnvironment {
 	readonly pqCrypto: SignInPqCrypto;
-	readonly kekDocument: SignInKekDocument;
+	readonly authorizedWriteSlot: SignInKekSlotEntry;
 }
 interface SealInput extends Scope, KeyEnvironment {
 	readonly seed?: SigningBytes;
@@ -92,6 +68,8 @@ interface SealedRow extends Scope {
 	readonly algorithm: string;
 	readonly keyPurpose: string;
 	readonly kekId: string;
+	readonly kekGeneration: number;
+	readonly kekFingerprint: string;
 	readonly publicKeyB64url: string;
 	readonly wrappedSeedB64url: string;
 }
@@ -121,13 +99,13 @@ export class SealedSignInSeed {
 			seed.fill(0);
 		}
 	}
-	static rewrap(input: UnwrapInput): Promise<RewrapResult> {
+	static rewrap(input: UnwrapInput & KeyEnvironment): Promise<RewrapResult> {
 		return withVerifiedSigningSeed<RewrapResult>(input, async ({ seed, publicKey, stages }) => {
 			try {
 				const sealedSeed = await SealedSignInSeed.#sealVerified(
 					{
 						pqCrypto: input.pqCrypto,
-						kekDocument: input.kekDocument,
+						authorizedWriteSlot: input.authorizedWriteSlot,
 						kid: input.row.kid,
 						dbIdentity: input.expectedDbIdentity,
 					},
@@ -151,7 +129,7 @@ export class SealedSignInSeed {
 		raw: SigningBytes,
 	): Promise<SealedSignInSeed> {
 		const { pqCrypto, kid, dbIdentity } = input;
-		const entry = input.kekDocument.find((item) => item.role === 'write');
+		const entry = input.authorizedWriteSlot;
 		if (!entry) throw new Error('Invalid sealing inputs');
 		const kekId = entry.kek_id;
 		const aad = buildSignInEnvelopeV1Aad({ kid, dbIdentity, kekId });
@@ -165,6 +143,8 @@ export class SealedSignInSeed {
 			kid,
 			dbIdentity,
 			kekId,
+			kekGeneration: entry.generation,
+			kekFingerprint: await kekFingerprint(entry, pqCrypto),
 			keyPurpose: purpose,
 			algorithm: mlDsa65Algorithm,
 			publicKeyB64url: encodeSigningBytes(raw),
@@ -191,7 +171,10 @@ export const signInUnwrapStages = [
 	'public-key-compared',
 ] as const;
 export type SignInUnwrapStage = (typeof signInUnwrapStages)[number];
-export type StoredSigningSeed = Omit<SealedRow, 'wrappedSeedB64url' | 'kekId'> & {
+export type StoredSigningSeed = Omit<
+	SealedRow,
+	'wrappedSeedB64url' | 'kekId' | 'kekGeneration' | 'kekFingerprint'
+> & {
 	readonly wrappedSeedB64url: string | null;
 	readonly kekId: string | null;
 };
@@ -199,11 +182,14 @@ export type UnwrapResult = { readonly stages: readonly SignInUnwrapStage[] } & (
 	| { ok: true; privateKey: MlDsa65PrivateKeyHandle; publicKey: SigningBytes }
 	| {
 			ok: false;
-			reason: 'kek-unavailable' | 'signing-key-tampered';
+			reason: 'material-identity-mismatch' | 'kek-unavailable' | 'signing-key-tampered';
 			failedStage: SignInUnwrapStage;
 	  }
 );
-interface UnwrapInput extends KeyEnvironment {
+interface UnwrapInput {
+	readonly pqCrypto: SignInPqCrypto;
+	readonly bindings: SignInKekBindings;
+	readonly readableIdentities: readonly KekMaterialIdentity[];
 	readonly row: StoredSigningSeed;
 	readonly expectedDbIdentity: string;
 }
@@ -215,7 +201,9 @@ export type RewrapResult =
 			readonly sealedSeed: SealedSignInSeed;
 			readonly stages: readonly SignInUnwrapStage[];
 	  };
-export function rewrapSignInSigningSeed(input: UnwrapInput): Promise<RewrapResult> {
+export function rewrapSignInSigningSeed(
+	input: UnwrapInput & KeyEnvironment,
+): Promise<RewrapResult> {
 	return SealedSignInSeed.rewrap(input);
 }
 export function unwrapAndDeriveSignInKey(input: UnwrapInput): Promise<UnwrapResult> {
@@ -265,9 +253,16 @@ async function withVerifiedSigningSeed<TResult>(
 		attempt('aad-built');
 		const aad = buildSignInEnvelopeV1Aad({ ...row, kekId });
 		attempt('kek-lookup-attempted');
-		const entry = input.kekDocument.find((item) => item.kek_id === kekId);
-		if (!entry) return { ok: false, reason: 'kek-unavailable', failedStage, stages };
-		const key = await importKek(pqCrypto, entry);
+		const identity = input.readableIdentities.find((item) => item.kekId === kekId);
+		const binding = identity && input.bindings[identity.slot];
+		if (!identity || binding?.kind !== 'present' || binding.identity.kekId !== kekId)
+			return { ok: false, reason: 'kek-unavailable', failedStage, stages };
+		if (
+			!sameKek(binding.identity, identity) ||
+			!sameKek(await identifyKek(identity.slot, binding.entry, pqCrypto), identity)
+		)
+			return { ok: false, reason: 'material-identity-mismatch', failedStage, stages };
+		const key = await importKek(pqCrypto, binding.entry);
 		attempt('aead-opened');
 		seed = await pqCrypto.decryptAes256Gcm({
 			key,

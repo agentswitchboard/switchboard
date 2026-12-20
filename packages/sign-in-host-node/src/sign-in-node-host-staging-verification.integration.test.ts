@@ -58,7 +58,7 @@ function stagingHostSettings(props: {
 }): Record<string, unknown> {
 	return {
 		dbIdentity: '019f0000-0000-7000-8000-000000000001',
-		keyWrapKeks: fixtureSecrets.keyWrapKeks,
+		keyWrapKekSlotA: fixtureSecrets.keyWrapKekSlotA,
 		stateDirectory: props.stateDirectory,
 		centralSocketPath: props.centralSocketPath,
 		port: 0,

@@ -1,8 +1,9 @@
 import {
 	signInConfigurationSchema,
 	createSignInStore,
-	parseSignInKekDocument,
-	type SignInKekDocument,
+	createSignInSigningKeyCustody,
+	recoveryOperatorKeysSchema,
+	type SignInSlotInputs,
 	createCentralLinkClient,
 	createMachineLoginDecisionsClient,
 	isProductionSignInIssuer,
@@ -11,6 +12,8 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import {
 	createSignInSigningServices,
+	resignWithRecoveryBindings,
+	type SigningRecoveryBootstrap,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
@@ -23,11 +26,13 @@ import {
 	createD1AtomicRunner,
 } from '#sign-in-host-cloudflare/sign-in-database';
 
+import type { WorkerSlotBindings } from './worker-env-extensions';
+
 export { createD1AtomicRunner, openSignInDatabase };
 
 interface WorkerStaticConfiguration {
 	readonly expectedDbIdentity: string;
-	readonly kekDocument: SignInKekDocument;
+	readonly slots: SignInSlotInputs;
 	readonly configuration: SignInHttpConfiguration['configuration'];
 	readonly secret: SignInHttpConfiguration['secret'];
 	readonly google: SignInHttpConfiguration['google'];
@@ -50,6 +55,7 @@ function freezeConfiguration(value: unknown): void {
 }
 
 function readStaticConfiguration(bindings: AuthWorkerEnv): WorkerStaticConfiguration {
+	const slots = readSlotInputs(bindings);
 	const optionalBindings = z
 		.object({
 			TURNSTILE_SECRET_KEY: z.string().optional(),
@@ -61,7 +67,7 @@ function readStaticConfiguration(bindings: AuthWorkerEnv): WorkerStaticConfigura
 	const key = JSON.stringify({
 		configuration: bindings.SIGN_IN_CONFIGURATION,
 		dbIdentity: bindings.SIGN_IN_DB_IDENTITY,
-		keks: bindings.SIGN_IN_KEY_WRAP_KEKS,
+		slots,
 		secret: bindings.AUTH_SECRET,
 		googleId: bindings.GOOGLE_CLIENT_ID,
 		googleSecret: bindings.GOOGLE_CLIENT_SECRET,
@@ -77,7 +83,7 @@ function readStaticConfiguration(bindings: AuthWorkerEnv): WorkerStaticConfigura
 		throw new Error('Remove the staging verification secret from the production Worker');
 	const value: WorkerStaticConfiguration = {
 		expectedDbIdentity: z.uuidv7().lowercase().parse(bindings.SIGN_IN_DB_IDENTITY),
-		kekDocument: parseSignInKekDocument(bindings.SIGN_IN_KEY_WRAP_KEKS),
+		slots,
 		...(optionalBindings.AUTH_END_SESSION_SIGNING_KEY === undefined
 			? {}
 			: { endSessionSigningKey: optionalBindings.AUTH_END_SESSION_SIGNING_KEY }),
@@ -111,11 +117,17 @@ function readStaticConfiguration(bindings: AuthWorkerEnv): WorkerStaticConfigura
 
 /** Deployment facts come only from the generated Env's protected bindings. */
 export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpConfiguration {
-	const staticConfiguration = readStaticConfiguration(bindings);
-	const { configuration } = staticConfiguration;
 	let database: ReturnType<typeof openSignInDatabase> | undefined;
 	const openDatabase = (): ReturnType<typeof openSignInDatabase> =>
 		(database ??= openSignInDatabase(bindings.DB));
+	return composeWorkerConfiguration(bindings, openDatabase);
+}
+function composeWorkerConfiguration(
+	bindings: AuthWorkerEnv,
+	openDatabase: () => ReturnType<typeof openSignInDatabase>,
+): SignInHttpConfiguration {
+	const staticConfiguration = readStaticConfiguration(bindings);
+	const { configuration } = staticConfiguration;
 	const central = {
 		fetch: (request: Request): Promise<Response> => bindings.CENTRAL.fetch(request),
 	};
@@ -128,13 +140,7 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 			personLinkTokens: bindings.PERSON_LINK_TOKENS,
 		}),
 		runAtomically: createD1AtomicRunner(openDatabase),
-		log(observation: SignInObservation): void {
-			try {
-				console.log(JSON.stringify(observation));
-			} catch {
-				// A failed host log sink cannot change the authentication decision.
-			}
-		},
+		log: logObservation,
 	};
 	const store = createSignInStore({ openDatabase, platform, ownerEmail: configuration.ownerEmail });
 	return {
@@ -144,6 +150,7 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 			platform,
 			store,
 			openDatabase,
+			openFreshPrimaryDatabase: () => openSignInDatabase(bindings.DB),
 			pqCrypto: createCloudflareSignInPqCrypto(),
 		}),
 		openDatabase,
@@ -155,3 +162,69 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 
 /** The fetch handler's own request preparation, for proof bundles that compose the same path. */
 export { workerClientAddressHeaders } from '#sign-in-host-cloudflare/worker-client-address';
+
+function readSlotInputs(bindings: WorkerSlotBindings): SignInSlotInputs {
+	if ('SIGN_IN_KEY_WRAP_KEKS' in bindings)
+		throw new Error(
+			'Replace SIGN_IN_KEY_WRAP_KEKS with SIGN_IN_KEY_WRAP_KEK_SLOT_A and SIGN_IN_KEY_WRAP_KEK_SLOT_B',
+		);
+	return {
+		slotA: bindings.SIGN_IN_KEY_WRAP_KEK_SLOT_A,
+		slotB: bindings.SIGN_IN_KEY_WRAP_KEK_SLOT_B,
+	};
+}
+export function readRecoveryBootstrapConfiguration(
+	bindings: AuthWorkerEnv,
+): SigningRecoveryBootstrap {
+	const openFreshPrimaryDatabase = (): ReturnType<typeof openSignInDatabase> =>
+		openSignInDatabase(bindings.DB);
+	const pqCrypto = createCloudflareSignInPqCrypto();
+	const expectedDbIdentity = z.uuidv7().lowercase().parse(bindings.SIGN_IN_DB_IDENTITY);
+	const platform = {
+		...createWebSignInCapabilities(),
+		runAtomically: createD1AtomicRunner(openFreshPrimaryDatabase),
+		log: logObservation,
+	};
+	const signingKeys = createSignInSigningKeyCustody({
+		platform,
+		openFreshPrimaryDatabase,
+		expectedDbIdentity,
+		pqCrypto,
+		slots: readSlotInputs(bindings),
+	});
+	return {
+		signingKeys,
+		pqCrypto,
+		platform,
+		openFreshPrimaryDatabase,
+		recoveryOperatorPublicKeys: recoveryOperatorKeysSchema.parse(
+			JSON.parse(bindings.SIGN_IN_RECOVERY_OPERATOR_PUBLIC_KEYS),
+		),
+		reSign: (options) =>
+			resignWithRecoveryBindings(
+				{
+					configuration: signInConfigurationSchema.parse(
+						JSON.parse(bindings.SIGN_IN_CONFIGURATION),
+					),
+					openDatabase: openFreshPrimaryDatabase,
+					signingKeys,
+					pqCrypto,
+					platform: {
+						...platform,
+						centralClient: createCentralLinkClient({
+							fetch: (request) => bindings.CENTRAL.fetch(request),
+						}),
+					},
+				},
+				options,
+			),
+	};
+}
+
+function logObservation(observation: SignInObservation): void {
+	try {
+		console.log(JSON.stringify(observation));
+	} catch {
+		// A failed host log sink cannot change the authentication decision.
+	}
+}

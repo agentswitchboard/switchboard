@@ -28,7 +28,8 @@
 			"AUTH_SECRET",
 			"GOOGLE_CLIENT_SECRET",
 			"GITHUB_CLIENT_SECRET",
-			"SIGN_IN_KEY_WRAP_KEKS",
+			// Set SIGN_IN_KEY_WRAP_KEK_SLOT_A and SIGN_IN_KEY_WRAP_KEK_SLOT_B as secrets
+			// only when populated. The idle slot must be absent after retirement.
 		],
 	},
 	"ratelimits": [
@@ -67,6 +68,7 @@
 		// Set its linkUrlTemplate to central's own
 		// https://<central host>/v1/organizations/{organization_id}/link: sign-in serves no link.
 		"SIGN_IN_CONFIGURATION": "replace-with-private-deployment-configuration",
+		"SIGN_IN_RECOVERY_OPERATOR_PUBLIC_KEYS": "replace-with-pinned-operator-public-keys",
 		"SIGN_IN_DB_IDENTITY": "replace-with-sign-in-db-identity",
 		"GOOGLE_CLIENT_ID": "replace-with-provider-client",
 		"GITHUB_CLIENT_ID": "replace-with-provider-client",
@@ -86,7 +88,8 @@
 					"AUTH_SECRET",
 					"GOOGLE_CLIENT_SECRET",
 					"GITHUB_CLIENT_SECRET",
-					"SIGN_IN_KEY_WRAP_KEKS",
+					// Set SIGN_IN_KEY_WRAP_KEK_SLOT_A and SIGN_IN_KEY_WRAP_KEK_SLOT_B as secrets
+					// only when populated. The idle slot must be absent after retirement.
 				],
 			},
 			"ratelimits": [
@@ -116,6 +119,7 @@
 			],
 			"vars": {
 				"SIGN_IN_CONFIGURATION": "replace-with-private-staging-deployment-configuration",
+				"SIGN_IN_RECOVERY_OPERATOR_PUBLIC_KEYS": "replace-with-pinned-operator-public-keys",
 				"SIGN_IN_DB_IDENTITY": "replace-with-staging-sign-in-db-identity",
 				"GOOGLE_CLIENT_ID": "replace-with-staging-provider-client",
 				"GITHUB_CLIENT_ID": "replace-with-staging-provider-client",
@@ -135,7 +139,8 @@
 					"AUTH_SECRET",
 					"GOOGLE_CLIENT_SECRET",
 					"GITHUB_CLIENT_SECRET",
-					"SIGN_IN_KEY_WRAP_KEKS",
+					// Set SIGN_IN_KEY_WRAP_KEK_SLOT_A and SIGN_IN_KEY_WRAP_KEK_SLOT_B as secrets
+					// only when populated. The idle slot must be absent after retirement.
 				],
 			},
 			"ratelimits": [
@@ -165,6 +170,7 @@
 			],
 			"vars": {
 				"SIGN_IN_CONFIGURATION": "replace-with-private-production-deployment-configuration",
+				"SIGN_IN_RECOVERY_OPERATOR_PUBLIC_KEYS": "replace-with-pinned-operator-public-keys",
 				"SIGN_IN_DB_IDENTITY": "replace-with-production-sign-in-db-identity",
 				"GOOGLE_CLIENT_ID": "replace-with-production-provider-client",
 				"GITHUB_CLIENT_ID": "replace-with-production-provider-client",

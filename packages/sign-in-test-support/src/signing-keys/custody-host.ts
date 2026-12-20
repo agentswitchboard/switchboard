@@ -16,9 +16,16 @@ import {
 	executeScenario,
 	type Scenario,
 } from '#sign-in-test-support/signing-keys/custody-scenarios';
+import { controlledWorkerDateScript } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import { textBindings } from '#sign-in-test-support/test-fixtures/local-auth-configuration';
+import {
+	recoveryCaller,
+	signingBindings,
+} from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 
 export type Leg = 'node' | 'workerd';
 export interface CustodyHost {
+	readonly recoveryRuntime?: Miniflare;
 	run(scenario: Scenario): Promise<unknown>;
 	restart(): Promise<void>;
 	scan(patterns: readonly Buffer[]): Promise<boolean[]>;
@@ -33,7 +40,9 @@ async function nodeDatabase(root: string, name: string): Promise<NodeSignInDatab
 	if (result.kind !== 'available') throw new Error('Node custody migration failed');
 	return result.database;
 }
-async function nodeRuntime(root: string): Promise<Pick<CustodyHost, 'run' | 'close'>> {
+async function nodeRuntime(
+	root: string,
+): Promise<Pick<CustodyHost, 'run' | 'close' | 'recoveryRuntime'>> {
 	const old = await nodeDatabase(root, 'old');
 	const restored = await nodeDatabase(root, 'restored');
 	const pqCrypto = createNodeSignInPqCrypto();
@@ -48,7 +57,8 @@ async function nodeRuntime(root: string): Promise<Pick<CustodyHost, 'run' | 'clo
 async function workerRuntime(
 	root: string,
 	migrate: boolean,
-): Promise<Pick<CustodyHost, 'run' | 'close'>> {
+	phaseB: boolean,
+): Promise<Pick<CustodyHost, 'run' | 'close' | 'recoveryRuntime'>> {
 	const bundle = await build({
 		entryPoints: [fileURLToPath(new URL('./custody-worker.ts', import.meta.url))],
 		write: false,
@@ -68,6 +78,26 @@ async function workerRuntime(
 		telemetry: { enabled: false },
 		logRequests: false,
 		workers: [
+			recoveryCaller('custody'),
+			{
+				config: {
+					name: 'stamp-peer',
+					compatibilityDate: '2026-08-15',
+					manifest: {
+						mainModule: 'central.mjs',
+						modules: {
+							'central.mjs': {
+								type: 'esm',
+								contents: `export default {async fetch(request){
+ const body=await request.json();
+ if(new URL(request.url).pathname!=='/internal/organization-provisioning'||!body.organizationStatement)return new Response(null,{status:400});
+ return Response.json({result:'provisioned'});
+ }};`,
+							},
+						},
+					},
+				},
+			},
 			{
 				config: {
 					name: 'custody',
@@ -75,9 +105,44 @@ async function workerRuntime(
 					compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 					manifest: {
 						mainModule: 'custody.mjs',
-						modules: { 'custody.mjs': { type: 'esm', contents: module.text } },
+						modules: {
+							'custody.mjs': {
+								type: 'esm',
+								contents: controlledWorkerDateScript() + '\n' + module.text,
+							},
+						},
 					},
 					env: {
+						DB: { type: 'd1', id: '019f0000-0000-7000-8000-000000000021' },
+						...(phaseB ? { CENTRAL: { type: 'worker' as const, worker: 'stamp-peer' } } : {}),
+						...textBindings({
+							...signingBindings,
+							SIGN_IN_DB_IDENTITY: '019f0000-0000-7000-8000-000000000010',
+							...(phaseB
+								? {
+										SIGN_IN_CONFIGURATION: JSON.stringify({
+											issuer: 'https://auth.example.invalid',
+											mode: 'private',
+											ownerEmail: 'owner@example.invalid',
+											toolPortalOrigin: 'https://portal.example.invalid',
+											managementAudience: 'https://portal.example.invalid/management',
+											centralIdentityAudience: 'https://central.example.invalid/identity',
+											centralAdminAudience: 'https://central.example.invalid/admin',
+											centralWebLinkAudience: 'central-web',
+											centralCliLinkAudience: 'central-cli',
+											centralWebSocketOrigin: 'wss://central.example.invalid',
+											centralPublicOrigin: 'https://central.example.invalid',
+											adminPageClientId: 'admin-page-local',
+											ownerFleetCliClientId: 'owner-fleet-cli-local',
+											organizationStatementLifetimeSeconds: 10368000,
+											organizationIds: ['019f0000-0000-7000-8000-000000000011'],
+											ownerCliClientId: 'owner-cli-local',
+											ownerCliRedirectUri: 'http://127.0.0.1/callback',
+											turnstile: { kind: 'deployed', siteKey: 'fixture-site-key' },
+										}),
+									}
+								: { SIGN_IN_KEY_WRAP_KEK_SLOT_A: 'malformed' }),
+						}),
 						OLD: { type: 'd1', id: '019f0000-0000-7000-8000-000000000021' },
 						RESTORED: { type: 'd1', id: '019f0000-0000-7000-8000-000000000022' },
 					},
@@ -102,6 +167,7 @@ async function workerRuntime(
 		}
 		const worker = await runtime.getWorker('custody');
 		return {
+			recoveryRuntime: runtime,
 			async run(scenario) {
 				const response = await worker.fetch('https://custody.example.invalid/', {
 					method: 'POST',
@@ -117,14 +183,20 @@ async function workerRuntime(
 		throw error;
 	}
 }
-export async function startCustodyHost(leg: Leg): Promise<CustodyHost> {
+export async function startCustodyHost(
+	leg: Leg,
+	options: { organizationRecovery?: boolean } = {},
+): Promise<CustodyHost> {
 	const root = await mkdtemp(path.join(tmpdir(), 'signing-keys-'));
 	const start = (migrate: boolean): ReturnType<typeof nodeRuntime> =>
-		leg === 'node' ? nodeRuntime(root) : workerRuntime(root, migrate);
+		leg === 'node'
+			? nodeRuntime(root)
+			: workerRuntime(root, migrate, options.organizationRecovery === true);
 	const cleanup = (): Promise<void> => rm(root, { recursive: true, force: true });
 	try {
 		let current = await start(true);
 		return {
+			...(current.recoveryRuntime ? { recoveryRuntime: current.recoveryRuntime } : {}),
 			run: (scenario) => current.run(scenario),
 			async restart() {
 				await current.close();

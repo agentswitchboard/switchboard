@@ -5,18 +5,20 @@ import { isAbsolute } from 'node:path';
 import { parse, visit, type ParseError, type ParseOptions } from 'jsonc-parser';
 import { z } from 'zod';
 
-import { signingKeksSchema } from '#sign-in-host-node/sign-in-node-host';
+import { slotSettings, validSlots } from '#sign-in-host-node/sign-in-node-host';
 const configFileSchema = z.looseObject({ secretsFile: z.string().refine(isAbsolute) });
 const providerConfigSchema = z.looseObject({});
 const providerSecretsSchema = z.strictObject({ clientSecret: z.unknown().optional() });
-const secretsFileSchema = z.strictObject({
-	keyWrapKeks: signingKeksSchema,
-	secret: z.unknown().optional(),
-	turnstileSecretKey: z.unknown().optional(),
-	stagingVerificationSecret: z.unknown().optional(),
-	google: providerSecretsSchema.optional(),
-	github: providerSecretsSchema.optional(),
-});
+const secretsFileSchema = z
+	.strictObject({
+		...slotSettings,
+		secret: z.unknown().optional(),
+		turnstileSecretKey: z.unknown().optional(),
+		stagingVerificationSecret: z.unknown().optional(),
+		google: providerSecretsSchema.optional(),
+		github: providerSecretsSchema.optional(),
+	})
+	.refine(validSlots, { path: ['keyWrapKekSlotA', 'keyWrapKekSlotB'] });
 const jsoncOptions = { allowTrailingComma: true, disallowComments: false } satisfies ParseOptions;
 
 export type SignInDiagnosticPaths = readonly (readonly (string | number)[])[];
@@ -42,10 +44,13 @@ function forbiddenConfigPaths(contents: string): SignInDiagnosticPaths {
 		{
 			onObjectProperty(key, _offset, _length, _line, _column, enclosingPath): void {
 				const parents = enclosingPath();
-				if (key === '__proto__') paths.push([]);
+				if (key === 'keyWrapKeks' && parents.length === 0)
+					paths.push(['Replace keyWrapKeks with keyWrapKekSlotA and keyWrapKekSlotB']);
+				else if (key === '__proto__') paths.push([]);
 				else if (
 					parents.length === 0 &&
-					(key === 'keyWrapKeks' ||
+					(key === 'keyWrapKekSlotA' ||
+						key === 'keyWrapKekSlotB' ||
 						key === 'secret' ||
 						key === 'turnstileSecretKey' ||
 						key === 'stagingVerificationSecret')
@@ -146,6 +151,12 @@ export async function loadSignInSettings(filePath: string): Promise<SettingsLoad
 	const prototypeKeyPath = findOwnPrototypeKeyPath(rawSecrets);
 	if (prototypeKeyPath !== undefined)
 		return { kind: 'refused', error: 'secrets-file-refused', paths: [prototypeKeyPath] };
+	if (rawSecrets && typeof rawSecrets === 'object' && 'keyWrapKeks' in rawSecrets)
+		return {
+			kind: 'refused',
+			error: 'secrets-file-refused',
+			paths: [['Replace keyWrapKeks with keyWrapKekSlotA and keyWrapKekSlotB']],
+		};
 	const secrets = secretsFileSchema.safeParse(rawSecrets);
 	if (!secrets.success)
 		return {

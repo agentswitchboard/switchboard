@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { SealedSignInSeed } from '#sign-in-core/signing-keys/envelope-v1';
+import type { VerifiedRecoveryAuthorization } from '#sign-in-core/signing-keys/independent-recovery-auth';
 import type {
 	signInSigningKeys,
 	signInSigningKeyState,
@@ -14,6 +15,10 @@ export interface CustodySnapshot {
 interface Request {
 	readonly adminRequestFingerprint?: string;
 	readonly opId: string;
+	readonly sourceKekId?: string | null;
+	readonly rotationId?: string;
+	readonly recoveryAuthorization?: VerifiedRecoveryAuthorization;
+	readonly payloadDigest?: string;
 }
 interface Guarded extends Request {
 	readonly expectedGen: number;
@@ -30,6 +35,8 @@ interface Staged {
 export interface LifecycleInputs {
 	genesis: Request & Sealed;
 	stage: Guarded & Sealed;
+	stageRecoveryReplacement: Guarded & Sealed;
+	replaceRecoveryStage: Guarded & Sealed & { readonly failedStagedKid: string };
 	activate: Guarded & Staged;
 	retire: Guarded & Target;
 	revoke: Guarded & Target;
@@ -49,7 +56,12 @@ const receiptSchema = z.strictObject({
 	lastKeySetGeneration: counter,
 });
 export type FencedDatabaseReceipt = z.infer<typeof receiptSchema>;
-export const operationReceiptSchema = z.union([receiptSchema, z.strictObject({ kid: z.uuidv7() })]);
+export const operationReceiptSchema = z.union([
+	receiptSchema,
+	z
+		.strictObject({ kid: z.uuidv7(), sourceKekId: z.uuidv7().optional() })
+		.transform(({ kid }) => ({ kid })),
+]);
 export type OperationReceipt = z.infer<typeof operationReceiptSchema>;
 export type CustodyOutcome =
 	| { kind: 'committed' | 'acknowledged-prior'; result: OperationReceipt }
@@ -58,6 +70,8 @@ export type CustodyOutcome =
 	| {
 			kind: 'guard-rejected';
 			reason:
+				| import('#sign-in-core/signing-keys/dual-slot-kek-machine').DualSlotRefusal
+				| 'unauthorized-recovery-operator'
 				| 'RotationBusy'
 				| 'stale-or-ineligible'
 				| 'invalid-sealed-seed'
@@ -77,6 +91,8 @@ export function operationKid(op: LifecycleOperation): string | null {
 	switch (op.kind) {
 		case 'genesis':
 		case 'stage':
+		case 'replaceRecoveryStage':
+		case 'stageRecoveryReplacement':
 		case 'beginRecovery':
 		case 'rewrap':
 			return op.sealedSeed.row.kid;

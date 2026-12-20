@@ -2,7 +2,6 @@ import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { canonicalJson } from '#sign-in-core/contracts/canonical-json';
-import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import { buildCustodyBatch } from '#sign-in-core/signing-keys/custody-batch';
 import {
 	operationKid,
@@ -16,26 +15,30 @@ import {
 	type OperationReceipt,
 } from '#sign-in-core/signing-keys/custody-operations';
 import {
+	authorizeKekReservation,
+	MAX_RESERVATIONS_PER_KEK_GENERATION,
+	type DualSlotRefusal,
+} from '#sign-in-core/signing-keys/dual-slot-kek-machine';
+import { runtimeSlots } from '#sign-in-core/signing-keys/dual-slot-kek-slots';
+import {
+	createDualSlotKekStore,
+	type DualSlotKekStore,
+	type KekStoreOptions,
+} from '#sign-in-core/signing-keys/dual-slot-kek-store';
+import {
 	isSealedSignInSeed,
 	unwrapAndDeriveSignInKey,
-	type SignInKekDocument,
 	type UnwrapResult,
 } from '#sign-in-core/signing-keys/envelope-v1';
-import type { SignInPqCrypto } from '#sign-in-core/signing-keys/pq-crypto-port';
 import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
 import {
+	signInKekGenerationReservations as quotas,
+	signInKekRotationOperations as rotations,
 	signInSigningKeys as keys,
 	signInSigningKeyState as state,
 	signInSigningKeyOperations as operations,
 } from '#sign-in-core/storage/sign-in-signing-key-schema';
 
-interface CustodyOptions {
-	readonly openDatabase: SignInDatabaseFactory;
-	readonly platform: Pick<SignInPlatform, 'clock' | 'ids' | 'runAtomically'>;
-	readonly pqCrypto: SignInPqCrypto;
-	readonly expectedDbIdentity: string;
-	readonly kekDocument: SignInKekDocument;
-}
 export interface CustodyReader {
 	readonly expectedDbIdentity: string;
 	readFreshCustodySnapshot(): Promise<CustodySnapshot>;
@@ -45,6 +48,7 @@ export type SigningCustody = CustodyReader & {
 	advanceWatermark(input: WatermarkInput): Promise<boolean>;
 };
 export type SignInSigningKeyCustody = SigningCustody & {
+	readonly kekStore: DualSlotKekStore;
 	readOperation(opId: string): Promise<typeof operations.$inferSelect | undefined>;
 } & {
 	[Kind in keyof LifecycleInputs]: (request: LifecycleInputs[Kind]) => Promise<CustodyOutcome>;
@@ -52,12 +56,17 @@ export type SignInSigningKeyCustody = SigningCustody & {
 const uuid = z.uuidv7().lowercase();
 const generation = z.int().nonnegative().lt(Number.MAX_SAFE_INTEGER);
 async function classifyMiss(
-	options: CustodyOptions,
-	input: { op: LifecycleOperation; fingerprint: string; verified: boolean },
+	options: KekStoreOptions,
+	input: {
+		op: LifecycleOperation;
+		fingerprint: string;
+		verified: boolean;
+		preflightRefusal?: DualSlotRefusal;
+	},
 ): Promise<CustodyOutcome> {
 	const { op, fingerprint, verified } = input;
 	const [prior] = await options
-		.openDatabase()
+		.openFreshPrimaryDatabase()
 		.select()
 		.from(operations)
 		.where(eq(operations.opId, op.opId));
@@ -67,7 +76,8 @@ async function classifyMiss(
 		if (
 			prior.operationKind !== op.kind ||
 			(admin
-				? prior.adminRequestFingerprint !== op.adminRequestFingerprint
+				? prior.adminRequestFingerprint !== op.adminRequestFingerprint ||
+					prior.requestFingerprint !== fingerprint
 				: prior.requestFingerprint !== fingerprint)
 		)
 			return { kind: 'operation-id-reused' };
@@ -80,7 +90,29 @@ async function classifyMiss(
 			return { kind: 'failed' };
 		return { kind: 'acknowledged-prior', result };
 	}
-	const { state: current, keys: rows } = await readFreshCustodySnapshot(options.openDatabase);
+	if (
+		(
+			await options
+				.openFreshPrimaryDatabase()
+				.select({ id: rotations.id })
+				.from(rotations)
+				.where(eq(rotations.opId, op.opId))
+		).length
+	)
+		return { kind: 'operation-id-reused' };
+	if (input.preflightRefusal) return { kind: 'guard-rejected', reason: input.preflightRefusal };
+	if ('sealedSeed' in op) {
+		const [quota] = await options
+			.openFreshPrimaryDatabase()
+			.select()
+			.from(quotas)
+			.where(eq(quotas.kekId, op.sealedSeed.row.kekId));
+		if (quota && quota.reservationsCommitted >= MAX_RESERVATIONS_PER_KEK_GENERATION)
+			return { kind: 'guard-rejected', reason: 'KekQuotaExhausted' };
+	}
+	const { state: current, keys: rows } = await readFreshCustodySnapshot(
+		options.openFreshPrimaryDatabase,
+	);
 	if (current?.dbIdentity === options.expectedDbIdentity) {
 		if (
 			op.kind === 'beginRecovery' &&
@@ -110,19 +142,27 @@ async function readFreshCustodySnapshot(
 		.where(eq(state.id, 1));
 	return { state: rows[0]?.state ?? null, keys: rows.flatMap((row) => (row.key ? [row.key] : [])) };
 }
-export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSigningKeyCustody {
-	const { platform, openDatabase, expectedDbIdentity } = options;
+export function createSignInSigningKeyCustody(options: KekStoreOptions): SignInSigningKeyCustody {
+	const { platform, openFreshPrimaryDatabase: openDatabase, expectedDbIdentity } = options;
+	const kekStore = createDualSlotKekStore(options);
 	uuid.parse(expectedDbIdentity);
 	const readSnapshot = (): Promise<CustodySnapshot> => readFreshCustodySnapshot(openDatabase);
-	const unwrap = (row: SigningKeyRow): Promise<UnwrapResult> =>
-		unwrapAndDeriveSignInKey({ ...options, row });
+	const unwrap = async (row: SigningKeyRow): Promise<UnwrapResult> => {
+		const ledger = await kekStore.readDualSlotState();
+		const readableIdentities =
+			ledger.phase === 'uninitialized'
+				? []
+				: [ledger.writeIdentity, ...(ledger.secondaryIdentity ? [ledger.secondaryIdentity] : [])];
+		return unwrapAndDeriveSignInKey({
+			...options,
+			row,
+			readableIdentities,
+			bindings: await kekStore.bindings(),
+		});
+	};
 	async function execute(op: LifecycleOperation): Promise<CustodyOutcome> {
 		try {
-			const needsSeed =
-				op.kind === 'genesis' ||
-				op.kind === 'stage' ||
-				op.kind === 'rewrap' ||
-				op.kind === 'beginRecovery';
+			const needsSeed = 'sealedSeed' in op;
 			if (
 				needsSeed &&
 				(!isSealedSignInSeed(op.sealedSeed) || op.sealedSeed.row.dbIdentity !== expectedDbIdentity)
@@ -133,6 +173,7 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 				!uuid.safeParse(op.opId).success ||
 				(kid !== null && !uuid.safeParse(kid).success) ||
 				(op.kind !== 'genesis' && !generation.safeParse(op.expectedGen).success) ||
+				(op.kind === 'replaceRecoveryStage' && !uuid.safeParse(op.failedStagedKid).success) ||
 				(op.kind === 'beginRecovery' && !generation.safeParse(op.attestedOldRestoreEpoch).success)
 			)
 				return { kind: 'guard-rejected', reason: 'invalid-request' };
@@ -143,10 +184,47 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 				expectedGen: op.kind === 'genesis' ? null : op.expectedGen,
 				envelope: needsSeed ? op.sealedSeed.row.wrappedSeedB64url : null,
 				expectedOldEnvelope: op.kind === 'rewrap' ? op.expectedOldEnvelope : null,
+				...(op.payloadDigest ? { payloadDigest: op.payloadDigest } : {}),
+				...(op.kind === 'replaceRecoveryStage' ? { failedStagedKid: op.failedStagedKid } : {}),
 				attestedOldRestoreEpoch: op.kind === 'beginRecovery' ? op.attestedOldRestoreEpoch : null,
 			});
 			const digest = await options.pqCrypto.sha512(new TextEncoder().encode(request));
-			const fingerprint = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+			const fingerprint =
+				op.payloadDigest ??
+				Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+			// A concurrent winner can consume the last reservation after the admin's first lookup.
+			const refused = (preflightRefusal: DualSlotRefusal): Promise<CustodyOutcome> =>
+				classifyMiss(options, { op, fingerprint, verified: true, preflightRefusal });
+			let writeSlot;
+			if (needsSeed) {
+				const ledger = await kekStore.readDualSlotState();
+				if (ledger.phase === 'uninitialized') return await refused('UnauthorizedWriter');
+				const row = op.sealedSeed.row;
+				writeSlot = ledger.writeIdentity.slot;
+				const purpose = op.recoveryAuthorization
+					? 'recoveryAdminSealing'
+					: op.kind === 'rewrap'
+						? 'rotationRewrap'
+						: 'normalCustody';
+				const [quota] = await openDatabase()
+					.select({ count: quotas.reservationsCommitted })
+					.from(quotas)
+					.where(eq(quotas.kekId, row.kekId));
+				if (!quota || !Number.isSafeInteger(quota.count))
+					return await refused('UnauthorizedWriter');
+				const verdict = authorizeKekReservation(ledger, {
+					purpose,
+					requestedIdentity: {
+						slot: writeSlot,
+						kekId: row.kekId,
+						generation: row.kekGeneration,
+						fingerprintB64url: row.kekFingerprint,
+					},
+					runtimeSlots: runtimeSlots(await kekStore.bindings()),
+					reservationsCommitted: quota.count,
+				});
+				if (verdict !== 'authorized') return await refused(verdict);
+			}
 			const snapshot = await readSnapshot();
 			const current = snapshot.state;
 			let verified = true;
@@ -177,6 +255,7 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 			}
 			const attemptId = platform.ids.nextId();
 			const { group, counts } = buildCustodyBatch({
+				writeSlot,
 				op,
 				attemptId,
 				receipt,
@@ -222,6 +301,7 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 		return rows.length === 1;
 	}
 	return {
+		kekStore,
 		async readOperation(opId) {
 			const [row] = await openDatabase().select().from(operations).where(eq(operations.opId, opId));
 			return row;
@@ -237,6 +317,9 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 		revoke: (request) => execute({ ...request, kind: 'revoke' }),
 		rewrap: (request) => execute({ ...request, kind: 'rewrap' }),
 		fenceOldDatabase: (request) => execute({ ...request, kind: 'fenceOldDatabase' }),
+		stageRecoveryReplacement: (request) =>
+			execute({ ...request, kind: 'stageRecoveryReplacement' }),
+		replaceRecoveryStage: (request) => execute({ ...request, kind: 'replaceRecoveryStage' }),
 		beginRecovery: (request) => execute({ ...request, kind: 'beginRecovery' }),
 		completeRecovery: (request) => execute({ ...request, kind: 'completeRecovery' }),
 	};

@@ -100,7 +100,7 @@ it('starts the production composition with migrated SQLite, serves the real prov
 		settings: {
 			stateDirectory,
 			dbIdentity: '019f0000-0000-7000-8000-000000000001',
-			keyWrapKeks: fixtureSecrets.keyWrapKeks,
+			keyWrapKekSlotA: fixtureSecrets.keyWrapKekSlotA,
 			centralSocketPath,
 			port: 0,
 			configuration: {
@@ -325,7 +325,7 @@ it('startup gives a store populated before the fence tables its fences before th
 		settings: {
 			stateDirectory,
 			dbIdentity: '019f0000-0000-7000-8000-000000000001',
-			keyWrapKeks: fixtureSecrets.keyWrapKeks,
+			keyWrapKekSlotA: fixtureSecrets.keyWrapKekSlotA,
 			centralSocketPath,
 			port: 0,
 			configuration: {
@@ -489,7 +489,7 @@ it('no timer drains a pending fence: the next Fleet call delivers it, and after 
 		settings: {
 			stateDirectory,
 			dbIdentity: '019f0000-0000-7000-8000-000000000001',
-			keyWrapKeks: fixtureSecrets.keyWrapKeks,
+			keyWrapKekSlotA: fixtureSecrets.keyWrapKekSlotA,
 			centralSocketPath,
 			port: 0,
 			configuration: {
@@ -687,7 +687,7 @@ it('a renewal the central peer never answers ends at the injected deadline: the 
 		settings: {
 			stateDirectory,
 			dbIdentity: '019f0000-0000-7000-8000-000000000001',
-			keyWrapKeks: fixtureSecrets.keyWrapKeks,
+			keyWrapKekSlotA: fixtureSecrets.keyWrapKekSlotA,
 			centralSocketPath,
 			port: 0,
 			configuration: {
