@@ -102,7 +102,9 @@ async function runSignInHost(args: readonly string[]): Promise<void> {
 				case 'composer-proxy-socket-directory-refused':
 					return writeFailure(reason, [['composerProxySocketPath']], 2);
 				case 'central-socket-directory-refused':
+					return writeFailure(reason, [['centralSocketPath']], 2);
 				case 'vault-oauth-socket-directory-refused':
+					return writeFailure(reason, [['vaultOAuthSocketPath']], 2);
 				case 'passkey-relying-party-changed':
 					return writeFailure(reason, [], 2);
 			}

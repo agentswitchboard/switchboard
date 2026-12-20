@@ -48,14 +48,23 @@ function checkRedaction(output: string): void {
 }
 
 async function cli(args: string[], code: number, expected: string): Promise<void> {
-	const result = await new Promise<{ code: unknown; stdout: string; stderr: string }>((resolve) => {
-		execFile(
-			process.execPath,
-			args,
-			{ env: { OPENROUTER_API_KEY: apiKey }, timeout: 8000, killSignal: 'SIGKILL' },
-			(error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }),
-		);
-	});
+	const result = await new Promise<{ code: number; stdout: string; stderr: string }>(
+		(resolve, reject) => {
+			execFile(
+				process.execPath,
+				args,
+				{ env: { OPENROUTER_API_KEY: apiKey }, timeout: 8000, killSignal: 'SIGKILL' },
+				(error, stdout, stderr): void => {
+					if (error?.killed || error?.signal)
+						return reject(new Error('CLI terminated before a normal exit'));
+					const exitCode = error === null ? 0 : error.code;
+					if (typeof exitCode !== 'number')
+						return reject(new Error('CLI did not report an exit code'));
+					resolve({ code: exitCode, stdout, stderr });
+				},
+			);
+		},
+	);
 	checkRedaction(result.stdout + result.stderr);
 	expect(result.code).toBe(code);
 	if (code === 0) {
@@ -67,6 +76,16 @@ async function cli(args: string[], code: number, expected: string): Promise<void
 		expect(JSON.parse(result.stderr)).toMatchObject({ error: expected, paths: expect.any(Array) });
 	}
 }
+
+it('rejects a CLI that prints help but dies before a clean exit', async () => {
+	await expect(
+		cli(
+			['-e', "process.stdout.write('Usage', () => process.kill(process.pid, 'SIGTERM'))"],
+			0,
+			'Usage',
+		),
+	).rejects.toThrow('CLI terminated before a normal exit');
+});
 
 it('advertises both tool modes and both serve commands without credentials', async () => {
 	await Promise.all([

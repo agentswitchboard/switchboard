@@ -27,15 +27,25 @@ interface Options {
 	readonly composer: boolean;
 }
 
-async function options(): Promise<Options> {
+const usage = `Usage: pnpm verify:self-hosted:staging --central-bin <path> [--composer]
+  --central-bin <path>            Executable codex-router (defaults to SIGN_IN_PAIR_CENTRAL_BIN)
+  --central-portal-socket <name>  Central socket name (default signin.sock)
+  --central-kek-file <path>       Owner-only 0600 file for Central ticket signing
+  --composer                      Check Composer startup and socket readiness
+  -h, --help                      Show this help and exit
+`;
+
+async function options(): Promise<Options | 'help'> {
 	const { values } = parseArgs({
 		options: {
+			help: { type: 'boolean', short: 'h' },
 			'central-bin': { type: 'string' },
 			'central-portal-socket': { type: 'string' },
 			'central-kek-file': { type: 'string' },
 			composer: { type: 'boolean' },
 		},
 	});
+	if (values.help) return 'help';
 	const binary = values['central-bin'] ?? process.env.SIGN_IN_PAIR_CENTRAL_BIN;
 	const portalSocket = values['central-portal-socket'] ?? 'signin.sock';
 	if (
@@ -379,14 +389,17 @@ async function stage(opts: Options): Promise<void> {
 	}
 }
 
-process.stdout.write(boundary + '\n');
 const parsed = await options().catch(() => undefined);
-if (!parsed) {
+if (parsed === 'help') {
+	process.stdout.write(usage);
+} else if (!parsed) {
 	process.stderr.write(
-		'Provide an executable --central-bin <path> or SIGN_IN_PAIR_CENTRAL_BIN. Optional: --central-portal-socket <name>, --central-kek-file <0600 file>, --composer.\n',
+		'Invalid staging options. Provide an executable --central-bin <path> or SIGN_IN_PAIR_CENTRAL_BIN.\n' +
+			usage,
 	);
 	process.exitCode = 2;
 } else {
+	process.stdout.write(boundary + '\n');
 	try {
 		await stage(parsed);
 		process.stdout.write('Loopback Tier 3 passed, including shutdown.\n');

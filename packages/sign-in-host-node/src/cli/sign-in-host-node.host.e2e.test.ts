@@ -176,7 +176,7 @@ it('refuses symlinked and FIFO secrets files without blocking', async (): Promis
 it('maps the startup guards to exit 2 and storage and listener failures to exit 1', async (): Promise<void> => {
 	const settings = signInRunnerSettings({ root });
 	await writeSettings({ ...settings, centralSocketPath: join(root, 'missing', 'signin.sock') });
-	await expectFailure('central-socket-directory-refused', []);
+	await expectFailure('central-socket-directory-refused', [['centralSocketPath']]);
 	await writeFile(settings.stateDirectory, 'not a directory');
 	await writeSettings(settings);
 	await expectFailure('database-error', [], 1);
@@ -284,7 +284,7 @@ it('refuses a shared Vault socket directory before opening storage', async (): P
 	await expectFailure('invalid-configuration', [['vaultOAuthSocketPath']]);
 	await writeFile(settings.stateDirectory, 'not a directory');
 	await writeSettings({ ...settings, vaultOAuthSocketPath: join(shared, 'vault.sock') });
-	await expectFailure('vault-oauth-socket-directory-refused', []);
+	await expectFailure('vault-oauth-socket-directory-refused', [['vaultOAuthSocketPath']]);
 });
 
 it.each([true, false])(

@@ -26,7 +26,7 @@ Switchboard ships as one coupled cross-repository system across:
 
 PR Tier 1 runs the three Node binaries with controlled providers and a Central stand-in. For Tier 3, use Node 24+, the pinned pnpm, installed workspace dependencies, Chromium for Playwright and a compatible local `codex-router` executable. Run `pnpm build`, then `pnpm verify:self-hosted:staging --central-bin <path>` or set `SIGN_IN_PAIR_CENTRAL_BIN` and run `pnpm verify:self-hosted:staging`. Missing binaries fail with exit 2.
 
-The gate creates isolated HTTP/WS loopback state, enrolls a synthetic owner, checks discovery, link refusals and five authenticated Chromium pages, then checks shutdown. `--composer` adds a socket readiness check only. The portal uses `signin.sock` by default. For a compatible Slice B build, pass `--central-portal-socket mcp-portal.sock` and `--central-kek-file <private-file>` as applicable. Slice B will supply the Ubuntu build job in `agent-collaboration`.
+The gate creates isolated HTTP/WS loopback state, enrolls a synthetic owner, checks discovery, link refusals and five authenticated Chromium pages, then checks shutdown. `--composer` adds a socket readiness check only. The portal uses `signin.sock` by default. Pass `--central-portal-socket mcp-portal.sock` if Central serves the portal on that separate socket. Use `--central-kek-file <private-file>` only with a Central build that supports `ticketSigningKekFile`. See [automations](AUTOMATIONS.md) for the planned Ubuntu build workflow.
 
 Production Router `wss://` WebPKI dialing needs HTTPS/Tailscale Serve. Live providers, that dial and hosted cutover remain separate proofs.
 
