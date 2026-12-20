@@ -14,6 +14,7 @@ export type ProviderLoginLinkState =
 	| { readonly kind: 'changed'; readonly change: LoginLinkAuditChange; readonly accountId: Uuid7 };
 
 export interface ProviderRequestState {
+	cliDeviceOrganizationId?: string;
 	webSessionGrant:
 		| { readonly kind: 'none' }
 		| {

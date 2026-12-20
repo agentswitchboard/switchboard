@@ -13,7 +13,10 @@ export function renderDeviceApprovalPage(props: {
 }): Response {
 	const { nonce, navigation, device } = props;
 	const document = pageDocument({
-		title: 'Approve a machine login',
+		title:
+			device.kind === 'enter' && device.canApproveMachines === false
+				? 'Approve a sign-in'
+				: 'Approve a machine login',
 		state: {
 			kind: 'device-approval',
 			navigation,
@@ -34,7 +37,7 @@ export function renderDeviceApprovalSignIn(props: {
 	const signInLocation =
 		props.userCode === null ? '/sign-in' : `/sign-in?device=${encodeURIComponent(props.userCode)}`;
 	const document = pageDocument({
-		title: 'Approve a machine login',
+		title: props.userCode === null ? 'Approve a sign-in' : 'Approve a machine login',
 		state: { kind: 'device-sign-in', signInLocation },
 		nonce: props.nonce,
 		challenge: 'none',

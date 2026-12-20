@@ -15,6 +15,12 @@ import { organizationChoiceAllows } from '#sign-in-core/better-auth/organization
 import { readNativeOrganizationSessionView } from '#sign-in-core/better-auth/organization-read-session';
 import { bootstrapOwnerClient } from '#sign-in-core/better-auth/owner-client-bootstrap';
 import { completePasskeySignIn } from '#sign-in-core/better-auth/passkey-sign-in-completion';
+import {
+	deviceRequestError,
+	handlePersonCliDeviceCodeStart,
+	parseDeviceForm,
+	projectDevicePollError,
+} from '#sign-in-core/better-auth/person-cli-device-start';
 import { respondToPersonLinkMint } from '#sign-in-core/better-auth/person-link-mint-edge';
 import {
 	createSignInProvider,
@@ -319,8 +325,29 @@ export function createSignInHttpHandler(
 					{ headers: { 'cache-control': 'no-store' } },
 				);
 			}
-			if (machineLogin !== undefined && url.pathname === '/device') {
-				if (!(await machineDeviceRequestIsValid(request, false))) return invalidRequestResponse();
+			if (url.pathname === '/api/auth/device/code') {
+				const started = await handlePersonCliDeviceCodeStart(request, configuration);
+				if (started !== null) return started;
+			}
+			if (url.pathname.startsWith('/api/auth/cli-device/')) {
+				if (
+					request.headers.has('authorization') ||
+					request.headers.get('origin') !== new URL(configuration.configuration.issuer).origin
+				)
+					return Response.json(
+						{ error: 'access_denied' },
+						{ status: 403, headers: { 'cache-control': 'no-store' } },
+					);
+				if (
+					url.search !== '' ||
+					request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !==
+						'application/json'
+				)
+					return deviceRequestError('invalid_request');
+			}
+			if (url.pathname === '/device') {
+				if (machineLogin !== undefined && !(await machineDeviceRequestIsValid(request, false)))
+					return invalidRequestResponse();
 				return await respondToDeviceApprovalPage({
 					request,
 					configuration,
@@ -483,8 +510,30 @@ export function createSignInHttpHandler(
 			const tokenClientId =
 				body?.get('client_id') ?? basicClientId(request.headers.get('authorization'));
 			const grant = body?.get('grant_type');
+			const personDevice =
+				grant === DEVICE_CODE_GRANT_TYPE &&
+				tokenClientId === configuration.configuration.ownerFleetCliClientId;
+			// The provider trims the grant. Apply the same dispatch boundary but require the exact wire literal.
+			if (body?.getAll('grant_type').some((value) => value.trim() === DEVICE_CODE_GRANT_TYPE)) {
+				if (grant !== DEVICE_CODE_GRANT_TYPE) return deviceRequestError('invalid_request');
+				if (body.getAll('grant_type').length !== 1 || body.getAll('client_id').length !== 1)
+					return deviceRequestError('invalid_request');
+				if (personDevice) {
+					if (
+						parseDeviceForm({
+							request,
+							body,
+							configuration: configuration.configuration,
+							phase: 'poll',
+						}) === null
+					)
+						return deviceRequestError('invalid_request');
+				} else if (machineLogin === undefined || tokenClientId !== machineLogin.routerClientId)
+					return deviceRequestError('invalid_client');
+			}
 			if (machineLogin !== undefined && body !== undefined) {
-				machineToken = grant === DEVICE_CODE_GRANT_TYPE;
+				machineToken =
+					grant === DEVICE_CODE_GRANT_TYPE && tokenClientId === machineLogin.routerClientId;
 				if (grant === 'refresh_token' && tokenClientId !== undefined && tokenClientId !== null) {
 					// A lookup failure for a machine candidate must still get the machine retry response.
 					machineToken = tokenClientId !== configuration.configuration.ownerFleetCliClientId;
@@ -527,6 +576,9 @@ export function createSignInHttpHandler(
 				webAuthorization,
 				provider,
 			});
+			if (personDevice && response.status === 400) return await projectDevicePollError(response);
+			if (url.pathname.startsWith('/api/auth/cli-device/'))
+				response.headers.set('cache-control', 'no-store');
 			if (response.status === 429)
 				return await renderFactorFormResponse({
 					request,

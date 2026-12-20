@@ -21,6 +21,8 @@ export function renderDeviceIsland(state: SignInIslandState): ReactElement | nul
 				mode={{
 					kind: 'interactive',
 					personLink: personLinkCallPorts,
+					onNavigateMachineCode: (userCode: string): void =>
+						location.assign('/device?user_code=' + encodeURIComponent(userCode)),
 					onSessionEnded: (path: string): void => location.assign(path),
 					confirmPasskey: confirmBrowserPasskey,
 					verifyAppCode: (code): Promise<boolean> => verifySecondFactor({ factor: 'app', code }),

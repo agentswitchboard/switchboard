@@ -111,6 +111,31 @@ function assertApprovedOrganizationSchema(snapshot: SchemaReadback): void {
 	expect(snapshot.entries.find((entry) => entry.name === 'user_lower_email_uidx')?.sql).toBe(
 		'CREATE UNIQUE INDEX `user_lower_email_uidx` ON `user` (lower(`email`))',
 	);
+	const cli = requireTable(snapshot, 'personCliDeviceCode');
+	expect(cli.foreignKeys).toEqual([]);
+	expect(cli.indexes.filter((index) => index.origin === 'c')).toEqual([
+		{
+			name: 'personCliDeviceCode_deviceCode_uidx',
+			columns: ['deviceCode'],
+			unique: 1,
+			origin: 'c',
+			partial: 0,
+		},
+		{
+			name: 'personCliDeviceCode_org_status_expires_idx',
+			columns: ['organizationId', 'status', 'expiresAt'],
+			unique: 0,
+			origin: 'c',
+			partial: 0,
+		},
+		{
+			name: 'personCliDeviceCode_userCode_uidx',
+			columns: ['userCode'],
+			unique: 1,
+			origin: 'c',
+			partial: 0,
+		},
+	]);
 	const device = requireTable(snapshot, 'deviceCode');
 	expect(device.columns.map((column) => column.name)).toEqual([
 		'id',
@@ -178,6 +203,26 @@ it('Wrangler D1 migrations and the Drizzle SQLite migrator install the same appr
 						details: leg === 'd1-workerd' ? 'catalog' : 'metadata',
 					}),
 				);
+				expect(
+					snapshot.entries
+						.filter(
+							(entry) =>
+								entry.type === 'trigger' &&
+								['deviceCode', 'personCliDeviceCode'].includes(entry.table),
+						)
+						.map((entry) => entry.name),
+				).toEqual([
+					'deviceCode_unique_userCode_insert',
+					'deviceCode_unique_userCode_update',
+					'personCliDeviceCode_unique_userCode_insert',
+					'personCliDeviceCode_unique_userCode_update',
+				]);
+				expect(await host.runCommand({ kind: 'device-code-constraints' })).toEqual([
+					true,
+					true,
+					true,
+					true,
+				]);
 				const metadataNames = snapshot.tables
 					.filter((table) => !serviceNames.has(table.name))
 					.map((table) => table.name);

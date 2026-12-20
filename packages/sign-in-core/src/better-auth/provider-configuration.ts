@@ -22,6 +22,7 @@ import {
 } from '#sign-in-core/better-auth/organization-read-session';
 import { createOrganizationStatementPlugin } from '#sign-in-core/better-auth/organization-statement-plugin';
 import { createPasskeyConfirmationPlugin } from '#sign-in-core/better-auth/passkey-confirmation-plugin';
+import { createPersonCliDevicePlugin } from '#sign-in-core/better-auth/person-cli-device-plugin';
 import { createPersonLinkSigningPlugin } from '#sign-in-core/better-auth/person-link-signing-plugin';
 import {
 	recordCommittedFences,
@@ -108,6 +109,7 @@ export type SignInProviderOptions = BetterAuthOptions & {
 		ReturnType<typeof createMcpPortalSigningPlugin>,
 		ReturnType<typeof createVaultAdminOperatorSigningPlugin>,
 		BetterAuthPlugin,
+		BetterAuthPlugin,
 	];
 };
 export type SignInProvider = Auth<SignInProviderOptions>;
@@ -157,6 +159,21 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 		return (await provider.api.signOrganizationStatement({ body: request })).statement;
 	}
 	const oauthProviderPlugin = createOAuthProvider(props);
+	const machineProvider =
+		machineLogin === undefined
+			? undefined
+			: {
+					tokenSigner: props.tokenSigner,
+					configuration: machineLogin,
+					decisions: props.machineLoginDecisions ?? unavailableMachineLoginDecisions,
+					openDatabase: props.openDatabase,
+					store: props.store,
+					platform: props.platform,
+					issuer: props.configuration.issuer,
+					secret: props.secret,
+					requestState: props.requestState,
+					providerOptions: () => oauthProviderPlugin.options,
+				};
 	const options: SignInProviderOptions = {
 		rateLimit: {
 			enabled: true,
@@ -520,20 +537,10 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 			createPersonLinkSigningPlugin(props.tokenSigner),
 			createMcpPortalSigningPlugin(props.tokenSigner),
 			createVaultAdminOperatorSigningPlugin(props.tokenSigner),
-			machineLogin === undefined
+			createPersonCliDevicePlugin(props, machineProvider),
+			machineProvider === undefined
 				? { id: 'machine-login-unconfigured' }
-				: createMachineLoginPlugin({
-						tokenSigner: props.tokenSigner,
-						configuration: machineLogin,
-						decisions: props.machineLoginDecisions ?? unavailableMachineLoginDecisions,
-						openDatabase: props.openDatabase,
-						store: props.store,
-						platform: props.platform,
-						issuer: props.configuration.issuer,
-						secret: props.secret,
-						requestState: props.requestState,
-						providerOptions: () => oauthProviderPlugin.options,
-					}),
+				: createMachineLoginPlugin(machineProvider),
 		],
 	};
 	const provider = betterAuth(options);

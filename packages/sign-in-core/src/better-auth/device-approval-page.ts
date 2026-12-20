@@ -24,8 +24,10 @@ export async function respondToDeviceApprovalPage(props: {
 }): Promise<Response> {
 	const { request, configuration } = props;
 	const machineLogin = configuration.configuration.machineLogin;
-	if (machineLogin === undefined) return new Response(null, { status: 404 });
-	const userCode = parseDeviceUserCode(new URL(request.url).searchParams.get('user_code'));
+	const userCode =
+		machineLogin === undefined
+			? null
+			: parseDeviceUserCode(new URL(request.url).searchParams.get('user_code'));
 	const nonce = mintPageNonce(configuration.platform.crypto);
 	if (request.headers.has('authorization'))
 		return Response.json({ error: 'access_denied' }, { status: 403 });
@@ -49,7 +51,8 @@ export async function respondToDeviceApprovalPage(props: {
 				'cache-control': 'no-store',
 			},
 		});
-	const permitted = organizationChoiceAllows(active.role, 'machine:enroll');
+	const permitted =
+		machineLogin !== undefined && organizationChoiceAllows(active.role, 'machine:enroll');
 	function render(device: DeviceApprovalPageState): Response {
 		if (account === null || active === null) throw new Error('Missing approval navigation');
 		return renderDeviceApprovalPage({
@@ -77,20 +80,23 @@ export async function respondToDeviceApprovalPage(props: {
 			device,
 		});
 	}
-	if (!permitted)
-		return render({ kind: 'refused', refusal: 'not-permitted', userCode: userCode ?? '' });
-	if (userCode === null)
+	if (userCode === null || machineLogin === undefined)
 		return render({
 			kind: 'enter',
-			pending: await listPendingDeviceCodesForApprover({
-				openDatabase: configuration.openDatabase,
-				organizationId: active.organizationId,
-				approver: session.value.user.id,
-				routerClientId: machineLogin.routerClientId,
-				now: configuration.platform.clock.now(),
-			}),
+			canApproveMachines: permitted,
+			pending:
+				permitted && machineLogin !== undefined
+					? await listPendingDeviceCodesForApprover({
+							openDatabase: configuration.openDatabase,
+							organizationId: active.organizationId,
+							approver: session.value.user.id,
+							routerClientId: machineLogin.routerClientId,
+							now: configuration.platform.clock.now(),
+						})
+					: [],
 		});
 
+	if (!permitted) return render({ kind: 'refused', refusal: 'not-permitted', userCode });
 	const verify = new URL('/api/auth/device', configuration.configuration.issuer);
 	verify.searchParams.set('user_code', userCode);
 	const verified = await props.signIn(new Request(verify, { headers: request.headers }));
