@@ -72,6 +72,7 @@ it.each(['cold', 'expired'] as const)(
 							name: 'discovery-cancellation',
 							script,
 							modules: true,
+							compatibilityFlags: ['webcrypto_modern_algorithms'],
 							compatibilityDate: '2025-09-24',
 							unsafeDirectSockets: [{ host: '127.0.0.1', port: 0 }],
 							bindings: {

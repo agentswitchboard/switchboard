@@ -23,7 +23,9 @@ import {
 } from '@agent-collaboration/sign-in-host-node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { initializeFixtureSigning } from '#sign-in-test-support/storage-cases/storage-signing';
 import { controlledSignInIds } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import { signingSettings } from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 
 const issuer = 'http://127.0.0.1:3000';
 const nowMs = epochMillisecondsSchema.parse(1_800_000_000_000);
@@ -80,6 +82,7 @@ async function createTestSignInConfig(): Promise<{
 	if (opened.kind !== 'available') throw new Error('Database setup failed');
 	fixtureDirectories.set(stateDirectory, opened.database.close);
 	const settings = nodeSignInSettingsSchema.parse({
+		...signingSettings,
 		stateDirectory,
 		centralSocketPath: path.join(stateDirectory, 'central.sock'),
 		port: 0,
@@ -113,6 +116,7 @@ async function createTestSignInConfig(): Promise<{
 		clock: { now: () => nowMs },
 		log: (): void => undefined,
 	});
+	await initializeFixtureSigning(base);
 	const configuration: SignInHttpConfiguration = {
 		...base,
 		store: createSignInStore({

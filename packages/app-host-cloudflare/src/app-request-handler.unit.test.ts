@@ -317,6 +317,7 @@ it('memoizes only parsed config by all three raw strings and retains current ser
 	expect(changed.calls).toHaveBeenCalledTimes(1);
 });
 
+const signingPair = generateKeyPair('ML-DSA-65');
 const passkeyAcr = 'urn:switchboard:2fa:passkey';
 it.each([
 	'login?fresh=1&acr_values=' + passkeyAcr,
@@ -341,7 +342,7 @@ it.each([
 	'enforces fresh callback with offset %i and elapsed %i seconds for %s',
 	async (offset, elapsed, method, status) => {
 		const { bindings } = fixture({ verifySession: async () => verifiedAccount() });
-		const { privateKey, publicKey } = await generateKeyPair('EdDSA');
+		const { privateKey, publicKey } = await signingPair;
 		const start = now / 1000;
 		const token = await new SignJWT({
 			client_id: 'app-web',
@@ -351,7 +352,11 @@ it.each([
 			second_factor_at: start + offset,
 			second_factor_method: method,
 		})
-			.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt' })
+			.setProtectedHeader({
+				alg: 'ML-DSA-65',
+				kid: '01940000-0000-7000-8000-000000000004',
+				typ: 'at+jwt',
+			})
 			.setIssuer(authOrigin)
 			.setAudience(appOrigin)
 			.setIssuedAt(start)
@@ -362,7 +367,20 @@ it.each([
 			{
 				...bindings,
 				AUTH_HTTP: { fetch: async () => Response.json({ access_token: token }) },
-				AUTH_JWKS: { fetch: async () => Response.json({ keys: [await exportJWK(publicKey)] }) },
+				AUTH_JWKS: {
+					fetch: async () =>
+						Response.json({
+							key_set_order: { restore_epoch: 0, generation: 1 },
+							keys: [
+								{
+									...(await exportJWK(publicKey)),
+									alg: 'ML-DSA-65',
+									use: 'sig',
+									kid: '01940000-0000-7000-8000-000000000004',
+								},
+							],
+						}),
+				},
 			},
 			{ crypto, now: () => time },
 		);
@@ -394,3 +412,64 @@ it.each([
 		else expect(response.headers.get('set-cookie')).not.toContain(appSessionCookieName);
 	},
 );
+
+it('V12 rejects legacy and regressive key sets across callbacks from the same issuer', async () => {
+	const origin = 'https://ordered-auth.example.invalid';
+	const { bindings } = fixture({ verifySession: async () => verifiedAccount() });
+	const kid = '01940000-0000-7000-8000-000000000006';
+	const alg = 'ML-DSA-65';
+	const { publicKey, privateKey } = await signingPair;
+	const start = now / 1000;
+	const claims = {
+		iss: origin,
+		aud: appOrigin,
+		iat: start,
+		exp: start + 300,
+		client_id: 'app-web',
+		azp: 'app-web',
+		sub: '019f0000-0000-7000-8000-00000000d240',
+		sid: '019f0000-0000-7000-8000-00000000d241',
+	};
+	const valid = await new SignJWT(claims)
+		.setProtectedHeader({ kid, alg, typ: 'at+jwt' })
+		.sign(privateKey);
+	const legacy = await generateKeyPair('EdDSA');
+	const old = await new SignJWT(claims)
+		.setProtectedHeader({ kid, alg: 'EdDSA', typ: 'at+jwt' })
+		.sign(legacy.privateKey);
+	const key = { ...(await exportJWK(publicKey)), kid, alg, use: 'sig' };
+	async function callback(token: string, generation: number, entries: unknown[]): Promise<number> {
+		const handler = createAppRequestHandler(
+			{
+				...bindings,
+				APP_CONFIGURATION: JSON.stringify({
+					...JSON.parse(bindings.APP_CONFIGURATION),
+					authOrigin: origin,
+				}),
+				AUTH_HTTP: { fetch: async () => Response.json({ access_token: token }) },
+				AUTH_JWKS: {
+					fetch: async () =>
+						Response.json({ keys: entries, key_set_order: { restore_epoch: 0, generation } }),
+				},
+			},
+			{ crypto, now: () => now },
+		);
+		const login = await handler(new Request(appOrigin + '/auth/login?returnTo=%2Fapprovals'));
+		const state = new URL(login.headers.get('location') ?? '').searchParams.get('state');
+		const response = await handler(
+			new Request(appOrigin + '/auth/callback?code=test&state=' + state, {
+				headers: { cookie: login.headers.get('set-cookie')?.split(';')[0] ?? '' },
+			}),
+		);
+		return response.status;
+	}
+	expect(await callback(valid, 2, [key])).toBe(303);
+	expect(await callback(valid, 1, [key])).toBe(503);
+	expect(await callback(valid, 2, [{ ...key, pub: 'A'.repeat(2603) }])).toBe(503);
+	expect(await callback(valid, 3, [key, key])).toBe(503);
+	expect(
+		await callback(old, 3, [
+			{ ...(await exportJWK(legacy.publicKey)), kid, alg: 'EdDSA', use: 'sig' },
+		]),
+	).toBe(503);
+});

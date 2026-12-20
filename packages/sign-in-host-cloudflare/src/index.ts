@@ -163,3 +163,5 @@ export default {
 		}
 	},
 };
+
+export { SignInSigningKeyRecovery } from '#sign-in-host-cloudflare/signing-key-recovery-entrypoint';

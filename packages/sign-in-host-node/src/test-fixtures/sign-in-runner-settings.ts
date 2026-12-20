@@ -6,7 +6,7 @@ import type { nodeSignInSettingsSchema } from '#sign-in-host-node/sign-in-node-h
 
 type SignInRunnerSettings = Omit<
 	z.input<typeof nodeSignInSettingsSchema>,
-	'secret' | 'google' | 'github'
+	'keyWrapKeks' | 'secret' | 'google' | 'github'
 > & {
 	readonly google: { readonly clientId: string };
 	readonly github: { readonly clientId: string };
@@ -15,6 +15,14 @@ type SignInRunnerSettings = Omit<
 export const fixtureOrganizationId = '11111111-1111-7111-8111-111111111111';
 export const fixtureStagingSecret = 'fixture-staging-secret-'.repeat(2);
 export const fixtureSecrets = {
+	keyWrapKeks: [
+		{
+			kek_id: '019f0000-0000-7000-8000-000000000002',
+			role: 'write',
+			generation: 1,
+			key_b64url: 'A'.repeat(43),
+		},
+	],
 	secret: 'planted-sign-in-secret-for-runner-proof',
 	stagingVerificationSecret: fixtureStagingSecret,
 	google: { clientSecret: 'fixture-google-secret' },
@@ -29,6 +37,7 @@ export function signInRunnerSettings(props: {
 }): SignInRunnerSettings {
 	const centralOrigin = props.centralOrigin ?? 'https://central.example.invalid';
 	return {
+		dbIdentity: '019f0000-0000-7000-8000-000000000001',
 		stateDirectory: join(props.root, 'state'),
 		centralSocketPath: join(props.root, 'signin.sock'),
 		hostname: '127.0.0.1',

@@ -23,6 +23,7 @@ import type { StorageCaseContext } from '#sign-in-test-support/storage-cases/sto
 import type { StorageCaseDefinition } from '#sign-in-test-support/storage-cases/storage-case-registry';
 import { resetStorageCase } from '#sign-in-test-support/storage-cases/storage-case-utilities';
 import { storageProviderProperties } from '#sign-in-test-support/storage-cases/storage-provider-fixture';
+import { initializeFixtureSigning } from '#sign-in-test-support/storage-cases/storage-signing';
 import { createManualDeadlines } from '#sign-in-test-support/test-fixtures/manual-deadlines';
 
 /**
@@ -262,6 +263,7 @@ async function steadyOrganization(
 	const central = createAdmittingCentral();
 	const manual = createManualDeadlines();
 	const base = storageProviderProperties(context, organizationId);
+	await initializeFixtureSigning(base);
 	const configuration: SignInHttpConfiguration = {
 		...base,
 		platform: {
@@ -586,6 +588,7 @@ async function staleNoneLosesToAnotherWriter(context: StorageCaseContext): Promi
 		} else {
 			// oxlint-disable-next-line no-await-in-loop -- another writer's claim of newer bytes.
 			await context.store.organizationStamps.claimSentStamp({
+				signingKeyId: before.value.confirmed.signingKeyId,
 				organizationId: setup.organizationId,
 				statement: 'newer.pending.bytes',
 			});

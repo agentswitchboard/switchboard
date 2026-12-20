@@ -83,6 +83,7 @@ it.each(['direct', 'indirect'] as const)(
 							name: 'production-matrix',
 							script: production,
 							modules: true,
+							compatibilityFlags: ['webcrypto_modern_algorithms'],
 							compatibilityDate: '2026-08-15',
 							bindings: {
 								SIGN_IN_ISSUER: fixture.url,
@@ -102,6 +103,7 @@ it.each(['direct', 'indirect'] as const)(
 							name: 'seed',
 							script: seed,
 							modules: true,
+							compatibilityFlags: ['webcrypto_modern_algorithms'],
 							compatibilityDate: '2026-08-15',
 							durableObjects: {
 								WORKSPACES: {

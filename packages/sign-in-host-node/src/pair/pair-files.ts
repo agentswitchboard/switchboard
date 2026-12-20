@@ -4,6 +4,7 @@ import { lstat, mkdir, open, realpath, rename, unlink, writeFile } from 'node:fs
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
+import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 import { z } from 'zod';
 
 import {
@@ -18,6 +19,7 @@ import {
 	type PairPaths,
 	type PairSettings,
 } from '#sign-in-host-node/pair/pair-settings';
+import { signingKeksSchema } from '#sign-in-host-node/sign-in-node-host';
 
 const filesystemErrorSchema = z.looseObject({ code: z.string() });
 
@@ -207,6 +209,14 @@ export function createPairFileStore(home: string): PairFileStore {
 				await writeFile(
 					path,
 					jsonFile({
+						keyWrapKeks: [
+							{
+								kek_id: createWebSignInCapabilities().ids.nextId(),
+								generation: 1,
+								role: 'write',
+								key_b64url: randomBytes(32).toString('base64url'),
+							},
+						],
 						secret: randomBytes(48).toString('base64'),
 						turnstileSecretKey: '',
 						google: { clientSecret: '' },
@@ -313,6 +323,7 @@ export async function readInitializedPair(
 }
 
 const completedSecretsSchema = z.strictObject({
+	keyWrapKeks: signingKeksSchema,
 	secret: z.string().trim().min(32),
 	turnstileSecretKey: z.string().trim().min(1),
 	google: z.strictObject({ clientSecret: z.string().trim().min(1) }),

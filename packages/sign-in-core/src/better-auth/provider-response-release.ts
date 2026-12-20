@@ -85,6 +85,8 @@ export async function releaseProviderRequest(
 	}
 	const agents = agentRegistrationPorts(configuration.store);
 	const ports: SignInResponseReleasePorts = {
+		verifyIntrospectedToken: (token) =>
+			configuration.tokenSigner.verifyToken({ profile: 'management-access', token }),
 		issuer: configuration.configuration.issuer,
 		toolPortalOrigin: configuration.configuration.toolPortalOrigin,
 		requestedResource: body?.getAll('resource').length === 1 ? body.get('resource') : null,

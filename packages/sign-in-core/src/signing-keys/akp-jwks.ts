@@ -1,47 +1,23 @@
-import { z } from 'zod';
-
+import {
+	validateAkpJwksDocument,
+	type AkpMlDsa65PublicJwk,
+	type SignInAkpJwksDocument,
+} from '@agent-collaboration/tool-access/contracts';
+export {
+	akpMlDsa65PublicJwkSchema,
+	keySetOrderSchema,
+	signInAkpJwksDocumentSchema,
+	type AkpMlDsa65PublicJwk,
+	type KeySetOrder,
+	type SignInAkpJwksDocument,
+	compareKeySetOrder,
+	validateAkpJwksDocument,
+	createAkpJwksCacheGuard,
+} from '@agent-collaboration/tool-access/contracts';
 import { liveKey, type SigningKeyRow } from '#sign-in-core/signing-keys/custody-operations';
-import { decodeSigningBytes, encodeSigningBytes } from '#sign-in-core/signing-keys/pq-crypto-port';
+import { encodeSigningBytes } from '#sign-in-core/signing-keys/pq-crypto-port';
 import type { CustodyReader } from '#sign-in-core/signing-keys/signing-key-custody-store';
 import { mlDsa65Algorithm } from '#sign-in-core/signing-keys/webcrypto-signing';
-const keySchema = z
-	.strictObject({
-		kty: z.literal('AKP'),
-		alg: z.literal(mlDsa65Algorithm),
-		use: z.literal('sig'),
-		kid: z.uuidv7().lowercase(),
-		pub: z
-			.string()
-			.length(2603)
-			.refine((value) => {
-				try {
-					return decodeSigningBytes(value).length === 1952;
-				} catch {
-					return false;
-				}
-			}),
-	})
-	.readonly();
-const orderSchema = z
-	.strictObject({ restore_epoch: z.int().nonnegative(), generation: z.int().nonnegative() })
-	.readonly();
-const documentSchema = z
-	.strictObject({
-		keys: z
-			.array(keySchema)
-			.min(1)
-			.max(3)
-			.refine((keys) => new Set(keys.map((key) => key.kid)).size === keys.length)
-			.readonly(),
-		key_set_order: orderSchema,
-	})
-	.readonly();
-export type KeySetOrder = z.infer<typeof orderSchema>;
-export type AkpMlDsa65PublicJwk = z.infer<typeof keySchema>;
-export type SignInAkpJwksDocument = z.infer<typeof documentSchema>;
-export function compareKeySetOrder(left: KeySetOrder, right: KeySetOrder): number {
-	return left.restore_epoch - right.restore_epoch || left.generation - right.generation;
-}
 type Publication =
 	| { ok: true; document: SignInAkpJwksDocument; cacheControl: string }
 	| {
@@ -95,7 +71,7 @@ export async function buildValidatedAkpJwks(custody: CustodyReader): Promise<Pub
 			if (!result.ok) return { ok: false, reason: result.reason };
 			published.push(result.key);
 		}
-		const document = documentSchema.parse({
+		const document = validateAkpJwksDocument({
 			keys: published,
 			key_set_order: { restore_epoch: state.restoreEpoch, generation: state.keySetGeneration },
 		});
@@ -103,53 +79,4 @@ export async function buildValidatedAkpJwks(custody: CustodyReader): Promise<Pub
 	} catch {
 		return { ok: false, reason: 'store-unavailable' };
 	}
-}
-type Accepted = { ok: true; document: SignInAkpJwksDocument };
-interface CacheGuard {
-	accept(
-		value: unknown,
-		nowMs: number,
-	):
-		| Accepted
-		| {
-				ok: false;
-				reason:
-					| 'invalid-key-set'
-					| 'regressive-key-set-order'
-					| 'conflicting-key-set-at-same-order';
-		  };
-	readFresh(nowMs: number): Accepted | { ok: false; reason: 'expired' };
-}
-export function createAkpJwksCacheGuard({
-	maxCacheAgeMs = 60000,
-}: { maxCacheAgeMs?: number } = {}): CacheGuard {
-	if (!Number.isSafeInteger(maxCacheAgeMs) || maxCacheAgeMs < 0 || maxCacheAgeMs > 60000)
-		throw new RangeError('Invalid key cache lifetime');
-	let current: SignInAkpJwksDocument | undefined;
-	let fetchedAt = 0;
-	return {
-		accept(value, nowMs) {
-			const parsed = documentSchema.safeParse(value);
-			if (!parsed.success || !Number.isSafeInteger(nowMs))
-				return { ok: false, reason: 'invalid-key-set' };
-			const next = parsed.data;
-			if (current) {
-				const order = compareKeySetOrder(next.key_set_order, current.key_set_order);
-				if (order < 0) return { ok: false, reason: 'regressive-key-set-order' };
-				if (order === 0 && JSON.stringify(next.keys) !== JSON.stringify(current.keys))
-					return { ok: false, reason: 'conflicting-key-set-at-same-order' };
-			}
-			current = next;
-			fetchedAt = nowMs;
-			return { ok: true, document: current };
-		},
-		readFresh(nowMs) {
-			return current &&
-				Number.isSafeInteger(nowMs) &&
-				nowMs >= fetchedAt &&
-				nowMs - fetchedAt <= maxCacheAgeMs
-				? { ok: true, document: current }
-				: { ok: false, reason: 'expired' };
-		},
-	};
 }

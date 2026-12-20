@@ -1,9 +1,11 @@
 import { member, oauthClient, session } from '@agent-collaboration/sign-in-core';
 import { and, eq } from 'drizzle-orm';
+import { decodeProtectedHeader } from 'jose';
 import { decodeJwt } from 'jose';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { signingAdmin } from '#sign-in-test-support/signing-keys/admin-harness';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
@@ -208,4 +210,41 @@ describe('real client-authenticated Person introspection', () => {
 			}
 		},
 	);
+});
+
+it('V12 refuses revoked management credentials immediately on introspection', async () => {
+	const harness = await startLocalAuthHarness();
+	try {
+		const token = await harness.ownerToken();
+		const header = decodeProtectedHeader(token);
+		expect(header.alg).toBe('ML-DSA-65');
+		const kid = z.uuidv7().parse(header.kid);
+		const client = await createConfidentialCaller(harness);
+		const variants = ['', 'Bearer ', 'DPoP '].flatMap((prefix) =>
+			[true, false].map((json) => ({ json, prefix })),
+		);
+		const check = async ({ json, prefix }: { json: boolean; prefix: string }): Promise<unknown> => {
+			const params = { token: prefix + token };
+			const response = await harness.auth('/api/auth/oauth2/introspect', {
+				method: 'POST',
+				headers: {
+					...credentials(client),
+					'content-type': json ? 'application/json' : 'application/x-www-form-urlencoded',
+				},
+				body: json ? JSON.stringify(params) : new URLSearchParams(params),
+			});
+			expect(response.status).toBe(200);
+			return response.json();
+		};
+		const active = await Promise.all(variants.map(check));
+		expect(active).toEqual(variants.map(() => expect.objectContaining({ active: true })));
+		const admin = signingAdmin(harness);
+		expect(
+			await admin.revoke({ opId: '019f0000-0000-7000-8000-000000000031', expectedGen: 1, kid }),
+		).toMatchObject({ kind: 'committed' });
+		const revoked = await Promise.all(variants.map(check));
+		expect(revoked).toEqual(variants.map(() => ({ active: false })));
+	} finally {
+		await harness.close();
+	}
 });

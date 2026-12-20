@@ -15,8 +15,18 @@ let keys: Awaited<ReturnType<typeof generateKeyPair>>;
 let jwks: unknown;
 
 beforeAll(async () => {
-	keys = await generateKeyPair('ES256');
-	jwks = { keys: [{ ...(await exportJWK(keys.publicKey)), kid: 'workspace-key', alg: 'ES256' }] };
+	keys = await generateKeyPair('ML-DSA-65');
+	jwks = {
+		key_set_order: { restore_epoch: 0, generation: 1 },
+		keys: [
+			{
+				use: 'sig',
+				...(await exportJWK(keys.publicKey)),
+				kid: '01940000-0000-7000-8000-000000000004',
+				alg: 'ML-DSA-65',
+			},
+		],
+	};
 });
 
 async function signedWorkspaceToken(changes: JWTPayload = {}): Promise<string> {
@@ -34,7 +44,11 @@ async function signedWorkspaceToken(changes: JWTPayload = {}): Promise<string> {
 		workspace_id: workspaceOne,
 		...changes,
 	})
-		.setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid: 'workspace-key' })
+		.setProtectedHeader({
+			alg: 'ML-DSA-65',
+			typ: 'at+jwt',
+			kid: '01940000-0000-7000-8000-000000000004',
+		})
 		.sign(keys.privateKey);
 }
 

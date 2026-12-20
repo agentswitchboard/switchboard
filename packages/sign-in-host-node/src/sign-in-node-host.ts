@@ -3,6 +3,8 @@ import type { Writable } from 'node:stream';
 
 import {
 	createSignInStore,
+	parseSignInKekEntries,
+	type CustodyOutcome,
 	createCentralLinkClient,
 	createMachineLoginDecisionsClient,
 	isLoopbackListenHost,
@@ -18,6 +20,9 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import {
 	createSignInHttpHandler,
+	createSignInSigningServices,
+	createSignInSigningKeyAdmin,
+	type SignInSigningKeyAdmin,
 	createSignInManagementBinding,
 	createVaultAdminOperatorTokenIssuer,
 	type VaultAdminOperatorTokenIssuer,
@@ -31,6 +36,7 @@ import { z } from 'zod';
 import { createCentralUnixTransport } from '#sign-in-host-node/central-unix-transport';
 import { createComposerUnixTransport } from '#sign-in-host-node/composer-unix-transport';
 import { createFixedWindowRequestLimiter } from '#sign-in-host-node/fixed-window-request-limiter';
+import { createNodeSignInPqCrypto } from '#sign-in-host-node/pq-crypto-adapter';
 import {
 	openNodeSignInDatabase,
 	type NodeSignInDatabase,
@@ -49,13 +55,22 @@ import {
 	trustedClientAddressSchema,
 } from '#sign-in-host-node/trusted-client-address';
 import { createNodeVaultOAuthUnixClient } from '#sign-in-host-node/vault-oauth-unix-client';
-
+export const signingKeksSchema = z.unknown().transform((value, ctx) => {
+	try {
+		return parseSignInKekEntries(value);
+	} catch {
+		ctx.addIssue({ code: 'custom', message: 'Invalid signing KEK document' });
+		return z.NEVER;
+	}
+});
 const providerCredentialsSchema = z.strictObject({
 	clientId: z.string().min(1),
 	clientSecret: z.string().min(1),
 });
 export const nodeSignInSettingsSchema = z
 	.strictObject({
+		dbIdentity: z.uuidv7().lowercase(),
+		keyWrapKeks: signingKeksSchema,
 		stateDirectory: z.string().min(1),
 		centralSocketPath: z
 			.string()
@@ -129,6 +144,7 @@ export const nodeSignInSettingsSchema = z
 export type NodeSignInSettings = z.infer<typeof nodeSignInSettingsSchema>;
 
 export interface NodeSignInHost extends NodeSignInListener {
+	readonly signingKeyAdmin: SignInSigningKeyAdmin;
 	readonly operatorTokenIssuer: VaultAdminOperatorTokenIssuer;
 	readonly management: ReturnType<typeof createSignInManagementBinding>;
 	readonly configuration: SignInHttpConfiguration;
@@ -164,15 +180,25 @@ export function createNodeSignInConfiguration(props: {
 		runAtomically: props.database.runAtomically,
 		log: props.log,
 	};
+	const store = createSignInStore({
+		openDatabase: props.database.openDatabase,
+		platform,
+		ownerEmail: props.settings.configuration.ownerEmail,
+	});
 	return {
+		...createSignInSigningServices({
+			configuration: props.settings.configuration,
+			openDatabase: props.database.openDatabase,
+			platform,
+			store,
+			expectedDbIdentity: props.settings.dbIdentity,
+			kekDocument: props.settings.keyWrapKeks,
+			pqCrypto: createNodeSignInPqCrypto(),
+		}),
 		openDatabase: props.database.openDatabase,
 		machineLoginDecisions: createMachineLoginDecisionsClient(central),
 		platform,
-		store: createSignInStore({
-			openDatabase: props.database.openDatabase,
-			platform,
-			ownerEmail: props.settings.configuration.ownerEmail,
-		}),
+		store,
 		configuration: props.settings.configuration,
 		secret: props.settings.secret,
 		turnstileSecret:
@@ -294,6 +320,7 @@ export async function startNodeSignInHost(props: {
 			configuration,
 			operatorTokenIssuer: createVaultAdminOperatorTokenIssuer(configuration),
 			management: createSignInManagementBinding(configuration),
+			signingKeyAdmin: createSignInSigningKeyAdmin(configuration),
 			close(): Promise<void> {
 				closing ??= (async (): Promise<void> => {
 					await started.listener.close();
@@ -305,4 +332,18 @@ export async function startNodeSignInHost(props: {
 			},
 		},
 	};
+}
+
+export function initializeNodeSignInSigningKeys(props: {
+	settings: NodeSignInSettings;
+	database: NodeSignInDatabase;
+	opId: string;
+	clock?: SignInClock;
+	log?: (observation: SignInObservation) => void;
+}): Promise<CustodyOutcome> {
+	const configuration = createNodeSignInConfiguration({
+		...props,
+		log: props.log ?? ((event) => console.info(JSON.stringify(event))),
+	});
+	return createSignInSigningKeyAdmin(configuration).initializeEmptyStore({ opId: props.opId });
 }

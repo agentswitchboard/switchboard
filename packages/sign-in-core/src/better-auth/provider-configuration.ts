@@ -4,7 +4,6 @@ import { getOAuthProviderApi, type oauthProvider } from '@better-auth/oauth-prov
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type Auth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
-import { jwt } from 'better-auth/plugins/jwt';
 import { twoFactor } from 'better-auth/plugins/two-factor';
 import { z } from 'zod';
 
@@ -13,7 +12,6 @@ import { type WebAuthorizationQuery } from '#sign-in-core/better-auth/first-part
 import { createMachineLoginPlugin } from '#sign-in-core/better-auth/machine-login-plugin';
 import { refuseMachineRevocation } from '#sign-in-core/better-auth/machine-revocation-hook';
 import { createMcpPortalSigningPlugin } from '#sign-in-core/better-auth/mcp-portal-signing-plugin';
-import { signInJwtOptions } from '#sign-in-core/better-auth/native-jwt-options';
 import { createOAuthProvider } from '#sign-in-core/better-auth/oauth-provider-configuration';
 import { createOrganizationMembershipReadPlugin } from '#sign-in-core/better-auth/organization-membership-read-plugin';
 import { createOrganizationProviderPlugin } from '#sign-in-core/better-auth/organization-provider-options';
@@ -37,6 +35,10 @@ import {
 	personSessionPorts,
 	requireStoredValue,
 } from '#sign-in-core/better-auth/store-result-adapters';
+import {
+	createSwitchboardJwtPlugin,
+	type SignInSigningServices,
+} from '#sign-in-core/better-auth/switchboard-jwt-plugin';
 import {
 	createTurnstileProviderOptions,
 	type TurnstileSecret,
@@ -68,7 +70,7 @@ export type ProviderAuthority =
 	| { readonly kind: 'person-proof'; readonly proof: PersonProof }
 	| { readonly kind: 'owner-bootstrap' };
 
-export interface SignInProviderProps {
+export interface SignInProviderProps extends SignInSigningServices {
 	readonly openDatabase: SignInDatabaseFactory;
 	readonly machineLoginDecisions?: MachineLoginDecisions;
 	readonly store: SignInStore;
@@ -90,7 +92,7 @@ export interface SignInProviderProps {
 export type SignInProviderOptions = BetterAuthOptions & {
 	plugins: [
 		...ReturnType<typeof createTurnstileProviderOptions>['plugins'],
-		ReturnType<typeof jwt>,
+		ReturnType<typeof createSwitchboardJwtPlugin>,
 		ReturnType<typeof oauthProvider>,
 		ReturnType<typeof passkey>,
 		ReturnType<typeof createOrganizationProviderPlugin>,
@@ -441,7 +443,13 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 		},
 		plugins: [
 			...turnstile.plugins,
-			jwt(signInJwtOptions(props.configuration)),
+			createSwitchboardJwtPlugin({
+				configuration: props.configuration,
+				clock: props.platform.clock,
+				custody: props.signingKeys,
+				signer: props.tokenSigner,
+				isWorkspaceResourceAudience: props.isWorkspaceResourceAudience,
+			}),
 			oauthProviderPlugin,
 			passkey({
 				rpID: passkeyRelyingParty.rpId,
@@ -491,6 +499,8 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 				signStatement,
 			}),
 			createOrganizationStatementPlugin({
+				signingKeys: props.signingKeys,
+				tokenSigner: props.tokenSigner,
 				configuration: props.configuration,
 				platform: props.platform,
 				store: props.store,
@@ -507,12 +517,13 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 					? {}
 					: { endSessionSigningKey: props.endSessionSigningKey }),
 			}),
-			createPersonLinkSigningPlugin({ configuration: props.configuration }),
-			createMcpPortalSigningPlugin(props.configuration),
-			createVaultAdminOperatorSigningPlugin(props.configuration),
+			createPersonLinkSigningPlugin(props.tokenSigner),
+			createMcpPortalSigningPlugin(props.tokenSigner),
+			createVaultAdminOperatorSigningPlugin(props.tokenSigner),
 			machineLogin === undefined
 				? { id: 'machine-login-unconfigured' }
 				: createMachineLoginPlugin({
+						tokenSigner: props.tokenSigner,
 						configuration: machineLogin,
 						decisions: props.machineLoginDecisions ?? unavailableMachineLoginDecisions,
 						openDatabase: props.openDatabase,

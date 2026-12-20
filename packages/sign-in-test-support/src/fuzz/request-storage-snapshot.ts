@@ -29,7 +29,6 @@ export const signInSchemaRestoreOrder = [
 	'organization',
 	'oauthResource',
 	'verification',
-	'jwks',
 	'signInSigningKeyState',
 	'signInSigningKeys',
 	'signInSigningKeyOperations',

@@ -1,7 +1,7 @@
 import {
 	account,
 	invitation,
-	jwks,
+	signInSigningKeys,
 	member,
 	organization,
 	session,
@@ -44,9 +44,14 @@ async function expectStoredSecretsAreNotUuids(harness: Harness): Promise<void> {
 		expect(isUuid(factor.secret)).toBe(false);
 		expect(isUuid(factor.backupCodes)).toBe(false);
 	}
-	const signingKeys = await harness.database.select({ privateKey: jwks.privateKey }).from(jwks);
+	const signingKeys = await harness.database
+		.select({ privateKey: signInSigningKeys.wrappedSeedB64url })
+		.from(signInSigningKeys);
 	expect(signingKeys.length).toBeGreaterThan(0);
-	for (const signingKey of signingKeys) expect(isUuid(signingKey.privateKey)).toBe(false);
+	for (const signingKey of signingKeys) {
+		expect(signingKey.privateKey).toHaveLength(132);
+		expect(isUuid(z.string().parse(signingKey.privateKey))).toBe(false);
+	}
 	const sessions = await harness.database.select({ token: session.token }).from(session);
 	expect(sessions.length).toBeGreaterThan(0);
 	for (const stored of sessions) expect(isUuid(stored.token)).toBe(false);

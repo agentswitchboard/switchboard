@@ -1,4 +1,8 @@
-import { uuid7Schema, personIdSchema } from '@agent-collaboration/sign-in-core';
+import {
+	createAkpJwksCacheGuard,
+	uuid7Schema,
+	personIdSchema,
+} from '@agent-collaboration/sign-in-core';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
 
@@ -20,6 +24,7 @@ import type {
 	AppWorkerBindings,
 } from '#app-host-cloudflare/worker-configuration';
 
+const issuerKeys = new Map<string, ReturnType<typeof createAkpJwksCacheGuard>>();
 export interface AppRequestContext {
 	readonly configuration: AppConfiguration;
 	readonly bindings: AppWorkerBindings;
@@ -182,11 +187,12 @@ export async function respondToAppOAuth(
 			new Request(new URL('/api/auth/jwks', configuration.authOrigin)),
 		);
 		if (!jwksResponse.ok) return transactionRefusal(503);
-		const jwks = z
-			.object({ keys: z.array(z.object({ kty: z.string() }).loose()) })
-			.parse(await jwksResponse.json());
-		const verified = await jwtVerify(token, createLocalJWKSet(jwks), {
-			algorithms: ['EdDSA'],
+		const guard = issuerKeys.get(configuration.authOrigin) ?? createAkpJwksCacheGuard();
+		issuerKeys.set(configuration.authOrigin, guard);
+		const jwks = guard.accept(await jwksResponse.json(), context.now());
+		if (!jwks.ok) return transactionRefusal(503);
+		const verified = await jwtVerify(token, createLocalJWKSet({ keys: [...jwks.document.keys] }), {
+			algorithms: ['ML-DSA-65'],
 			typ: 'at+jwt',
 			issuer: configuration.authOrigin,
 			audience: configuration.appOrigin,

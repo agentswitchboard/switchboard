@@ -26,11 +26,10 @@ export const webAuthorizationQuerySchema = z.strictObject({
 	acr_values: webStepUpAcrSchema.optional(),
 });
 export type WebAuthorizationQuery = z.infer<typeof webAuthorizationQuerySchema>;
+import { webSessionFactorClaimsShape } from '#sign-in-core/contracts/web-session-factors';
+export { webSessionFactorClaimsShape };
 export const webSessionFactorClaimsSchema = z
-	.object({
-		second_factor_at: z.number().int().nonnegative().optional(),
-		second_factor_method: z.enum(['passkey', 'totp', 'backup-code']).optional(),
-	})
+	.object(webSessionFactorClaimsShape)
 	.refine(
 		(claims) =>
 			(claims.second_factor_at === undefined) === (claims.second_factor_method === undefined),

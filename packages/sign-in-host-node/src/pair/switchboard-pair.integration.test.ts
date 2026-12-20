@@ -134,6 +134,14 @@ it.skipIf(centralBinary === undefined || process.platform !== 'darwin')(
 			await writeFile(
 				secretsPath,
 				JSON.stringify({
+					keyWrapKeks: [
+						{
+							kek_id: '019f0000-0000-7000-8000-000000000002',
+							role: 'write',
+							generation: 1,
+							key_b64url: 'A'.repeat(43),
+						},
+					],
 					secret: 'local-fixture-secret-with-sufficient-length',
 					turnstileSecretKey: 'fixture-turnstile-secret',
 					google: { clientSecret: 'fixture-google-secret' },
@@ -160,7 +168,7 @@ it.skipIf(centralBinary === undefined || process.platform !== 'darwin')(
 			const forwarded = await fetch(jwks, { headers: { 'x-forwarded-for': '192.0.2.5' } });
 			expect(forwarded.status).toBe(200);
 			expect(await forwarded.json()).toMatchObject({
-				keys: [expect.objectContaining({ kty: 'OKP' })],
+				keys: [expect.objectContaining({ kty: 'AKP', alg: 'ML-DSA-65' })],
 			});
 			// The pair exits 0 only after observing exit 0 from each child.
 			expect(await runner.stop('SIGINT')).toEqual({ code: 0, signal: null });

@@ -50,10 +50,18 @@ async function completeDiscoveryImmediately(_props: {
 
 /** Test-only sign-in issuer/JWKS stand-in plus controlled legacy MCP server. No real sign-in proof. */
 export async function startControlledMcpIssuer(): Promise<ControlledMcpIssuer> {
-	const keys = await generateKeyPair('ES256');
-	const forgedKeys = await generateKeyPair('ES256');
+	const keys = await generateKeyPair('ML-DSA-65');
+	const forgedKeys = await generateKeyPair('ML-DSA-65');
 	const jwks = {
-		keys: [{ ...(await exportJWK(keys.publicKey)), kid: 'test-issuer', alg: 'ES256', use: 'sig' }],
+		key_set_order: { restore_epoch: 0, generation: 1 },
+		keys: [
+			{
+				...(await exportJWK(keys.publicKey)),
+				kid: '019f0000-0000-7000-8000-000000000026',
+				alg: 'ML-DSA-65',
+				use: 'sig',
+			},
+		],
 	};
 	const calls: RecordedCall[] = [];
 	const discoveryCredentials: string[] = [];
@@ -226,7 +234,11 @@ export async function startControlledMcpIssuer(): Promise<ControlledMcpIssuer> {
 				organization_id: input.organizationId ?? organizationOne,
 				...input.changes,
 			})
-				.setProtectedHeader({ alg: 'ES256', kid: 'test-issuer', typ: 'at+jwt' })
+				.setProtectedHeader({
+					alg: 'ML-DSA-65',
+					kid: '019f0000-0000-7000-8000-000000000026',
+					typ: 'at+jwt',
+				})
 				.sign(input.forge ? forgedKeys.privateKey : keys.privateKey);
 		},
 		close: async () => {

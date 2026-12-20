@@ -45,6 +45,8 @@ export type SigningCustody = CustodyReader & {
 	advanceWatermark(input: WatermarkInput): Promise<boolean>;
 };
 export type SignInSigningKeyCustody = SigningCustody & {
+	readOperation(opId: string): Promise<typeof operations.$inferSelect | undefined>;
+} & {
 	[Kind in keyof LifecycleInputs]: (request: LifecycleInputs[Kind]) => Promise<CustodyOutcome>;
 };
 const uuid = z.uuidv7().lowercase();
@@ -60,13 +62,20 @@ async function classifyMiss(
 		.from(operations)
 		.where(eq(operations.opId, op.opId));
 	if (prior) {
-		if (prior.operationKind !== op.kind || prior.requestFingerprint !== fingerprint)
+		const admin = op.adminRequestFingerprint !== undefined;
+		if (admin && prior.adminRequestFingerprint === null) return { kind: 'operation-id-reused' };
+		if (
+			prior.operationKind !== op.kind ||
+			(admin
+				? prior.adminRequestFingerprint !== op.adminRequestFingerprint
+				: prior.requestFingerprint !== fingerprint)
+		)
 			return { kind: 'operation-id-reused' };
 		const result = operationReceiptSchema.parse(JSON.parse(prior.resultJson));
 		if (
 			'oldDbIdentity' in result
 				? op.kind !== 'fenceOldDatabase' || result.oldDbIdentity !== options.expectedDbIdentity
-				: result.kid !== operationKid(op)
+				: op.kind === 'fenceOldDatabase' || (!admin && result.kid !== operationKid(op))
 		)
 			return { kind: 'failed' };
 		return { kind: 'acknowledged-prior', result };
@@ -213,6 +222,10 @@ export function createSignInSigningKeyCustody(options: CustodyOptions): SignInSi
 		return rows.length === 1;
 	}
 	return {
+		async readOperation(opId) {
+			const [row] = await openDatabase().select().from(operations).where(eq(operations.opId, opId));
+			return row;
+		},
 		readFreshCustodySnapshot: readSnapshot,
 		expectedDbIdentity,
 		unwrap,

@@ -31,6 +31,35 @@ function scriptedTransport(reply: () => Promise<Response>): {
 
 describe('producer-owned provisioning contract', (): void => {
 	it.each([
+		{ length: 4903, accepted: true },
+		{ length: 8192, accepted: true },
+		{ length: 8193, accepted: false },
+	])(
+		'checks the ML-DSA-65 statement wire bound at $length characters',
+		async ({ length, accepted }): Promise<void> => {
+			const transport = scriptedTransport(async () => Response.json({ result: 'provisioned' }));
+			const client = createOrganizationProvisioningClient(transport);
+			const signature = 'A'.repeat(4412);
+			const header = 'eyJhbGciOiJNTC1EU0EtNjUifQ';
+			const payload = 'B'.repeat(length - header.length - signature.length - 2);
+			const statement = [header, payload, signature].join('.');
+			expect(statement).toHaveLength(length);
+
+			const send = client.provisionOrganization({
+				organizationId,
+				organizationStatement: statement,
+			});
+			if (accepted) {
+				await expect(send).resolves.toEqual({ kind: 'provisioned' });
+				expect(transport.sent).toHaveLength(1);
+			} else {
+				await expect(send).rejects.toThrow(z.ZodError);
+				expect(transport.sent).toHaveLength(0);
+			}
+		},
+	);
+
+	it.each([
 		{ name: 'ProvisionOrganization', schema: centralProvisioningRequestSchema },
 		{ name: 'ProvisionOrganizationResult', schema: centralProvisioningReplySchema },
 	])(

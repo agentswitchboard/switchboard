@@ -1,12 +1,8 @@
-import {
-	vaultAdminOperatorTokenClaimsSchema,
-	vaultAdminOperatorTokenType,
-} from '@agent-collaboration/tool-access/contracts';
+import { vaultAdminOperatorTokenClaimsSchema } from '@agent-collaboration/tool-access/contracts';
 import { createAuthEndpoint } from 'better-auth/api';
-import { signJWT } from 'better-auth/plugins/jwt';
 
-import { signInJwtOptions } from '#sign-in-core/better-auth/native-jwt-options';
-import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
+import { signProfileToken } from '#sign-in-core/better-auth/switchboard-jwt-plugin';
+import type { SwitchboardTokenSigner } from '#sign-in-core/signing-keys/switchboard-token-signer';
 
 type OperatorSigningEndpoint = ReturnType<
 	typeof createAuthEndpoint.serverOnly<
@@ -16,24 +12,17 @@ type OperatorSigningEndpoint = ReturnType<
 	>
 >;
 
-export function createVaultAdminOperatorSigningPlugin(
-	configuration: Pick<SignInConfiguration, 'issuer'>,
-): {
+export function createVaultAdminOperatorSigningPlugin(tokenSigner: SwitchboardTokenSigner): {
 	readonly id: 'vault-admin-operator-signing';
 	readonly endpoints: { readonly signVaultAdminOperatorToken: OperatorSigningEndpoint };
 } {
-	const options = signInJwtOptions(configuration);
 	return {
 		id: 'vault-admin-operator-signing',
 		endpoints: {
 			signVaultAdminOperatorToken: createAuthEndpoint.serverOnly(
 				{ method: 'POST', body: vaultAdminOperatorTokenClaimsSchema },
 				async (context) => ({
-					token: await signJWT(context, {
-						options,
-						header: { typ: vaultAdminOperatorTokenType },
-						payload: context.body,
-					}),
+					token: await signProfileToken(tokenSigner, context.body.token_profile, context.body),
 				}),
 			),
 		},

@@ -44,6 +44,7 @@ it('independent Worker heaps share real organization storage and admit one appro
 				name,
 				script,
 				modules: true,
+				compatibilityFlags: ['webcrypto_modern_algorithms'],
 				compatibilityDate: '2026-08-15',
 				bindings,
 				durableObjects: {

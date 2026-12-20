@@ -105,6 +105,7 @@ it('refuses every secret key in the plain config, including one in an overwritte
 		kind: 'refused',
 		error: 'config-contains-secret',
 		paths: [
+			['keyWrapKeks'],
 			['secret'],
 			['stagingVerificationSecret'],
 			['google', 'clientSecret'],
@@ -138,7 +139,13 @@ it('refuses malformed JSON, unknown secret keys, and public subfields', async ()
 		error: 'secrets-file-refused',
 		paths: [[]],
 	});
-	await writeFile(secretsFile, JSON.stringify({ google: { clientId: fixtureSecrets.secret } }));
+	await writeFile(
+		secretsFile,
+		JSON.stringify({
+			keyWrapKeks: fixtureSecrets.keyWrapKeks,
+			google: { clientId: fixtureSecrets.secret },
+		}),
+	);
 	expect(await loadSignInSettings(configPath)).toEqual({
 		kind: 'refused',
 		error: 'secrets-file-refused',

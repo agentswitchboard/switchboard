@@ -76,17 +76,6 @@ describe('MCP portal caller proof', () => {
 			}),
 		).toEqual({ kind: 'refused', reason: 'wrong-workspace' });
 	});
-	it.each(['RS256', 'ES256', 'none'])('refuses %s before JWKS', async (alg) => {
-		const { options } = await createMcpTestIssuer();
-		const jwksFetch = vi.fn(options.jwksFetch);
-		const token = `${btoa(JSON.stringify({ typ: 'at+jwt', alg })).replaceAll('=', '')}.e30.AA`;
-		expect(
-			await createMcpPortalCallerTokenVerifier({ ...options, jwksFetch }).verify(token, {
-				workspaceId,
-			}),
-		).toEqual({ kind: 'refused', reason: 'wrong-token-type' });
-		expect(jwksFetch).not.toHaveBeenCalled();
-	});
 	it('rejects poll capabilities and other types before key discovery', async () => {
 		const { sign, options } = await createMcpTestIssuer();
 		const jwksFetch = vi.fn(options.jwksFetch);
@@ -114,4 +103,16 @@ describe('MCP portal caller proof', () => {
 			reason: 'keys-unreachable',
 		});
 	});
+});
+
+it.each(['EdDSA', 'RS256', 'ES256', 'none'])('refuses %s before JWKS', async (alg) => {
+	const { options } = await createMcpTestIssuer();
+	const jwksFetch = vi.fn(options.jwksFetch);
+	const token = `${btoa(JSON.stringify({ typ: 'at+jwt', alg })).replaceAll('=', '')}.e30.AA`;
+	const rejectedHeader = await createMcpPortalCallerTokenVerifier({
+		...options,
+		jwksFetch,
+	}).verify(token, { workspaceId });
+	expect(rejectedHeader).toEqual({ kind: 'refused', reason: 'wrong-token-type' });
+	expect(jwksFetch).not.toHaveBeenCalled();
 });

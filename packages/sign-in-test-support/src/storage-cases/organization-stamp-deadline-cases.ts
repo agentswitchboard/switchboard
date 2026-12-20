@@ -223,7 +223,17 @@ async function heldRun(
 ): Promise<{ readonly readiness: string; readonly renewal: unknown }> {
 	const held = setup.peer.holdNext(route);
 	const running = setup.guard();
-	await held;
+	await Promise.race([
+		held,
+		running.then((result) => {
+			throw new Error(
+				'Stamp guard finished before the ' +
+					route +
+					' request reached Central: ' +
+					result.readiness,
+			);
+		}),
+	]);
 	setup.fire();
 	return running;
 }

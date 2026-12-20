@@ -65,9 +65,17 @@ describe('management verifier cache', () => {
 	});
 
 	it('verifies two signed person tokens with one real JOSE JWKS fetch', async () => {
-		const keyPair = await generateKeyPair('EdDSA');
+		const keyPair = await generateKeyPair('ML-DSA-65');
 		const jwks = {
-			keys: [{ ...(await exportJWK(keyPair.publicKey)), kid: 'person-key', alg: 'EdDSA' }],
+			key_set_order: { restore_epoch: 0, generation: 1 },
+			keys: [
+				{
+					use: 'sig',
+					...(await exportJWK(keyPair.publicKey)),
+					kid: '01940000-0000-7000-8000-000000000004',
+					alg: 'ML-DSA-65',
+				},
+			],
 		};
 		const nowSeconds = 1_800_000_000;
 		let fetchCount = 0;
@@ -97,7 +105,11 @@ describe('management verifier cache', () => {
 					sid: 'fixture-session',
 					jti: tokenId,
 				})
-					.setProtectedHeader({ alg: 'EdDSA', kid: 'person-key', typ: 'at+jwt' })
+					.setProtectedHeader({
+						alg: 'ML-DSA-65',
+						kid: '01940000-0000-7000-8000-000000000004',
+						typ: 'at+jwt',
+					})
 					.sign(keyPair.privateKey);
 				expect(await verifierFor(bindings).verify(token)).toMatchObject({
 					kind: 'verified',

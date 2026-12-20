@@ -26,8 +26,13 @@ const jti = '019f0000-0000-7000-8000-00000000d243';
 const settings = { testCases: 200, derandomize: true, database: hegel.Database.disabled };
 
 it('admits exactly the generated policy and verifies every admitted signed scope', async (): Promise<void> => {
-	const { privateKey, publicKey } = await generateKeyPair('EdDSA', { crv: 'Ed25519' });
-	const key = { ...(await exportJWK(publicKey)), kid: 'fixture', alg: 'EdDSA' };
+	const { privateKey, publicKey } = await generateKeyPair('ML-DSA-65');
+	const key = {
+		...(await exportJWK(publicKey)),
+		kid: '01940000-0000-7000-8000-000000000001',
+		use: 'sig',
+		alg: 'ML-DSA-65',
+	};
 	const verified = new Set<string>();
 	await hegel.testAsync(async (trial) => {
 		const action = trial.draw(generators.sampledFrom(vaultAdminActions));
@@ -74,7 +79,8 @@ it('admits exactly the generated policy and verifies every admitted signed scope
 			allowedPersonIds: [sub],
 			now: () => nowMs,
 			jwksUrl: new URL('/api/auth/jwks', issuer),
-			jwksFetch: async () => Response.json({ keys: [key] }),
+			jwksFetch: async () =>
+				Response.json({ key_set_order: { restore_epoch: 0, generation: 1 }, keys: [key] }),
 		});
 		// Pair each generated combination with a live, allowed control so rare successes cannot disappear.
 		async function verifyCase(control: boolean): Promise<void> {
@@ -115,7 +121,7 @@ it('admits exactly the generated policy and verifies every admitted signed scope
 			expect(claims.second_factor_at).toBe(mutation ? secondFactorAt : undefined);
 			expect(claims.second_factor_method).toBe(mutation ? 'passkey' : undefined);
 			const token = await new SignJWT(claims)
-				.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt', kid: key.kid })
+				.setProtectedHeader({ alg: 'ML-DSA-65', typ: 'at+jwt', kid: key.kid })
 				.sign(privateKey);
 			expect((await verifier.verify(token, scope)).kind).toBe('verified');
 			verified.add(action);

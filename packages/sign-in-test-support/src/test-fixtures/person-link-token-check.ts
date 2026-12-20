@@ -15,7 +15,7 @@ const profiles = {
 /**
  * What central's `verify_person_link` requires of a bearer (codex-router eea376f60
  * `fleet-signin/src/person_proof/link_token.rs`), checked here independently of sign-in's own
- * schema: `typ` at+jwt and `alg` EdDSA signed with sign-in's published keys, the issuer, one
+ * schema: `typ` at+jwt and `alg` ML-DSA-65 signed with sign-in's published keys, the issuer, one
  * string audience for the surface, the surface's `token_profile`, the organization of the route,
  * a UUIDv7 `sid` and `jti`, a lifetime of 1 to 60 seconds, and no `cnf`. The gateway contract
  * additionally requires a canonical target machine, checked here before joined Central proof.
@@ -33,14 +33,14 @@ export async function checkPersonLinkToken(props: {
 	const refused = (reason: string): PersonLinkTokenCheck => ({ kind: 'refused', reason });
 	const header = decodeProtectedHeader(props.token);
 	if (header.typ !== 'at+jwt') return refused('typ');
-	if (header.alg !== 'EdDSA') return refused('alg');
+	if (header.alg !== 'ML-DSA-65') return refused('alg');
 	let claims: Readonly<Record<string, unknown>>;
 	try {
 		claims = (
 			await jwtVerify(props.token, props.keys, {
 				issuer: props.issuer,
 				audience: props.audience,
-				algorithms: ['EdDSA'],
+				algorithms: ['ML-DSA-65'],
 				currentDate: new Date(props.now),
 			})
 		).payload;

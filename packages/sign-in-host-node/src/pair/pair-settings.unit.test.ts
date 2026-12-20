@@ -9,6 +9,8 @@ import {
 } from '#sign-in-host-node/pair/pair-settings';
 
 const ids: PairIds = {
+	dbIdentity: '019f0000-0000-7000-8000-000000000001',
+	genesisOpId: '019f0000-0000-7000-8000-000000000003',
 	serviceId: '33333333-3333-7333-8333-333333333333',
 	organizationId: '11111111-1111-7111-8111-111111111111',
 	routerClientId: '22222222-2222-7222-8222-222222222222',
@@ -51,6 +53,7 @@ it('derives the two host configurations from the same issuer, socket, audiences 
 			},
 		},
 		signIn: {
+			dbIdentity: ids.dbIdentity,
 			stateDirectory: '/Users/test/.switchboard-pair/lab/sign-in',
 			centralSocketPath: '/Users/test/.switchboard-pair/lab/central/signin.sock',
 			secretsFile: '/Users/test/.switchboard-pair/lab/config/sign-in.secrets.json',

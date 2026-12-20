@@ -1,6 +1,5 @@
 import { betterAuth } from 'better-auth';
 import { createAuthEndpoint } from 'better-auth/api';
-import { signJWT } from 'better-auth/plugins/jwt';
 import { generateKeyPair, SignJWT } from 'jose';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -20,6 +19,7 @@ import {
 	machineTokenDecisionSchema,
 	unavailableMachineLoginDecisions,
 } from '#sign-in-core/machine-login/machine-login-contracts';
+import type { SwitchboardTokenSigner } from '#sign-in-core/signing-keys/switchboard-token-signer';
 import { readMachineEnrollmentClient } from '#sign-in-core/storage/machine-client-store';
 import {
 	commitMachineRefreshRotation,
@@ -31,10 +31,7 @@ import {
 } from '#sign-in-core/storage/machine-refresh-store';
 import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
 
-vi.mock('better-auth/plugins/jwt', async (importOriginal) => ({
-	...(await importOriginal<typeof import('better-auth/plugins/jwt')>()),
-	signJWT: vi.fn(),
-}));
+const signCandidate = vi.fn<SwitchboardTokenSigner['signToken']>();
 vi.mock('#sign-in-core/storage/machine-client-store', () => ({
 	readMachineEnrollmentClient: vi.fn(),
 	disableMachineEnrollmentClient: vi.fn(),
@@ -126,6 +123,7 @@ function fixture(): {
 		log: (): void => {},
 	};
 	const login: MachineLoginProviderProps = {
+		tokenSigner: { signToken: signCandidate, verifyToken: vi.fn() },
 		configuration: machineLoginConfigurationSchema.parse({
 			routerClientId: successorId,
 			machineAudience: audience,
@@ -200,13 +198,13 @@ it('leaves a non-machine refresh to the provider without reading credentials', a
 });
 
 it('reports a signing failure without attempting rotation or family invalidation', async (): Promise<void> => {
-	vi.mocked(signJWT).mockRejectedValue(new Error('Test signing failure'));
+	vi.mocked(signCandidate).mockRejectedValue(new Error('Test signing failure'));
 	const { request, requestState } = fixture();
 	const response = await request();
 	expect(response.status).toBe(503);
 	expect(response.headers.get('retry-after')).toBe('5');
 	expect(await response.json()).toMatchObject({ error: 'temporarily_unavailable' });
-	expect(signJWT).toHaveBeenCalledOnce();
+	expect(signCandidate).toHaveBeenCalledOnce();
 	expect(commitMachineRefreshRotation).not.toHaveBeenCalled();
 	expect(invalidateMachineRefreshFamily).not.toHaveBeenCalled();
 	expect(requestState.machineToken).toEqual({ kind: 'none' });
@@ -214,18 +212,19 @@ it('reports a signing failure without attempting rotation or family invalidation
 
 it('validates a signed candidate after signing and before the database batch', async (): Promise<void> => {
 	const { request, requestState, advanceClock } = fixture();
-	const { privateKey } = await generateKeyPair('EdDSA');
-	vi.mocked(signJWT).mockImplementation(async (_context, { payload }) => {
+	const { privateKey } = await generateKeyPair('ML-DSA-65');
+	vi.mocked(signCandidate).mockImplementation(async ({ claims }) => {
+		const payload = z.record(z.string(), z.unknown()).parse(claims);
 		const token = await new SignJWT(payload)
-			.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt' })
+			.setProtectedHeader({ alg: 'ML-DSA-65', typ: 'at+jwt' })
 			.sign(privateKey);
 		advanceClock(30_000);
-		return token;
+		return { ok: true, kid: clientId, token };
 	});
 	const response = await request();
 	expect(response.status).toBe(503);
 	expect(await response.json()).toMatchObject({ error: 'temporarily_unavailable' });
-	expect(signJWT).toHaveBeenCalledOnce();
+	expect(signCandidate).toHaveBeenCalledOnce();
 	expect(commitMachineRefreshRotation).not.toHaveBeenCalled();
 	expect(requestState.machineToken).toEqual({ kind: 'none' });
 });

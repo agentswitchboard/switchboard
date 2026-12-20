@@ -9,6 +9,10 @@ import { selectSecurityTests } from './verification-runner';
 // The adopted coverage table, independent of the producer lists.
 const journeys = ['passkey-sign-in', 'organizations', 'cli-sign-in', 'agents', 'machine-login'];
 const controls = [
+	'PQ-JWT-ALG',
+	'PQ-INTROSPECT-REVOKED',
+	'PQ-RETIRE-STATEMENT',
+	'PQ-CLAIM-RETIRED-KEY',
 	'V5',
 	'F1',
 	'V6-provider',

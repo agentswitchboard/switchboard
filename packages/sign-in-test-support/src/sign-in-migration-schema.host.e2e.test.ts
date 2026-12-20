@@ -189,7 +189,13 @@ it('Wrangler D1 migrations and the Drizzle SQLite migrator install the same appr
 						.filter((table) => serviceNames.has(table.name))
 						.map((table) => table.name),
 				).toEqual([...expectedServiceTables]);
-				if (leg === 'better-sqlite3') assertApprovedOrganizationSchema(snapshot);
+				expect(snapshot.tables.some((table) => table.name === 'jwks')).toBe(false);
+				if (leg === 'better-sqlite3') {
+					assertApprovedOrganizationSchema(snapshot);
+					expect(requireTable(snapshot, 'sign_in_signing_key_operations').columns).toContainEqual(
+						expect.objectContaining({ name: 'admin_request_fingerprint', notNull: 0 }),
+					);
+				}
 				return snapshot.entries.filter((entry) => serviceNames.has(entry.table));
 			} finally {
 				await host.close();

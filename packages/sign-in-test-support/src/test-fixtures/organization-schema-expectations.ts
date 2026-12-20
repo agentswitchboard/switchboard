@@ -92,7 +92,6 @@ export const expectedServiceTables = [
 	'account',
 	'deviceCode',
 	'invitation',
-	'jwks',
 	'member',
 	'oauthAccessToken',
 	'oauthClient',

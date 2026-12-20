@@ -21,6 +21,7 @@ import {
 } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
 import { proofModuleHashes } from '#sign-in-test-support/test-fixtures/proof-bundle-artifacts';
 import { loadProofRateLimitBindings } from '#sign-in-test-support/test-fixtures/proof-rate-limit-bindings';
+import { signingBindings } from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 import {
 	turnstileTestSecret,
 	turnstileTestSiteKey,
@@ -110,6 +111,7 @@ export async function createStorageTestHost(
 		turnstile: { kind: 'deployed', siteKey: turnstileTestSiteKey },
 	};
 	const textBindings = {
+		...signingBindings,
 		SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
 		AUTH_SECRET: 'test-only-storage-secret-'.repeat(3),
 		TURNSTILE_SECRET_KEY: turnstileTestSecret,

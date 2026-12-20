@@ -1,4 +1,4 @@
-import { jwks, uuid7Schema } from '@agent-collaboration/sign-in-core';
+import { signInSigningKeys, uuid7Schema } from '@agent-collaboration/sign-in-core';
 import { sql } from 'drizzle-orm';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import type { WorkerOptions } from 'miniflare';
@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { initializeWorkerKeys } from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 
 const keysPath = '/api/auth/jwks';
 const discoveryPath = '/.well-known/oauth-authorization-server';
@@ -33,12 +34,14 @@ const keysCaller = {
 } satisfies WorkerOptions;
 
 const publicKeysSchema = z.object({
+	key_set_order: z.strictObject({ generation: z.int(), restore_epoch: z.int() }),
 	keys: z
 		.array(
 			z.object({
-				kty: z.literal('OKP'),
-				crv: z.literal('Ed25519'),
-				x: z.string(),
+				kty: z.literal('AKP'),
+				use: z.literal('sig'),
+				alg: z.literal('ML-DSA-65'),
+				pub: z.string().length(2603),
 				kid: z.uuidv7(),
 			}),
 		)
@@ -85,17 +88,28 @@ it('serves only the issuer public keys through the named sign-in service binding
 		host: 'cloudflare',
 		turnstileSecret: 'published-test',
 		signInKeysCaller: keysCaller,
+		uninitializedSigningKeys: true,
 	});
 	try {
-		expect(await harness.database.select({ id: jwks.id }).from(jwks)).toEqual([]);
+		const uninitialized = await harness.auth(keysPath);
+		expect(uninitialized.status).toBe(503);
+		expect(uninitialized.headers.get('cache-control')).toBe('no-store');
+		const binding = await harness.miniflare.getWorker(keysCallerName);
+		const unavailable = await binding.fetch(new URL(keysPath, harness.issuer));
+		expect(unavailable.status).toBe(503);
+		expect(unavailable.headers.get('cache-control')).toBe('no-store');
+		expect(
+			await harness.database.select({ id: signInSigningKeys.kid }).from(signInSigningKeys),
+		).toEqual([]);
 		const caller = await harness.miniflare.getWorker(keysCallerName);
+		await initializeWorkerKeys(harness.miniflare);
 		const privateKeysResponse = await caller.fetch(new URL(keysPath, harness.issuer));
 		expect(privateKeysResponse.status).toBe(200);
 		const privateKeys: unknown = await privateKeysResponse.json();
 		const parsedPrivateKeys = publicKeysSchema.parse(privateKeys);
-		expect(await harness.database.select({ id: jwks.id }).from(jwks)).toEqual(
-			parsedPrivateKeys.keys.map(({ kid }) => ({ id: kid })),
-		);
+		expect(
+			await harness.database.select({ id: signInSigningKeys.kid }).from(signInSigningKeys),
+		).toEqual(parsedPrivateKeys.keys.map(({ kid }) => ({ id: kid })));
 
 		await harness.ownerToken();
 		const [provisioningSend] = harness.centralProvisioning.sends;
@@ -113,7 +127,7 @@ it('serves only the issuer public keys through the named sign-in service binding
 				issuer: harness.issuer,
 				audience: 'https://central.example.invalid/identity',
 				typ: 'fleet-organization-stamp+jwt',
-				algorithms: ['EdDSA'],
+				algorithms: ['ML-DSA-65'],
 				currentDate: new Date(controlledSignInClock.now()),
 			},
 		);

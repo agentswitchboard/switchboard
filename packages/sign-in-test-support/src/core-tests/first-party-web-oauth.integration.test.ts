@@ -84,7 +84,7 @@ it('uses the native confidential PKCE grant on an old session, refuses TOTP for 
 			.object({ keys: z.array(z.object({ kty: z.string() }).loose()) })
 			.parse(await fixture.provider.api.getJwks());
 		const verified = await jwtVerify(payload.access_token, createLocalJWKSet(jwks), {
-			algorithms: ['EdDSA'],
+			algorithms: ['ML-DSA-65'],
 			issuer: fixture.configuration.configuration.issuer,
 			audience: 'https://app.example.invalid',
 			typ: 'at+jwt',
@@ -100,7 +100,7 @@ it('uses the native confidential PKCE grant on an old session, refuses TOTP for 
 		expect(Number(verified.payload.exp) - Number(verified.payload.iat)).toBeLessThanOrEqual(300);
 		await expect(
 			jwtVerify(payload.access_token, createLocalJWKSet(jwks), {
-				algorithms: ['EdDSA'],
+				algorithms: ['ML-DSA-65'],
 				audience: 'https://admin.example.invalid',
 				currentDate: new Date(storageCaseTime),
 			}),
@@ -146,7 +146,7 @@ it('uses the native confidential PKCE grant on an old session, refuses TOTP for 
 		expect(
 			(
 				await jwtVerify(totpPayload.access_token, createLocalJWKSet(jwks), {
-					algorithms: ['EdDSA'],
+					algorithms: ['ML-DSA-65'],
 					issuer: fixture.configuration.configuration.issuer,
 					audience: 'https://app.example.invalid',
 					currentDate: new Date(storageCaseTime),

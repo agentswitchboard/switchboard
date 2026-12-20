@@ -3,7 +3,7 @@
 	"account_id": "__ACCOUNT_ID__",
 	"main": "__PORTAL_ENTRY__",
 	"compatibility_date": "2025-09-24",
-	"compatibility_flags": ["global_fetch_strictly_public"],
+	"compatibility_flags": ["global_fetch_strictly_public", "webcrypto_modern_algorithms"],
 	"workers_dev": "__WORKERS_DEV__",
 	"preview_urls": false,
 	"routes": [],

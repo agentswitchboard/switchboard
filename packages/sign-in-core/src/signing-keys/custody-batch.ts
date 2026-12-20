@@ -9,12 +9,12 @@ import type {
 	OperationReceipt,
 } from '#sign-in-core/signing-keys/custody-operations';
 import type { SignInDatabase } from '#sign-in-core/storage/models/sign-in-database';
+import { organization } from '#sign-in-core/storage/sign-in-schema';
 import {
 	signInSigningKeys as keys,
 	signInSigningKeyOperations as operations,
 	signInSigningKeyState as state,
 } from '#sign-in-core/storage/sign-in-signing-key-schema';
-
 interface BatchInput {
 	readonly database: SignInDatabase;
 	readonly op: LifecycleOperation;
@@ -63,7 +63,10 @@ function eligibility(input: BatchInput): SQL {
 		case 'retire': {
 			const nowSec = Math.floor(input.now / 1000);
 			return sql`${normal} AND EXISTS (SELECT 1 FROM ${keys} WHERE slot='grace' AND kid=${op.kid}
- AND ${nowSec}>=max_other_exp_epoch_seconds+30 AND ${nowSec}>=max_statement_exp_epoch_seconds+30)`;
+ AND ${nowSec}>=max_other_exp_epoch_seconds+30 AND (${nowSec}>=max_statement_exp_epoch_seconds+30
+ OR NOT EXISTS (SELECT 1 FROM ${organization}
+ WHERE fleetState != 'ready' OR fleetStampSent IS NOT NULL OR fleetStampSigningKeyId IS NULL
+ OR (fleetStampSigningKeyId=${op.kid} AND (fleetStampExpiresAt IS NULL OR fleetStampExpiresAt+30>${nowSec})))))`;
 		}
 		case 'revoke':
 			return sql`${normal} AND EXISTS (SELECT 1 FROM ${keys} WHERE kid=${op.kid} AND slot IN ('active','staged','grace'))`;
@@ -82,7 +85,7 @@ export function buildCustodyBatch(input: BatchInput): CustodyBatch {
 	const { database, op, attemptId, now, expectedDbIdentity: identity } = input;
 	const claim = database
 		.insert(operations)
-		.select(sql`SELECT ${op.opId},${attemptId},${op.kind},${input.fingerprint},${JSON.stringify(input.receipt)},${now}
+		.select(sql`SELECT ${op.opId},${attemptId},${op.kind},${input.fingerprint},${op.adminRequestFingerprint ?? null},${JSON.stringify(input.receipt)},${now}
  WHERE NOT EXISTS (SELECT 1 FROM ${operations} WHERE op_id=${op.opId}) AND ${eligibility(input)}`)
 		.returning({ opId: operations.opId, attemptId: operations.attemptId });
 	// An earlier successful attempt with the same operation id cannot authorize this batch.
@@ -116,7 +119,7 @@ export function buildCustodyBatch(input: BatchInput): CustodyBatch {
 		);
 	}
 	function changeKeys(
-		change: Partial<typeof keys.$inferInsert>,
+		change: { [Field in keyof typeof keys.$inferInsert]?: (typeof keys.$inferInsert)[Field] | SQL },
 		predicate: SQL,
 		bound: RowCountBound = exactlyOne,
 	): void {
@@ -150,7 +153,13 @@ export function buildCustodyBatch(input: BatchInput): CustodyBatch {
 			break;
 		case 'retire':
 			changeKeys(
-				{ slot: 'retired', wrappedSeedB64url: null, kekId: null, retiredAt: now },
+				{
+					slot: 'retired',
+					wrappedSeedB64url: null,
+					kekId: null,
+					retiredAt: now,
+					statementReSignVerifiedAt: sql`CASE WHEN ${Math.floor(now / 1000)} < max_statement_exp_epoch_seconds+30 THEN ${now} ELSE NULL END`,
+				},
 				sql`kid=${op.kid} AND slot='grace'`,
 			);
 			changeState({ keySetGeneration: op.expectedGen + 1 });

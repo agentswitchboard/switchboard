@@ -51,7 +51,16 @@ const validErrorHtml = [
 ].join('');
 
 const validJwksBody = JSON.stringify({
-	keys: [{ kty: 'OKP', crv: 'Ed25519', kid: 'key-1', x: 'example-public-key' }],
+	key_set_order: { restore_epoch: 0, generation: 1 },
+	keys: [
+		{
+			kty: 'AKP',
+			alg: 'ML-DSA-65',
+			use: 'sig',
+			kid: '01940000-0000-7000-8000-000000000001',
+			pub: 'A'.repeat(2603),
+		},
+	],
 });
 
 interface MockRouteOverrides {

@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { validateAkpJwksDocument } from '@agent-collaboration/sign-in-core';
 import { chromium } from 'playwright';
 import { z } from 'zod';
 
+import { initializePairSigningKeys } from '../../packages/sign-in-host-node/src/pair/initialize-pair-signing-keys.js';
 import {
 	binaries,
 	enrollLoopbackOwner,
@@ -293,12 +295,21 @@ async function stage(opts: Options): Promise<void> {
 		const settings = loopbackSettings({ root, ...ports, portalOrigin: portal.origin });
 		const config = settings.configuration;
 		await save(settings.secretsFile, {
+			keyWrapKeks: [
+				{
+					kek_id: createWebSignInCapabilities().ids.nextId(),
+					role: 'write',
+					generation: 1,
+					key_b64url: randomBytes(32).toString('base64url'),
+				},
+			],
 			secret: secret(),
 			stagingVerificationSecret,
 			google: { clientSecret: secret() },
 			github: { clientSecret: secret() },
 		});
 		await save(signInFile, { ...settings, ...(opts.composer ? { composerProxySocketPath } : {}) });
+		await initializePairSigningKeys(signInFile, createWebSignInCapabilities().ids.nextId());
 		await save(centralFile, {
 			listen: '127.0.0.1:' + ports.centralPort,
 			root,
@@ -360,9 +371,7 @@ async function stage(opts: Options): Promise<void> {
 		z.object({ link_url: z.literal(config.machineLogin?.linkUrlTemplate ?? '') }).parse(
 			await discovery.json(),
 		);
-		z.object({ keys: z.array(z.object({ kid: z.string().min(1) })).min(1) }).parse(
-			await (await checkedGet(jwksUrl, 200)).json(),
-		);
+		validateAkpJwksDocument(await (await checkedGet(jwksUrl, 200)).json());
 		step = 'owner enrollment and organization creation';
 		const { org, cookie } = await provisionOwner(
 			issuer,

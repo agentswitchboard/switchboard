@@ -202,7 +202,7 @@ it('people: creation sends one natively signed 120-day setup statement and only 
 			issuer: harness.issuer,
 			audience: 'https://central.example.invalid/identity',
 			typ: 'fleet-organization-stamp+jwt',
-			algorithms: ['EdDSA'],
+			algorithms: ['ML-DSA-65'],
 			currentDate: new Date(controlledSignInClock.now()),
 		});
 		const issuedAt = Math.floor(controlledSignInClock.now() / 1000);

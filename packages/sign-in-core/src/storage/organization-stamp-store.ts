@@ -179,12 +179,18 @@ export function createOrganizationStampStore(
 					)
 					.returning({ id: organization.id }),
 			),
-		claimSentStamp: async ({ organizationId, statement }) =>
+		claimSentStamp: async ({ organizationId, statement, signingKeyId }) =>
 			guardedUpdate(async () =>
 				openDatabase()
 					.update(organization)
 					.set({ fleetStampSent: statement })
-					.where(and(eq(organization.id, organizationId), isNull(organization.fleetStampSent)))
+					.where(
+						and(
+							eq(organization.id, organizationId),
+							isNull(organization.fleetStampSent),
+							sql`EXISTS (SELECT 1 FROM sign_in_signing_keys WHERE kid=${signingKeyId} AND slot IN ('active', 'grace'))`,
+						),
+					)
 					.returning({ id: organization.id }),
 			),
 		confirmSentStamp: async ({ organizationId, statement, stamp, now }) =>

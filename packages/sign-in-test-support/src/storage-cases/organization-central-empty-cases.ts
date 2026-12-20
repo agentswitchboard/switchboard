@@ -11,6 +11,7 @@ import { decodeJwt } from 'jose';
 import {
 	createCentralStampModel,
 	createStatementSigner,
+	seedStampClaimKeys,
 	type CentralStampModel,
 } from '#sign-in-test-support/storage-cases/organization-stamp-central-model';
 import type { StorageCaseContext } from '#sign-in-test-support/storage-cases/storage-case-context';
@@ -29,6 +30,7 @@ interface EmptyCentralSetup {
 
 /** A ready organization and a central that, like a freshly started one, holds nothing for it. */
 async function emptyCentral(context: StorageCaseContext): Promise<EmptyCentralSetup> {
+	await seedStampClaimKeys(context, currentKey);
 	const organizationId = organizationIdSchema.parse(context.platform.ids.nextId());
 	await context
 		.openDatabase()

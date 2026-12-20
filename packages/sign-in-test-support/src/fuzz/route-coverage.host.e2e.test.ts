@@ -51,13 +51,11 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 		{ endpointName: 'recoverForgottenOrganization', serverOnly: true },
 		{ endpointName: 'reSignOrganizationsForKeyChange', serverOnly: true },
 		{ endpointName: 'setPassword', serverOnly: true },
-		{ endpointName: 'signJWT', serverOnly: true },
 		{ endpointName: 'signMcpConnectGrantToken', serverOnly: true },
 		{ endpointName: 'signMcpPortalCallerToken', serverOnly: true },
 		{ endpointName: 'signOrganizationStatement', serverOnly: true },
 		{ endpointName: 'signPersonLinkToken', serverOnly: true },
 		{ endpointName: 'signVaultAdminOperatorToken', serverOnly: true },
-		{ endpointName: 'verifyJWT', serverOnly: true },
 		{ endpointName: 'viewBackupCodes', serverOnly: true },
 	]);
 	const classificationKeys = routeClassification.map(routeKey);
@@ -176,4 +174,17 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 it('the Worker entry carries no route of its own before sign-in: no machine or person link', () => {
 	// H1: the retired machine-link carrier was the only route the Worker answered itself.
 	expect(discoverWorkerOuterRoutes()).toEqual([]);
+});
+
+it('keeps native JWT minting and key administration off the HTTP surface', async () => {
+	expect((await harness.auth('/api/auth/token')).status).toBe(404);
+	expect(
+		(
+			await harness.auth('/api/auth/signing-keys/initialize', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: '{}',
+			})
+		).status,
+	).toBe(404);
 });

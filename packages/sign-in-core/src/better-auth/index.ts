@@ -1,3 +1,8 @@
+export * from '#sign-in-core/better-auth/signing-key-admin';
+export {
+	createSignInSigningServices,
+	createSwitchboardJwtPlugin,
+} from '#sign-in-core/better-auth/switchboard-jwt-plugin';
 export * from '#sign-in-core/better-auth/provider-configuration';
 export * from '#sign-in-core/better-auth/provider-request-state';
 export * from '#sign-in-core/contracts/social-login-provider';

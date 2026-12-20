@@ -9,6 +9,7 @@ import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { startNodeSignInHost, type NodeSignInHost } from '#sign-in-host-node/sign-in-node-host';
+import { fixtureSecrets } from '#sign-in-host-node/test-fixtures/sign-in-runner-settings';
 
 vi.useFakeTimers({ toFake: ['Date'] });
 vi.setSystemTime(2_208_988_800_000);
@@ -108,6 +109,8 @@ async function withHost(
 	});
 	const started = await startNodeSignInHost({
 		settings: {
+			dbIdentity: '019f0000-0000-7000-8000-000000000001',
+			keyWrapKeks: fixtureSecrets.keyWrapKeks,
 			stateDirectory,
 			centralSocketPath,
 			port: 0,
@@ -143,6 +146,10 @@ async function withHost(
 		}),
 	});
 	if (started.kind !== 'started') throw new Error(`Host setup failed: ${started.reason}`);
+	const initialized = await started.host.signingKeyAdmin.initializeEmptyStore({
+		opId: '019f0000-0000-7000-8000-000000000003',
+	});
+	if (initialized.kind !== 'committed') throw new Error('Genesis failed');
 	try {
 		await act(started.host, centralRequests);
 	} finally {

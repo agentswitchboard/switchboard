@@ -2,6 +2,7 @@ import type { MiniflareOptions } from 'miniflare';
 
 import { initialSignInTestTime } from '#sign-in-test-support/test-fixtures/controlled-sign-in-time';
 import { localSignInDatabaseId } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
+import { signingBindings } from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 import { turnstileTestSiteKey } from '#sign-in-test-support/test-fixtures/turnstile-test-keys';
 import {
 	clockedWorkerManifest,
@@ -36,6 +37,7 @@ export function buildOrganizationSequenceMiniflareOptions(props: {
 		turnstile: { kind: 'deployed', siteKey: turnstileTestSiteKey },
 	};
 	const textBindings = {
+		...signingBindings,
 		SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
 		AUTH_SECRET: 'test-only-sequence-secret-'.repeat(3),
 		GOOGLE_CLIENT_ID: 'fixture-google',

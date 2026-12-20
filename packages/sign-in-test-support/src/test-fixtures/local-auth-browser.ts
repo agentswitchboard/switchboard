@@ -1,6 +1,6 @@
+import { validateAkpJwksDocument } from '@agent-collaboration/sign-in-core';
 import { getSessionCookie } from 'better-auth/cookies';
 import { importJWK } from 'jose';
-import { z } from 'zod';
 
 import { navigateLocalBrowser } from '#sign-in-test-support/test-fixtures/browser-navigation';
 import { recordLocalAuthTransportFailure } from '#sign-in-test-support/test-fixtures/local-auth-transport-failure';
@@ -38,22 +38,10 @@ export function createLocalAuthBrowser(props: {
 				throw error;
 			});
 			if (new URL(pathname, props.issuer).pathname === '/api/auth/jwks' && response.ok) {
-				const published = z
-					.object({
-						keys: z
-							.array(
-								z.looseObject({
-									kid: z.string().min(1),
-									kty: z.literal('OKP'),
-									crv: z.literal('Ed25519'),
-								}),
-							)
-							.min(1),
-					})
-					.parse(await response.clone().json());
+				const published = validateAkpJwksDocument(await response.clone().json());
 				const firstKey = published.keys[0];
 				if (firstKey === undefined) throw new Error('Actual sign-in JWKS has no usable key');
-				await importJWK(firstKey, 'EdDSA');
+				await importJWK(firstKey, 'ML-DSA-65');
 				await props.onJwksReady();
 			}
 			for (const header of response.headers.getSetCookie()) {

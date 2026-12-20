@@ -10,6 +10,7 @@ import { z } from 'zod';
 import {
 	createCentralStampModel,
 	createStatementSigner,
+	seedStampClaimKeys,
 } from '#sign-in-test-support/storage-cases/organization-stamp-central-model';
 import type { StorageCaseContext } from '#sign-in-test-support/storage-cases/storage-case-context';
 import { resetStorageCase } from '#sign-in-test-support/storage-cases/storage-case-utilities';
@@ -84,6 +85,7 @@ function describeRow(
 export async function prepareStampRestart(context: StorageCaseContext): Promise<StampRestartState> {
 	// Each workerd command restarts the deterministic ID source, as the other restart cases do.
 	await resetStorageCase(context);
+	await seedStampClaimKeys(context, currentKey);
 	const start = context.platform.clock.now();
 	const organizationId = organizationIdSchema.parse(context.platform.ids.nextId());
 	await context

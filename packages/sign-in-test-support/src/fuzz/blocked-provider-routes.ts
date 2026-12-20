@@ -18,7 +18,6 @@ const blockedProviderGroups: readonly {
 			'/api/auth/list-sessions',
 			'/api/auth/delete-user/callback',
 			'/api/auth/account-info',
-			'/api/auth/token',
 			'/api/auth/oauth2/userinfo',
 			'/api/auth/oauth2/end-session',
 			'/api/auth/oauth2/get-client',

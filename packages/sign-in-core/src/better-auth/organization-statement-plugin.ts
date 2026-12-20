@@ -1,10 +1,8 @@
-import type { GenericEndpointContext } from '@better-auth/core';
 import { createAuthEndpoint } from 'better-auth/api';
-import { resolveSigningKey } from 'better-auth/plugins/jwt';
 import { z } from 'zod';
 
-import { signInJwtOptions } from '#sign-in-core/better-auth/native-jwt-options';
 import { signOrganizationStatement } from '#sign-in-core/better-auth/organization-statement-signing';
+import type { SignInSigningServices } from '#sign-in-core/better-auth/switchboard-jwt-plugin';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import { organizationStatementSigningRequestSchema } from '#sign-in-core/contracts/organization-statement';
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
@@ -66,11 +64,13 @@ type SigningEndpoint = ReturnType<
 
 /** Server-only dispatch gives each Fleet call's stamp guard the native signing context,
  * without an HTTP route (B2 renew-on-use, owner 9 Nov: there is no daily job). */
-export function createOrganizationStatementPlugin(props: {
-	readonly configuration: SignInConfiguration;
-	readonly platform: Pick<SignInPlatform, 'clock' | 'centralClient' | 'crypto' | 'deadlines'>;
-	readonly store: Pick<SignInStore, 'organizations' | 'organizationStamps' | 'revisionDelivery'>;
-}): {
+export function createOrganizationStatementPlugin(
+	props: Pick<SignInSigningServices, 'signingKeys' | 'tokenSigner'> & {
+		readonly configuration: SignInConfiguration;
+		readonly platform: Pick<SignInPlatform, 'clock' | 'centralClient' | 'crypto' | 'deadlines'>;
+		readonly store: Pick<SignInStore, 'organizations' | 'organizationStamps' | 'revisionDelivery'>;
+	},
+): {
 	readonly id: 'organization-statement';
 	readonly endpoints: {
 		readonly signOrganizationStatement: SigningEndpoint;
@@ -81,10 +81,13 @@ export function createOrganizationStatementPlugin(props: {
 	};
 } {
 	async function stampRenewalProps(
-		context: GenericEndpointContext,
 		deadline: AbortSignal,
 	): Promise<Omit<OrganizationStampRenewalProps, 'organizationId'>> {
-		const currentKey = await resolveSigningKey(context, signInJwtOptions(props.configuration));
+		const { state, keys } = await props.signingKeys.readFreshCustodySnapshot();
+		const currentKey =
+			state?.dbIdentity === props.signingKeys.expectedDbIdentity && state.lifecycleMode === 'normal'
+				? keys.find((key) => key.slot === 'active')
+				: undefined;
 		return {
 			stamps: props.store.organizationStamps,
 			revisions: props.store.revisionDelivery,
@@ -95,9 +98,10 @@ export function createOrganizationStatementPlugin(props: {
 			// Without a key nothing can be signed; a valid stamp still lets the call go out.
 			currentSigningKeyId: currentKey?.kid ?? '',
 			sign: async (request) => {
-				if (currentKey === null) throw new Error('Native organization signing key unavailable');
+				if (currentKey === undefined)
+					throw new Error('Native organization signing key unavailable');
 				return signOrganizationStatement({
-					context,
+					tokenSigner: props.tokenSigner,
 					request,
 					configuration: props.configuration,
 					clock: props.platform.clock,
@@ -112,7 +116,7 @@ export function createOrganizationStatementPlugin(props: {
 				{ method: 'POST', body: organizationStatementSigningRequestSchema },
 				async (context) => ({
 					statement: await signOrganizationStatement({
-						context,
+						tokenSigner: props.tokenSigner,
 						request: context.body,
 						configuration: props.configuration,
 						clock: props.platform.clock,
@@ -128,7 +132,7 @@ export function createOrganizationStatementPlugin(props: {
 					);
 					try {
 						return await prepareOrganizationFleetCall({
-							...(await stampRenewalProps(context, deadline.signal)),
+							...(await stampRenewalProps(deadline.signal)),
 							centralClient: props.platform.centralClient,
 							revisions: props.store.revisionDelivery,
 							organizationId: context.body.organizationId,
@@ -146,7 +150,7 @@ export function createOrganizationStatementPlugin(props: {
 					);
 					try {
 						return await drainDueOrganizationRevisions({
-							...(await stampRenewalProps(context, deadline.signal)),
+							...(await stampRenewalProps(deadline.signal)),
 							centralClient: props.platform.centralClient,
 							revisions: props.store.revisionDelivery,
 							organizationId: context.body.organizationId,
@@ -165,7 +169,7 @@ export function createOrganizationStatementPlugin(props: {
 					);
 					try {
 						return await recoverForgottenOrganization({
-							...(await stampRenewalProps(context, deadline.signal)),
+							...(await stampRenewalProps(deadline.signal)),
 							organizationId: context.body.organizationId,
 						});
 					} finally {
@@ -175,9 +179,9 @@ export function createOrganizationStatementPlugin(props: {
 			),
 			reSignOrganizationsForKeyChange: createAuthEndpoint.serverOnly(
 				{ method: 'POST', body: keyChangeSchema },
-				async (context) =>
+				async () =>
 					reSignOrganizationsForKeyChange({
-						...(await stampRenewalProps(context, new AbortController().signal)),
+						...(await stampRenewalProps(new AbortController().signal)),
 						organizations: props.store.organizations,
 						startDeadline: () =>
 							props.platform.deadlines.start(

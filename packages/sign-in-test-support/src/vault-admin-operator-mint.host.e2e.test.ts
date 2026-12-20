@@ -45,6 +45,13 @@ import {
 import { passkeyConfirmationOptionsSchema } from '#sign-in-test-support/test-fixtures/passkey-browser-ceremonies';
 import { loadProofBundles } from '#sign-in-test-support/test-fixtures/proof-bundle-artifacts';
 import { loadProofRateLimitBindings } from '#sign-in-test-support/test-fixtures/proof-rate-limit-bindings';
+import {
+	signingBindings,
+	recoveryCaller,
+	initializeWorkerKeys,
+	signingSettings,
+	genesisRequest,
+} from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 import { createSoftwarePasskeyAuthenticator } from '#sign-in-test-support/test-fixtures/software-passkey-authenticator';
 import {
 	turnstileTestSiteKey,
@@ -94,7 +101,7 @@ interface OperatorHost {
 const clockedAuth = `
 import {setControlledWorkerTime} from './controlled-date.mjs';
 import auth from './application.mjs';
-export { OperatorTokenIssuer, SignInJwks } from './application.mjs';
+export { OperatorTokenIssuer, SignInJwks, SignInSigningKeyRecovery } from './application.mjs';
 export default {
  async fetch(request,env,ctx){
  if(request.method==='POST' && new URL(request.url).pathname==='/__clock'){
@@ -139,6 +146,7 @@ async function startWorker(directory: string): Promise<OperatorHost> {
 						DB: { type: 'd1', id: localSignInDatabaseId },
 						...rateLimits,
 						...textBindings({
+							...signingBindings,
 							SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
 							AUTH_SECRET: secret,
 							TURNSTILE_SECRET_KEY: turnstileTestSecret,
@@ -150,6 +158,7 @@ async function startWorker(directory: string): Promise<OperatorHost> {
 					},
 				},
 			},
+			recoveryCaller('auth-worker'),
 			{
 				config: {
 					name: 'caller',
@@ -172,6 +181,7 @@ async function startWorker(directory: string): Promise<OperatorHost> {
 	});
 	try {
 		await runtime.ready;
+		await initializeWorkerKeys(runtime);
 		const database = drizzle(await runtime.getD1Database('DB', 'auth-worker'), {
 			schema: signInSchema,
 		});
@@ -227,6 +237,7 @@ async function startNode(directory: string): Promise<OperatorHost> {
 	const credentials = { clientId: 'fixture', clientSecret: 'fixture-secret' };
 	const started = await startNodeSignInHost({
 		settings: {
+			...signingSettings,
 			stateDirectory: directory,
 			centralSocketPath: join(directory, 'central.sock'),
 			port: 0,
@@ -240,6 +251,7 @@ async function startNode(directory: string): Promise<OperatorHost> {
 	});
 	if (started.kind !== 'started') throw new Error(started.reason);
 	const { host } = started;
+	expect((await host.signingKeyAdmin.initializeEmptyStore(genesisRequest)).kind).toBe('committed');
 	// Use the loopback listener while preserving the HTTPS issuer's Host and Origin.
 	async function auth(request: Request): Promise<Response> {
 		const body = request.body === null ? undefined : await request.text();

@@ -54,6 +54,9 @@ it('persists the SHA-512 hex digest of the canonical operation bytes', async () 
 		const sealedSeed = await wrap(new Uint8Array(32).fill(2));
 		const opId = fixtureId(5);
 		expect((await custody.genesis({ opId, sealedSeed })).kind).toBe('committed');
+		expect(
+			await custody.genesis({ opId, sealedSeed, adminRequestFingerprint: 'e'.repeat(128) }),
+		).toEqual({ kind: 'operation-id-reused' });
 
 		// The flat request fields are in canonical lexical order, independent of the store serializer.
 		const bytes = JSON.stringify({

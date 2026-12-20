@@ -6,6 +6,7 @@ import {
 	storageCaseOwnerEmail,
 	type StorageCaseContext,
 } from '#sign-in-test-support/storage-cases/storage-case-context';
+import { fixtureSigning } from '#sign-in-test-support/storage-cases/storage-signing';
 import {
 	turnstileTestSecret,
 	turnstileTestSiteKey,
@@ -15,7 +16,7 @@ export function storageProviderProperties(
 	context: StorageCaseContext,
 	organizationId: string,
 ): Omit<SignInProviderProps, 'authority' | 'generatedClientId'> {
-	return {
+	const base = {
 		openDatabase: context.openDatabase,
 		store: context.store,
 		platform: context.platform,
@@ -42,9 +43,13 @@ export function storageProviderProperties(
 			turnstile: { kind: 'deployed', siteKey: turnstileTestSiteKey },
 		}),
 		secret: 'test-only-storage-secret-'.repeat(3),
-		turnstileSecret: { kind: 'configured', secretKey: turnstileTestSecret },
+		turnstileSecret: {
+			kind: 'configured',
+			secretKey: turnstileTestSecret,
+		} satisfies import('@agent-collaboration/sign-in-core/better-auth').SignInProviderProps['turnstileSecret'],
 		google: { clientId: 'fixture-google', clientSecret: 'fixture-google-secret' },
 		github: { clientId: 'fixture-github', clientSecret: 'fixture-github-secret' },
 		requestState: createProviderRequestState(),
 	};
+	return { ...base, ...fixtureSigning(base) };
 }

@@ -12,6 +12,7 @@ export interface CustodySnapshot {
 	readonly keys: readonly SigningKeyRow[];
 }
 interface Request {
+	readonly adminRequestFingerprint?: string;
 	readonly opId: string;
 }
 interface Guarded extends Request {

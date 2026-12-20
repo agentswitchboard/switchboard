@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import {
-	jwks,
+	signInSigningKeys,
 	organization,
 	organizationAuthorizationRevisions,
 	organizationIdSchema,
@@ -45,11 +45,13 @@ afterAll(async (): Promise<void> => {
 const identityAudience = 'https://central.example.invalid/identity';
 const stampType = 'fleet-organization-stamp+jwt';
 const publicKeysSchema = z.object({
+	key_set_order: z.strictObject({ generation: z.int(), restore_epoch: z.int() }),
 	keys: z.array(
 		z.object({
-			kty: z.literal('OKP'),
-			crv: z.literal('Ed25519'),
-			x: z.string(),
+			kty: z.literal('AKP'),
+			use: z.literal('sig'),
+			alg: z.literal('ML-DSA-65'),
+			pub: z.string().length(2603),
 			kid: z.string(),
 		}),
 	),
@@ -80,7 +82,7 @@ function verificationOptions(nowMilliseconds: number = controlledSignInClock.now
 		issuer: harness.issuer,
 		audience: identityAudience,
 		typ: stampType,
-		algorithms: ['EdDSA'],
+		algorithms: ['ML-DSA-65'],
 		currentDate: new Date(nowMilliseconds),
 	};
 }
@@ -107,13 +109,13 @@ it('organization stamp: the real native key signs the exact 120-day profile and 
 	// Arrange / Act: the fixture invokes the production server-only native endpoint.
 	const statement = await signStatement();
 	const keys = await publicKeys();
-	const rows = await harness.database.select({ id: jwks.id }).from(jwks);
+	const rows = await harness.database.select({ id: signInSigningKeys.kid }).from(signInSigningKeys);
 	const issuedAt = Math.floor(controlledSignInClock.now() / 1000);
 	// Assert: neither native storage, signing nor the public JWKS is a stand-in.
 	expect(rows).toHaveLength(1);
 	expect(decodeProtectedHeader(statement)).toEqual({
 		typ: stampType,
-		alg: 'EdDSA',
+		alg: 'ML-DSA-65',
 		kid: rows[0]?.id,
 	});
 	expect(decodeJwt(statement)).toEqual({
@@ -133,7 +135,9 @@ it('organization stamp: the real native key signs the exact 120-day profile and 
 it('organization stamp: a caller cannot select claims, algorithm or native key and the signing API has no public route', async (): Promise<void> => {
 	// Arrange: a valid signing control and a native key already exist.
 	await signStatement();
-	const before = await harness.database.select({ id: jwks.id }).from(jwks);
+	const before = await harness.database
+		.select({ id: signInSigningKeys.kid })
+		.from(signInSigningKeys);
 	// Act: these extra members reach production's closed server-only body parser.
 	const refused = await Promise.all(
 		[
@@ -165,7 +169,9 @@ it('organization stamp: a caller cannot select claims, algorithm or native key a
 	);
 	expect(publicStatuses).toEqual([404, 404]);
 	// Assert: no caller-selected key or signature was created by refused inputs.
-	expect(await harness.database.select({ id: jwks.id }).from(jwks)).toEqual(before);
+	expect(
+		await harness.database.select({ id: signInSigningKeys.kid }).from(signInSigningKeys),
+	).toEqual(before);
 });
 
 it('organization stamp: the predecessor is signed and editing it invalidates the native signature', async (): Promise<void> => {

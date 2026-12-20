@@ -92,6 +92,7 @@ export interface OrganizationStampRecords {
 		readonly digest: string;
 	}) => Promise<SignInStoreResult<boolean>>;
 	readonly claimSentStamp: (request: {
+		readonly signingKeyId: string;
 		readonly organizationId: OrganizationId;
 		readonly statement: OrganizationStatement;
 	}) => Promise<SignInStoreResult<boolean>>;
@@ -236,15 +237,18 @@ async function takeStampStep(
 			return sendAndSettle(props, decision.statement);
 		case 'sign': {
 			let statement: string;
+			let signingKeyId: string;
 			try {
 				statement = await props.sign({
 					organizationId: props.organizationId,
 					replaces: decision.replaces,
 				});
+				signingKeyId = statementHeaderSchema.parse(decodeProtectedHeader(statement)).kid;
 			} catch {
 				return { kind: 'done', renewal: { kind: 'signing-unavailable' } };
 			}
 			const claimed = await props.stamps.claimSentStamp({
+				signingKeyId,
 				organizationId: props.organizationId,
 				statement,
 			});

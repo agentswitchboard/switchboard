@@ -1,6 +1,8 @@
 # Central provisioning producer fixtures
 
-Consumer fixture copies from codex-router `13e69413bab1cf61378ece1a137cb9b2644be9b6`, `crates/collaboration-central-core/contracts/ProvisionOrganization*`. Producer source: `identity_contract/organization_provisioning.rs`. These copies use Switchboard formatting; their parsed JSON equals the producer objects. Do not rewrite the producer cases or schemas here.
+The original fixtures came from codex-router `13e69413bab1cf61378ece1a137cb9b2644be9b6`, `crates/collaboration-central-core/contracts/ProvisionOrganization*`. Central owns the cases and schemas. Keep changes coordinated with the producer.
+
+PQ2-DEL-05 authorizes `OrganizationStatement` to use `maxLength: 8192` in lockstep with `codex-router/crates/fleet-contracts/src/organization_provisioning.rs`. An ML-DSA-65 signed statement is about 4.9 KB, exceeding the original 4,096-character limit.
 
 POST `/internal/organization-provisioning` carries exactly `{organizationId, organizationStatement}`, where the statement is the natively signed compact JWS. Only HTTP 200 with exactly `{result:"provisioned"}` confirms setup or a renewal. 403 (organization mismatch), 409 (stale predecessor) and 422 (invalid statement) are refusals; every other status, a lost reply or a malformed 200 stays unknown. Error bodies are empty and never read. A renewal is the same call with a statement whose signed `replaces` names the stored stamp's digest.
 

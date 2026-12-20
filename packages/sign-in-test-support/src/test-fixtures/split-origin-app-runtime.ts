@@ -39,6 +39,11 @@ import {
 	bundleProofApplication,
 } from '#sign-in-test-support/test-fixtures/proof-bundle-artifacts';
 import { loadProofRateLimitBindings } from '#sign-in-test-support/test-fixtures/proof-rate-limit-bindings';
+import {
+	signingBindings,
+	recoveryCaller,
+	initializeWorkerKeys,
+} from '#sign-in-test-support/test-fixtures/signing-key-fixture';
 import { createSplitOriginCertificate } from '#sign-in-test-support/test-fixtures/split-origin-certificate';
 import { splitOriginRouterSource } from '#sign-in-test-support/test-fixtures/split-origin-router';
 import { createSplitOriginTlsClient } from '#sign-in-test-support/test-fixtures/split-origin-tls-client';
@@ -347,6 +352,7 @@ export async function startSplitOriginAppRuntime(props: {
 								},
 							},
 							...textBindings({
+								...signingBindings,
 								SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
 								AUTH_SECRET: authSecret,
 								AUTH_END_SESSION_SIGNING_KEY: 'synthetic-end-session-key-'.repeat(3),
@@ -366,12 +372,13 @@ export async function startSplitOriginAppRuntime(props: {
 						},
 					},
 				},
+				recoveryCaller('auth-worker'),
 				{
 					config: {
 						name: 'app-worker',
 						manifest: workerManifest(controlledWorkerDateScript() + '\n' + appBundle),
 						compatibilityDate: '2026-08-15',
-						compatibilityFlags: ['nodejs_compat'],
+						compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 						env: {
 							AUTH_HTTP: { type: 'worker', worker: 'auth-worker' },
 							AUTH_BFF: { type: 'worker', worker: 'auth-worker', exportName: 'AuthBff' },
@@ -435,6 +442,7 @@ export async function startSplitOriginAppRuntime(props: {
 				.filter(Boolean))
 				await binding.prepare(statement).run();
 		}
+		await initializeWorkerKeys(runtime);
 		let database = drizzle(binding, { schema: signInSchema });
 		const now = clock.now();
 		await database.insert(user).values({

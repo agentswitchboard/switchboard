@@ -1,4 +1,5 @@
 import { organizationIdSchema } from '@agent-collaboration/sign-in-core';
+import { encodeSigningBytes } from '@agent-collaboration/sign-in-core';
 import { createProviderRequestState } from '@agent-collaboration/sign-in-core/better-auth';
 import {
 	createSignInProvider,
@@ -8,7 +9,6 @@ import { signInWorkerConfiguration } from '@agent-collaboration/sign-in-host-clo
 import { personTokenClaimsSchema } from '@agent-collaboration/tool-access/contracts';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthEndpoint } from 'better-auth/api';
-import { signJWT } from 'better-auth/plugins/jwt';
 import { z } from 'zod';
 
 import { controlledSignInIds } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
@@ -111,12 +111,7 @@ export async function handleConfiguredAuthProofTokenRequest(
 									? { client_id: foreignClient, azp: foreignClient }
 									: {}),
 							};
-							const token = await signJWT(context, {
-								options: {
-									jwt: { issuer: provider.configuration.issuer },
-									jwks: { keyPairConfig: { alg: 'EdDSA' } },
-								},
-								header: { typ: 'at+jwt' },
+							const token = await signNegativeProfile(provider, {
 								payload,
 							});
 							if (context.body.profile !== 'bad-signature') return context.json({ token });
@@ -141,12 +136,7 @@ export async function handleConfiguredAuthProofTokenRequest(
 						},
 						async (context) => {
 							const now = Math.floor(provider.platform.clock.now() / 1000);
-							const token = await signJWT(context, {
-								options: {
-									jwt: { issuer: provider.configuration.issuer },
-									jwks: { keyPairConfig: { alg: 'EdDSA' } },
-								},
-								header: { typ: 'at+jwt' },
+							const token = await signNegativeProfile(provider, {
 								payload: {
 									iss: provider.configuration.issuer,
 									sub: context.body.clientId,
@@ -171,12 +161,7 @@ export async function handleConfiguredAuthProofTokenRequest(
 						},
 						async (context) => {
 							const now = Math.floor(provider.platform.clock.now() / 1000);
-							const token = await signJWT(context, {
-								options: {
-									jwt: { issuer: provider.configuration.issuer },
-									jwks: { keyPairConfig: { alg: 'EdDSA' } },
-								},
-								header: { typ: 'at+jwt' },
+							const token = await signNegativeProfile(provider, {
 								payload: {
 									iss: provider.configuration.issuer,
 									sub: context.body.subject,
@@ -196,4 +181,26 @@ export async function handleConfiguredAuthProofTokenRequest(
 			},
 		],
 	}).handler(request);
+}
+
+/** Deliberately invalid claims stay confined to the isolated authentication fixture. */
+async function signNegativeProfile(
+	provider: SignInHttpConfiguration,
+	input: { payload: unknown },
+): Promise<string> {
+	const { keys } = await provider.signingKeys.readFreshCustodySnapshot();
+	const active = keys.find((key) => key.slot === 'active');
+	if (!active) throw new Error('Missing fixture key');
+	const checked = await provider.signingKeys.unwrap(active);
+	if (!checked.ok) throw new Error('Fixture signing unavailable');
+	const encoder = new TextEncoder();
+	const segment = (value: unknown): string =>
+		encodeSigningBytes(encoder.encode(JSON.stringify(value)));
+	const message =
+		segment({ alg: 'ML-DSA-65', typ: 'at+jwt', kid: active.kid }) + '.' + segment(input.payload);
+	const signature = await provider.pqCrypto.signMlDsa65(
+		checked.privateKey,
+		encoder.encode(message),
+	);
+	return message + '.' + encodeSigningBytes(signature);
 }

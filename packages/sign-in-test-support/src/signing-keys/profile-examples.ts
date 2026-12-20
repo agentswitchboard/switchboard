@@ -10,7 +10,7 @@ export const audiences = {
 	centralAdminAudience: 'central-admin',
 	managementAudience: 'management',
 	firstPartyWebClients: [{ audience: 'web' }],
-	workspaceResourceAudiences: ['workspace'],
+	isWorkspaceResourceAudience: (aud: string) => aud === 'workspace',
 	machineLogin: { machineAudience: 'machine' },
 	vaultAdminOperator: { allowedAudiences: ['https://vault.example.invalid'] },
 } satisfies SigningAudiences;
@@ -19,6 +19,7 @@ const organization_id = '019f0000-0000-7000-8000-000000000011';
 const sid = '019f0000-0000-7000-8000-000000000012';
 const jti = '019f0000-0000-7000-8000-000000000013';
 const machine_id = '019f0000-0000-7000-8000-000000000014';
+const oauth = { client_id: sub, azp: sub, jti, scope: 'offline_access' };
 const fleet = {
 	organization_id,
 	sid,
@@ -64,21 +65,31 @@ const examples: Example[] = [
 		profile: 'person-fleet',
 		aud: 'central-admin',
 		ttl: 300,
-		extra: { ...fleet, token_profile: 'person-fleet', cnf: { jkt: 'proof' } },
+		extra: { ...fleet, ...oauth, token_profile: 'person-fleet', cnf: { jkt: 'proof' } },
 	},
-	{ profile: 'management-access', aud: 'management', ttl: 300, extra: { sid, organization_id } },
-	{ profile: 'web-session', aud: 'web', ttl: 300, extra: { sid } },
+	{
+		profile: 'management-access',
+		aud: 'management',
+		ttl: 300,
+		extra: { ...oauth, sid, organization_id },
+	},
+	{ profile: 'web-session', aud: 'web', ttl: 300, extra: { ...oauth, sid } },
 	{
 		profile: 'agent-access',
 		aud: 'workspace',
 		ttl: 300,
-		extra: { client_id: 'agent', organization_id },
+		extra: { ...oauth, workspace_id: sid, organization_id },
 	},
 	{
 		profile: 'machine-access',
 		aud: 'machine',
 		ttl: 3600,
-		extra: { client_id: 'machine', azp: 'machine', machine_id },
+		extra: {
+			...oauth,
+			organization_id,
+			principal: { kind: 'machine', machine_id, enrollment_id: sub },
+			grant_expires_at: issued + 3600,
+		},
 	},
 	{
 		profile: 'mcp-portal-caller',
@@ -119,5 +130,5 @@ export const profileExamples = examples.map(({ profile, aud, ttl, extra }) => ({
 }));
 export const webInput = {
 	profile: 'web-session',
-	claims: { iss, aud: 'web', sub, sid, iat: issued, exp: issued + 300 },
+	claims: { ...oauth, iss, aud: 'web', sub, sid, iat: issued, exp: issued + 300 },
 };

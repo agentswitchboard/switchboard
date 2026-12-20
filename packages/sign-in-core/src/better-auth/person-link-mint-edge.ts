@@ -2,11 +2,9 @@ import {
 	createDpopReplayStore,
 	isDpopProofError,
 	verifyDpopProof,
-	verifyJwsAccessToken,
 	type DpopReplayStore,
 	type VerifiedDpopProof,
 } from '@better-auth/core/oauth2';
-import { z } from 'zod';
 
 import { fleetPermissionsForRole } from '#sign-in-core/better-auth/fleet-permission-policy';
 import type { SignInProvider } from '#sign-in-core/better-auth/provider-configuration';
@@ -37,10 +35,8 @@ import {
 	type PersonLinkMintPorts,
 } from '#sign-in-core/person-link/person-link-mint-route';
 import { privateResponseHeaders } from '#sign-in-core/response-release/private-response';
+import type { SwitchboardTokenSigner } from '#sign-in-core/signing-keys/switchboard-token-signer';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
-
-const publishedJwksSchema = z.object({ keys: z.array(z.looseObject({ kty: z.string() })) });
-type PublishedJwks = z.infer<typeof publishedJwksSchema>;
 
 /** Every mint answer, refusal or token, is private to its caller and never sniffed or shared. */
 const personLinkMintHeaders = privateResponseHeaders;
@@ -53,6 +49,7 @@ const personLinkMintProofAlgorithms = ['ES256'] as const;
 
 /** Both mint families authenticate against the same live session and proof stores. */
 export interface PersonMintEdge {
+	readonly tokenSigner: SwitchboardTokenSigner;
 	readonly request: Request;
 	readonly configuration: SignInConfiguration;
 	readonly platform: Pick<SignInPlatform, 'clock' | 'ids'>;
@@ -99,31 +96,34 @@ export function createPersonMintPorts(props: PersonMintEdge): PersonLinkMintPort
 				(run) => tracer.withSpan('sign-in.person-link-mint.browser-session', spanAttributes, run),
 			),
 		async authenticateCliCredential({ accessToken, proof }): Promise<PersonLinkCliAuthentication> {
-			// The token is the person-fleet token sign-in issued: its EdDSA signature against this
-			// deployment's own JWKS, its issuer, the admin audience and its closed profile.
-			// This deployment's published keys, read from the provider's own JWKS endpoint; a read
-			// the store cannot answer is sign-in unavailable, never a refused credential.
-			const jwks = observedJwksRead(async () =>
-				publishedJwksSchema.parse(await props.provider.api.getJwks()),
-			);
-			let claims;
-			try {
-				claims = personFleetTokenClaimsSchema.safeParse(
-					await verifyJwsAccessToken(accessToken, {
-						jwksFetch: jwks.read,
-						verifyOptions: {
-							issuer: configuration.issuer,
-							audience: configuration.centralAdminAudience,
-							typ: 'at+jwt',
-							// H2: sign-in signs only Ed25519; no other algorithm is ever accepted.
-							algorithms: ['EdDSA'],
-							currentDate: new Date(platform.clock.now()),
-						},
-					}),
-				);
-			} catch {
-				return jwks.startedWithoutAnswer() ? { kind: 'unavailable' } : { kind: 'refused' };
+			const verified = await props.tokenSigner.verifyToken({
+				profile: 'person-fleet',
+				token: accessToken,
+			});
+			if (!verified.ok) {
+				switch (verified.reason) {
+					case 'uninitialized':
+					case 'recovery-required':
+					case 'signer-recovering-or-fenced':
+					case 'signing-key-tampered':
+					case 'kek-unavailable':
+					case 'store-unavailable':
+						return { kind: 'unavailable' };
+					case 'unknown-profile':
+					case 'invalid-token':
+					case 'unsupported-algorithm':
+					case 'signing-key-unavailable':
+					case 'invalid-signature':
+					case 'invalid-claims':
+					case 'callback-override-refused':
+					case 'watermark-refused':
+					case 'signing-key-revoked-or-fenced':
+						return { kind: 'refused' };
+					default:
+						return verified.reason satisfies never;
+				}
 			}
+			const claims = personFleetTokenClaimsSchema.safeParse(verified.claims);
 			if (!claims.success) return { kind: 'refused' };
 			try {
 				const context = await props.provider.$context;
@@ -232,26 +232,6 @@ export async function verifyPersonLinkMintProof(props: {
 		signingAlgorithms: personLinkMintProofAlgorithms,
 		replayStore: props.replayStore,
 	});
-}
-
-/**
- * A JWKS read the token verifier may start, and whether one it started never answered a key
- * set: the store failed, timed out or answered something that is not a key set.
- */
-function observedJwksRead(read: () => Promise<PublishedJwks>): {
-	readonly read: () => Promise<PublishedJwks>;
-	readonly startedWithoutAnswer: () => boolean;
-} {
-	let state: 'not-started' | 'started' | 'answered' = 'not-started';
-	return {
-		read: async (): Promise<PublishedJwks> => {
-			state = 'started';
-			const jwks = await read();
-			state = 'answered';
-			return jwks;
-		},
-		startedWithoutAnswer: (): boolean => state === 'started',
-	};
 }
 
 /**

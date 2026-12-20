@@ -182,7 +182,7 @@ it('starts production auth/app workerd bindings and completes confidential PKCE 
 			.object({ keys: z.array(z.object({ kty: z.string() }).loose()) })
 			.parse(await (await runtime.dispatch(runtime.authOrigin + '/api/auth/jwks')).json());
 		const verified = await jwtVerify(token, createLocalJWKSet(publicKeys), {
-			algorithms: ['EdDSA'],
+			algorithms: ['ML-DSA-65'],
 			typ: 'at+jwt',
 			issuer: runtime.authOrigin,
 			audience: runtime.appOrigin,
@@ -230,7 +230,7 @@ it('starts production auth/app workerd bindings and completes confidential PKCE 
 		expect(
 			(
 				await jwtVerify(totpPayload.access_token, createLocalJWKSet(publicKeys), {
-					algorithms: ['EdDSA'],
+					algorithms: ['ML-DSA-65'],
 					issuer: runtime.authOrigin,
 					audience: runtime.appOrigin,
 					currentDate: new Date(runtime.now()),

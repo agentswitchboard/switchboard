@@ -2,7 +2,6 @@ import type { GenericEndpointContext } from '@better-auth/core';
 import { getOAuthProviderApi } from '@better-auth/oauth-provider';
 import { APIError } from 'better-auth/api';
 import { symmetricDecrypt, symmetricEncrypt } from 'better-auth/crypto';
-import { signJWT } from 'better-auth/plugins/jwt';
 import { base64url } from 'jose';
 import { z } from 'zod';
 
@@ -13,7 +12,7 @@ import {
 	type MachineGrant,
 } from '#sign-in-core/better-auth/machine-token-contributor';
 import { validateMachineTokenReleaseCandidate } from '#sign-in-core/better-auth/machine-token-release';
-import { signInJwtOptions } from '#sign-in-core/better-auth/native-jwt-options';
+import { signProfileToken } from '#sign-in-core/better-auth/switchboard-jwt-plugin';
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import {
 	machineEnrollmentMetadataSchema,
@@ -218,21 +217,17 @@ async function prepareMachineRefreshResponse(props: {
 	const iat = Math.floor(login.platform.clock.now() / 1000);
 	const exp = Math.min(iat + MACHINE_ACCESS_TOKEN_TTL_SECONDS, grant.state.grantExpiresAt);
 	if (exp <= iat) throw machineTokenUnavailableError();
-	const token = await signJWT(props.context, {
-		options: signInJwtOptions(login),
-		header: { typ: 'at+jwt' },
-		payload: {
-			...grant.claims,
-			iss: login.issuer,
-			sub: props.userId,
-			aud: login.configuration.machineAudience,
-			client_id: grant.state.clientId,
-			azp: grant.state.clientId,
-			scope: 'offline_access',
-			iat,
-			exp,
-			jti: newMachineCredential(login),
-		},
+	const token = await signProfileToken(login.tokenSigner, 'machine-access', {
+		...grant.claims,
+		iss: login.issuer,
+		sub: props.userId,
+		aud: login.configuration.machineAudience,
+		client_id: grant.state.clientId,
+		azp: grant.state.clientId,
+		scope: 'offline_access',
+		iat,
+		exp,
+		jti: newMachineCredential(login),
 	}).catch(() => {
 		throw machineTokenUnavailableError();
 	});

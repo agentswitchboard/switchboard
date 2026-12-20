@@ -1,5 +1,6 @@
 {
 	// Use absolute paths owned by the login user that runs both services.
+	"dbIdentity": "019f0000-0000-7000-8000-000000000001",
 	"stateDirectory": "/absolute/path/to/sign-in-state",
 	// Optional connector callbacks require a Vault listener in an owner-only (0700) directory.
 	// "vaultOAuthSocketPath": "/absolute/path/to/vault/oauth.sock",

@@ -346,6 +346,7 @@ export function createSignInHttpHandler(
 			const personLinkMint = matchPersonLinkTokenPath(url.pathname);
 			if (mcpMint?.kind === 'mint' || personLinkMint?.kind === 'mint') {
 				const edge = {
+					tokenSigner: configuration.tokenSigner,
 					request,
 					configuration: configuration.configuration,
 					platform: configuration.platform,

@@ -5,10 +5,12 @@ import { isAbsolute } from 'node:path';
 import { parse, visit, type ParseError, type ParseOptions } from 'jsonc-parser';
 import { z } from 'zod';
 
+import { signingKeksSchema } from '#sign-in-host-node/sign-in-node-host';
 const configFileSchema = z.looseObject({ secretsFile: z.string().refine(isAbsolute) });
 const providerConfigSchema = z.looseObject({});
 const providerSecretsSchema = z.strictObject({ clientSecret: z.unknown().optional() });
 const secretsFileSchema = z.strictObject({
+	keyWrapKeks: signingKeksSchema,
 	secret: z.unknown().optional(),
 	turnstileSecretKey: z.unknown().optional(),
 	stagingVerificationSecret: z.unknown().optional(),
@@ -43,7 +45,10 @@ function forbiddenConfigPaths(contents: string): SignInDiagnosticPaths {
 				if (key === '__proto__') paths.push([]);
 				else if (
 					parents.length === 0 &&
-					(key === 'secret' || key === 'turnstileSecretKey' || key === 'stagingVerificationSecret')
+					(key === 'keyWrapKeks' ||
+						key === 'secret' ||
+						key === 'turnstileSecretKey' ||
+						key === 'stagingVerificationSecret')
 				)
 					paths.push([key]);
 				else if (
