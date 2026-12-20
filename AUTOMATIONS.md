@@ -18,10 +18,12 @@ failure diagnosis. Local dual-host verification still applies where [REVIEW.md](
 
 Validation still builds independently as part of `pnpm check`. The E2E jobs
 download `workspace-build-${{ github.run_id }}-${{ github.run_attempt }}` from
-the build job using its exported artifact name. They unpack it under `packages/`
-to restore each package's `dist` and the `__generated__` directories for
-`oauth-approval-ui` and `sign-in-core`. If the artifact has expired, rerun the
-whole workflow to produce a fresh build.
+the build job using its exported artifact name. The build job packs each package's
+`dist` and the `__generated__` directories for `oauth-approval-ui` and `sign-in-core`
+into `workspace-build.tar.zst` to preserve executable permissions. Each consumer
+checks the archive against the build job's SHA-512 checksum before extracting it
+at the repository root, then checks that the Node sign-in CLI is executable.
+If the artifact has expired, rerun the whole workflow to produce a fresh build.
 
 PR jobs only restore the pnpm store and Playwright Chromium caches. On a push
 to `main`, only `build-workspace` saves these caches on a miss. The nightly

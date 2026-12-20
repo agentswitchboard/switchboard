@@ -264,26 +264,39 @@ describe('Switchboard CI workflow topology', () => {
 		expect(sliceJobSection(workflow, 'check')).not.toMatch(/^      matrix:/mu);
 	});
 
-	it('uploads one build with the exact paths and exports its name for downstream attempts', async () => {
+	it('archives the build with executable modes and exports the artifact name and checksum', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
 		const build = sliceJobSection(workflow, 'build-workspace', 'e2e-host');
 		expect(workflow.match(/pnpm build/gu)).toHaveLength(1);
 		const compile = requireNamedStep(build, 'Build workspace');
 		expect(compile).toContain('run: pnpm build');
 		expect(compile).not.toContain('if:');
+		const archive = requireNamedStep(build, 'Package workspace build');
+		expect(build.indexOf(archive)).toBeGreaterThan(build.indexOf(compile));
+		expect(archive).not.toContain('if:');
+		expect(archive).toContain('id: package_build\n');
+		expect(extractRunBlockScript(archive).split('\n')).toEqual([
+			'set -euo pipefail',
+			'tar --zstd -cf "${RUNNER_TEMP}/workspace-build.tar.zst" \\',
+			'  packages/*/dist \\',
+			'  packages/oauth-approval-ui/__generated__ \\',
+			'  packages/sign-in-core/__generated__',
+			'build_sha512=$(sha512sum "${RUNNER_TEMP}/workspace-build.tar.zst" | awk \'{print $1}\')',
+			'printf \'build_sha512=%s\\n\' "$build_sha512" >> "${GITHUB_OUTPUT}"',
+		]);
 		const upload = requireNamedStep(build, 'Upload workspace build');
-		expect(build.indexOf(upload)).toBeGreaterThan(build.indexOf(compile));
+		expect(build.indexOf(upload)).toBeGreaterThan(build.indexOf(archive));
 		expect(build).toContain(`    outputs:\n      artifact-name: ${artifactName}\n`);
+		expect(build).toContain(
+			'      build_sha512: ${{ steps.package_build.outputs.build_sha512 }}\n',
+		);
 		expect(upload).toContain('uses: actions/upload-artifact@');
 		expect(upload).not.toContain('if:');
 		expect(upload).toContain(`name: ${artifactName}\n`);
 		expect(upload).toContain('if-no-files-found: error');
 		expect(upload).toContain('retention-days: 1\n');
-		expect(upload.match(/^            .+$/gmu)?.map((line) => line.trim())).toEqual([
-			'packages/*/dist',
-			'packages/oauth-approval-ui/__generated__',
-			'packages/sign-in-core/__generated__',
-		]);
+		expect(upload).toContain('path: ${{ runner.temp }}/workspace-build.tar.zst\n');
+		expect(upload).toContain('compression-level: 0\n');
 	});
 
 	it.each([
@@ -291,7 +304,7 @@ describe('Switchboard CI workflow topology', () => {
 		['e2e-host-node-parity', 'e2e-main-smoke', 'Run focused Node/SQLite parity E2E'],
 		['e2e-main-smoke', 'check', 'Run main smoke'],
 	])(
-		'%s restores Chromium and the shared build before running without rebuilding',
+		'%s verifies the archive before extraction and checks the CLI is executable before tests',
 		async (lane, nextLane, testName) => {
 			const workflow = await readRepositoryFile(ciWorkflowPath);
 			const job = sliceJobSection(workflow, lane, nextLane);
@@ -302,16 +315,17 @@ describe('Switchboard CI workflow topology', () => {
 			const steps = extractStepBlocks(job)
 				.slice(1)
 				.map((step) => step.split('\n')[0]?.trim());
-			expect(steps.slice(0, 7)).toEqual([
+			expect(steps.slice(0, 8)).toEqual([
 				'- name: Restore Chromium',
 				'- name: Set up Node workspace',
 				'- wait: restore-chromium',
 				'- name: Install Chromium for Playwright',
 				'- name: Download workspace build',
+				'- name: Verify and extract workspace build',
 				'- wait: chromium',
 				'- name: Record browser version',
 			]);
-			expect(steps.indexOf(`- name: ${testName}`)).toBeGreaterThan(6);
+			expect(steps.indexOf(`- name: ${testName}`)).toBeGreaterThan(7);
 			const restore = requireNamedStep(job, 'Restore Chromium');
 			assertChromiumCache(restore, 'restore');
 			expect(restore).not.toContain('if:');
@@ -321,12 +335,24 @@ describe('Switchboard CI workflow topology', () => {
 			const download = requireNamedStep(job, 'Download workspace build');
 			expect(download).toContain('uses: actions/download-artifact@');
 			expect(download).toContain('name: ${{ needs.build-workspace.outputs.artifact-name }}\n');
-			expect(download).toContain('path: packages\n');
+			expect(download).toContain('path: ${{ runner.temp }}\n');
 			expect(download).not.toContain('if:');
+			const extract = requireNamedStep(job, 'Verify and extract workspace build');
+			expect(extract).not.toContain('if:');
+			expect(extract).toContain(
+				'BUILD_SHA512: ${{ needs.build-workspace.outputs.build_sha512 }}\n',
+			);
+			expect(extractRunBlockScript(extract).split('\n')).toEqual([
+				'set -euo pipefail',
+				'trap \'rm -f "${RUNNER_TEMP}/workspace-build.tar.zst"\' EXIT',
+				'printf \'%s  %s\\n\' "$BUILD_SHA512" "${RUNNER_TEMP}/workspace-build.tar.zst" | sha512sum --check -',
+				'tar --zstd -xf "${RUNNER_TEMP}/workspace-build.tar.zst"',
+				'test -x packages/sign-in-host-node/dist/cli/sign-in-host-node.js',
+			]);
 			const run = requireNamedStep(job, testName);
 			expect(run).toContain("AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'\n");
 			expect(run).not.toContain('if:');
-			expect(job.indexOf(download)).toBeLessThan(job.indexOf(run));
+			expect(job.indexOf(extract)).toBeLessThan(job.indexOf(run));
 			expect(job).not.toMatch(/pnpm build|restore-build|--exclude|--retry/u);
 			assertE2eWaitSteps(job, lane);
 		},
@@ -431,7 +457,7 @@ describe('Switchboard CI workflow topology', () => {
 			'--reporter=default --reporter=json',
 			'--outputFile.json=${{ runner.temp }}/e2e-host-node-parity.json',
 		]);
-		expect(node.indexOf(requireNamedStep(node, 'Download workspace build'))).toBeLessThan(
+		expect(node.indexOf(requireNamedStep(node, 'Verify and extract workspace build'))).toBeLessThan(
 			node.indexOf(browserComponents),
 		);
 		assertArtifactStep(node, {
