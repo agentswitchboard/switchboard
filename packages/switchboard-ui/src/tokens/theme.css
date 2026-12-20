@@ -551,14 +551,21 @@
 	align-items: center;
 }
 
-@media (min-width: 1360px) {
-	/* Fit both signals in the left track without moving the centred command trigger. */
+/* The 22vw trigger and the centred 420px trigger both leave a narrow track for paired signals. */
+@media (min-width: 640px) and (max-width: 1023px), (min-width: 1360px) and (max-width: 1679px) {
 	[data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot])
 		[data-sb-topbar-signals]:has([data-sb-topbar-chip] + [data-sb-topbar-chip]) {
 		@apply gap-1.5;
 
 		[data-sb-topbar-chip] {
-			@apply px-2;
+			@apply gap-1 px-1.5;
+
+			[data-sb-compact-label] {
+				@apply sr-only;
+				/* Clip the full accessible text without ellipsizing it inside a one-pixel box. */
+				inline-size: max-content;
+				inset-inline-start: 0;
+			}
 		}
 	}
 }
@@ -597,7 +604,11 @@
 		}
 
 		[data-sb-agent-trigger] {
-			@apply justify-center px-2;
+			@apply justify-center gap-0 px-2;
+		}
+
+		[data-sb-agent-trigger] > span > svg {
+			@apply hidden;
 		}
 
 		[data-sb-compact-label] {

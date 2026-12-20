@@ -414,7 +414,7 @@ describe('SwitchboardShell extra destinations', (): void => {
 	);
 });
 
-it.each([640, 768, 1024, 1280, 1440])(
+it.each([640, 768, 844, 1024, 1280, 1360, 1440, 1680])(
 	'keeps both Security tabs clear of approvals, a draft, the command trigger and Refresh at %ipx',
 	async (width) => {
 		await page.viewport(width, 900);
@@ -440,6 +440,32 @@ it.each([640, 768, 1024, 1280, 1440])(
 		expect(triggers).toHaveLength(2);
 		for (const trigger of triggers)
 			expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth);
+		const chipLabels = desktop.querySelectorAll<HTMLElement>('[data-sb-topbar-chip] .truncate');
+		expect(chipLabels).toHaveLength(2);
+		for (const label of chipLabels)
+			expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+		const bar = page.elementLocator(desktop);
+		await expect.element(bar.getByRole('link', { name: '2 approvals', exact: true })).toBeVisible();
+		await expect
+			.element(bar.getByRole('button', { name: 'Draft · New workspace', exact: true }))
+			.toBeVisible();
+		const compactChips = width < 1024 || (width >= 1360 && width < 1680);
+		const words = desktop.querySelectorAll('[data-sb-topbar-chip] [data-sb-compact-label]');
+		expect(words).toHaveLength(2);
+		for (const word of words) expect(getComputedStyle(word).clipPath !== 'none').toBe(compactChips);
+		const command = requireElement('[data-sb-top-bar="desktop"] [data-sb-agent-trigger]');
+		const icon = command.querySelector('span > svg');
+		if (!icon) throw new Error('Missing command icon');
+		expect(getComputedStyle(icon).display === 'none').toBe(width <= 820);
+		if (width >= 1360) {
+			const triggerBounds = command.getBoundingClientRect();
+			expect((triggerBounds.left + triggerBounds.right) / 2).toBeCloseTo((width + 56) / 2, 0);
+			const prompt = requireElement(
+				'[data-sb-top-bar="desktop"] [data-sb-agent-trigger] [data-sb-compact-label]',
+			);
+			expect(getComputedStyle(prompt).clipPath).toBe('none');
+			expect(prompt.scrollWidth).toBeLessThanOrEqual(prompt.clientWidth);
+		}
 		const items = [
 			'[data-sb-topbar-title-slot]',
 			'[data-sb-topbar-chip="approvals"]',
