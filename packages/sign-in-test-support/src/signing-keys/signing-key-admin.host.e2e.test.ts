@@ -1,4 +1,5 @@
 import {
+	createOrganizationStampStore,
 	organization,
 	organizationIdSchema,
 	signInSigningKeys,
@@ -23,8 +24,6 @@ import { mintedToken, mintWebToken } from '#sign-in-test-support/test-fixtures/d
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import { signInConfirmedPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
-
-import { createOrganizationStampStore } from '../../../sign-in-core/src/storage/organization-stamp-store';
 
 useControlledSignInClock();
 const next = (): string => controlledSignInIds.nextId();

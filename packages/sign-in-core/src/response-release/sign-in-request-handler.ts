@@ -165,13 +165,9 @@ export async function handleSignInRequest(props: {
 	if (pathname === '/api/auth/oauth2/introspect') {
 		tokenGrant = 'introspection';
 		try {
-			const request = props.request.clone();
-			const json =
-				request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ===
-				'application/json';
-			const raw = json
-				? z.object({ token: z.string() }).parse(await request.json()).token
-				: z.tuple([z.string()]).parse(new URLSearchParams(await request.text()).getAll('token'))[0];
+			// Better Auth accepts form-encoded introspection requests and rejects JSON with 415.
+			const form = new URLSearchParams(await props.request.clone().text());
+			const [raw] = z.tuple([z.string()]).parse(form.getAll('token'));
 			introspectedToken = raw
 				.trim()
 				.replace(/^(?:Bearer|DPoP)\s+/iu, '')
