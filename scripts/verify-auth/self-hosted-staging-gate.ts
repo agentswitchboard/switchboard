@@ -297,7 +297,6 @@ async function stage(opts: Options): Promise<void> {
 		await save(settings.secretsFile, {
 			keyWrapKekSlotA: {
 				kek_id: createWebSignInCapabilities().ids.nextId(),
-
 				generation: 1,
 				key_b64url: randomBytes(32).toString('base64url'),
 			},

@@ -2,6 +2,11 @@ import { z } from 'zod';
 
 import type { SignInDeadline } from '#sign-in-core/contracts/sign-in-platform';
 import {
+	readCentralStamp,
+	reprovisionFresh,
+} from '#sign-in-core/organizations/organization-central-recovery';
+import {
+	readOrganizationStatementFacts,
 	renewOrganizationStampForUse,
 	type OrganizationStampRenewal,
 	type OrganizationStampRenewalProps,
@@ -68,12 +73,85 @@ export function classifyStampedOrganization(
 	return null;
 }
 
+type KeyChangeProps = Omit<OrganizationStampRenewalProps, 'organizationId' | 'deadline'> & {
+	readonly organizations: Pick<OrganizationMembershipRecords, 'stampedOrganizationRecords'>;
+	readonly startDeadline: () => SignInDeadline;
+};
+
+// Only recovery may settle an expired send. Recheck expiry after the ordinary guard
+// returns and let the store compare the exact sent bytes again when writing.
+async function settleExpiredSend(
+	props: OrganizationStampRenewalProps,
+): Promise<OrganizationStampRenewal> {
+	const { stamps, organizationId, clock } = props;
+	const record = await stamps.readStampRecord(organizationId);
+	if (record.kind === 'store-unavailable') return record;
+	const statement = record.value?.sent;
+	if (!statement || record.value?.fleetState !== 'ready') return { kind: 'contended' };
+	let sent;
+	try {
+		sent = await readOrganizationStatementFacts(props.crypto, statement);
+	} catch {
+		return { kind: 'sent-expired' };
+	}
+	if (sent.expiresAt > Math.floor(clock.now() / 1000)) return { kind: 'contended' };
+	const read = await readCentralStamp(props);
+	if (read.kind === 'timeout' || read.kind === 'unavailable')
+		return { kind: 'unanswered', reason: read.kind };
+	const input = { organizationId, statement, now: clock.now() };
+	const result =
+		read.kind === 'current' && read.stamp.digest === sent.digest
+			? await stamps.confirmSentStamp({ ...input, stamp: read.stamp })
+			: await stamps.recordStampTry({
+					...input,
+					outcome: 'refused-stale',
+					settlement:
+						read.kind === 'none'
+							? { kind: 'forget-central' }
+							: { kind: 'adopt-central', stamp: read.stamp },
+				});
+	if (result.kind === 'store-unavailable') return result;
+	if (!result.value) return { kind: 'contended' };
+	if (read.kind === 'none') return reprovisionFresh(props);
+	return { kind: 'renewed' };
+}
+
+async function renewForKeyChange(
+	props: KeyChangeProps,
+	organizationId: OrganizationId,
+	recovery: boolean,
+	rounds: number,
+): Promise<OrganizationKeyChangeResult> {
+	const deadline = props.startDeadline();
+	const attempt = { ...props, organizationId, deadline: deadline.signal };
+	let renewal: OrganizationStampRenewal;
+	let settled = false;
+	try {
+		renewal = (await renewOrganizationStampForUse(attempt)).renewal;
+		if (recovery && renewal.kind === 'sent-expired') {
+			renewal = await settleExpiredSend(attempt);
+			if (renewal.kind === 'unanswered') return { kind: 'unfinished', organizationId, renewal };
+			settled = renewal.kind === 'renewed';
+		}
+	} finally {
+		deadline.cancel();
+	}
+	const record = await props.stamps.readStampRecord(organizationId);
+	if (record.kind === 'store-unavailable')
+		return { kind: 'unfinished', organizationId, renewal: record };
+	if (
+		!settled &&
+		record.value?.sent === null &&
+		record.value.confirmed?.signingKeyId === props.currentSigningKeyId
+	)
+		return { kind: 'current-key', organizationId };
+	if (renewal.kind === 'renewed' && rounds > 1)
+		return renewForKeyChange(props, organizationId, recovery, rounds - 1);
+	return { kind: 'unfinished', organizationId, renewal };
+}
+
 export async function reSignOrganizationsForKeyChange(
-	props: Omit<OrganizationStampRenewalProps, 'organizationId' | 'deadline'> & {
-		readonly organizations: Pick<OrganizationMembershipRecords, 'stampedOrganizationRecords'>;
-		/** One deadline per guard run, as on the request path (D7). */
-		readonly startDeadline: () => SignInDeadline;
-	},
+	props: KeyChangeProps,
 	options: OrganizationKeyChangeOptions = {},
 ): Promise<OrganizationKeyChangeRun> {
 	const stamped = await props.organizations.stampedOrganizationRecords();
@@ -86,31 +164,13 @@ export async function reSignOrganizationsForKeyChange(
 				nowSec: Math.floor(props.clock.now() / 1000),
 			});
 			if (status) return status;
-			let renewal: OrganizationStampRenewal = { kind: 'current' };
-			for (let round = 0; round < maximumKeyChangeRounds; round += 1) {
-				// oxlint-disable-next-line no-await-in-loop -- the second round needs the first settled.
-				const deadline = props.startDeadline();
-				try {
-					renewal = (
-						await renewOrganizationStampForUse({
-							...props,
-							organizationId,
-							deadline: deadline.signal,
-						})
-					).renewal;
-				} finally {
-					deadline.cancel();
-				}
-				// oxlint-disable-next-line no-await-in-loop -- the record decides whether to go again.
-				const record = await props.stamps.readStampRecord(organizationId);
-				if (record.kind === 'store-unavailable')
-					return { kind: 'unfinished', organizationId, renewal: record };
-				const value = record.value;
-				if (value?.sent === null && value.confirmed?.signingKeyId === props.currentSigningKeyId)
-					return { kind: 'current-key', organizationId };
-				if (renewal.kind !== 'renewed') break;
-			}
-			return { kind: 'unfinished', organizationId, renewal };
+			const recovery = options.mode === 'recovery';
+			return renewForKeyChange(
+				props,
+				organizationId,
+				recovery,
+				recovery ? maximumKeyChangeRounds + 1 : maximumKeyChangeRounds,
+			);
 		}),
 	);
 	return {

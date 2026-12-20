@@ -106,9 +106,7 @@ function material(trial: Trial, slot: KekSlotId, generation: number, kekId: stri
 		fingerprintB64url: encodeSigningBytes(new Uint8Array(64).fill(numberIn(trial, 0, 255))),
 	};
 }
-function latest(model: Model): Key {
-	return model.issued.at(-1) ?? model.writer;
-}
+const latest = (model: Model): Key => model.issued.at(-1) ?? model.writer;
 function fresh(trial: Trial, walk: Walk, slot: KekSlotId): Key {
 	const high = latest(walk.model).generation;
 	const generation = high === maxGeneration ? 1 : high + numberIn(trial, 1, maxGeneration - high);
@@ -173,6 +171,7 @@ function attempt(walk: Walk, body: EventBody, outcome: Partial<Model> | DualSlot
 		const next = { ...model, ...outcome, operation: event.opId, predecessor: model.operation };
 		expect(result).toStrictEqual(project(next));
 		if (typeof result === 'string') throw new Error(result);
+		if (result.phase === 'steady') expect(result.writeFloorGeneration).toBe(next.writer.generation);
 		walk.actual = result;
 		walk.model = next;
 		reach.phases.add(next.phase);
@@ -181,6 +180,8 @@ function attempt(walk: Walk, body: EventBody, outcome: Partial<Model> | DualSlot
 			reach.losses.add(body.slotLossAssessment.kind);
 			walk.rotations = 0;
 		}
+		if (body.kind === 'abandonFailedRecoverySlot' && model.plan && !model.plan.bound)
+			reach.witnesses.add('retained ' + model.plan.loss);
 		if (body.kind === 'abandonFailedRecoverySlot')
 			reach.witnesses.add(body.oppositeLiveRows ? 'live reader' : 'empty reader');
 		if (body.kind === 'finalizeRetirement') {
@@ -280,7 +281,7 @@ function advance(trial: Trial, walk: Walk): void {
 					verifiedIssuanceAndReconciliation: true,
 					runtimeSlotProbeProof: probe(writer),
 				},
-				{ phase: 'steady', reader: null, plan: null },
+				{ phase: 'steady', reader: null, plan: null, floor: writer.generation },
 			);
 		default:
 			return phase satisfies never;
@@ -307,7 +308,8 @@ function interrupt(trial: Trial, walk: Walk): void {
 	const { phase, plan, writer, reader, epoch } = walk.model;
 	if (phase === 'recoveryFenced') {
 		if (!plan) throw new Error('Missing recovery plan');
-		if (plan.bound) return abandon(trial, walk);
+		if (plan.bound || plan.loss === 'restore' || plan.loss === 'secondary')
+			return abandon(trial, walk);
 		if (plan.target) return bind(trial, walk, plan);
 		return progress(trial, walk);
 	}
@@ -532,14 +534,10 @@ function reserve(trial: Trial, walk: Walk): void {
 	walk.trace.push(purpose);
 }
 
-const machine: hegel.stateful.StateMachine<Walk> = {
-	rules: {
-		advance,
-		interleave(trial, walk) {
-			choose(trial, [advance, interrupt, challenge, reserve])(trial, walk);
-		},
-	},
-};
+function interleave(trial: Trial, walk: Walk): void {
+	choose(trial, [advance, interrupt, challenge, reserve])(trial, walk);
+}
+const machine: hegel.stateful.StateMachine<Walk> = { rules: { advance, interleave } };
 it('matches the custody model across generated command sequences', async ({ annotate }) => {
 	const reach = new Reach();
 	let trials = 0;
@@ -581,6 +579,8 @@ it('matches the custody model across generated command sequences', async ({ anno
 			'last reservation',
 			'first exhausted',
 			'burn after abort',
+			'retained restore',
+			'retained secondary',
 		]),
 	);
 	for (const scenario of [

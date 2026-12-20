@@ -39,7 +39,19 @@ import {
 export const scenarioSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('dual-slot'),
-		history: z.enum(['planned', 'intact', 'restore', 'reconciliation', 'release', 'staleControl']),
+		history: z.enum([
+			'planned',
+			'intact',
+			'restore',
+			'reconciliation',
+			'release',
+			'staleControl',
+			'bootstrap',
+			'retained',
+			'promotedRestore',
+			'restoreOnly',
+			'expired',
+		]),
 	}),
 	z.strictObject({ kind: z.literal('interop'), peer: z.string().optional() }),
 	z.strictObject({

@@ -189,6 +189,15 @@ function signingAdmin(
 			if (initialized.kind === 'guard-rejected') return initialized;
 			ledger = await kekStore.readDualSlotState();
 		}
+		if (op.kind === 'stageRecoveryReplacement') {
+			const plan = ledger.phase === 'recoveryFenced' ? ledger.recovery : null;
+			if (
+				!plan ||
+				!['writer', 'both', 'secondary'].includes(plan.loss) ||
+				(!plan.bound && plan.loss !== 'secondary')
+			)
+				return { kind: 'guard-rejected', reason: 'stale-or-ineligible' };
+		}
 		if (ledger.phase === 'uninitialized')
 			return { kind: 'guard-rejected', reason: 'UnauthorizedWriter' };
 		const dest = ledger.writeIdentity;
@@ -218,13 +227,14 @@ function signingAdmin(
 		const rotationId = ledger.operationId;
 		const adminRequestFingerprint = await requestDigest(pqCrypto, {
 			operationKind: op.kind,
-			rotationId,
+			// Genesis identifies the database, even when the original wrapping key has retired.
+			rotationId: op.kind === 'genesis' ? null : rotationId,
 			dbIdentity: expectedDbIdentity,
 			keySetGeneration: 'expectedGen' in op ? op.expectedGen : null,
 			kid,
 			sourceKekId,
-			destKekId: dest.kekId,
-			destKekFingerprint: dest.fingerprintB64url,
+			destKekId: op.kind === 'genesis' ? null : dest.kekId,
+			destKekFingerprint: op.kind === 'genesis' ? null : dest.fingerprintB64url,
 		});
 		if (prior) {
 			if (
@@ -438,31 +448,31 @@ export async function dispatchSigningRecovery(
 	try {
 		switch (call.action) {
 			case 'status':
-				return admin.status();
+				return await admin.status();
 			case 'runtimeSlotIdentity':
-				return admin.runtimeSlotIdentity();
+				return await admin.runtimeSlotIdentity();
 			case 'initializeEmptyStore':
-				return admin.initializeEmptyStore(request.parse(input));
+				return await admin.initializeEmptyStore(request.parse(input));
 			case 'stage':
-				return admin.stage(guarded.parse(input));
+				return await admin.stage(guarded.parse(input));
 			case 'stageRecoveryReplacement':
-				return admin.stageRecoveryReplacement(guarded.parse(input));
+				return await admin.stageRecoveryReplacement(guarded.parse(input));
 			case 'replaceRecoveryStage':
-				return admin.replaceRecoveryStage(replace.parse(input));
+				return await admin.replaceRecoveryStage(replace.parse(input));
 			case 'beginRecovery':
-				return admin.beginRecovery(recovery.parse(input));
+				return await admin.beginRecovery(recovery.parse(input));
 			case 'completeRecovery':
-				return admin.completeRecovery(staged.parse(input));
+				return await admin.completeRecovery(staged.parse(input));
 			case 'activate':
-				return admin.activate(staged.parse(input));
+				return await admin.activate(staged.parse(input));
 			case 'revoke':
-				return admin.revoke(target.parse(input));
+				return await admin.revoke(target.parse(input));
 			case 'retire':
-				return admin.retire(target.parse(input));
+				return await admin.retire(target.parse(input));
 			case 'rewrap':
-				return admin.rewrap(target.parse(input));
+				return await admin.rewrap(target.parse(input));
 			case 'fenceOldDatabase':
-				return admin.fenceOldDatabase(guarded.parse(input));
+				return await admin.fenceOldDatabase(guarded.parse(input));
 			case 'reSignOrganizationsForKeyChange': {
 				const options = keyChangeSchema.parse(input);
 				const db = config.openFreshPrimaryDatabase();
@@ -481,10 +491,10 @@ export async function dispatchSigningRecovery(
 					)
 					.returning({ id: operations.opId });
 				if (claim.length !== 1) return { kind: 'operation-id-reused' };
-				return admin.reSignOrganizationsForKeyChange(options);
+				return await admin.reSignOrganizationsForKeyChange(options);
 			}
 			case 'transition':
-				return admin.transition(kekTransitionSchema.parse(input));
+				return await admin.transition(kekTransitionSchema.parse(input));
 			default: {
 				const kind =
 					call.action === 'initializeDualSlot'
@@ -494,7 +504,7 @@ export async function dispatchSigningRecovery(
 							: call.action;
 				const body = z.record(z.string(), z.unknown()).parse(input);
 				if ('kind' in body) return { kind: 'guard-rejected', reason: 'invalid-request' };
-				return admin.transition(kekTransitionSchema.parse({ ...body, kind }));
+				return await admin.transition(kekTransitionSchema.parse({ ...body, kind }));
 			}
 		}
 	} catch {

@@ -49,7 +49,7 @@ const roomForRotation = sql`(NOT EXISTS (SELECT 1 FROM ${keys} WHERE slot='grace
 
 function eligibility(input: BatchInput): SQL {
 	const { op, expectedDbIdentity: identity } = input;
-	if (op.kind === 'genesis')
+	if (op.kind === 'genesis' || (op.kind === 'beginRecovery' && op.expectedGen === 0))
 		return sql`NOT EXISTS (SELECT 1 FROM ${state}) AND NOT EXISTS (SELECT 1 FROM ${keys})`;
 	const generation = sql`id=1 AND key_set_generation=${op.expectedGen}`;
 	if (op.kind === 'beginRecovery')
@@ -79,7 +79,8 @@ function eligibility(input: BatchInput): SQL {
  AND ${nowSec}>=max_other_exp_epoch_seconds+30 AND (${nowSec}>=max_statement_exp_epoch_seconds+30
  OR NOT EXISTS (SELECT 1 FROM ${organization} o LEFT JOIN ${revisions} r ON r.id=o.id
  WHERE (r.state IS NULL OR r.state NOT IN ('stopped','deleted'))
- AND (o.fleetStampSent IS NOT NULL OR o.fleetStampSigningKeyId=${op.kid}))))`;
+ AND (o.fleetStampSent IS NOT NULL OR o.fleetStampSigningKeyId=${op.kid}
+ OR (o.fleetState='ready' AND o.fleetStampSigningKeyId IS NULL)))))`;
 		}
 		case 'revoke':
 			return sql`${normal} AND EXISTS (SELECT 1 FROM ${keys} WHERE kid=${op.kid} AND slot IN ('active','staged','grace'))`;
@@ -259,6 +260,19 @@ export function buildCustodyBatch(input: BatchInput): CustodyBatch {
 			changeState({ lifecycleMode: 'fenced', fencedAt: now });
 			break;
 		case 'beginRecovery':
+			if (op.expectedGen === 0) {
+				const { row } = op.sealedSeed;
+				append(
+					database
+						.insert(state)
+						.select(
+							sql`SELECT 1,${identity},'recovering',${op.attestedOldRestoreEpoch + 1},1,${row.kid},NULL,${now},${row.kekGeneration},0 WHERE ${won}`,
+						)
+						.returning({ id: state.id }),
+				);
+				insertKey(op, 'staged');
+				break;
+			}
 			changeKeys(
 				{ slot: 'revoked', wrappedSeedB64url: null, kekId: null, revokedAt: now },
 				sql`slot IN ('staged','active','grace')`,
@@ -270,6 +284,7 @@ export function buildCustodyBatch(input: BatchInput): CustodyBatch {
 				dbIdentity: identity,
 				lifecycleMode: 'recovering',
 				restoreEpoch: op.attestedOldRestoreEpoch + 1,
+				minKekGeneration: sql`MAX(min_kek_generation,${op.sealedSeed.row.kekGeneration})`,
 				keySetGeneration: op.expectedGen + 1,
 				recoveryStagedKid: op.sealedSeed.row.kid,
 				fencedAt: null,

@@ -1,3 +1,4 @@
+import { organization, signInSigningKeys } from '@agent-collaboration/sign-in-core';
 import {
 	dispatchSigningRecovery,
 	createOrganizationKeyChangeResign,
@@ -6,6 +7,7 @@ import {
 	createSwitchboardJwtPlugin,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
+import { eq } from 'drizzle-orm';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -198,3 +200,41 @@ it.each(['app', 'recoveryCode', 'passkey'])(
 		}
 	},
 );
+
+it('uses the stored grace watermark and ignores an earlier caller value', async () => {
+	const fixture = await createFirstPartyWebFixture();
+	try {
+		const { configuration, database } = fixture;
+		const admin = createSignInSigningKeyAdmin(configuration);
+		const grace = (await admin.status()).keys.find((row) => row.slot === 'active');
+		if (!grace) throw new Error('Expected active signer');
+		const now = Math.floor(configuration.platform.clock.now() / 1000);
+		const stage = await admin.stage({ opId: fixtureId(310), expectedGen: 1 });
+		if (stage.kind !== 'committed' || !('kid' in stage.result))
+			throw new Error('Expected staged signer');
+		expect(
+			(await admin.activate({ opId: fixtureId(311), expectedGen: 2, stagedKid: stage.result.kid }))
+				.kind,
+		).toBe('committed');
+		await database
+			.update(organization)
+			.set({ fleetState: 'settingUp', fleetStampSigningKeyId: grace.kid });
+		const setExpiry = async (exp: number): Promise<void> => {
+			await database
+				.update(signInSigningKeys)
+				.set({ maxStatementExpEpochSeconds: exp })
+				.where(eq(signInSigningKeys.kid, grace.kid));
+		};
+		await setExpiry(now - 29);
+		expect(
+			await admin.reSignOrganizationsForKeyChange({ retiredKeyMaxStatementExpEpochSeconds: 0 }),
+		).toMatchObject({ kind: 'unfinished', organizations: [{ kind: 'unfinished' }] });
+		await setExpiry(now - 30);
+		expect(await admin.reSignOrganizationsForKeyChange()).toMatchObject({
+			kind: 'complete',
+			organizations: [{ kind: 'statement-expired' }],
+		});
+	} finally {
+		fixture.close();
+	}
+});

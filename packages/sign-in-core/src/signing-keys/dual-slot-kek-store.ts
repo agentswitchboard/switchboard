@@ -117,7 +117,7 @@ function inventoryGuard(
 AND EXISTS(SELECT 1 FROM ${keys} WHERE slot='active' AND db_identity=${identity})
 AND NOT EXISTS(SELECT 1 FROM ${organization} o LEFT JOIN ${revisions} r ON r.id=o.id
  WHERE o.fleetState='ready' AND (r.state IS NULL OR r.state NOT IN ('stopped','deleted'))
- AND (o.fleetStampSent IS NOT NULL OR (o.fleetStampSigningKeyId IS NOT NULL AND o.fleetStampSigningKeyId<>(SELECT kid FROM ${keys} WHERE slot='active'))))`;
+ AND (o.fleetStampSent IS NOT NULL OR (o.fleetStampSigningKeyId IS NULL OR o.fleetStampSigningKeyId<>(SELECT kid FROM ${keys} WHERE slot='active'))))`;
 	if (command.kind === 'bindRecoverySlot' && recordState.recovery?.loss === 'secondary')
 		return sql`NOT EXISTS(SELECT 1 FROM ${keys} WHERE kek_id<>${recordState.secondaryIdentity?.kekId ?? null})`;
 	if (command.kind === 'abandonFailedRecoverySlot')

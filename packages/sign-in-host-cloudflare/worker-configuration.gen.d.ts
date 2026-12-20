@@ -59,11 +59,7 @@ declare namespace Cloudflare {
 	}
 	interface Env extends __BaseEnv_AuthWorkerEnv {}
 }
-// Deployment-managed secrets. Wrangler lists only required secrets.
-interface AuthWorkerEnv extends __BaseEnv_AuthWorkerEnv {
-	SIGN_IN_KEY_WRAP_KEK_SLOT_A?: string;
-	SIGN_IN_KEY_WRAP_KEK_SLOT_B?: string;
-}
+interface AuthWorkerEnv extends __BaseEnv_AuthWorkerEnv {}
 type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };

@@ -11,12 +11,7 @@ import {
 	signInKekDualSlotState as ledger,
 	signInSigningKeys as keys,
 	signInSigningKeyOperations as operations,
-	createSignInStore,
 	createCentralLinkClient,
-	organization,
-	organizationAuthorizationRevisions as revisions,
-	reSignOrganizationsForKeyChange,
-	organizationIdSchema,
 	type SignInKekSlotEntry,
 	type SignInPlatform,
 	type SignInSigningKeyCustody,
@@ -24,10 +19,15 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import { dispatchSigningRecovery } from '@agent-collaboration/sign-in-core/better-auth';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
-import { eq, inArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { ScenarioContext } from '#sign-in-test-support/signing-keys/custody-scenarios';
+import {
+	checkOrganizationGuards,
+	reconciliation,
+	checkExpiredSends,
+} from '#sign-in-test-support/signing-keys/dual-slot-organization-history';
 import {
 	audiences,
 	issued,
@@ -55,102 +55,13 @@ function material(generation: number): SignInKekSlotEntry {
 		key_b64url: encodeSigningBytes(new Uint8Array(32).fill(generation)),
 	};
 }
-const revisionRow = (
-	orgId: string,
-	revisionState: 'active' | 'stopped' | 'deleted',
-): typeof revisions.$inferInsert => ({
-	id: orgId,
-	state: revisionState,
-	revision: 1,
-	permissionPolicyDigest: 'a'.repeat(64),
-	nextAttemptAt: 0,
-	createdAt: 0,
-	updatedAt: 0,
-});
-
-interface Journey {
+export interface Journey {
 	context: ScenarioContext;
 	platform: SignInPlatform;
 	custody: SignInSigningKeyCustody;
 	signer: SwitchboardTokenSigner;
 	kid: string;
 }
-async function reconciliation({ context, platform, signer, kid }: Journey): Promise<string> {
-	const db = context.old.openDatabase();
-	const store = createSignInStore({
-		openDatabase: context.old.openDatabase,
-		ownerEmail: 'owner@example.invalid',
-		platform,
-	});
-	const statement = profileExamples[0];
-	check(statement?.profile === 'organization-statement', 'statement profile');
-	const sent = await signer.signToken(statement);
-	check(sent.ok, 'signed statement');
-	const org = organizationIdSchema.parse(statement.claims.sub);
-	await db.insert(organization).values(
-		[org, id(21), id(22), id(23), id(24), id(25)].map((value, index) => ({
-			id: value,
-			name: value,
-			slug: value,
-			createdAt: new Date(issued * 1000),
-			fleetState: index === 1 || index === 3 ? 'ready' : 'settingUp',
-			fleetStampSigningKeyId: index === 0 || index === 2 ? null : index === 1 ? kid : id(18),
-		})),
-	);
-	const claimed = await store.organizationStamps.claimSentStamp({
-		organizationId: org,
-		statement: sent.token,
-		signingKeyId: kid,
-	});
-	check(claimed.kind === 'available' && claimed.value, 'sent without a reply');
-	const [beforeAnswer] = await db.select().from(keys).where(eq(keys.kid, kid));
-	check(
-		beforeAnswer?.maxStatementExpEpochSeconds === statement.claims.exp,
-		'watermark before answer',
-	);
-	await db
-		.insert(revisions)
-		.values([revisionRow(id(23), 'stopped'), revisionRow(id(24), 'deleted')]);
-	const run = (
-		mode: 'recovery' | 'routine-retire',
-	): ReturnType<typeof reSignOrganizationsForKeyChange> =>
-		reSignOrganizationsForKeyChange(
-			{
-				...platform,
-				organizations: store.organizations,
-				stamps: store.organizationStamps,
-				revisions: store.revisionDelivery,
-				currentSigningKeyId: kid,
-				startDeadline: () => ({ signal: new AbortController().signal, cancel: () => undefined }),
-				sign: async () => {
-					throw new Error('unexpected renewal');
-				},
-			},
-			{ mode },
-		);
-	const routine = await run('routine-retire');
-	check(
-		routine.kind === 'unfinished' &&
-			routine.organizations.length === 5 &&
-			routine.organizations.filter((row) => row.kind === 'terminal-stopped-or-deleted').length ===
-				2,
-		'routine and terminal gates',
-	);
-	const recovery = await run('recovery');
-	check(
-		recovery.kind === 'complete' &&
-			recovery.staleSettingUpOrganizationIds.length === 2 &&
-			recovery.staleSettingUpOrganizationIds.includes(org),
-		'stale setup report',
-	);
-	await db
-		.update(organization)
-		.set({ fleetStampSigningKeyId: id(18) })
-		.where(eq(organization.id, id(21)));
-	check((await run('recovery')).kind === 'unfinished', 'unfinished ready organization');
-	return 'reconciliation';
-}
-
 async function release(
 	{ context, platform, custody, kid }: Journey,
 	control: boolean,
@@ -246,20 +157,78 @@ export async function runDualSlotHistory(
 	): Promise<void> {
 		const current = await custody.kekStore.readDualSlotState();
 		const predecessorOperationId = current.phase === 'uninitialized' ? null : current.operationId;
-		const result = z
-			.object({ kind: z.string(), reason: z.string().optional() })
-			.parse(await call('transition', { kind, predecessorOperationId, opId: next(), ...fields }));
+		const payload = { predecessorOperationId, opId: next(), ...fields };
+		const reply =
+			kind === 'completeRecovery'
+				? await call('completeDualSlotRecovery', payload)
+				: await call('transition', { kind, ...payload });
+		const result = z.object({ kind: z.string(), reason: z.string().optional() }).parse(reply);
 		check(result.kind === expected, [kind, expected, result.kind, result.reason].join(' '));
 		if (kind === 'completeRecovery' && expected === 'guard-rejected')
 			check(result.reason === 'IncompleteInventory', 'wrong recovery inventory refusal');
 	}
 	const probe = (): ReturnType<typeof custody.kekStore.runtimeSlotIdentity> =>
 		custody.kekStore.runtimeSlotIdentity();
-	const kid = await apply('initializeEmptyStore');
+	const genesisOpId = next();
+	if (history === 'bootstrap') {
+		slots.slotA = material(9);
+		await rotate('bootstrapReplacement', {
+			identity: await identifyKek('slotA', slots.slotA, pqCrypto),
+			seedEpoch: 5,
+			maxSeenGeneration: 8,
+			maxFleetRecoveryEpoch: 3,
+			maxOrgMinRecoveryEpoch: 4,
+		});
+		const stagedKid = await apply('beginRecovery', { expectedGen: 0, attestedOldRestoreEpoch: 4 });
+		const during = await custody.readFreshCustodySnapshot();
+		check(
+			during.state?.lifecycleMode === 'recovering' &&
+				during.state.keySetGeneration === 1 &&
+				during.state.recoveryStagedKid === stagedKid &&
+				during.state.recoveryAttemptCount === 0,
+			'initial recovery stage',
+		);
+		await apply('completeRecovery', { expectedGen: 1, stagedKid });
+		await rotate('completeRecovery', {
+			verifiedInventoryComplete: true,
+			verifiedIssuanceAndReconciliation: true,
+			runtimeSlotProbeProof: await probe(),
+		});
+		const { state: completed } = await custody.readFreshCustodySnapshot();
+		check(
+			completed?.lifecycleMode === 'normal' &&
+				completed.restoreEpoch === 5 &&
+				completed.minKekGeneration === 9 &&
+				completed.dbIdentity === id(10),
+			'replacement state',
+		);
+		check(
+			(await custody.kekStore.readDualSlotState()).phase === 'steady',
+			'bootstrap still fenced',
+		);
+		const restored = createSwitchboardTokenSigner({ custody, platform, audiences, pqCrypto });
+		const signed = await restored.signToken(webInput);
+		check(
+			signed.ok &&
+				signed.kid === stagedKid &&
+				(await restored.verifyToken({ profile: webInput.profile, token: signed.token })).ok,
+			'replacement sign and verify',
+		);
+		return history;
+	}
+	const kid = await apply('initializeEmptyStore', { opId: genesisOpId });
 	const sign = (): SwitchboardTokenSigner =>
 		createSwitchboardTokenSigner({ custody, platform, audiences, pqCrypto });
 	const signer = sign();
 	const journey = { context, platform, custody, signer, kid };
+	if (history === 'expired')
+		return checkExpiredSends({
+			...journey,
+			apply,
+			setTime: (seconds) => {
+				nowSeconds = seconds;
+			},
+		});
 	if (history === 'reconciliation') return reconciliation(journey);
 	if (history === 'release' || history === 'staleControl')
 		return release(journey, history === 'staleControl');
@@ -282,24 +251,52 @@ export async function runDualSlotHistory(
 			runtimeSlotProbeProof: await probe(),
 		});
 	const identity = await identifyKek('slotB', material(2), pqCrypto);
-	if (history === 'restore') {
+	if (history === 'restoreOnly') {
+		await apply('revoke', { expectedGen: 1, kid });
+		await rotate('enterRecoveryFence', {
+			externalRecoveryEpoch: 1,
+			slotLossAssessment: { kind: 'restore' },
+			runtimeSlotProbeProof: await probe(),
+		});
+		const denied = receipt.parse(
+			await call('stageRecoveryReplacement', { opId: next(), expectedGen: 2 }),
+		);
+		check(
+			denied.kind === 'guard-rejected' && denied.reason === 'stale-or-ineligible',
+			'intact-only stage accepted during restore',
+		);
+		return history;
+	}
+	if (history === 'restore' || history === 'retained') {
 		await db.update(state).set({ restoreEpoch: 3 });
 		await apply('fenceOldDatabase', { expectedGen: 1 });
 		custody = make(id(11));
-		delete slots.slotA;
-		await writerLoss();
-		await rotate('bindRecoverySlot', { identity });
-		slots.slotB = material(2);
+		const retained = history === 'retained';
+		if (retained) {
+			await rotate('enterRecoveryFence', {
+				externalRecoveryEpoch: 1,
+				slotLossAssessment: { kind: 'restore' },
+				runtimeSlotProbeProof: await probe(),
+			});
+		} else {
+			delete slots.slotA;
+			await writerLoss();
+			await rotate('bindRecoverySlot', { identity });
+			slots.slotB = material(2);
+		}
+		await apply('beginRecovery', { expectedGen: 0, attestedOldRestoreEpoch: 4 }, 'guard-rejected');
 		await apply('beginRecovery', { expectedGen: 1, attestedOldRestoreEpoch: 2 }, 'guard-rejected');
 		const staged = await apply('beginRecovery', { expectedGen: 1, attestedOldRestoreEpoch: 4 });
+		delete slots.slotA;
 		delete slots.slotB;
+		const target = retained ? 'slotB' : 'slotA';
 		await rotate('abandonFailedRecoverySlot', {
-			failedGeneration: 2,
-			identity: await identifyKek('slotA', material(3), pqCrypto),
+			failedGeneration: retained ? 1 : 2,
+			identity: await identifyKek(target, material(3), pqCrypto),
 			runtimeSlotProbeProof: await probe(),
 			oppositeLiveRows: 0,
 		});
-		slots.slotA = material(3);
+		slots[target] = material(3);
 		const replacement = await apply('replaceRecoveryStage', {
 			expectedGen: 2,
 			failedStagedKid: staged,
@@ -383,6 +380,26 @@ export async function runDualSlotHistory(
 		check(oldQuota?.reservationsCommitted === 2, 'refused write changed quota');
 	} else await promote();
 	await apply('rewrap', { opId: operation, kid, expectedGen: 1 }, 'operation-id-reused');
+	if (history === 'promotedRestore') {
+		await apply('fenceOldDatabase', { expectedGen: 1 });
+		custody = make(id(11));
+		await rotate('enterRecoveryFence', {
+			externalRecoveryEpoch: 1,
+			slotLossAssessment: { kind: 'restore' },
+			runtimeSlotProbeProof: await probe(),
+		});
+		const stagedKid = await apply('beginRecovery', { expectedGen: 1, attestedOldRestoreEpoch: 1 });
+		check(
+			(await custody.readFreshCustodySnapshot()).state?.minKekGeneration === 2,
+			'restored minimum generation',
+		);
+		await apply('completeRecovery', { expectedGen: 2, stagedKid });
+		delete slots.slotA;
+		await finish();
+		const after = await custody.kekStore.readDualSlotState();
+		check(after.phase === 'steady' && after.writeFloorGeneration === 2, 'restored write floor');
+		return history;
+	}
 	if (history === 'intact') {
 		const statement = profileExamples[0];
 		check(statement?.profile === 'organization-statement', 'statement profile');
@@ -449,71 +466,19 @@ export async function runDualSlotHistory(
 		check(!/wrappedSeed|key_b64url/u.test(JSON.stringify(status)), 'nonsecret status');
 		delete slots.slotA;
 
-		const stopped = id(82);
-		const deleted = id(83);
-		const orgIds = [ready, pending, stopped, deleted];
-		await db.insert(organization).values(
-			orgIds.map((orgId) => ({
-				id: orgId,
-				name: orgId,
-				slug: orgId,
-				createdAt: new Date(issued * 1000),
-				fleetState: orgId === pending ? 'settingUp' : 'ready',
-				fleetStampSigningKeyId: orgId === ready ? lost : kid,
-			})),
-		);
-		await db
-			.insert(revisions)
-			.values([revisionRow(stopped, 'stopped'), revisionRow(deleted, 'deleted')]);
-		// The runner presents a complete inventory even while the database disagrees.
-		await finish('guard-rejected');
-		await db.insert(revisions).values(revisionRow(ready, 'active'));
-		await finish('guard-rejected');
-		await db
-			.update(organization)
-			.set({ fleetStampSigningKeyId: newKid, fleetStampSent: readyStamp })
-			.where(eq(organization.id, ready));
-		await finish('guard-rejected');
-		check(
-			(await custody.kekStore.readDualSlotState()).phase === 'recoveryFenced',
-			'premature recovery',
-		);
-		await db.update(organization).set({ fleetStampSent: null }).where(eq(organization.id, ready));
-		await finish();
-		check((await custody.kekStore.readDualSlotState()).phase === 'steady', 'recovery still fenced');
-
-		// The same setup stamp that can survive recovery must block routine retirement.
-		const snapshot = await custody.readFreshCustodySnapshot();
-		const grace = snapshot.keys.find((row) => row.kid === kid);
-		check(grace?.slot === 'grace' && snapshot.state?.lifecycleMode === 'normal', 'expected grace');
-		nowSeconds = grace.maxOtherExpEpochSeconds + 30;
-		check(nowSeconds < grace.maxStatementExpEpochSeconds + 30, 'statement protection expired');
-		const expectedGen = snapshot.state.keySetGeneration;
-		async function blockedRetirement(): Promise<void> {
-			const outcome = await custody.retire({ opId: next(), kid, expectedGen });
-			check(
-				outcome.kind === 'guard-rejected' && outcome.reason === 'stale-or-ineligible',
-				'live stamp must block retirement',
-			);
-		}
-		await blockedRetirement();
-		await db.insert(revisions).values(revisionRow(pending, 'active'));
-		await blockedRetirement();
-		await db
-			.update(organization)
-			.set({ fleetStampSigningKeyId: null, fleetStampSent: pendingStamp })
-			.where(eq(organization.id, pending));
-		await blockedRetirement();
-		await db.update(revisions).set({ state: 'stopped' }).where(eq(revisions.id, pending));
-		const retired = await custody.retire({ opId: next(), kid, expectedGen });
-		check(retired.kind === 'committed', 'terminal stamps must permit early retirement');
-		const [tombstone] = await db.select().from(keys).where(eq(keys.kid, kid));
-		check(
-			tombstone?.slot === 'retired' && tombstone.statementReSignVerifiedAt === nowSeconds * 1000,
-			'early retirement not recorded',
-		);
-		await db.delete(revisions).where(inArray(revisions.id, orgIds));
-		await db.delete(organization).where(inArray(organization.id, orgIds));
+		await checkOrganizationGuards({
+			...journey,
+			ready,
+			pending,
+			readyStamp,
+			pendingStamp,
+			lost,
+			newKid,
+			finish,
+			setTime: (seconds) => {
+				nowSeconds = seconds;
+			},
+		});
 		return history;
 	}
 	await rotate('startSweep');
@@ -526,6 +491,10 @@ export async function runDualSlotHistory(
 		deploymentSingleVersionProof: deploy,
 		runtimeSlotProbeProof: await probe(),
 	});
+	check(
+		(await apply('initializeEmptyStore', { opId: genesisOpId }, 'acknowledged-prior')) === kid,
+		'genesis replay changed kid',
+	);
 	const [quota] = await db.select().from(quotas).where(eq(quotas.kekGeneration, 2));
 	check(quota?.reservationsCommitted === 1, 'one rewrap');
 	await db

@@ -17,6 +17,7 @@ import {
 import {
 	authorizeKekReservation,
 	MAX_RESERVATIONS_PER_KEK_GENERATION,
+	type DualSlotRefusal,
 } from '#sign-in-core/signing-keys/dual-slot-kek-machine';
 import { runtimeSlots } from '#sign-in-core/signing-keys/dual-slot-kek-slots';
 import {
@@ -56,7 +57,12 @@ const uuid = z.uuidv7().lowercase();
 const generation = z.int().nonnegative().lt(Number.MAX_SAFE_INTEGER);
 async function classifyMiss(
 	options: KekStoreOptions,
-	input: { op: LifecycleOperation; fingerprint: string; verified: boolean },
+	input: {
+		op: LifecycleOperation;
+		fingerprint: string;
+		verified: boolean;
+		preflightRefusal?: DualSlotRefusal;
+	},
 ): Promise<CustodyOutcome> {
 	const { op, fingerprint, verified } = input;
 	const [prior] = await options
@@ -94,6 +100,7 @@ async function classifyMiss(
 		).length
 	)
 		return { kind: 'operation-id-reused' };
+	if (input.preflightRefusal) return { kind: 'guard-rejected', reason: input.preflightRefusal };
 	if ('sealedSeed' in op) {
 		const [quota] = await options
 			.openFreshPrimaryDatabase()
@@ -161,37 +168,6 @@ export function createSignInSigningKeyCustody(options: KekStoreOptions): SignInS
 				(!isSealedSignInSeed(op.sealedSeed) || op.sealedSeed.row.dbIdentity !== expectedDbIdentity)
 			)
 				return { kind: 'guard-rejected', reason: 'invalid-sealed-seed' };
-			let writeSlot;
-			if (needsSeed) {
-				const ledger = await kekStore.readDualSlotState();
-				if (ledger.phase === 'uninitialized')
-					return { kind: 'guard-rejected', reason: 'UnauthorizedWriter' };
-				const row = op.sealedSeed.row;
-				writeSlot = ledger.writeIdentity.slot;
-				const purpose = op.recoveryAuthorization
-					? 'recoveryAdminSealing'
-					: op.kind === 'rewrap'
-						? 'rotationRewrap'
-						: 'normalCustody';
-				const [quota] = await openDatabase()
-					.select({ count: quotas.reservationsCommitted })
-					.from(quotas)
-					.where(eq(quotas.kekId, row.kekId));
-				if (!quota || !Number.isSafeInteger(quota.count))
-					return { kind: 'guard-rejected', reason: 'UnauthorizedWriter' };
-				const verdict = authorizeKekReservation(ledger, {
-					purpose,
-					requestedIdentity: {
-						slot: writeSlot,
-						kekId: row.kekId,
-						generation: row.kekGeneration,
-						fingerprintB64url: row.kekFingerprint,
-					},
-					runtimeSlots: runtimeSlots(await kekStore.bindings()),
-					reservationsCommitted: quota.count,
-				});
-				if (verdict !== 'authorized') return { kind: 'guard-rejected', reason: verdict };
-			}
 			const kid = operationKid(op);
 			if (
 				!uuid.safeParse(op.opId).success ||
@@ -216,6 +192,39 @@ export function createSignInSigningKeyCustody(options: KekStoreOptions): SignInS
 			const fingerprint =
 				op.payloadDigest ??
 				Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+			// A concurrent winner can consume the last reservation after the admin's first lookup.
+			const refused = (preflightRefusal: DualSlotRefusal): Promise<CustodyOutcome> =>
+				classifyMiss(options, { op, fingerprint, verified: true, preflightRefusal });
+			let writeSlot;
+			if (needsSeed) {
+				const ledger = await kekStore.readDualSlotState();
+				if (ledger.phase === 'uninitialized') return await refused('UnauthorizedWriter');
+				const row = op.sealedSeed.row;
+				writeSlot = ledger.writeIdentity.slot;
+				const purpose = op.recoveryAuthorization
+					? 'recoveryAdminSealing'
+					: op.kind === 'rewrap'
+						? 'rotationRewrap'
+						: 'normalCustody';
+				const [quota] = await openDatabase()
+					.select({ count: quotas.reservationsCommitted })
+					.from(quotas)
+					.where(eq(quotas.kekId, row.kekId));
+				if (!quota || !Number.isSafeInteger(quota.count))
+					return await refused('UnauthorizedWriter');
+				const verdict = authorizeKekReservation(ledger, {
+					purpose,
+					requestedIdentity: {
+						slot: writeSlot,
+						kekId: row.kekId,
+						generation: row.kekGeneration,
+						fingerprintB64url: row.kekFingerprint,
+					},
+					runtimeSlots: runtimeSlots(await kekStore.bindings()),
+					reservationsCommitted: quota.count,
+				});
+				if (verdict !== 'authorized') return await refused(verdict);
+			}
 			const snapshot = await readSnapshot();
 			const current = snapshot.state;
 			let verified = true;

@@ -57,6 +57,7 @@ async function nodeRuntime(
 async function workerRuntime(
 	root: string,
 	migrate: boolean,
+	phaseB: boolean,
 ): Promise<Pick<CustodyHost, 'run' | 'close' | 'recoveryRuntime'>> {
 	const bundle = await build({
 		entryPoints: [fileURLToPath(new URL('./custody-worker.ts', import.meta.url))],
@@ -80,6 +81,25 @@ async function workerRuntime(
 			recoveryCaller('custody'),
 			{
 				config: {
+					name: 'stamp-peer',
+					compatibilityDate: '2026-08-15',
+					manifest: {
+						mainModule: 'central.mjs',
+						modules: {
+							'central.mjs': {
+								type: 'esm',
+								contents: `export default {async fetch(request){
+ const body=await request.json();
+ if(new URL(request.url).pathname!=='/internal/organization-provisioning'||!body.organizationStatement)return new Response(null,{status:400});
+ return Response.json({result:'provisioned'});
+ }};`,
+							},
+						},
+					},
+				},
+			},
+			{
+				config: {
 					name: 'custody',
 					compatibilityDate: '2026-08-15',
 					compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
@@ -94,10 +114,34 @@ async function workerRuntime(
 					},
 					env: {
 						DB: { type: 'd1', id: '019f0000-0000-7000-8000-000000000021' },
+						...(phaseB ? { CENTRAL: { type: 'worker' as const, worker: 'stamp-peer' } } : {}),
 						...textBindings({
 							...signingBindings,
 							SIGN_IN_DB_IDENTITY: '019f0000-0000-7000-8000-000000000010',
-							SIGN_IN_KEY_WRAP_KEK_SLOT_A: 'malformed',
+							...(phaseB
+								? {
+										SIGN_IN_CONFIGURATION: JSON.stringify({
+											issuer: 'https://auth.example.invalid',
+											mode: 'private',
+											ownerEmail: 'owner@example.invalid',
+											toolPortalOrigin: 'https://portal.example.invalid',
+											managementAudience: 'https://portal.example.invalid/management',
+											centralIdentityAudience: 'https://central.example.invalid/identity',
+											centralAdminAudience: 'https://central.example.invalid/admin',
+											centralWebLinkAudience: 'central-web',
+											centralCliLinkAudience: 'central-cli',
+											centralWebSocketOrigin: 'wss://central.example.invalid',
+											centralPublicOrigin: 'https://central.example.invalid',
+											adminPageClientId: 'admin-page-local',
+											ownerFleetCliClientId: 'owner-fleet-cli-local',
+											organizationStatementLifetimeSeconds: 10368000,
+											organizationIds: ['019f0000-0000-7000-8000-000000000011'],
+											ownerCliClientId: 'owner-cli-local',
+											ownerCliRedirectUri: 'http://127.0.0.1/callback',
+											turnstile: { kind: 'deployed', siteKey: 'fixture-site-key' },
+										}),
+									}
+								: { SIGN_IN_KEY_WRAP_KEK_SLOT_A: 'malformed' }),
 						}),
 						OLD: { type: 'd1', id: '019f0000-0000-7000-8000-000000000021' },
 						RESTORED: { type: 'd1', id: '019f0000-0000-7000-8000-000000000022' },
@@ -139,10 +183,15 @@ async function workerRuntime(
 		throw error;
 	}
 }
-export async function startCustodyHost(leg: Leg): Promise<CustodyHost> {
+export async function startCustodyHost(
+	leg: Leg,
+	options: { organizationRecovery?: boolean } = {},
+): Promise<CustodyHost> {
 	const root = await mkdtemp(path.join(tmpdir(), 'signing-keys-'));
 	const start = (migrate: boolean): ReturnType<typeof nodeRuntime> =>
-		leg === 'node' ? nodeRuntime(root) : workerRuntime(root, migrate);
+		leg === 'node'
+			? nodeRuntime(root)
+			: workerRuntime(root, migrate, options.organizationRecovery === true);
 	const cleanup = (): Promise<void> => rm(root, { recursive: true, force: true });
 	try {
 		let current = await start(true);

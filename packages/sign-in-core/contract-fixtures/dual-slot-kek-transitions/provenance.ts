@@ -2,5 +2,5 @@
 export const dualSlotKekTransitionProvenance = {
 	schemaVersion: 1,
 	file: 'dual-slot-kek-transitions.json',
-	sha256: 'a11f22c70b835e887077f25278b8e28573e3ef0e497da7148db69628633a4972',
+	sha256: 'b00cfdd4ab1895873efda703c688c9f7691095e620f52deb179ec40b00f02523',
 } as const;

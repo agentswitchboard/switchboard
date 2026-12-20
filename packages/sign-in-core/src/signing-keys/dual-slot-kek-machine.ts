@@ -142,7 +142,11 @@ function bindSlot(
 			survivor = null;
 	} else {
 		const slots = command.runtimeSlotProbeProof;
-		if (!plan.bound || command.failedGeneration !== writer.generation) return 'InvalidTransition';
+		if (
+			(!plan.bound && plan.loss !== 'restore' && plan.loss !== 'secondary') ||
+			command.failedGeneration !== writer.generation
+		)
+			return 'InvalidTransition';
 		if (slots[writer.slot].kind === 'present') return 'RollbackUnsafe';
 		if (command.oppositeLiveRows > 0) {
 			if (!survivor || !matches(slots, survivor)) return 'RuntimeSlotDrift';
@@ -279,6 +283,10 @@ export function transitionDualSlotKek(state: DualSlotState, command: KekTransiti
 			return {
 				...current,
 				phase: 'steady',
+				writeFloorGeneration:
+					command.kind === 'completeRecovery'
+						? Math.max(current.writeFloorGeneration, writer.generation)
+						: current.writeFloorGeneration,
 				secondaryIdentity: null,
 				recovery: null,
 				sweepCompleted: false,

@@ -254,7 +254,7 @@ export function createOrganizationMembershipStore(props: {
 						.from(organization)
 						.leftJoin(revisions, eq(revisions.id, organization.id))
 						.where(
-							sql`${organization.fleetStampSent} IS NOT NULL OR ${organization.fleetStampSigningKeyId} IS NOT NULL`,
+							sql`${organization.fleetState} = 'ready' OR ${organization.fleetStampSent} IS NOT NULL OR ${organization.fleetStampSigningKeyId} IS NOT NULL`,
 						),
 				z.array(stampedRecord),
 			);

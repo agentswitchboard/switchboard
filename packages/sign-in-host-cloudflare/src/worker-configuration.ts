@@ -12,7 +12,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import {
 	createSignInSigningServices,
-	createOrganizationKeyChangeResign,
+	resignWithRecoveryBindings,
 	type SigningRecoveryBootstrap,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
@@ -25,6 +25,8 @@ import {
 	openSignInDatabase,
 	createD1AtomicRunner,
 } from '#sign-in-host-cloudflare/sign-in-database';
+
+import type { WorkerSlotBindings } from './worker-env-extensions';
 
 export { createD1AtomicRunner, openSignInDatabase };
 
@@ -161,7 +163,7 @@ function composeWorkerConfiguration(
 /** The fetch handler's own request preparation, for proof bundles that compose the same path. */
 export { workerClientAddressHeaders } from '#sign-in-host-cloudflare/worker-client-address';
 
-function readSlotInputs(bindings: AuthWorkerEnv): SignInSlotInputs {
+function readSlotInputs(bindings: WorkerSlotBindings): SignInSlotInputs {
 	if ('SIGN_IN_KEY_WRAP_KEKS' in bindings)
 		throw new Error(
 			'Replace SIGN_IN_KEY_WRAP_KEKS with SIGN_IN_KEY_WRAP_KEK_SLOT_A and SIGN_IN_KEY_WRAP_KEK_SLOT_B',
@@ -199,9 +201,23 @@ export function readRecoveryBootstrapConfiguration(
 			JSON.parse(bindings.SIGN_IN_RECOVERY_OPERATOR_PUBLIC_KEYS),
 		),
 		reSign: (options) =>
-			createOrganizationKeyChangeResign(
-				composeWorkerConfiguration(bindings, openFreshPrimaryDatabase),
-			)(options),
+			resignWithRecoveryBindings(
+				{
+					configuration: signInConfigurationSchema.parse(
+						JSON.parse(bindings.SIGN_IN_CONFIGURATION),
+					),
+					openDatabase: openFreshPrimaryDatabase,
+					signingKeys,
+					pqCrypto,
+					platform: {
+						...platform,
+						centralClient: createCentralLinkClient({
+							fetch: (request) => bindings.CENTRAL.fetch(request),
+						}),
+					},
+				},
+				options,
+			),
 	};
 }
 

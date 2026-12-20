@@ -212,7 +212,6 @@ export function createPairFileStore(home: string): PairFileStore {
 						keyWrapKekSlotA: {
 							kek_id: createWebSignInCapabilities().ids.nextId(),
 							generation: 1,
-
 							key_b64url: randomBytes(32).toString('base64url'),
 						},
 						secret: randomBytes(48).toString('base64'),

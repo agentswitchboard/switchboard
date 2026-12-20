@@ -3,6 +3,8 @@ import type { Writable } from 'node:stream';
 
 import {
 	createSignInStore,
+	createSignInSigningKeyCustody,
+	type SignInSlotInputs,
 	signInKekSlotSchema,
 	recoveryOperatorKeysSchema,
 	type CustodyOutcome,
@@ -26,6 +28,7 @@ import {
 	dispatchSigningRecovery,
 	createOrganizationKeyChangeResign,
 	type SignInSigningKeyAdmin,
+	type SigningRecoveryBootstrap,
 	createSignInManagementBinding,
 	createVaultAdminOperatorTokenIssuer,
 	type VaultAdminOperatorTokenIssuer,
@@ -156,6 +159,73 @@ export const nodeSignInSettingsSchema = z
 			});
 	});
 export type NodeSignInSettings = z.infer<typeof nodeSignInSettingsSchema>;
+
+function refuseLegacySlots(input: unknown): void {
+	if (input && typeof input === 'object' && 'keyWrapKeks' in input)
+		throw new Error('Replace keyWrapKeks with slotA and slotB');
+}
+function readSigningSlots(input: unknown): SignInSlotInputs {
+	refuseLegacySlots(input);
+	return z
+		.strictObject({ slotA: z.unknown().optional(), slotB: z.unknown().optional() })
+		.parse(input);
+}
+
+export interface NodeSignInRecoveryBootstrap {
+	readonly dispatch: (call: Parameters<typeof dispatchSigningRecovery>[1]) => Promise<unknown>;
+	readonly close: () => void;
+}
+
+/** Opens only the custody store. Authentication and slot inspection remain available without the HTTP host. */
+export async function openNodeSignInRecoveryBootstrap(props: {
+	readonly stateDirectory: string;
+	readonly dbIdentity: string;
+	readonly recoveryOperatorPublicKeys: unknown;
+	readonly slots: SignInSlotInputs;
+	readonly clock?: SignInClock;
+	readonly log?: (observation: SignInObservation) => void;
+	readonly reSign?: SigningRecoveryBootstrap['reSign'];
+}): Promise<NodeSignInRecoveryBootstrap> {
+	refuseLegacySlots(props);
+	const slots = readSigningSlots(props.slots);
+	const expectedDbIdentity = z.uuidv7().lowercase().parse(props.dbIdentity);
+	const recoveryOperatorPublicKeys = recoveryOperatorKeysSchema.parse(
+		props.recoveryOperatorPublicKeys,
+	);
+	const pqCrypto = createNodeSignInPqCrypto();
+	const capabilities = createWebSignInCapabilities(props.clock);
+	const opened = await openNodeSignInDatabase({
+		stateDirectory: z.string().min(1).parse(props.stateDirectory),
+	});
+	if (opened.kind !== 'available') throw new Error('Signing recovery database unavailable');
+	const { openDatabase: openFreshPrimaryDatabase, runAtomically, close } = opened.database;
+	try {
+		const platform = { ...capabilities, runAtomically, log: props.log ?? (() => undefined) };
+		const signingKeys = createSignInSigningKeyCustody({
+			slots,
+			platform,
+			pqCrypto,
+			expectedDbIdentity,
+			openFreshPrimaryDatabase,
+		});
+		const config: SigningRecoveryBootstrap = {
+			openFreshPrimaryDatabase,
+			platform,
+			signingKeys,
+			pqCrypto,
+			recoveryOperatorPublicKeys,
+			reSign:
+				props.reSign ??
+				(async () => {
+					throw new Error('Organization reconciliation is not configured');
+				}),
+		};
+		return { dispatch: (call) => dispatchSigningRecovery(config, call), close };
+	} catch (error) {
+		close();
+		throw error;
+	}
+}
 
 export interface NodeSignInHost extends NodeSignInListener {
 	readonly signingKeyAdmin: Pick<SignInSigningKeyAdmin, 'initializeEmptyStore' | 'status'>;
@@ -354,9 +424,7 @@ export async function startNodeSignInHost(props: {
 					call,
 				),
 			reloadSigningSlots(input) {
-				const next = z
-					.strictObject({ slotA: z.unknown().optional(), slotB: z.unknown().optional() })
-					.parse(input);
+				const next = readSigningSlots(input);
 				Object.assign(configuration.slots, { slotA: next.slotA, slotB: next.slotB });
 			},
 			close(): Promise<void> {

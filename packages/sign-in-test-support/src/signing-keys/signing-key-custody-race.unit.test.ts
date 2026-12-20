@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
 	createSignInSigningKeyCustody,
+	MAX_RESERVATIONS_PER_KEK_GENERATION,
 	sealSignInSigningSeed,
 	signInSchema,
 	type AtomicRunner,
@@ -11,7 +12,7 @@ import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platfo
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
@@ -263,3 +264,73 @@ it.each(['floor', 'quota'] as const)(
 		}
 	},
 );
+
+it('acknowledges the winning duplicate when another attempt consumes the last reservation', async () => {
+	const sqlite = new Database(':memory:');
+	const resume = Promise.withResolvers<void>();
+	try {
+		const options = custodyOptions(sqlite);
+		const first = createSignInSigningKeyCustody(options);
+		const late = createSignInSigningKeyCustody(options);
+		expect((await first.kekStore.initializeDualSlot(fixtureId(100))).kind).toBe('committed');
+		expect(
+			(
+				await first.genesis({
+					opId: fixtureId(5),
+					sealedSeed: await wrap(new Uint8Array(32).fill(2)),
+				})
+			).kind,
+		).toBe('committed');
+		const limit = MAX_RESERVATIONS_PER_KEK_GENERATION;
+		sqlite
+			.prepare('UPDATE sign_in_kek_generation_reservations SET reservations_committed=?')
+			.run(limit - 1);
+		const stagedKid = fixtureId(8);
+		const request = {
+			opId: fixtureId(6),
+			expectedGen: 1,
+			sealedSeed: await sealSignInSigningSeed({
+				kid: stagedKid,
+				dbIdentity,
+				pqCrypto,
+				authorizedWriteSlot: entry,
+			}),
+		};
+		const paused = Promise.withResolvers<void>();
+		const read = late.kekStore.readDualSlotState.bind(late.kekStore);
+		vi.spyOn(late.kekStore, 'readDualSlotState').mockImplementationOnce(async () => {
+			const ledger = await read();
+			paused.resolve();
+			await resume.promise;
+			return ledger;
+		});
+		const duplicate = late.stage(request);
+		await Promise.race([
+			paused.promise,
+			duplicate.then(() => {
+				throw new Error('Duplicate did not reach preflight');
+			}),
+		]);
+		const winner = await first.stage(request);
+		resume.resolve();
+		const replay = await duplicate;
+		expect(winner).toEqual({ kind: 'committed', result: { kid: stagedKid } });
+		expect(replay).toEqual({ kind: 'acknowledged-prior', result: { kid: stagedKid } });
+		expect(await first.stage({ ...request, opId: fixtureId(7) })).toEqual({
+			kind: 'guard-rejected',
+			reason: 'KekQuotaExhausted',
+		});
+		expect(await first.stage({ ...request, expectedGen: 2 })).toEqual({
+			kind: 'operation-id-reused',
+		});
+		expect(
+			sqlite
+				.prepare('SELECT reservations_committed FROM sign_in_kek_generation_reservations')
+				.all(),
+		).toEqual([{ reservations_committed: limit }]);
+		expect((await first.readFreshCustodySnapshot()).state?.keySetGeneration).toBe(2);
+	} finally {
+		resume.resolve();
+		sqlite.close();
+	}
+});

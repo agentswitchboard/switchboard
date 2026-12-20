@@ -20,6 +20,7 @@ import {
 	keyChangeSchema,
 	reSignOrganizationsForKeyChange,
 	type OrganizationKeyChangeRun,
+	type OrganizationKeyChangeOptions,
 } from '#sign-in-core/organizations/organization-key-change';
 import type { OrganizationStampRenewalProps } from '#sign-in-core/organizations/organization-stamp-renewal';
 import { organizationIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
@@ -63,15 +64,61 @@ type SigningEndpoint = ReturnType<
 	>
 >;
 
+type StatementContext = Pick<SignInSigningServices, 'signingKeys' | 'tokenSigner'> & {
+	readonly configuration: SignInConfiguration;
+	readonly platform: Pick<SignInPlatform, 'clock' | 'centralClient' | 'crypto' | 'deadlines'>;
+	readonly store: Pick<SignInStore, 'organizations' | 'organizationStamps' | 'revisionDelivery'>;
+};
+async function stampRenewalProps(
+	props: StatementContext,
+	deadline: AbortSignal,
+): Promise<Omit<OrganizationStampRenewalProps, 'organizationId'>> {
+	const { state, keys } = await props.signingKeys.readFreshCustodySnapshot();
+	const currentKey =
+		state?.dbIdentity === props.signingKeys.expectedDbIdentity && state.lifecycleMode === 'normal'
+			? keys.find((key) => key.slot === 'active')
+			: undefined;
+	return {
+		stamps: props.store.organizationStamps,
+		revisions: props.store.revisionDelivery,
+		centralClient: props.platform.centralClient,
+		clock: props.platform.clock,
+		crypto: props.platform.crypto,
+		deadline,
+		// Without a key nothing can be signed; a valid stamp still lets the call go out.
+		currentSigningKeyId: currentKey?.kid ?? '',
+		sign: async (request) => {
+			if (currentKey === undefined) throw new Error('Native organization signing key unavailable');
+			return signOrganizationStatement({
+				tokenSigner: props.tokenSigner,
+				request,
+				configuration: props.configuration,
+				clock: props.platform.clock,
+			});
+		},
+	};
+}
+
+export async function resignForKeyChange(
+	props: StatementContext,
+	options: OrganizationKeyChangeOptions,
+): Promise<OrganizationKeyChangeRun> {
+	return reSignOrganizationsForKeyChange(
+		{
+			...(await stampRenewalProps(props, new AbortController().signal)),
+			organizations: props.store.organizations,
+			startDeadline: () =>
+				props.platform.deadlines.start(
+					props.configuration.organizationStampRenewalDeadlineMilliseconds,
+				),
+		},
+		options,
+	);
+}
+
 /** Server-only dispatch gives each Fleet call's stamp guard the native signing context,
  * without an HTTP route (B2 renew-on-use, owner 9 Nov: there is no daily job). */
-export function createOrganizationStatementPlugin(
-	props: Pick<SignInSigningServices, 'signingKeys' | 'tokenSigner'> & {
-		readonly configuration: SignInConfiguration;
-		readonly platform: Pick<SignInPlatform, 'clock' | 'centralClient' | 'crypto' | 'deadlines'>;
-		readonly store: Pick<SignInStore, 'organizations' | 'organizationStamps' | 'revisionDelivery'>;
-	},
-): {
+export function createOrganizationStatementPlugin(props: StatementContext): {
 	readonly id: 'organization-statement';
 	readonly endpoints: {
 		readonly signOrganizationStatement: SigningEndpoint;
@@ -81,35 +128,6 @@ export function createOrganizationStatementPlugin(
 		readonly reSignOrganizationsForKeyChange: KeyChangeEndpoint;
 	};
 } {
-	async function stampRenewalProps(
-		deadline: AbortSignal,
-	): Promise<Omit<OrganizationStampRenewalProps, 'organizationId'>> {
-		const { state, keys } = await props.signingKeys.readFreshCustodySnapshot();
-		const currentKey =
-			state?.dbIdentity === props.signingKeys.expectedDbIdentity && state.lifecycleMode === 'normal'
-				? keys.find((key) => key.slot === 'active')
-				: undefined;
-		return {
-			stamps: props.store.organizationStamps,
-			revisions: props.store.revisionDelivery,
-			centralClient: props.platform.centralClient,
-			clock: props.platform.clock,
-			crypto: props.platform.crypto,
-			deadline,
-			// Without a key nothing can be signed; a valid stamp still lets the call go out.
-			currentSigningKeyId: currentKey?.kid ?? '',
-			sign: async (request) => {
-				if (currentKey === undefined)
-					throw new Error('Native organization signing key unavailable');
-				return signOrganizationStatement({
-					tokenSigner: props.tokenSigner,
-					request,
-					configuration: props.configuration,
-					clock: props.platform.clock,
-				});
-			},
-		};
-	}
 	return {
 		id: 'organization-statement',
 		endpoints: {
@@ -133,7 +151,7 @@ export function createOrganizationStatementPlugin(
 					);
 					try {
 						return await prepareOrganizationFleetCall({
-							...(await stampRenewalProps(deadline.signal)),
+							...(await stampRenewalProps(props, deadline.signal)),
 							centralClient: props.platform.centralClient,
 							revisions: props.store.revisionDelivery,
 							organizationId: context.body.organizationId,
@@ -151,7 +169,7 @@ export function createOrganizationStatementPlugin(
 					);
 					try {
 						return await drainDueOrganizationRevisions({
-							...(await stampRenewalProps(deadline.signal)),
+							...(await stampRenewalProps(props, deadline.signal)),
 							centralClient: props.platform.centralClient,
 							revisions: props.store.revisionDelivery,
 							organizationId: context.body.organizationId,
@@ -170,7 +188,7 @@ export function createOrganizationStatementPlugin(
 					);
 					try {
 						return await recoverForgottenOrganization({
-							...(await stampRenewalProps(deadline.signal)),
+							...(await stampRenewalProps(props, deadline.signal)),
 							organizationId: context.body.organizationId,
 						});
 					} finally {
@@ -180,18 +198,7 @@ export function createOrganizationStatementPlugin(
 			),
 			reSignOrganizationsForKeyChange: createAuthEndpoint.serverOnly(
 				{ method: 'POST', body: keyChangeSchema },
-				async (context) =>
-					reSignOrganizationsForKeyChange(
-						{
-							...(await stampRenewalProps(new AbortController().signal)),
-							organizations: props.store.organizations,
-							startDeadline: () =>
-								props.platform.deadlines.start(
-									props.configuration.organizationStampRenewalDeadlineMilliseconds,
-								),
-						},
-						context.body,
-					),
+				async (context) => resignForKeyChange(props, context.body),
 			),
 		},
 	};
