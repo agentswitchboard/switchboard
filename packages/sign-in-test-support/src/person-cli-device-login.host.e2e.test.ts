@@ -406,6 +406,50 @@ it.each([false, true])(
 	},
 );
 
+it('withholds request metadata from a signed-in non-member and refuses both decisions without changing the code', async () => {
+	const fixture = await setupFleetCli();
+	const { harness, target } = fixture;
+	try {
+		const flow = await device(fixture);
+		const pending = await flow.read();
+		expect(pending?.status).toBe('pending');
+		expect(pending?.requestUserAgent).toBe('Fixture CLI');
+
+		// An invitation permits social sign-in. It grants no membership until accepted.
+		const email = 'invited@example.invalid';
+		await inviteLocalPerson({ auth: harness.auth, database: harness.database, email });
+		const userId = await signInPeopleBrowser({ harness, email });
+		const memberships = await harness.database
+			.select({ organizationId: member.organizationId })
+			.from(member)
+			.where(eq(member.userId, userId));
+		expect(memberships).toEqual([]);
+
+		const lookup = await flow.decide('lookup');
+		expect(lookup.status).toBe(200);
+		expect(await lookup.json()).toStrictEqual({
+			kind: 'wrong-organization',
+			userCode: flow.code.user_code.replace('-', ''),
+			targetOrganizationId: target.organizationId,
+			targetOrganizationName: 'another organization',
+			canSwitch: false,
+		});
+		async function expectRefusal(action: 'approve' | 'deny'): Promise<void> {
+			const response = await flow.decide(action);
+			expect(response.status).toBe(403);
+			expect(await response.json()).toStrictEqual({
+				error: 'access_denied',
+				reason: { kind: 'notMember' },
+			});
+			expect((await flow.read())?.status).toBe('pending');
+		}
+		await expectRefusal('approve');
+		await expectRefusal('deny');
+	} finally {
+		await harness.close();
+	}
+});
+
 async function neverEnrolledDevice(fixture: FleetFixture): Promise<DeviceFlow> {
 	const { harness } = fixture;
 	const email = 'member@example.invalid';

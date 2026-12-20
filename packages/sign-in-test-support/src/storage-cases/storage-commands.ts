@@ -39,6 +39,7 @@ import {
 	readStampAfterRestart,
 	stampRestartStateSchema,
 } from '#sign-in-test-support/storage-cases/organization-stamp-restart';
+import { racePersonCliDeviceRedemption } from '#sign-in-test-support/storage-cases/person-cli-device-redemption-race';
 import { readStorageSchema } from '#sign-in-test-support/storage-cases/schema-readback';
 import type { StorageCaseContext } from '#sign-in-test-support/storage-cases/storage-case-context';
 import { runStorageCase } from '#sign-in-test-support/storage-cases/storage-case-registry';
@@ -57,6 +58,7 @@ export type RestartState = z.infer<typeof restartStateSchema>;
 export const storageCommandSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('case'), name: z.string() }),
 	z.strictObject({ kind: z.literal('device-code-constraints') }),
+	z.strictObject({ kind: z.literal('person-cli-device-redemption-race') }),
 	z.strictObject({ kind: z.literal('seed-baseline') }),
 	z.strictObject({ kind: z.literal('read-upgrade') }),
 	z.strictObject({
@@ -116,6 +118,8 @@ export async function executeStorageCommand(
 			return seedBaselineUpgrade(context);
 		case 'read-upgrade':
 			return readBaselineUpgrade(context);
+		case 'person-cli-device-redemption-race':
+			return racePersonCliDeviceRedemption(context);
 		case 'device-redemption-race':
 			return raceNativeDeviceRedemption(context, command.schedule);
 		case 'seed-device-code-0004':
