@@ -6,7 +6,16 @@ import { describe, expect, it } from 'vitest';
 
 const ciWorkflowPath = '.github/workflows/ci.yml';
 const nightlyWorkflowPath = '.github/workflows/nightly-node-parity.yml';
-const requiredCiLanes = ['validation', 'e2e-host', 'e2e-host-node-parity'] as const;
+const nodeActionPath = '.github/actions/setup-agent-vm/action.yml';
+const ciLanes = [
+	'validation',
+	'build-workspace',
+	'e2e-host',
+	'e2e-host-node-parity',
+	'e2e-main-smoke',
+] as const;
+const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+const artifactName = 'workspace-build-${{ github.run_id }}-${{ github.run_attempt }}';
 
 async function readRepositoryFile(relativePath: string): Promise<string> {
 	return await readFile(path.join(process.cwd(), relativePath), 'utf8');
@@ -65,23 +74,7 @@ function extractStepBlocks(jobSection: string): readonly string[] {
 	const stepsIndex = jobSection.indexOf('    steps:\n');
 	expect(stepsIndex, 'missing steps block').toBeGreaterThan(-1);
 	const stepsBody = jobSection.slice(stepsIndex + '    steps:\n'.length);
-	const blocks: string[] = [];
-	let currentLines: string[] = [];
-
-	for (const line of stepsBody.split('\n')) {
-		if (line.startsWith('      - ')) {
-			if (currentLines.length > 0) {
-				blocks.push(currentLines.join('\n'));
-			}
-			currentLines = [line];
-		} else if (currentLines.length > 0) {
-			currentLines.push(line);
-		}
-	}
-	if (currentLines.length > 0) {
-		blocks.push(currentLines.join('\n'));
-	}
-	return blocks;
+	return stepsBody.split(/\n(?=      - )/u);
 }
 
 function assertNoConditionalWaitSteps(jobSection: string, jobId: string): void {
@@ -102,7 +95,7 @@ function requireNamedStep(jobSection: string, name: string): string {
 	return step;
 }
 
-function assertNodeE2eWaitSteps(jobSection: string, jobId: string): void {
+function assertE2eWaitSteps(jobSection: string, jobId: string): void {
 	assertNoConditionalWaitSteps(jobSection, jobId);
 	const waitSteps = extractStepBlocks(jobSection).flatMap((block) => {
 		const match = /^      - wait: (.+)$/mu.exec(block);
@@ -145,46 +138,12 @@ function extractRunBlockScript(jobSection: string, yamlStyle: '|' | '>-' = '|'):
 	return lines.join('\n');
 }
 
-function evaluateCheckGateResults(
-	aggregateSection: string,
-	laneResults: Readonly<Record<string, string>>,
-): boolean {
-	const resultsBlockMatch = /results=\(([\s\S]*?)\n\s+\)/u.exec(aggregateSection);
-	expect(resultsBlockMatch, 'missing results array in check job').not.toBeNull();
-	const rawEntries = [
-		...(resultsBlockMatch?.[1] ?? '').matchAll(/"([a-z0-9-]+)=\$\{([A-Z0-9_]+)\}"/gu),
-	];
-	expect(rawEntries.map(([, laneName]) => laneName)).toEqual(requiredCiLanes);
-
-	// Pin the exact extracted Bash script body so no syntax, quoting, or exit-status drift can slip in.
-	expect(extractRunBlockScript(aggregateSection)).toBe(
-		[
-			'set -euo pipefail',
-			'results=(',
-			'  "validation=${VALIDATION_RESULT}"',
-			'  "e2e-host=${E2E_HOST_RESULT}"',
-			'  "e2e-host-node-parity=${E2E_HOST_NODE_PARITY_RESULT}"',
-			')',
-			'printf \'%s\\n\' "${results[@]}"',
-			'for result in "${results[@]}"; do',
-			'  if [[ "${result##*=}" != success ]]; then',
-			'    echo "CI lane did not pass: ${result}" >&2',
-			'    exit 1',
-			'  fi',
-			'done',
-		].join('\n'),
+function assertChromiumCache(step: string, operation: 'restore' | 'save'): void {
+	expect(step).toContain(
+		`uses: actions/cache/${operation}@0057852bfaa89a56745cba8c7296529d2fc39830`,
 	);
-
-	for (const [, laneName, envVarName] of rawEntries) {
-		if (laneName === undefined || envVarName === undefined) {
-			return false;
-		}
-		expect(aggregateSection).toContain(`${envVarName}: \${{ needs.${laneName}.result }}`);
-		if (laneResults[laneName] !== 'success') {
-			return false;
-		}
-	}
-	return true;
+	expect(step).toContain('path: .cache/ms-playwright');
+	expect(step).toContain('key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell');
 }
 
 describe('Switchboard CI workflow topology', () => {
@@ -201,7 +160,7 @@ describe('Switchboard CI workflow topology', () => {
 	it('runs a single validation job using an unconditional step-level background/wait/wait-all DAG', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
 		expect(workflow).not.toMatch(/^\s+validation-(?:static|unit|integration):/mu);
-		const validation = sliceJobSection(workflow, 'validation', 'e2e-host');
+		const validation = sliceJobSection(workflow, 'validation', 'build-workspace');
 
 		expect(validation).toContain('name: Validation');
 		expect(validation).toContain('timeout-minutes: 15');
@@ -218,30 +177,21 @@ describe('Switchboard CI workflow topology', () => {
 			expect(validation).toContain(`run: ${command}`);
 		}
 
-		// Step-level DAG ordering:
-		// setup-python (bg) || setup-agent-vm -> wait: setup-python
-		// -> python-tests (bg) || pnpm check -> wait: python-tests
-		// -> integration-tests (bg) || pnpm test:unit -> wait-all:
-		const setupPython = validation.indexOf('      - name: Set up Python workspace');
-		const setupNode = validation.indexOf('      - name: Set up Node workspace');
-		const waitSetupPython = validation.indexOf('      - wait: setup-python');
-		const pythonTests = validation.indexOf('      - name: Host Python tests');
-		const qualityChecks = validation.indexOf('      - name: Quality checks');
-		const waitPythonTests = validation.indexOf('      - wait: python-tests');
-		const integrationTests = validation.indexOf('      - name: Integration tests');
-		const unitTests = validation.indexOf('      - name: Unit tests');
-		const waitAll = validation.indexOf('      - wait-all:');
-
-		expect(setupPython).toBeGreaterThan(-1);
-		expect(setupNode).toBeGreaterThan(setupPython);
-		expect(waitSetupPython).toBeGreaterThan(setupNode);
-		expect(pythonTests).toBeGreaterThan(waitSetupPython);
-		expect(qualityChecks).toBeGreaterThan(pythonTests);
-		expect(waitPythonTests).toBeGreaterThan(qualityChecks);
-		expect(integrationTests).toBeGreaterThan(waitPythonTests);
-		expect(unitTests).toBeGreaterThan(integrationTests);
-		expect(waitAll).toBeGreaterThan(unitTests);
-
+		expect(
+			extractStepBlocks(validation)
+				.slice(1)
+				.map((step) => step.split('\n')[0]?.trim()),
+		).toEqual([
+			'- name: Set up Python workspace',
+			'- name: Set up Node workspace',
+			'- wait: setup-python',
+			'- name: Host Python tests',
+			'- name: Quality checks',
+			'- wait: python-tests',
+			'- name: Integration tests',
+			'- name: Unit tests',
+			'- wait-all:',
+		]);
 		expect(validation).toContain('        id: setup-python\n        background: true');
 		expect(validation).toContain('        id: python-tests\n        background: true');
 		expect(validation).toContain('        id: integration-tests\n        background: true');
@@ -249,68 +199,21 @@ describe('Switchboard CI workflow topology', () => {
 		expect(validation).not.toMatch(/continue-on-error|--exclude|--retry/u);
 	});
 
-	it('shards e2e-host across 3 runners on a single shard matrix axis with unconditional wait steps', async () => {
+	it('shards e2e-host across five runners on a single shard matrix axis with unconditional wait steps', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
 		const host = sliceJobSection(workflow, 'e2e-host', 'e2e-host-node-parity');
 
-		expect(host).toContain('name: E2E (host ${{ matrix.shard }}/3)');
+		expect(host).toContain('name: E2E (host ${{ matrix.shard }}/5)');
 		expect(host).toContain('timeout-minutes: 35');
 		expect(host).toContain('fail-fast: false');
 		expect(extractMatrixKeys(host)).toEqual(['shard']);
-		expect(parseE2eMatrixShards(host)).toEqual([1, 2, 3]);
+		expect(parseE2eMatrixShards(host)).toEqual([1, 2, 3, 4, 5]);
 		expect(host).not.toMatch(/host-docker|vm-mediation/u);
 		expect(host).not.toMatch(/^\s+SIGN_IN_TEST_HOST:/mu);
 		expect(host).toContain('uses: ./.github/actions/setup-agent-vm');
 		expect(host).not.toContain('setup-system-packages');
 		expect(host).not.toContain('uses: ./.github/actions/setup-python-workspace');
 		expect(host).not.toContain('native-browser-click.host.e2e.test.ts');
-
-		// Step-level DAG ordering:
-		// restore-chromium (bg) || setup-agent-vm -> wait: restore-chromium
-		// -> chromium (bg) || (restore-build -> conditional pnpm build) -> wait: chromium -> playwright --version -> Run E2E shard
-		const restoreChromium = host.indexOf('      - name: Restore Chromium');
-		const setupNode = host.indexOf('      - name: Set up Node workspace');
-		const waitRestoreChromium = host.indexOf('      - wait: restore-chromium');
-		const chromiumInstall = host.indexOf('      - name: Install Chromium for Playwright');
-		const restoreBuild = host.indexOf('      - name: Restore workspace build');
-		const buildWorkspace = host.indexOf('      - name: Build workspace');
-		const waitChromium = host.indexOf('      - wait: chromium');
-		const recordVersion = host.indexOf('      - name: Record browser version');
-		const runShard = host.indexOf('      - name: Run E2E shard');
-
-		expect(restoreChromium).toBeGreaterThan(-1);
-		expect(setupNode).toBeGreaterThan(restoreChromium);
-		expect(waitRestoreChromium).toBeGreaterThan(setupNode);
-		expect(chromiumInstall).toBeGreaterThan(waitRestoreChromium);
-		expect(restoreBuild).toBeGreaterThan(chromiumInstall);
-		expect(buildWorkspace).toBeGreaterThan(restoreBuild);
-		expect(waitChromium).toBeGreaterThan(buildWorkspace);
-		expect(recordVersion).toBeGreaterThan(waitChromium);
-		expect(runShard).toBeGreaterThan(recordVersion);
-
-		const stepBlocks = extractStepBlocks(host);
-		const restoreBuildBlock = stepBlocks.find((block) =>
-			block.startsWith('      - name: Restore workspace build\n'),
-		);
-		expect(restoreBuildBlock, 'missing Restore workspace build step').toBeDefined();
-		expect(restoreBuildBlock).toContain('        id: restore-build');
-		expect(restoreBuildBlock).toContain(
-			'        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4',
-		);
-		expect(restoreBuildBlock).toContain('packages/*/dist');
-		expect(restoreBuildBlock).toContain('packages/oauth-approval-ui/__generated__');
-		expect(restoreBuildBlock).toContain('packages/sign-in-core/__generated__');
-		expect(restoreBuildBlock).toContain(
-			"          key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'tsconfig*.json', 'packages/**', '!packages/**/node_modules/**') }}",
-		);
-		expect(restoreBuildBlock).not.toContain('restore-keys:');
-
-		const buildWorkspaceBlock = stepBlocks.find((block) =>
-			block.startsWith('      - name: Build workspace\n'),
-		);
-		expect(buildWorkspaceBlock, 'missing Build workspace step').toBeDefined();
-		expect(buildWorkspaceBlock).toContain("if: steps.restore-build.outputs.cache-hit != 'true'");
-		expect(buildWorkspaceBlock).toContain('run: pnpm build');
 
 		expect(host).toContain('        id: restore-chromium\n        background: true');
 		expect(host).toContain('        id: chromium\n        background: true');
@@ -322,7 +225,7 @@ describe('Switchboard CI workflow topology', () => {
 			'pnpm --filter ./packages/sign-in-test-support exec playwright --version',
 		);
 		expect(host).toContain(
-			'pnpm exec vitest run --config vitest.config.ts --project e2e-host\n          --shard=${{ matrix.shard }}/3',
+			'pnpm exec vitest run --config vitest.config.ts --project e2e-host\n          --shard=${{ matrix.shard }}/5',
 		);
 		expect(host).toContain('--reporter=default --reporter=json');
 		expect(host).toContain(
@@ -340,31 +243,200 @@ describe('Switchboard CI workflow topology', () => {
 		expect(workflow).not.toContain('setup-system-packages');
 	});
 
-	it('keeps the PR topology at six jobs with one focused Node parity lane', async () => {
+	it('requires validation, five shards and Node parity on all PRs, with smoke only on main pushes', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
-		const jobIds = parseTopLevelJobIds(workflow);
-		expect(jobIds).toEqual([...requiredCiLanes, 'check']);
-
-		const host = sliceJobSection(workflow, 'e2e-host', 'e2e-host-node-parity');
-		expect(extractMatrixKeys(host)).toEqual(['shard']);
-		const shardCount = parseE2eMatrixShards(host).length;
-		const totalContainers = jobIds.length - 1 + shardCount;
-		expect(shardCount).toBe(3);
-		expect(totalContainers).toBe(6);
-		for (const [jobId, nextJobId] of [
-			['validation', 'e2e-host'],
-			['e2e-host-node-parity', 'check'],
-			['check', undefined],
-		] as const) {
-			expect(sliceJobSection(workflow, jobId, nextJobId)).not.toMatch(/^      matrix:/mu);
+		expect(parseTopLevelJobIds(workflow)).toEqual([...ciLanes, 'check']);
+		expect(workflow).toContain(
+			'on:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\n\n',
+		);
+		for (const [index, lane] of ciLanes.entries()) {
+			const job = sliceJobSection(workflow, lane, ciLanes[index + 1] ?? 'check');
+			if (lane !== 'e2e-host') expect(job).not.toMatch(/^      matrix:/mu);
+			if (lane === 'build-workspace') {
+				expect(job).not.toMatch(/^    (?:if|needs):/mu);
+			} else {
+				const condition = lane === 'e2e-main-smoke' ? mainPush : "github.event_name != 'push'";
+				expect(job).toContain(`\n    if: ${condition}\n`);
+			}
+			expect(job).not.toContain('continue-on-error');
+			expect(requireNamedStep(job, 'Set up Node workspace')).toContain("build: 'false'");
 		}
+		expect(sliceJobSection(workflow, 'check')).not.toMatch(/^      matrix:/mu);
+	});
+
+	it('archives the build with executable modes and exports the artifact name and checksum', async () => {
+		const workflow = await readRepositoryFile(ciWorkflowPath);
+		const build = sliceJobSection(workflow, 'build-workspace', 'e2e-host');
+		expect(workflow.match(/pnpm build/gu)).toHaveLength(1);
+		const compile = requireNamedStep(build, 'Build workspace');
+		expect(compile).toContain('run: pnpm build');
+		expect(compile).not.toContain('if:');
+		const archive = requireNamedStep(build, 'Package workspace build');
+		expect(build.indexOf(archive)).toBeGreaterThan(build.indexOf(compile));
+		expect(archive).not.toContain('if:');
+		expect(archive).toContain('id: package_build\n');
+		expect(extractRunBlockScript(archive).split('\n')).toEqual([
+			'set -euo pipefail',
+			'tar --zstd -cf "${RUNNER_TEMP}/workspace-build.tar.zst" \\',
+			'  packages/*/dist \\',
+			'  packages/oauth-approval-ui/__generated__ \\',
+			'  packages/sign-in-core/__generated__',
+			'build_sha512=$(sha512sum "${RUNNER_TEMP}/workspace-build.tar.zst" | awk \'{print $1}\')',
+			'printf \'build_sha512=%s\\n\' "$build_sha512" >> "${GITHUB_OUTPUT}"',
+		]);
+		const upload = requireNamedStep(build, 'Upload workspace build');
+		expect(build.indexOf(upload)).toBeGreaterThan(build.indexOf(archive));
+		expect(build).toContain(`    outputs:\n      artifact-name: ${artifactName}\n`);
+		expect(build).toContain(
+			'      build_sha512: ${{ steps.package_build.outputs.build_sha512 }}\n',
+		);
+		expect(upload).toContain('uses: actions/upload-artifact@');
+		expect(upload).not.toContain('if:');
+		expect(upload).toContain(`name: ${artifactName}\n`);
+		expect(upload).toContain('if-no-files-found: error');
+		expect(upload).toContain('retention-days: 1\n');
+		expect(upload).toContain('path: ${{ runner.temp }}/workspace-build.tar.zst\n');
+		expect(upload).toContain('compression-level: 0\n');
+	});
+
+	it.each([
+		['e2e-host', 'e2e-host-node-parity', 'Run E2E shard'],
+		['e2e-host-node-parity', 'e2e-main-smoke', 'Run focused Node/SQLite parity E2E'],
+		['e2e-main-smoke', 'check', 'Run main smoke'],
+	])(
+		'%s verifies the archive before extraction and checks the CLI is executable before tests',
+		async (lane, nextLane, testName) => {
+			const workflow = await readRepositoryFile(ciWorkflowPath);
+			const job = sliceJobSection(workflow, lane, nextLane);
+			expect(job).toContain('\n    needs: build-workspace\n');
+			expect(job).toContain(
+				'PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright',
+			);
+			const steps = extractStepBlocks(job)
+				.slice(1)
+				.map((step) => step.split('\n')[0]?.trim());
+			expect(steps.slice(0, 8)).toEqual([
+				'- name: Restore Chromium',
+				'- name: Set up Node workspace',
+				'- wait: restore-chromium',
+				'- name: Install Chromium for Playwright',
+				'- name: Download workspace build',
+				'- name: Verify and extract workspace build',
+				'- wait: chromium',
+				'- name: Record browser version',
+			]);
+			expect(steps.indexOf(`- name: ${testName}`)).toBeGreaterThan(7);
+			const restore = requireNamedStep(job, 'Restore Chromium');
+			assertChromiumCache(restore, 'restore');
+			expect(restore).not.toContain('if:');
+			expect(requireNamedStep(job, 'Install Chromium for Playwright')).toContain(
+				'playwright install --with-deps --only-shell chromium',
+			);
+			const download = requireNamedStep(job, 'Download workspace build');
+			expect(download).toContain('uses: actions/download-artifact@');
+			expect(download).toContain('name: ${{ needs.build-workspace.outputs.artifact-name }}\n');
+			expect(download).toContain('path: ${{ runner.temp }}\n');
+			expect(download).not.toContain('if:');
+			const extract = requireNamedStep(job, 'Verify and extract workspace build');
+			expect(extract).not.toContain('if:');
+			expect(extract).toContain(
+				'BUILD_SHA512: ${{ needs.build-workspace.outputs.build_sha512 }}\n',
+			);
+			expect(extractRunBlockScript(extract).split('\n')).toEqual([
+				'set -euo pipefail',
+				'trap \'rm -f "${RUNNER_TEMP}/workspace-build.tar.zst"\' EXIT',
+				'printf \'%s  %s\\n\' "$BUILD_SHA512" "${RUNNER_TEMP}/workspace-build.tar.zst" | sha512sum --check -',
+				'tar --zstd -xf "${RUNNER_TEMP}/workspace-build.tar.zst"',
+				'test -x packages/sign-in-host-node/dist/cli/sign-in-host-node.js',
+			]);
+			const run = requireNamedStep(job, testName);
+			expect(run).toContain("AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'\n");
+			expect(run).not.toContain('if:');
+			expect(job.indexOf(extract)).toBeLessThan(job.indexOf(run));
+			expect(job).not.toMatch(/pnpm build|restore-build|--exclude|--retry/u);
+			assertE2eWaitSteps(job, lane);
+		},
+	);
+
+	it('allows only the main push build to save the pnpm store on cache misses', async () => {
+		const workflow = await readRepositoryFile(ciWorkflowPath);
+		const action = await readRepositoryFile(nodeActionPath);
+		const build = sliceJobSection(workflow, 'build-workspace', 'e2e-host');
+		expect(workflow + action).not.toMatch(/actions\/cache@|^\s+cache:/mu);
+		expect(workflow.match(/save-pnpm-cache:/gu)).toHaveLength(1);
+		expect(requireNamedStep(build, 'Set up Node workspace')).toContain("save-pnpm-cache: 'true'");
+		expect(action).toMatch(/  save-pnpm-cache:\n(?:    .+\n)*    default: 'false'/u);
+		expect(action).toContain(
+			'id: pnpm-store\n      shell: bash\n      run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"',
+		);
+		expect(action).toContain(
+			"if: inputs.build == 'true'\n      shell: bash\n      run: pnpm build",
+		);
+		expect(action.match(/actions\/cache\/save@/gu)).toHaveLength(1);
+		const storeKey = "${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}";
+		const restore = action.slice(
+			action.indexOf('    - name: Restore pnpm store'),
+			action.indexOf('    - name: Install Node workspace'),
+		);
+		expect(restore).toContain('id: restore-pnpm');
+		expect(restore).not.toContain('if:');
+		expect(restore).toContain('uses: actions/cache/restore@');
+		expect(restore).toContain('restore-keys: ${{ runner.os }}-pnpm-store-');
+		const save =
+			action.slice(action.indexOf('    - name: Save pnpm store')).split('\n    - ')[0] ?? '';
+		expect(save).toContain('uses: actions/cache/save@');
+		expect(save).toContain(
+			`if: ${mainPush} && steps.restore-pnpm.outputs.cache-hit != 'true' && inputs.save-pnpm-cache == 'true'\n`,
+		);
+		for (const step of [restore, save]) {
+			expect(step).toContain('path: ${{ steps.pnpm-store.outputs.path }}');
+			expect(step).toContain(`key: ${storeKey}\n`);
+		}
+	});
+
+	it('warms and saves Chromium once on a main push cache miss', async () => {
+		const workflow = await readRepositoryFile(ciWorkflowPath);
+		const build = sliceJobSection(workflow, 'build-workspace', 'e2e-host');
+		expect(build).toContain(
+			'PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright',
+		);
+		expect(workflow.match(/actions\/cache\/save@/gu)).toHaveLength(1);
+		const warm = requireNamedStep(build, 'Restore Chromium');
+		assertChromiumCache(warm, 'restore');
+		expect(warm).toContain('id: restore-chromium');
+		expect(warm).toContain(`if: ${mainPush}\n`);
+		const install = requireNamedStep(build, 'Warm Chromium cache');
+		expect(install).toContain('playwright install --only-shell chromium');
+		const save = requireNamedStep(build, 'Save Chromium');
+		assertChromiumCache(save, 'save');
+		for (const step of [install, save]) {
+			expect(step).toContain(
+				`if: ${mainPush} && steps.restore-chromium.outputs.cache-hit != 'true'\n`,
+			);
+		}
+		expect(build.indexOf(install)).toBeGreaterThan(build.indexOf(warm));
+		expect(build.indexOf(save)).toBeGreaterThan(build.indexOf(install));
+	});
+
+	it('smokes passkey sign-in and management boundaries on the default host', async () => {
+		const workflow = await readRepositoryFile(ciWorkflowPath);
+		const smoke = sliceJobSection(workflow, 'e2e-main-smoke', 'check');
+		expect(smoke).not.toContain('SIGN_IN_TEST_HOST');
+		expect(
+			extractRunBlockScript(requireNamedStep(smoke, 'Run main smoke'), '>-').split('\n'),
+		).toEqual([
+			'pnpm exec vitest run --config vitest.config.ts --project e2e-host',
+			'packages/sign-in-test-support/src/people-passkey-sign-in.host.e2e.test.ts',
+			'packages/sign-in-test-support/src/management-boundaries.host.e2e.test.ts',
+		]);
 	});
 
 	it('runs the five focused Node/SQLite host suites with unconditional waits and scoped artifacts', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
-		const node = sliceJobSection(workflow, 'e2e-host-node-parity', 'check');
+		const node = sliceJobSection(workflow, 'e2e-host-node-parity', 'e2e-main-smoke');
 		const run = requireNamedStep(node, 'Run focused Node/SQLite parity E2E');
 		const browserComponents = requireNamedStep(node, 'Browser component tests');
+		expect(browserComponents).not.toContain('if:');
 		expect(browserComponents).toContain('\n        run: pnpm test:browser');
 		expect(node.indexOf('      - name: Browser component tests')).toBeGreaterThan(
 			node.indexOf('      - name: Record browser version'),
@@ -385,7 +457,9 @@ describe('Switchboard CI workflow topology', () => {
 			'--reporter=default --reporter=json',
 			'--outputFile.json=${{ runner.temp }}/e2e-host-node-parity.json',
 		]);
-		assertNodeE2eWaitSteps(node, 'e2e-host-node-parity');
+		expect(node.indexOf(requireNamedStep(node, 'Verify and extract workspace build'))).toBeLessThan(
+			node.indexOf(browserComponents),
+		);
 		assertArtifactStep(node, {
 			name: 'Upload node parity timing report',
 			condition: 'always()',
@@ -400,12 +474,12 @@ describe('Switchboard CI workflow topology', () => {
 		});
 	});
 
-	it('requires all three CI lanes to succeed and rejects failure, cancelled, or skipped', async () => {
+	it('rejects failure and cancellation everywhere and permits only event-specific skips', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
 		const aggregate = sliceJobSection(workflow, 'check');
 
 		expect(aggregate).toContain('name: check');
-		expect(aggregate).toContain('if: always()');
+		expect(aggregate).toContain('\n    if: always()\n');
 		expect(aggregate).toContain('timeout-minutes: 5');
 		const needs = /^    needs:\n((?:      - [a-z0-9-]+\n)+)/mu.exec(aggregate);
 		expect(
@@ -413,26 +487,77 @@ describe('Switchboard CI workflow topology', () => {
 				?.trimEnd()
 				.split('\n')
 				.map((line) => line.slice('      - '.length)),
-		).toEqual(requiredCiLanes);
+		).toEqual(ciLanes);
 		expect(aggregate).not.toMatch(/continue-on-error/u);
 		expect(workflow).not.toMatch(/e2e-image-cache:|e2e-vm:|python:test:hermes|test:e2e:inventory/u);
 
-		const outcomes = ['success', 'failure', 'cancelled', 'skipped'] as const;
-		for (const validationOutcome of outcomes) {
-			for (const hostOutcome of outcomes) {
-				for (const nodeOutcome of outcomes) {
-					const passed = evaluateCheckGateResults(aggregate, {
-						validation: validationOutcome,
-						'e2e-host': hostOutcome,
-						'e2e-host-node-parity': nodeOutcome,
-					});
-					expect(passed).toBe(
-						validationOutcome === 'success' &&
-							hostOutcome === 'success' &&
-							nodeOutcome === 'success',
-					);
-				}
+		const gate = requireNamedStep(aggregate, 'Require CI lanes to pass');
+		expect(gate).not.toMatch(/^        if:/mu);
+		for (const lane of ciLanes) {
+			const variable = lane.toUpperCase().replaceAll('-', '_');
+			expect(gate).toContain(`${variable}_RESULT: \${{ needs.${lane}.result }}\n`);
+		}
+		// Unit tests stay process-local. Pin the complete Bash allowlist, including the default refusal.
+		expect(extractRunBlockScript(gate)).toBe(
+			[
+				'set -euo pipefail',
+				'results=(',
+				'  "validation=${VALIDATION_RESULT}"',
+				'  "build-workspace=${BUILD_WORKSPACE_RESULT}"',
+				'  "e2e-host=${E2E_HOST_RESULT}"',
+				'  "e2e-host-node-parity=${E2E_HOST_NODE_PARITY_RESULT}"',
+				'  "e2e-main-smoke=${E2E_MAIN_SMOKE_RESULT}"',
+				')',
+				'printf \'%s\\n\' "${results[@]}"',
+				'for result in "${results[@]}"; do',
+				'  case "$result" in',
+				'    *=success) continue ;;',
+				'    validation=skipped|e2e-host=skipped|e2e-host-node-parity=skipped)',
+				'      if [[ "$GITHUB_EVENT_NAME" == push ]]; then continue; fi ;;',
+				'    e2e-main-smoke=skipped)',
+				'      if [[ "$GITHUB_EVENT_NAME" != push ]]; then continue; fi ;;',
+				'  esac',
+				'  echo "CI lane did not pass: ${result}" >&2',
+				'  exit 1',
+				'done',
+			].join('\n'),
+		);
+	});
+
+	it.each([
+		{
+			event: 'pull_request',
+			required: ['validation', 'build-workspace', 'e2e-host', 'e2e-host-node-parity'],
+		},
+		{ event: 'push', required: ['build-workspace', 'e2e-main-smoke'] },
+	])('requires success from every mandatory lane on $event', async ({ event, required }) => {
+		const workflow = await readRepositoryFile(ciWorkflowPath);
+		const script = extractRunBlockScript(sliceJobSection(workflow, 'check'));
+		const skipCases = script.matchAll(
+			/^    ([a-z0-9=|-]+)\)\n      if \[\[ "\$GITHUB_EVENT_NAME" (==|!=) push \]\]; then continue; fi ;;/gmu,
+		);
+		const allowedSkips = new Set<string>();
+		for (const [, patterns, operator] of skipCases) {
+			if ((operator === '==') === (event === 'push')) {
+				for (const pattern of patterns?.split('|') ?? []) allowedSkips.add(pattern);
 			}
+		}
+		const outcomes = ['success', 'failure', 'cancelled', 'skipped'];
+		const combinations = ciLanes.reduce<string[][]>(
+			(rows) => rows.flatMap((row) => outcomes.map((value) => [...row, value])),
+			[[]],
+		);
+		for (const results of combinations) {
+			const allowed = ciLanes.every(
+				(lane, index) =>
+					results[index] === 'success' || allowedSkips.has(`${lane}=${results[index]}`),
+			);
+			const expected = ciLanes.every(
+				(lane, index) =>
+					results[index] === 'success' ||
+					(results[index] === 'skipped' && !required.includes(lane)),
+			);
+			expect(allowed, results.join(', ')).toBe(expected);
 		}
 	});
 
@@ -458,7 +583,7 @@ describe('Switchboard CI workflow topology', () => {
 			'--reporter=default --reporter=json',
 			'--outputFile.json=${{ runner.temp }}/e2e-host-node-shard-${{ matrix.shard }}.json',
 		]);
-		assertNodeE2eWaitSteps(node, 'e2e-host-node');
+		assertE2eWaitSteps(node, 'e2e-host-node');
 		assertArtifactStep(node, {
 			name: 'Upload shard timing report',
 			condition: 'always()',
