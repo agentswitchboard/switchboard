@@ -27,7 +27,11 @@ Switchboard is a pnpm TypeScript monorepo with an existing uv Python SDK. Read t
 
 Whose standards: this repository's own. Follow [.cursor/rules/ts-rules.md](.cursor/rules/ts-rules.md), [.cursor/rules/monorepo-rules.md](.cursor/rules/monorepo-rules.md), the checked-in tool configuration, and existing package conventions. Preserve existing import aliases and test placement when editing a module. Use narrow types, explicit function parameters and return types, discriminated unions and schema-derived boundary types. Never add `any`, unchecked casts, lint suppressions or real-time sleeps to make a check pass.
 
+**Dependency injection and portable cores (D175).** Keep domain and protocol logic portable in `sign-in-core`, `tool-host-core`, `tool-vault-core`, `tool-engine`, `tool-access` and `state-machine-core`. The Node and Cloudflare hosts and `sign-in-platform-web` inject clocks, IDs, cryptography, storage transactions and HTTP clients through ports. Keep runtime imports in those adapters.
+
 ## Boundaries
+
+- **Post-quantum cryptography (D130, D169).** Use ML-DSA-65 (32-byte FIPS 204 seeds and explicit `alg` and `kid` headers), ML-KEM-768 in hybrid TLS 1.3 (`X25519MLKEM768`), AES-256-GCM and SHA-512, HKDF-SHA512 and HMAC-SHA512 on Switchboard-controlled surfaces. Reject new Ed25519/EdDSA, ECDSA (P-256/P-384), RSA, SHA-256 signing or integrity digests, and `ring`. Limit exceptions to documented external requirements (D169 Web Push VAPID ES256/P-256 with its mitigations, PKCE S256, DPoP `jkt` and `ath`, WebAuthn) and tracked pre-PQ2 compatibility pending removal.
 
 - Preserve public protocol literals, exports, package names, and producer-owned fixture objects unless their contract change is explicitly agreed.
 - Keep new runtime dependencies and changes to persisted formats, ownership or security boundaries subject to maintainer review.
@@ -55,6 +59,8 @@ Unit tests use `*.unit.test.ts` or `*.unit.spec.ts`; integration tests use `*.in
 The [verify-auth recipe](.agents/skills/verify-auth/SKILL.md) describes local sign-in journeys on Node and workerd, their prerequisites, evidence, and limits. Report the tested source, command, exit code and pass/fail/skip counts; name unavailable platform prerequisites. Local fixtures do not establish hosted identity or live-provider acceptance.
 
 ## Reviews, automations, and skills
+
+Before judging any diff, every reviewer (Claude, OpenAI, Gemini or human) must load `AGENTS.md`, [REVIEW.md](REVIEW.md) and the entire [review-switchboard](.agents/skills/review-switchboard/SKILL.md) skill, including its references, from the destination commit before the change's own commits (`<policy-revision>`). Follow “Where the rules are read from” in that copy of `REVIEW.md`.
 
 - Read [REVIEW.md](REVIEW.md) before opening a PR, preparing proof, or reviewing a diff. It defines the merge bar, blocking invariants, and changed-path routing to the checklists in [review-switchboard](.agents/skills/review-switchboard/SKILL.md). For PR review, follow REVIEW.md "Where the rules are read from".
 - Read [AUTOMATIONS.md](AUTOMATIONS.md) when checking CI, investigating a PR or nightly failure, editing `.github/workflows/`, or deciding which evidence PR CI supplies and which behavior still needs local dual-host proof.
