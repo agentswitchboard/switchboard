@@ -39,6 +39,12 @@ import {
 /** An active member of one organization, as the workspace Add member lookup releases them. */
 export type ActiveOrganizationMember = z.infer<typeof workspaceMemberCandidateSchema>;
 
+const fleetOrganizationSchema = z.strictObject({
+	id: organizationIdSchema,
+	fleetState: z.enum(['settingUp', 'ready']),
+});
+export type FleetOrganization = Readonly<z.infer<typeof fleetOrganizationSchema>>;
+
 export interface OrganizationMembershipRecords extends OrganizationProvisioningStore {
 	readonly readPersonMembershipFacts: (request: {
 		readonly organizationId: OrganizationId;
@@ -57,6 +63,7 @@ export interface OrganizationMembershipRecords extends OrganizationProvisioningS
 		readonly email: string;
 	}) => Promise<SignInStoreResult<ActiveOrganizationMember | null>>;
 	readonly readyOrganizationIds: () => Promise<SignInStoreResult<readonly OrganizationId[]>>;
+	readonly allOrganizationIds: () => Promise<SignInStoreResult<readonly FleetOrganization[]>>;
 	readonly readMemberRole: (request: {
 		readonly organizationId: OrganizationId;
 		readonly personId: PersonId;
@@ -223,6 +230,16 @@ export function createOrganizationMembershipStore(props: {
 				workspaceMemberCandidateSchema.nullable(),
 			);
 		},
+		allOrganizationIds(): Promise<SignInStoreResult<readonly FleetOrganization[]>> {
+			return readStoreValue(
+				async () =>
+					openDatabase()
+						.select({ id: organization.id, fleetState: organization.fleetState })
+						.from(organization)
+						.orderBy(asc(organization.id)),
+				z.array(fleetOrganizationSchema),
+			);
+		},
 		async readyOrganizationIds(): Promise<SignInStoreResult<readonly OrganizationId[]>> {
 			const rows = await readStoreValue(
 				async () =>
@@ -281,7 +298,7 @@ export function createOrganizationMembershipStore(props: {
 							.where(eq(organization.id, organizationId))
 							.limit(1)
 					)[0] ?? null,
-				z.strictObject({ state: z.enum(['settingUp', 'ready']) }).nullable(),
+				z.strictObject({ state: fleetOrganizationSchema.shape.fleetState }).nullable(),
 			);
 			return result.kind === 'available'
 				? availableStoreValue(result.value?.state ?? null)
