@@ -1,3 +1,4 @@
+import { organizationStatementDigestSchema } from '#sign-in-core/contracts/organization-statement';
 import type { ProvisionOrganizationAnswer } from '#sign-in-core/organizations/organization-provisioning';
 import type {
 	OrganizationStampFacts,
@@ -13,6 +14,7 @@ export type CentralStampRead =
 	| { readonly kind: 'current'; readonly stamp: OrganizationStampFacts }
 	| { readonly kind: 'none' }
 	| { readonly kind: 'unavailable' }
+	| { readonly kind: 'malformed-reply' }
 	| { readonly kind: 'timeout' };
 
 /** Central's digest read, inside the run's deadline (D7). */
@@ -28,7 +30,9 @@ export async function readCentralStamp(
 				}),
 			{ kind: 'unavailable', reason: 'timeout' } as const,
 		);
-		if (current.kind === 'current')
+		if (current.kind === 'current') {
+			if (!organizationStatementDigestSchema.safeParse(current.digest).success)
+				return { kind: 'malformed-reply' };
 			return {
 				kind: 'current',
 				stamp: {
@@ -37,7 +41,9 @@ export async function readCentralStamp(
 					signingKeyId: current.signingKeyId,
 				},
 			};
+		}
 		if (current.kind === 'none') return { kind: 'none' };
+		if (current.reason === 'malformed-reply') return { kind: 'malformed-reply' };
 		return current.reason === 'timeout' ? { kind: 'timeout' } : { kind: 'unavailable' };
 	} catch {
 		return { kind: 'unavailable' };
@@ -86,6 +92,7 @@ export async function reprovisionFresh(
 	if (answer.kind === 'unknown') return recordSetupTry(props, `unanswered-${answer.reason}`);
 	if (answer.kind === 'refused') return recordSetupTry(props, `refused-${answer.reason}`);
 	const stored = await readCentralStamp(props);
+	if (stored.kind === 'malformed-reply') return recordSetupTry(props, 'unanswered-malformed-reply');
 	if (stored.kind !== 'current')
 		return recordSetupTry(
 			props,

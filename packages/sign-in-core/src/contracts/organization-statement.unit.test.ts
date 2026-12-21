@@ -1,7 +1,10 @@
 import { expect, it } from 'vitest';
 
 import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
-import { organizationStatementClaimsSchema } from '#sign-in-core/contracts/organization-statement';
+import {
+	organizationStatementClaimsSchema,
+	organizationStatementSigningRequestSchema,
+} from '#sign-in-core/contracts/organization-statement';
 
 const configured = {
 	issuer: 'https://sign-in.example.invalid',
@@ -74,10 +77,20 @@ it('keeps the statement profile closed and the two organization claims equal', (
 		exp: 200,
 	};
 	expect(organizationStatementClaimsSchema.safeParse(claims).success).toBe(true);
+	const request = { organizationId: claims.sub, replaces: 'a'.repeat(128) };
+	expect(organizationStatementSigningRequestSchema.parse(request)).toEqual(request);
+	expect(
+		organizationStatementClaimsSchema.parse({ ...claims, replaces: request.replaces }).replaces,
+	).toBe(request.replaces);
+	expect(
+		organizationStatementSigningRequestSchema.safeParse({ ...request, replaces: 'a'.repeat(64) })
+			.success,
+	).toBe(false);
 	for (const extra of [
+		{ replaces: 'a'.repeat(64) },
 		{ sid: 'person-session' },
 		{ replaces: null },
-		{ replaces: 'A'.repeat(64) },
+		{ replaces: 'A'.repeat(128) },
 		{ sub: '22222222-2222-7222-8222-222222222222' },
 	])
 		expect(organizationStatementClaimsSchema.safeParse({ ...claims, ...extra }).success).toBe(

@@ -7,6 +7,7 @@ import {
 	fleetPermissionSchema,
 	type FleetPermission,
 } from '#sign-in-core/organizations/fleet-permission';
+import { fleetPermissionPolicyDigestSchema } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 import {
 	secondFactorMethodSchema,
 	type SecondFactorMethod,
@@ -34,7 +35,7 @@ export const personFleetApplicationClaimsShape = {
 	authorization_subject_id: uuid7Schema,
 	person_revision: revisionClaimSchema,
 	organization_revision: revisionClaimSchema,
-	permission_policy_digest: z.string().regex(/^[0-9a-f]{64}$/u),
+	permission_policy_digest: fleetPermissionPolicyDigestSchema,
 	permissions: z.array(fleetPermissionSchema).readonly(),
 	session_expires_at_ms: epochMillisecondsClaimSchema,
 	authorization_snapshot_at_ms: epochMillisecondsClaimSchema,

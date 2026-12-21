@@ -281,7 +281,7 @@ async function oneBudgetPerRun(context: StorageCaseContext): Promise<unknown> {
 	await context.store.organizationStamps.seedConfirmedStamp({
 		organizationId: reconciling.organizationId,
 		stamp: {
-			digest: 'e'.repeat(64),
+			digest: 'e'.repeat(128),
 			expiresAt: Math.floor(start / 1000) + 86_400,
 			signingKeyId: 'held-native-key',
 		},

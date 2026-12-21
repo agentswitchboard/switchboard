@@ -188,7 +188,7 @@ async function seedComplexRelationalWorld(database: SignInDatabase): Promise<voi
 		id: '0195f000-0000-7000-8000-000000000010',
 		revision: 1,
 		state: 'active',
-		permissionPolicyDigest: 'digest-fixture',
+		permissionPolicyDigest: 'd'.repeat(128),
 		acknowledgedRevision: 1,
 		acknowledgedAt: 1_893_456_000_000,
 		nextAttemptAt: 1_893_456_000_000,
@@ -430,7 +430,7 @@ describe('request-storage-snapshot restore helpers', () => {
 
 		central.replyWith('provisioned');
 		central.holdStamp(orgId, {
-			digest: 'a'.repeat(64),
+			digest: 'a'.repeat(128),
 			expiresAt: 1_900_000_000,
 			signingKeyId: 'kid-1',
 		});
@@ -441,7 +441,7 @@ describe('request-storage-snapshot restore helpers', () => {
 					organizationId: orgId,
 					revision: 1,
 					state: 'active',
-					permissionPolicyDigest: 'b'.repeat(64),
+					permissionPolicyDigest: 'b'.repeat(128),
 				})
 			).status,
 		).toBe(200);

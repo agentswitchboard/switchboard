@@ -45,6 +45,20 @@ export async function canonicalJsonSha256Hex(
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** Lowercase hex SHA-512 of the canonical UTF-8 bytes. */
+export async function canonicalJsonSha512Hex(
+	crypto: SignInCrypto,
+	value: CanonicalJsonValue,
+): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		'SHA-512',
+		new TextEncoder().encode(canonicalJson(value)),
+	);
+	return Array.from(new Uint8Array(digest), (byte: number): string =>
+		byte.toString(16).padStart(2, '0'),
+	).join('');
+}
+
 function isCanonicalArray(
 	value: readonly CanonicalJsonValue[] | { readonly [key: string]: CanonicalJsonValue },
 ): value is readonly CanonicalJsonValue[] {

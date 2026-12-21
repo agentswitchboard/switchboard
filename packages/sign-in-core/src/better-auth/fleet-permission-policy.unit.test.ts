@@ -4,11 +4,12 @@ import {
 	fleetPermissionPolicy,
 	fleetPermissionsForRole,
 } from '#sign-in-core/better-auth/fleet-permission-policy';
-import { canonicalJsonSha256Hex } from '#sign-in-core/contracts/canonical-json';
+import { canonicalJsonSha512Hex } from '#sign-in-core/contracts/canonical-json';
 import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 
-it('the pinned digest is the SHA-256 of the canonical policy, so a changed mapping cannot keep it', async (): Promise<void> => {
-	await expect(canonicalJsonSha256Hex(globalThis.crypto, fleetPermissionPolicy)).resolves.toBe(
+it('the pinned digest is the SHA-512 of the canonical policy, so a changed mapping cannot keep it', async (): Promise<void> => {
+	expect(fleetPermissionPolicyDigest).toMatch(/^[0-9a-f]{128}$/u);
+	await expect(canonicalJsonSha512Hex(globalThis.crypto, fleetPermissionPolicy)).resolves.toBe(
 		fleetPermissionPolicyDigest,
 	);
 });

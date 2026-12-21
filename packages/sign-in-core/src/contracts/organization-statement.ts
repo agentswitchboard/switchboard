@@ -7,7 +7,7 @@ export const organizationStatementType = 'fleet-organization-stamp+jwt';
 /** Owner choice 3f: 120-day statements, renewed once 60 days or fewer remain. */
 export const organizationStatementLifetimeSeconds = 120 * 24 * 60 * 60;
 export const organizationStatementRenewalWindowSeconds = 60 * 24 * 60 * 60;
-export const organizationStatementDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
+export const organizationStatementDigestSchema = z.string().regex(/^[0-9a-f]{128}$/u);
 
 export const organizationStatementSigningRequestSchema = z.strictObject({
 	organizationId: organizationIdSchema,

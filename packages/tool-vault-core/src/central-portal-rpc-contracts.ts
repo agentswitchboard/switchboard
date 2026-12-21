@@ -162,7 +162,7 @@ export const centralArmedDispatchSchema = z
 		toolName: mcpToolNameSchema,
 		canonicalArguments: canonicalJsonValueSchema,
 		backendKind: z.enum(centralBackendKinds),
-		intentDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+		intentDigest: z.string().regex(/^[0-9a-f]{128}$/u),
 		// `Vec<PinnedHost>`: Central sets no count bound, so Vault sets none either.
 		allowedHosts: z.array(pinnedHostSchema),
 	})

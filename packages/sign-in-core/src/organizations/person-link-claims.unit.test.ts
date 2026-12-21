@@ -9,7 +9,7 @@ import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 const snapshotAt = epochMillisecondsSchema.parse(2_208_988_800_000);
 const issuedAtSeconds = 2_208_988_801;
-const digest = 'd'.repeat(64);
+const digest = 'd'.repeat(128);
 const organizationId = '019a3dce-2000-7000-8000-000000000001';
 const subjectId = '019a3dce-2000-7000-8000-000000000002';
 const personId = personIdSchema.parse('019a3dce-2000-7000-8000-000000000003');

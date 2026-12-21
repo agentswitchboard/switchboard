@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
 	signInSigningKeys,
 	organization,
+	organizationStatementDigestSchema,
 	type SignInDatabase,
 } from '@agent-collaboration/sign-in-core';
 import { requirePrivateRuntimePath } from '@agent-collaboration/sign-in-owner-cli';
@@ -18,10 +19,7 @@ const retainedTimestampSchema = z
 const organizationStampEvidenceSchema = z.object({
 	id: z.uuidv7(),
 	fleetState: z.enum(['settingUp', 'ready']),
-	fleetStampDigest: z
-		.string()
-		.regex(/^[a-f0-9]{64}$/u)
-		.nullable(),
+	fleetStampDigest: organizationStatementDigestSchema.nullable(),
 	fleetStampExpiresAt: z.number().int().nonnegative().nullable(),
 	fleetStampSigningKeyId: z.string().min(1).nullable(),
 	fleetStampSent: z.string().min(1).nullable(),

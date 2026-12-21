@@ -9,6 +9,7 @@ import {
 	serializeCanonicalJson,
 	type CanonicalIntent,
 } from '#tool-vault-core/canonical-intent-digest';
+import { centralArmedDispatchSchema } from '#tool-vault-core/central-portal-rpc-contracts';
 
 const intent: CanonicalIntent = {
 	workspaceId: '01900000-0000-7000-8000-00000000005a',
@@ -38,12 +39,33 @@ describe('canonical intent digest', () => {
 		expect(text).toBe(frozenCanonicalText);
 	});
 
-	it('hashes to the independently computed SHA-256 of the frozen canonical bytes', async () => {
+	it('hashes to the independently computed SHA-512 of the frozen canonical bytes', async () => {
 		// Act
 		const digest = await computeCanonicalIntentDigest(intent);
 
 		// Assert
-		expect(digest).toBe(createHash('sha256').update(frozenCanonicalText, 'utf8').digest('hex'));
+		expect(digest).toMatch(/^[0-9a-f]{128}$/u);
+		expect(digest).toBe(
+			'4f408448d9acd524f2ad0d1d6fa7bd8eecdf400dc67f66fab11d3e996ed9f9a8f318ab03f224789c49a455b280510dcceab46f4d237bda3cdb83d3804a8b1580',
+		);
+		expect(digest).toBe(createHash('sha512').update(frozenCanonicalText, 'utf8').digest('hex'));
+	});
+
+	it('accepts an armed SHA-512 intent and rejects the legacy 64-hex digest', async (): Promise<void> => {
+		const dispatch = {
+			...intent,
+			backendKind: 'remoteMcp',
+			orgId: 'example-org',
+			operationId: '01900000-0000-7000-8000-000000000001',
+			dispatchLeaseId: '01900000-0000-7000-8000-000000000002',
+			armedDeadline: '2027-01-15T08:01:00Z',
+			allowedHosts: ['mcp.linear.example'],
+			intentDigest: await computeCanonicalIntentDigest(intent),
+		};
+		expect(centralArmedDispatchSchema.parse(dispatch)).toEqual(dispatch);
+		expect(
+			centralArmedDispatchSchema.safeParse({ ...dispatch, intentDigest: 'a'.repeat(64) }).success,
+		).toBe(false);
 	});
 
 	it('ignores argument insertion order', async () => {

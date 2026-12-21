@@ -169,7 +169,7 @@ async function holdStampRecord(owned: Owned, expiresAt: number): Promise<Central
 		.update(organization)
 		.set({
 			fleetState: 'ready',
-			fleetStampDigest: createHash('sha256').update(statement).digest('hex'),
+			fleetStampDigest: createHash('sha512').update(statement).digest('hex'),
 			fleetStampExpiresAt: expiresAt,
 			fleetStampSigningKeyId: z.string().parse(jwsPart(statement, 0)['kid']),
 			fleetStampSent: null,
@@ -349,7 +349,7 @@ describe.runIf(jointSelected)(`person-link fleet-call guard on the mint, ${pairi
 						.where(eq(organization.id, owned.organizationId)),
 				).toEqual([
 					{
-						digest: createHash('sha256')
+						digest: createHash('sha512')
 							.update(after.statement ?? '')
 							.digest('hex'),
 						sent: null,

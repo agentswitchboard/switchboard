@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto';
 
 import { expect, it } from 'vitest';
 
-import { canonicalJson, canonicalJsonSha256Hex } from '#sign-in-core/contracts/canonical-json';
+import {
+	canonicalJson,
+	canonicalJsonSha256Hex,
+	canonicalJsonSha512Hex,
+} from '#sign-in-core/contracts/canonical-json';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
 
 it('sorts members by UTF-16 code units at every depth and leaves array order alone', (): void => {
@@ -27,6 +31,13 @@ it('hashes the canonical UTF-8 bytes', async (): Promise<void> => {
 	// SHA-256("{}") is a published constant.
 	await expect(canonicalJsonSha256Hex(globalThis.crypto, {})).resolves.toBe(
 		'44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a',
+	);
+});
+
+it('hashes canonical UTF-8 policy bytes with SHA-512', async (): Promise<void> => {
+	const value = { b: 1, a: [true, null] };
+	await expect(canonicalJsonSha512Hex(globalThis.crypto, value)).resolves.toBe(
+		'7675f5fe35e5231af0df7a5f89f95294b21abdfb671dd810e0ef77bbb6e4b16a7c72d4f6d81f0fe9663e9b937ac78bad6f855234b2e9ace2c55f6429be260164',
 	);
 });
 

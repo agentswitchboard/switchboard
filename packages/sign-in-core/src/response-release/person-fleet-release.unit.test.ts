@@ -26,7 +26,7 @@ function signedClaims(overrides: Readonly<Record<string, unknown>> = {}): Record
 		authorization_subject_id: '019a3dce-2000-7000-8000-0000000000a4',
 		person_revision: 1,
 		organization_revision: 1,
-		permission_policy_digest: 'd'.repeat(64),
+		permission_policy_digest: 'd'.repeat(128),
 		permissions: ['organization:view'],
 		session_expires_at_ms: snapshotAt + 3_600_000,
 		authorization_snapshot_at_ms: snapshotAt,
@@ -112,8 +112,12 @@ it.each<{ readonly name: string; readonly claims: Record<string, unknown> }>([
 	{ name: 'a zero revision', claims: signedClaims({ person_revision: 0 }) },
 	{ name: 'an unknown permission', claims: signedClaims({ permissions: ['organization:delete'] }) },
 	{
-		name: 'a non-hex policy digest',
-		claims: signedClaims({ permission_policy_digest: 'D'.repeat(64) }),
+		name: 'a legacy 64-hex policy digest',
+		claims: signedClaims({ permission_policy_digest: 'd'.repeat(64) }),
+	},
+	{
+		name: 'an uppercase policy digest',
+		claims: signedClaims({ permission_policy_digest: 'D'.repeat(128) }),
 	},
 ])('refuses $name as an invalid profile', ({ claims }): void => {
 	expect(decidePersonFleetRelease({ signedClaims: claims, now: snapshotAt + 1 })).toEqual({

@@ -176,7 +176,7 @@ it('organization stamp: a caller cannot select claims, algorithm or native key a
 
 it('organization stamp: the predecessor is signed and editing it invalidates the native signature', async (): Promise<void> => {
 	// Arrange
-	const predecessor = 'a'.repeat(64);
+	const predecessor = 'a'.repeat(128);
 	const statement = await signStatement({ replaces: predecessor });
 	const keys = createLocalJWKSet(await publicKeys());
 	const verified = await jwtVerify(statement, keys, verificationOptions());
@@ -184,7 +184,7 @@ it('organization stamp: the predecessor is signed and editing it invalidates the
 	// Act: change the digest without asking the native signer.
 	const [header, , signature] = statement.split('.');
 	const changed = Buffer.from(
-		JSON.stringify({ ...verified.payload, replaces: 'b'.repeat(64) }),
+		JSON.stringify({ ...verified.payload, replaces: 'b'.repeat(128) }),
 	).toString('base64url');
 	// Assert
 	await expect(
@@ -231,7 +231,7 @@ async function storedStampFor(statement: string): Promise<{
 	if (typeof header.kid !== 'string' || typeof claims.exp !== 'number')
 		throw new Error('Native statement lacks kid or exp');
 	return {
-		digest: createHash('sha256').update(statement, 'utf8').digest('hex'),
+		digest: createHash('sha512').update(statement, 'utf8').digest('hex'),
 		expiresAt: claims.exp,
 		signingKeyId: header.kid,
 	};
@@ -260,7 +260,7 @@ async function pushPendingFences(...organizationIds: readonly OrganizationId[]):
 					id,
 					revision: 1,
 					state: 'active',
-					permissionPolicyDigest: 'a'.repeat(64),
+					permissionPolicyDigest: 'a'.repeat(128),
 					nextAttemptAt: 0,
 					createdAt: 0,
 					updatedAt: 0,
@@ -353,14 +353,14 @@ it('renewal on use: a guarded Fleet call re-signs exactly the due and retired-ke
 	const ownerStamp = await storedStampFor(await signStatement());
 	const renewAt = ownerStamp.expiresAt - renewalWindowSeconds;
 	const notDueStamp = {
-		digest: 'b'.repeat(64),
+		digest: 'b'.repeat(128),
 		expiresAt: renewAt + renewalWindowSeconds + 1,
 		signingKeyId: ownerStamp.signingKeyId,
 	};
 	harness.centralProvisioning.holdStamp(ownerOrganizationId, ownerStamp);
 	harness.centralProvisioning.holdStamp(notDue, notDueStamp);
 	harness.centralProvisioning.holdStamp(retiredKey, {
-		digest: 'c'.repeat(64),
+		digest: 'c'.repeat(128),
 		expiresAt: renewAt + renewalWindowSeconds + 1,
 		signingKeyId: 'retired-native-key',
 	});
@@ -387,7 +387,7 @@ it('renewal on use: a guarded Fleet call re-signs exactly the due and retired-ke
 			await expectRenewedStatement({
 				statement: send.organizationStatement,
 				organizationId,
-				replaces: organizationId === ownerOrganizationId ? ownerStamp.digest : 'c'.repeat(64),
+				replaces: organizationId === ownerOrganizationId ? ownerStamp.digest : 'c'.repeat(128),
 				issuedAt: renewAt,
 			});
 			expect(await stampRecord(organizationId)).toEqual({
@@ -570,7 +570,7 @@ it("renewal on use: a renewal central never answers uses up its deadline, so wit
 	const renewAt = ownerStamp.expiresAt - renewalWindowSeconds;
 	harness.centralProvisioning.holdStamp(ownerOrganizationId, ownerStamp);
 	harness.centralProvisioning.holdStamp(expired, {
-		digest: 'd'.repeat(64),
+		digest: 'd'.repeat(128),
 		expiresAt: renewAt - 1,
 		signingKeyId: ownerStamp.signingKeyId,
 	});
@@ -636,7 +636,7 @@ it('key change: every ready organization under a retired key is re-signed far fr
 		...stamp,
 		signingKeyId: 'retired-native-key',
 	});
-	harness.centralProvisioning.holdStamp(current, { ...stamp, digest: 'd'.repeat(64) });
+	harness.centralProvisioning.holdStamp(current, { ...stamp, digest: 'd'.repeat(128) });
 	harness.centralProvisioning.replyWith('provisioned');
 	const sendsBefore = harness.centralProvisioning.sends.length;
 	// Act: the production key-change entry; no Fleet call and no timer is involved.

@@ -137,7 +137,7 @@ it('uses the clean-start indexes for hot store queries on real SQLite', async ()
 			id: organizationId,
 			revision: 1,
 			state: 'active',
-			permissionPolicyDigest: 'a'.repeat(64),
+			permissionPolicyDigest: 'a'.repeat(128),
 			nextAttemptAt: now,
 			createdAt: now,
 			updatedAt: now,

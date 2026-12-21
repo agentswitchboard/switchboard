@@ -354,7 +354,7 @@ export function createControlledCentralProvisioning(
 								digest: Array.from(
 									new Uint8Array(
 										await globalThis.crypto.subtle.digest(
-											'SHA-256',
+											'SHA-512',
 											new TextEncoder().encode(statement),
 										),
 									),

@@ -239,7 +239,7 @@ describe('organization provisioning before forwarded Fleet work', () => {
 			const state = controlledStore('settingUp');
 			const signer = recordingSigner();
 			const centralFacts: OrganizationStampFacts = {
-				digest: held === 'initialize' ? 'a'.repeat(64) : 'b'.repeat(64),
+				digest: held === 'initialize' ? 'a'.repeat(128) : 'b'.repeat(128),
 				expiresAt: 2_219_356_800,
 				signingKeyId: 'central-held-key',
 			};

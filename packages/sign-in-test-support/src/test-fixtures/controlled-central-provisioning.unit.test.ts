@@ -49,7 +49,7 @@ it('answers the digest read only from a held stamp and maps each scripted refusa
 		});
 	// Act / Assert: no stamp held is central's unprovisioned 404.
 	expect((await peer.fetch(digestRead())).status).toBe(404);
-	const stamp = { digest: 'd'.repeat(64), expiresAt: 1, signingKeyId: 'kid' };
+	const stamp = { digest: 'd'.repeat(128), expiresAt: 1, signingKeyId: 'kid' };
 	peer.holdStamp(organizationId, stamp);
 	expect(await (await peer.fetch(digestRead())).json()).toEqual(stamp);
 	expect(peer.digestReads).toEqual([organizationId, organizationId]);
@@ -95,8 +95,7 @@ it('retains accepted request bodies exactly and distinguishes replies from lost 
 
 it('retains revision push bytes and the peer ACK or lost-reply marker', async (): Promise<void> => {
 	const peer = createControlledCentralProvisioning();
-	const requestBody =
-		'{ "kind":"organization", "organizationId":"019a3dce-2000-7000-8000-000000000001", "revision":1, "state":"active", "permissionPolicyDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }';
+	const requestBody = `{ "kind":"organization", "organizationId":"019a3dce-2000-7000-8000-000000000001", "revision":1, "state":"active", "permissionPolicyDigest":"${'d'.repeat(128)}" }`;
 	const request = (): Request =>
 		new Request('http://central.invalid/internal/organization-authorization-revisions', {
 			method: 'POST',
@@ -130,7 +129,7 @@ it('restorePeerState rewinds pushes, exchanges, sends, arrivals and digestReads 
 				organizationId: orgId,
 				revision,
 				state: 'active',
-				permissionPolicyDigest: 'd'.repeat(64),
+				permissionPolicyDigest: 'd'.repeat(128),
 			}),
 		});
 	expect((await peer.fetch(pushRequest(1))).status).toBe(200);

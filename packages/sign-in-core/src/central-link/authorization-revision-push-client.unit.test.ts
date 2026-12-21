@@ -15,7 +15,7 @@ const organizationPush: AuthorizationRevisionPush = {
 	organizationId: '019a3dce-2000-7000-8000-000000000001',
 	revision: 3,
 	state: 'stopped',
-	permissionPolicyDigest: 'd'.repeat(64),
+	permissionPolicyDigest: 'd'.repeat(128),
 };
 const personPush: AuthorizationRevisionPush = {
 	kind: 'person',
@@ -41,6 +41,18 @@ function scripted(reply: () => Promise<Response>): {
 }
 
 describe('authorization revision push over the private link', (): void => {
+	it('refuses a legacy 64-hex policy digest before sending a revision', async (): Promise<void> => {
+		const transport = scripted(async (): Promise<Response> =>
+			Response.json({ acknowledgedRevision: 3 }),
+		);
+		const legacy = { ...organizationPush, permissionPolicyDigest: 'd'.repeat(64) };
+		expect(authorizationRevisionPushSchema.safeParse(legacy).success).toBe(false);
+		await expect(
+			createAuthorizationRevisionPushClient(transport).pushAuthorizationRevision(legacy),
+		).resolves.toEqual({ kind: 'unknown', reason: 'unavailable' });
+		expect(transport.sent).toHaveLength(0);
+	});
+
 	it.each([organizationPush, personPush])(
 		'sends exactly the agreed $kind body, once, with no credential',
 		async (push): Promise<void> => {

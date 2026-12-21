@@ -445,7 +445,7 @@ export function createAuthorizationFenceMutations(props: {
 										id: missingOrganizations.id,
 										revision: sql<number>`${0}`.as('revision'),
 										state: sql<'deleted'>`${'deleted'}`.as('state'),
-										permissionPolicyDigest: sql<string>`${'0'.repeat(64)}`.as(
+										permissionPolicyDigest: sql<string>`${'0'.repeat(128)}`.as(
 											'permission_policy_digest',
 										),
 										acknowledgedRevision: sql<number>`${0}`.as('acknowledged_revision'),
@@ -528,7 +528,7 @@ export function createAuthorizationFenceMutations(props: {
 									id: organization.id,
 									revision: sql<number>`${0}`.as('revision'),
 									state: sql<'deleted'>`${'deleted'}`.as('state'),
-									permissionPolicyDigest: sql<string>`${'0'.repeat(64)}`.as(
+									permissionPolicyDigest: sql<string>`${'0'.repeat(128)}`.as(
 										'permission_policy_digest',
 									),
 									acknowledgedRevision: sql<number>`${0}`.as('acknowledged_revision'),

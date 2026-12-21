@@ -165,16 +165,16 @@ The shared theme imports `shadcn/tailwind.css`. The shadcn MIT notice appears in
 
 ## Producer contract fixtures and generated wire files
 
-The JSON in the following directories consists of consumer copies of codex-router producer contracts, owner material from the same copyright holder. The files use Switchboard formatting while preserving the parsed producer objects; the adjacent README records the producer paths and any additional details. No inline comments are inserted into JSON.
+The JSON in the following directories consists of consumer copies of codex-router producer contracts, owner material from the same copyright holder. The files preserve the producer objects. Each adjacent README records the producer paths and any byte-for-byte copy requirements. No inline comments are inserted into JSON.
 
 - `packages/sign-in-core/contract-fixtures/central-provisioning/`: `ProvisionOrganization*` from codex-router `13e69413bab1cf61378ece1a137cb9b2644be9b6`.
-- `packages/sign-in-core/contract-fixtures/central-authorization-revisions/`: `AuthorizationRevision*` from codex-router `c74b7792dc70f96d981e73c4018c5c2781bd1524`.
+- `packages/sign-in-core/contract-fixtures/central-authorization-revisions/` contains `AuthorizationRevision.*` from codex-router `PQ2-DEL-07 P1` and `AuthorizationRevisionAcknowledgement.*` from `c74b7792dc70f96d981e73c4018c5c2781bd1524`.
 - `packages/sign-in-core/contract-fixtures/central-approval-person/approval-person-reply-vectors.json` comes from `crates/collaboration-central-core/contracts/approval-person-reply-vectors.json` at codex-router `4d32bdcf7b89` (`v0.1.227`).
 
-The generated TypeScript wire files also come from codex-router. Each adjacent provenance module records the source path, commit and checksum.
+The generated TypeScript wire files also come from codex-router. Each adjacent provenance module records the source path, revision and checksum.
 
 - `packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts` comes from `crates/central-link-protocol/contracts/central-person-link.ts` at `369283a2a443f2d0631a739ab80833b85bdd8438` (`central-person-link-provenance.ts`).
-- `packages/sign-in-core/src/central-link/generated/central-sign-in.gen.ts` comes from `crates/collaboration-central-core/contracts/central-sign-in.ts` at `98afd41744d3dc6435872b49f6c827d4a9815cf0` (`central-sign-in-provenance.ts`).
+- `packages/sign-in-core/src/central-link/generated/central-sign-in.gen.ts` comes from `crates/collaboration-central-core/contracts/central-sign-in.ts` at codex-router `PQ2-DEL-07 P1` (`central-sign-in-provenance.ts`).
 
 ## Drizzle declaration diagnostics
 
