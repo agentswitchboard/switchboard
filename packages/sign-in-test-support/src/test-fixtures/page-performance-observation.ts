@@ -129,7 +129,8 @@ export interface ObservedPage {
 		options: { readonly timeout: number },
 	): Promise<unknown>;
 	evaluate(
-		pageFunction: () => Promise<ObservedNavigationTiming>,
+		pageFunction: (timeoutMs: number) => Promise<ObservedNavigationTiming>,
+		timeoutMs: number,
 	): Promise<ObservedNavigationTiming>;
 }
 
@@ -349,47 +350,73 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 		await page.waitForFunction(() => document.fonts.status === 'loaded', undefined, {
 			timeout: timeoutMs,
 		});
-		const navigation = await page.evaluate(async (): Promise<ObservedNavigationTiming> => {
-			const paintEntries = await new Promise<readonly PerformanceEntry[]>((resolve) => {
-				const observer = new PerformanceObserver((list) => {
-					observer.disconnect();
-					resolve(list.getEntries());
-				});
-				observer.observe({ type: 'paint', buffered: true });
-			});
-			let largestContentfulPaintMs: number | null = null;
-			const largestPaint = new PerformanceObserver((list) => {
-				largestContentfulPaintMs = list.getEntries().at(-1)?.startTime ?? null;
-			});
-			largestPaint.observe({ type: 'largest-contentful-paint', buffered: true });
-			const frame = await new Promise<number>((resolve) =>
-				requestAnimationFrame((timestamp) => requestAnimationFrame(() => resolve(timestamp))),
-			);
-			largestPaint.disconnect();
-			return new Promise((resolve, reject) => {
-				const observer = new PerformanceObserver((entryList) => {
-					observer.disconnect();
-					const entry = entryList.getEntries()[0];
-					if (!(entry instanceof PerformanceNavigationTiming)) {
-						reject(new Error('Navigation timing is missing'));
-						return;
-					}
-					resolve({
-						firstContentfulPaintMs:
-							paintEntries.find((paint) => paint.name === 'first-contentful-paint')?.startTime ??
-							null,
-						largestContentfulPaintMs,
-						timeToUsefulInteractionMs:
-							window.__sbUsefulInteractionMs === undefined ? frame : window.__sbUsefulInteractionMs,
-						modulePreloadCount: document.querySelectorAll('link[rel="modulepreload"]').length,
-						htmlTtfbMs: entry.responseStart,
-						domContentLoadedMs: entry.domContentLoadedEventEnd,
-						loadMs: entry.loadEventEnd,
+		const navigation = await page.evaluate(
+			async (paintTimeoutMs: number): Promise<ObservedNavigationTiming> => {
+				let firstContentfulPaintMs: number | null = null;
+				let largestContentfulPaintMs: number | null = null;
+				let frame: number | null = null;
+				let pendingFrame: number | undefined;
+				const ready = Promise.withResolvers<void | Event>();
+				const cutoff = AbortSignal.timeout(paintTimeoutMs);
+				const paint = new PerformanceObserver((list) => {
+					// Chromium can report first-paint in a separate, earlier batch.
+					const fcp = list.getEntries().find((entry) => entry.name === 'first-contentful-paint');
+					if (!fcp) return;
+					paint.disconnect();
+					firstContentfulPaintMs = fcp.startTime;
+					pendingFrame = requestAnimationFrame((timestamp) => {
+						pendingFrame = requestAnimationFrame(() => {
+							pendingFrame = undefined;
+							frame = timestamp;
+							ready.resolve(undefined);
+						});
 					});
 				});
-				observer.observe({ type: 'navigation', buffered: true });
-			});
-		});
+				const largestPaint = new PerformanceObserver((list) => {
+					largestContentfulPaintMs = list.getEntries().at(-1)?.startTime ?? null;
+				});
+				cutoff.addEventListener('abort', ready.resolve, { once: true });
+				try {
+					largestPaint.observe({ type: 'largest-contentful-paint', buffered: true });
+					paint.observe({ type: 'paint', buffered: true });
+					await ready.promise;
+				} finally {
+					cutoff.removeEventListener('abort', ready.resolve);
+					if (pendingFrame !== undefined) cancelAnimationFrame(pendingFrame);
+					largestPaint.disconnect();
+					if (firstContentfulPaintMs === null) {
+						const queued = paint.takeRecords();
+						paint.disconnect();
+						firstContentfulPaintMs =
+							queued.find((entry) => entry.name === 'first-contentful-paint')?.startTime ?? null;
+					}
+				}
+				return new Promise((resolve, reject) => {
+					const observer = new PerformanceObserver((entryList) => {
+						observer.disconnect();
+						const entry = entryList.getEntries()[0];
+						if (!(entry instanceof PerformanceNavigationTiming)) {
+							reject(new Error('Navigation timing is missing'));
+							return;
+						}
+						resolve({
+							firstContentfulPaintMs,
+							largestContentfulPaintMs,
+							timeToUsefulInteractionMs:
+								window.__sbUsefulInteractionMs === undefined
+									? frame
+									: window.__sbUsefulInteractionMs,
+							modulePreloadCount: document.querySelectorAll('link[rel="modulepreload"]').length,
+							htmlTtfbMs: entry.responseStart,
+							domContentLoadedMs: entry.domContentLoadedEventEnd,
+							loadMs: entry.loadEventEnd,
+						});
+					});
+					observer.observe({ type: 'navigation', buffered: true });
+				});
+			},
+			timeoutMs,
+		);
 		const measuredRequests = new Set<ObservedAssetRequest>();
 		const assets: Awaited<ReturnType<typeof measureAssetResponse>>[] = [];
 		const drainTrackedAssets = async (): Promise<void> => {

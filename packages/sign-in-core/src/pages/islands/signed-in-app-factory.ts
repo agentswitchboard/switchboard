@@ -485,7 +485,11 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 						}),
 					),
 				);
-				if (answer.kind === 'signed-in-app') stepUpAnchors.set(answer, requestStartedAtMs);
+				// Concurrent loaders can resume in either order for the same answer.
+				if (answer.kind === 'signed-in-app') {
+					const existingAnchor = stepUpAnchors.get(answer) ?? requestStartedAtMs;
+					stepUpAnchors.set(answer, Math.min(existingAnchor, requestStartedAtMs));
+				}
 				if (disposed || abortController.signal.aborted) return { kind: 'refused' };
 				if (answer.kind === 'signed-in-app' && !session) session = start(answer.navigation);
 				if (
