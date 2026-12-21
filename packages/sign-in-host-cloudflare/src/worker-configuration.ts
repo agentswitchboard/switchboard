@@ -17,6 +17,8 @@ import {
 	createD1AtomicRunner,
 } from '#sign-in-host-cloudflare/sign-in-database';
 
+export { createD1AtomicRunner, openSignInDatabase };
+
 interface WorkerStaticConfiguration {
 	readonly configuration: SignInHttpConfiguration['configuration'];
 	readonly secret: SignInHttpConfiguration['secret'];

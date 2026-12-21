@@ -41,6 +41,7 @@ import {
 	createTurnstileProviderOptions,
 	type TurnstileSecret,
 } from '#sign-in-core/better-auth/turnstile-captcha';
+import { createVaultAdminOperatorSigningPlugin } from '#sign-in-core/better-auth/vault-admin-operator-signing-plugin';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import type { OrganizationStatementSigningRequest } from '#sign-in-core/contracts/organization-statement';
 import {
@@ -103,6 +104,7 @@ export type SignInProviderOptions = BetterAuthOptions & {
 		ReturnType<typeof createSignInSignOutPlugin>,
 		ReturnType<typeof createPersonLinkSigningPlugin>,
 		ReturnType<typeof createMcpPortalSigningPlugin>,
+		ReturnType<typeof createVaultAdminOperatorSigningPlugin>,
 		BetterAuthPlugin,
 	];
 };
@@ -507,6 +509,7 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 			}),
 			createPersonLinkSigningPlugin({ configuration: props.configuration }),
 			createMcpPortalSigningPlugin(props.configuration),
+			createVaultAdminOperatorSigningPlugin(props.configuration),
 			machineLogin === undefined
 				? { id: 'machine-login-unconfigured' }
 				: createMachineLoginPlugin({

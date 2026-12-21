@@ -4,6 +4,12 @@ import { handleCaptchaProviderProof } from '#sign-in-test-support/test-fixtures/
 
 // An unrelated route must not inspect any Worker capability or configuration.
 const unusedBindings = {
+	get SIGN_IN_DB_IDENTITY(): never {
+		throw new Error('Unrelated request inspected signing identity');
+	},
+	get SIGN_IN_KEY_WRAP_KEKS(): never {
+		throw new Error('Unrelated request inspected key configuration');
+	},
 	get DB(): never {
 		throw new Error('Unrelated request inspected DB');
 	},

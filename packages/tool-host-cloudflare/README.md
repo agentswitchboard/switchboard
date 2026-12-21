@@ -29,7 +29,7 @@ adapter regression behavior; real workspace issuance and management require the
 separately deployed sign-in service.
 
 Worker types are committed in `worker-configuration.gen.d.ts` and generated with
-Wrangler 4.124.0 from that one example configuration. Build first so its
+Wrangler 4.176.0 from that one example configuration. Build first so its
 `dist/index.js` entry is available, then run from the workspace root:
 
 ```sh
@@ -40,7 +40,7 @@ pnpm --filter @agent-collaboration/tool-host-cloudflare types:check
 The package typecheck runs the stale-type check before TypeScript. The example
 uses public placeholders; private deployment configuration is never a type input.
 
-This generated file retains Wrangler’s raw bytes. Wrangler 4.124.0 compares its
+This generated file retains Wrangler’s raw bytes. Wrangler 4.176.0 compares its
 runtime header literally, including a trailing space when no compatibility flags
 are set; formatting removes that space and makes fresh types appear stale. The
 root formatter excludes this exact file. Regenerate it rather than editing it.
