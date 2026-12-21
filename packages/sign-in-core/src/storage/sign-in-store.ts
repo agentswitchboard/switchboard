@@ -8,6 +8,7 @@ import type {
 	SignInStoreFailure,
 } from '#sign-in-core/storage/models/sign-in-database';
 import type { SignInStore } from '#sign-in-core/storage/models/sign-in-store';
+import { createOperatorTokenAudit } from '#sign-in-core/storage/operator-token-audit';
 import { createOrganizationChangeAudit } from '#sign-in-core/storage/organization-change-audit';
 import { createOrganizationMembershipStore } from '#sign-in-core/storage/organization-membership-store';
 import { createOrganizationStampStore } from '#sign-in-core/storage/organization-stamp-store';
@@ -42,6 +43,7 @@ export function createSignInStore(props: {
 	const resources = createWorkspaceResourceStore(props.openDatabase);
 	const audit = createWorkspaceManagementAudit(props);
 	const bootstrap = createOwnerBootstrapStore(props);
+	const operatorTokens = createOperatorTokenAudit(props);
 	const linkedLogins = createLinkedLoginAudit(props);
 	const authorizations = createPersonFleetAuthorizationStore(props.openDatabase);
 	const revisionDelivery = createAuthorizationRevisionDeliveryStore(props);
@@ -69,6 +71,10 @@ export function createSignInStore(props: {
 		organizations: createOrganizationMembershipStore(props),
 		organizationStamps: createOrganizationStampStore(props.openDatabase),
 		peopleChanges: createOrganizationChangeAudit(props),
+		operatorTokens: {
+			recordMint: closeStoreFailure(operatorTokens.recordMint),
+			readByJti: closeStoreFailure(operatorTokens.readByJti),
+		},
 		linkedLogins: {
 			record: closeStoreFailure(linkedLogins.record),
 			read: closeStoreFailure(linkedLogins.read),

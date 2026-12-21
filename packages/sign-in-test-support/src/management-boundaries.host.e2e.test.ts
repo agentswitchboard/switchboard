@@ -276,6 +276,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 		{ endpointName: 'signMcpPortalCallerToken', serverOnly: true },
 		{ endpointName: 'signOrganizationStatement', serverOnly: true },
 		{ endpointName: 'signPersonLinkToken', serverOnly: true },
+		{ endpointName: 'signVaultAdminOperatorToken', serverOnly: true },
 		{ endpointName: 'verifyJWT', serverOnly: true },
 		{ endpointName: 'viewBackupCodes', serverOnly: true },
 	]);

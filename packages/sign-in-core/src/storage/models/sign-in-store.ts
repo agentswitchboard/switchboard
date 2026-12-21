@@ -9,6 +9,7 @@ import type { AgentRegistrationRecords } from '#sign-in-core/storage/agent-regis
 import type { AuthorizationRevisionDeliveryRecords } from '#sign-in-core/storage/authorization-revision-delivery-store';
 import type { LinkedLoginAuditRecords } from '#sign-in-core/storage/linked-login-audit';
 import type { PersonSessionRecords } from '#sign-in-core/storage/models/person-session-records';
+import type { OperatorTokenAuditRecords } from '#sign-in-core/storage/operator-token-audit';
 import type { OrganizationPeopleAudit } from '#sign-in-core/storage/organization-change-audit';
 import type { OrganizationMembershipRecords } from '#sign-in-core/storage/organization-membership-store';
 import type { OwnerBootstrapRecords } from '#sign-in-core/storage/owner-bootstrap-store';
@@ -30,6 +31,7 @@ export interface SignInStore {
 	readonly organizations: OrganizationMembershipRecords;
 	readonly organizationStamps: OrganizationStampRecords;
 	readonly peopleChanges: OrganizationPeopleAudit;
+	readonly operatorTokens: OperatorTokenAuditRecords;
 	readonly linkedLogins: LinkedLoginAuditRecords;
 	readonly persons: PersonSessionRecords;
 	readonly agents: AgentRegistrationRecords;

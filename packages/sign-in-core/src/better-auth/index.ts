@@ -37,6 +37,7 @@ export {
 
 export * from '#sign-in-core/better-auth/auth-bff-contracts';
 export * from '#sign-in-core/better-auth/auth-bff-service';
+export * from '#sign-in-core/better-auth/vault-admin-operator-issuer';
 export { renderSignedInAppContext } from '#sign-in-core/pages/signed-in-navigation-page';
 export { pageAssetResponse } from '#sign-in-core/pages/page-document';
 export { mintPageNonce } from '#sign-in-core/contracts/page-nonce';

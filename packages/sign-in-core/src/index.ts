@@ -7,6 +7,8 @@ export {
 	isStagingVerificationTailnetIssuer,
 	signInConfigurationSchema,
 	type SignInConfiguration,
+	vaultAdminOperatorConfigurationSchema,
+	type VaultAdminOperatorConfiguration,
 } from '#sign-in-core/contracts/deployment-configuration';
 export * from '#sign-in-core/agent-clients/agent-registration';
 export * from '#sign-in-core/agent-clients/change-agent-client';
