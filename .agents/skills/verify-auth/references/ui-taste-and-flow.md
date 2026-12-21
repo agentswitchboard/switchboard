@@ -57,6 +57,12 @@ Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for
 
 **Seeded email scope:** The 5 synthetic addresses on `/people` intentionally use short `@`/`.`-delimited segments that fit inside the 3-column phone table. `midWordEmailBreaks` verifies `word-break !== 'break-all'` and single-rect text nodes across every visible email cell (`checkedEmails >= 5` on `/people`), while arbitrarily long unbroken email tokens remain outside this seeded fixture.
 
+### Draft capture route (not yet driven)
+
+The `workspaces` storyboard captures only Inbox and All. It never opens `/organization-admin?tab=signing-keys`. Report the missing signing-keys frames as a coverage gap and keep this route `draft` until you implement and run it.
+
+Capture full-resolution PNGs of the tab in Chromium and WebKit on desktop and phone. Cover the empty (genesis) state, the timed-wait stepper, the active state and an actionable error. Use the [UI taste and craft checklist](../../review-switchboard/references/ui-taste-review.md) to review the frames.
+
 ### Four viewport profiles × two engines
 
 | Profile | Chromium (`cpuThrottleRate: 4`) | WebKit (`cpuThrottleRate: null`) | Phone-only checks (`innerWidth < 640`) | Active scroll owner |
