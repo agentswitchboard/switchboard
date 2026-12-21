@@ -16,6 +16,7 @@ concurrency:
 jobs:
   validation:
     name: Validation
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -55,8 +56,74 @@ jobs:
 
       - wait-all:
 
+  build-workspace:
+    name: Build workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
+    # A rerun of failed consumers can reuse the successful producer's attempt.
+    outputs:
+      artifact-name: workspace-build-${{ github.run_id }}-${{ github.run_attempt }}
+      build_sha512: ${{ steps.package_build.outputs.build_sha512 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node workspace
+        uses: ./.github/actions/setup-agent-vm
+        with:
+          build: 'false'
+          save-pnpm-cache: 'true'
+
+      - name: Build workspace
+        run: pnpm build
+
+      # Keep executable modes inside tar when the artifact service stores the build.
+      - name: Package workspace build
+        id: package_build
+        run: |
+          set -euo pipefail
+          tar --zstd -cf "${RUNNER_TEMP}/workspace-build.tar.zst" \
+            packages/*/dist \
+            packages/oauth-approval-ui/__generated__ \
+            packages/sign-in-core/__generated__
+          build_sha512=$(sha512sum "${RUNNER_TEMP}/workspace-build.tar.zst" | awk '{print $1}')
+          printf 'build_sha512=%s\n' "$build_sha512" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload workspace build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/workspace-build.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Restore Chromium
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: restore-chromium
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/ms-playwright
+          key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
+
+      - name: Warm Chromium cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore-chromium.outputs.cache-hit != 'true'
+        run: pnpm --filter ./packages/sign-in-test-support exec playwright install --only-shell chromium
+
+      - name: Save Chromium
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore-chromium.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/ms-playwright
+          key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
+
   e2e-host:
-    name: E2E (host ${{ matrix.shard }}/3)
+    name: E2E (host ${{ matrix.shard }}/5)
+    if: github.event_name != 'push'
+    needs: build-workspace
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -64,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -73,7 +140,7 @@ jobs:
       - name: Restore Chromium
         id: restore-chromium
         background: true
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/ms-playwright
           key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
@@ -90,19 +157,21 @@ jobs:
         background: true
         run: pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium
 
-      - name: Restore workspace build
-        id: restore-build
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Download workspace build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          path: |
-            packages/*/dist
-            packages/oauth-approval-ui/__generated__
-            packages/sign-in-core/__generated__
-          key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'tsconfig*.json', 'packages/**', '!packages/**/node_modules/**') }}
+          name: ${{ needs.build-workspace.outputs.artifact-name }}
+          path: ${{ runner.temp }}
 
-      - name: Build workspace
-        if: steps.restore-build.outputs.cache-hit != 'true'
-        run: pnpm build
+      - name: Verify and extract workspace build
+        env:
+          BUILD_SHA512: ${{ needs.build-workspace.outputs.build_sha512 }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "${RUNNER_TEMP}/workspace-build.tar.zst"' EXIT
+          printf '%s  %s\n' "$BUILD_SHA512" "${RUNNER_TEMP}/workspace-build.tar.zst" | sha512sum --check -
+          tar --zstd -xf "${RUNNER_TEMP}/workspace-build.tar.zst"
+          test -x packages/sign-in-host-node/dist/cli/sign-in-host-node.js
 
       - wait: chromium
 
@@ -114,7 +183,7 @@ jobs:
           AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'
         run: >-
           pnpm exec vitest run --config vitest.config.ts --project e2e-host
-          --shard=${{ matrix.shard }}/3
+          --shard=${{ matrix.shard }}/5
           --reporter=default --reporter=json
           --outputFile.json=${{ runner.temp }}/e2e-host-shard-${{ matrix.shard }}.json
 
@@ -137,6 +206,8 @@ jobs:
 
   e2e-host-node-parity:
     name: E2E (node parity)
+    if: github.event_name != 'push'
+    needs: build-workspace
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -149,7 +220,7 @@ jobs:
       - name: Restore Chromium
         id: restore-chromium
         background: true
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/ms-playwright
           key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
@@ -166,19 +237,21 @@ jobs:
         background: true
         run: pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium
 
-      - name: Restore workspace build
-        id: restore-build
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Download workspace build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          path: |
-            packages/*/dist
-            packages/oauth-approval-ui/__generated__
-            packages/sign-in-core/__generated__
-          key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'tsconfig*.json', 'packages/**', '!packages/**/node_modules/**') }}
+          name: ${{ needs.build-workspace.outputs.artifact-name }}
+          path: ${{ runner.temp }}
 
-      - name: Build workspace
-        if: steps.restore-build.outputs.cache-hit != 'true'
-        run: pnpm build
+      - name: Verify and extract workspace build
+        env:
+          BUILD_SHA512: ${{ needs.build-workspace.outputs.build_sha512 }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "${RUNNER_TEMP}/workspace-build.tar.zst"' EXIT
+          printf '%s  %s\n' "$BUILD_SHA512" "${RUNNER_TEMP}/workspace-build.tar.zst" | sha512sum --check -
+          tar --zstd -xf "${RUNNER_TEMP}/workspace-build.tar.zst"
+          test -x packages/sign-in-host-node/dist/cli/sign-in-host-node.js
 
       - wait: chromium
 
@@ -219,32 +292,113 @@ jobs:
           path: ${{ runner.temp }}/switchboard-browser-failures/*.txt
           if-no-files-found: ignore
 
+  e2e-main-smoke:
+    name: E2E (main smoke)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Restore Chromium
+        id: restore-chromium
+        background: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/ms-playwright
+          key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
+
+      - name: Set up Node workspace
+        uses: ./.github/actions/setup-agent-vm
+        with:
+          build: 'false'
+
+      - wait: restore-chromium
+
+      - name: Install Chromium for Playwright
+        id: chromium
+        background: true
+        run: pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium
+
+      - name: Download workspace build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.build-workspace.outputs.artifact-name }}
+          path: ${{ runner.temp }}
+
+      - name: Verify and extract workspace build
+        env:
+          BUILD_SHA512: ${{ needs.build-workspace.outputs.build_sha512 }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "${RUNNER_TEMP}/workspace-build.tar.zst"' EXIT
+          printf '%s  %s\n' "$BUILD_SHA512" "${RUNNER_TEMP}/workspace-build.tar.zst" | sha512sum --check -
+          tar --zstd -xf "${RUNNER_TEMP}/workspace-build.tar.zst"
+          test -x packages/sign-in-host-node/dist/cli/sign-in-host-node.js
+
+      - wait: chromium
+
+      - name: Record browser version
+        run: pnpm --filter ./packages/sign-in-test-support exec playwright --version
+
+      - name: Run main smoke
+        env:
+          AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'
+        run: >-
+          pnpm exec vitest run --config vitest.config.ts --project e2e-host
+          packages/sign-in-test-support/src/people-passkey-sign-in.host.e2e.test.ts
+          packages/sign-in-test-support/src/management-boundaries.host.e2e.test.ts
+
+      - name: Upload browser failure summaries
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sign-in-browser-failures-main-smoke
+          path: ${{ runner.temp }}/switchboard-browser-failures/*.txt
+          if-no-files-found: ignore
+
   check:
     name: check
     if: always()
     needs:
       - validation
+      - build-workspace
       - e2e-host
       - e2e-host-node-parity
+      - e2e-main-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every CI lane to pass
+      - name: Require CI lanes to pass
         env:
           VALIDATION_RESULT: ${{ needs.validation.result }}
+          BUILD_WORKSPACE_RESULT: ${{ needs.build-workspace.result }}
           E2E_HOST_RESULT: ${{ needs.e2e-host.result }}
           E2E_HOST_NODE_PARITY_RESULT: ${{ needs.e2e-host-node-parity.result }}
+          E2E_MAIN_SMOKE_RESULT: ${{ needs.e2e-main-smoke.result }}
         run: |
           set -euo pipefail
           results=(
             "validation=${VALIDATION_RESULT}"
+            "build-workspace=${BUILD_WORKSPACE_RESULT}"
             "e2e-host=${E2E_HOST_RESULT}"
             "e2e-host-node-parity=${E2E_HOST_NODE_PARITY_RESULT}"
+            "e2e-main-smoke=${E2E_MAIN_SMOKE_RESULT}"
           )
           printf '%s\n' "${results[@]}"
           for result in "${results[@]}"; do
-            if [[ "${result##*=}" != success ]]; then
-              echo "CI lane did not pass: ${result}" >&2
-              exit 1
-            fi
+            case "$result" in
+              *=success) continue ;;
+              validation=skipped|e2e-host=skipped|e2e-host-node-parity=skipped)
+                if [[ "$GITHUB_EVENT_NAME" == push ]]; then continue; fi ;;
+              e2e-main-smoke=skipped)
+                if [[ "$GITHUB_EVENT_NAME" != push ]]; then continue; fi ;;
+            esac
+            echo "CI lane did not pass: ${result}" >&2
+            exit 1
           done

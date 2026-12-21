@@ -5,6 +5,10 @@ inputs:
     description: Build the workspace after installing dependencies.
     required: false
     default: 'true'
+  save-pnpm-cache:
+    description: Allow the shared build to populate the pnpm cache on pushes to main.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -15,11 +19,30 @@ runs:
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: 24.7.0
-        cache: pnpm
+
+    - name: Locate pnpm store
+      id: pnpm-store
+      shell: bash
+      run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore pnpm store
+      id: restore-pnpm
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ steps.pnpm-store.outputs.path }}
+        key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: ${{ runner.os }}-pnpm-store-
 
     - name: Install Node workspace
       shell: bash
       run: pnpm install --frozen-lockfile
+
+    - name: Save pnpm store
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore-pnpm.outputs.cache-hit != 'true' && inputs.save-pnpm-cache == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ steps.pnpm-store.outputs.path }}
+        key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
 
     - name: Build
       if: inputs.build == 'true'
