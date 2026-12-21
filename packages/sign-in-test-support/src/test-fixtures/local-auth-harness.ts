@@ -43,7 +43,10 @@ import {
 	authProofHoldTokenHeader,
 	createAuthProofHttpResponseHolds,
 } from '#sign-in-test-support/test-fixtures/auth-proof-http-response-holds';
-import { createAuthProofOutbound } from '#sign-in-test-support/test-fixtures/auth-proof-outbound';
+import {
+	createAuthProofOutbound,
+	forwardNodeAuthRequest,
+} from '#sign-in-test-support/test-fixtures/auth-proof-outbound';
 import { recordAuthProofPhase } from '#sign-in-test-support/test-fixtures/auth-proof-phase-recording';
 import { observeAuthProofForwarder } from '#sign-in-test-support/test-fixtures/auth-proof-transport-events';
 import {
@@ -491,7 +494,7 @@ export async function startLocalAuthHarness(
 					(matchMcpPortalMintPath(pathnameOnly) !== null ||
 						matchPersonLinkTokenPath(pathnameOnly) !== null ||
 						pathnameOnly === stagingVerificationOwnerSessionPath);
-				const workerFetch = {
+				const forwardedRequest = {
 					method: request.method ?? 'GET',
 					headers,
 					...forwardedBody,
@@ -509,17 +512,12 @@ export async function startLocalAuthHarness(
 					: nodeRequest && nodeHost !== undefined
 						? browserNavigation
 							? await navigateLocalBrowser(new URL(pathname, issuer), headers, nodeHost.address)
-							: await fetch(new URL(pathname, nodeHost.address), {
-									method: request.method ?? 'GET',
-									headers,
-									...forwardedBody,
-									redirect: 'manual',
-								})
+							: await forwardNodeAuthRequest(new URL(pathname, nodeHost.address), forwardedRequest)
 						: browserNavigation
 							? await navigateLocalBrowser(new URL(pathname, issuer), headers, await runtime.ready)
 							: !gatewayRequest && workerPublicIssuer !== null
 								? await runtime.dispatchFetch(new URL(pathname, workerPublicIssuer), {
-										...workerFetch,
+										...forwardedRequest,
 										// Keep foreign Origin values intact so the Worker can refuse them.
 										headers: {
 											...headers,
@@ -529,7 +527,7 @@ export async function startLocalAuthHarness(
 									})
 								: await (
 										await runtime.getWorker(gatewayRequest ? 'gateway-one' : 'sign-in')
-									).fetch(`${issuer}${pathname}`, workerFetch);
+									).fetch(`${issuer}${pathname}`, forwardedRequest);
 				transport.headersReceived(result.status);
 				if (!gatewayRequest) browserAddresses.rememberResponse(result.headers, browserAddress);
 				const isStreamingNdjson =
@@ -916,7 +914,6 @@ export async function startLocalAuthHarness(
 							: ([
 									{
 										config: {
-											type: 'worker',
 											name: 'node-management-bridge',
 											manifest: clockedWorkerManifest({
 												kind: 'storage-proof',
@@ -930,7 +927,7 @@ export async function startLocalAuthHarness(
 												...textBindings({ NODE_SIGN_IN_ORIGIN: nodeHost.address.origin }),
 												SELF_MANAGEMENT: {
 													type: 'worker',
-													workerName: 'node-management-bridge',
+													worker: 'node-management-bridge',
 													exportName: 'NodeAgentClientManagement',
 												},
 											},
@@ -940,11 +937,10 @@ export async function startLocalAuthHarness(
 								] satisfies WorkerOptions[])),
 						{
 							config: {
-								type: 'worker',
 								name: 'sign-in',
 								manifest: authManifest,
 								compatibilityDate: '2026-08-15',
-								compatibilityFlags: ['nodejs_compat'],
+								compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 								env: {
 									DB: { type: 'd1', id: localSignInDatabaseId },
 									CENTRAL: workerdCentral?.centralBinding ?? {
@@ -1026,7 +1022,6 @@ export async function startLocalAuthHarness(
 						...(vaultOAuth === undefined ? [] : [vaultOAuth.peer]),
 						...['gateway-one', 'gateway-two'].map((name): WorkerOptions => ({
 							config: {
-								type: 'worker',
 								name,
 								manifest: gatewayManifest,
 								compatibilityDate: '2026-08-15',
@@ -1034,13 +1029,13 @@ export async function startLocalAuthHarness(
 									...textBindings(gatewayBindings),
 									SIGN_IN: {
 										type: 'worker',
-										workerName: signInHost === 'node' ? 'node-management-bridge' : 'sign-in',
+										worker: signInHost === 'node' ? 'node-management-bridge' : 'sign-in',
 										exportName:
 											signInHost === 'node' ? 'NodeAgentClientManagement' : 'AgentClientManagement',
 									},
 									WORKSPACES: {
 										type: 'durable-object',
-										workerName: 'gateway-one',
+										worker: 'gateway-one',
 										exportName: 'WorkspaceAuthority',
 									},
 									CALL_ANALYTICS: { type: 'analytics-engine-dataset', name: 'auth-proof-calls' },

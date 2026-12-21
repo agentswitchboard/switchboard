@@ -53,6 +53,10 @@ async function seedEveryTable(database: SignInDatabase): Promise<void> {
 	for (const table of dependencyOrder()) {
 		const row: SeedRow = {};
 		for (const [key, column] of Object.entries(getTableColumns(table))) row[key] = valueFor(column);
+		if (table === signInSchema.signInSigningKeys) {
+			row.algorithm = 'ML-DSA-65';
+			row.keyPurpose = 'sign_in_token_signing';
+		}
 		for (const foreignKey of getTableConfig(table).foreignKeys) {
 			const { columns, foreignColumns, foreignTable } = foreignKey.reference();
 			const target = seeded.get(foreignTable);
@@ -80,7 +84,7 @@ for (const host of ['node', 'cloudflare'] as const) {
 		try {
 			const database = harness.database;
 			const tableNames = Object.keys(signInSchema);
-			expect(tableNames).toHaveLength(21);
+			expect(tableNames).toHaveLength(24);
 			// The one-statement form carries no blob column; a future one needs an explicit hex().
 			expect(
 				Object.values(signInSchema).flatMap((table) =>

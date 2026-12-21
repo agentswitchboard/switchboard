@@ -127,9 +127,8 @@ async function startWorker(directory: string): Promise<OperatorHost> {
 			{
 				config: {
 					name: 'auth-worker',
-					type: 'worker',
 					compatibilityDate: localSignInCompatibilityDate,
-					compatibilityFlags: ['nodejs_compat'],
+					compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 					manifest: clockedWorkerManifest({
 						kind: 'storage-proof',
 						startup: clockedAuth,
@@ -154,7 +153,6 @@ async function startWorker(directory: string): Promise<OperatorHost> {
 			{
 				config: {
 					name: 'caller',
-					type: 'worker',
 					compatibilityDate: localSignInCompatibilityDate,
 					manifest: {
 						mainModule: 'caller.mjs',
@@ -163,10 +161,10 @@ async function startWorker(directory: string): Promise<OperatorHost> {
 					env: {
 						OPERATOR_TOKEN_ISSUER: {
 							type: 'worker',
-							workerName: 'auth-worker',
+							worker: 'auth-worker',
 							exportName: 'OperatorTokenIssuer',
 						},
-						SIGN_IN_JWKS: { type: 'worker', workerName: 'auth-worker', exportName: 'SignInJwks' },
+						SIGN_IN_JWKS: { type: 'worker', worker: 'auth-worker', exportName: 'SignInJwks' },
 					},
 				},
 			},

@@ -1,0 +1,190 @@
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+import {
+	createSignInSigningKeyCustody,
+	sealSignInSigningSeed,
+	signInSchema,
+	type AtomicRunner,
+} from '@agent-collaboration/sign-in-core';
+import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { expect, it } from 'vitest';
+import { z } from 'zod';
+
+import {
+	dbIdentity,
+	fixtureId,
+	kekDocument,
+	kid,
+	pqCrypto,
+	wrap,
+} from '#sign-in-test-support/signing-keys/signing-fixtures';
+import { platform } from '#sign-in-test-support/signing-keys/unit-custody';
+
+function custodyOptions(
+	sqlite: Database.Database,
+): Parameters<typeof createSignInSigningKeyCustody>[0] {
+	const database = drizzle(sqlite, { schema: signInSchema });
+	migrate(database, {
+		migrationsFolder: fileURLToPath(new URL('../../../sign-in-core/drizzle', import.meta.url)),
+	});
+	const runAtomically: AtomicRunner = async (statements) => {
+		const execute = sqlite.transaction(() =>
+			statements.map((statement) => z.array(z.unknown()).parse(statement.all())),
+		);
+		return { kind: 'committed', rows: execute.immediate() };
+	};
+	return {
+		openDatabase: () => database,
+		platform: { ...createWebSignInCapabilities(platform.clock), runAtomically },
+		expectedDbIdentity: dbIdentity,
+		kekDocument,
+		pqCrypto,
+	};
+}
+
+it('persists the SHA-512 hex digest of the canonical operation bytes', async () => {
+	const sqlite = new Database(':memory:');
+	try {
+		const options = custodyOptions(sqlite);
+		const custody = createSignInSigningKeyCustody(options);
+		const sealedSeed = await wrap(new Uint8Array(32).fill(2));
+		const opId = fixtureId(5);
+		expect((await custody.genesis({ opId, sealedSeed })).kind).toBe('committed');
+
+		// The flat request fields are in canonical lexical order, independent of the store serializer.
+		const bytes = JSON.stringify({
+			attestedOldRestoreEpoch: null,
+			envelope: sealedSeed.row.wrappedSeedB64url,
+			expectedDbIdentity: dbIdentity,
+			expectedGen: null,
+			expectedOldEnvelope: null,
+			kid,
+			kind: 'genesis',
+		});
+		const stored = sqlite
+			.prepare('SELECT request_fingerprint FROM sign_in_signing_key_operations WHERE op_id = ?')
+			.get(opId);
+		const fingerprint = z
+			.object({ request_fingerprint: z.string() })
+			.parse(stored).request_fingerprint;
+		expect(fingerprint).toMatch(/^[0-9a-f]{128}$/u);
+		expect(fingerprint).toBe(createHash('sha512').update(bytes, 'utf8').digest('hex'));
+	} finally {
+		sqlite.close();
+	}
+});
+
+it.each(['generation', 'epoch'])('binds the fence receipt to the committed %s', async (change) => {
+	const sqlite = new Database(':memory:');
+	try {
+		const options = custodyOptions(sqlite);
+		const custody = createSignInSigningKeyCustody(options);
+		const sealedSeed = await wrap(new Uint8Array(32).fill(2));
+		expect((await custody.genesis({ opId: fixtureId(5), sealedSeed })).kind).toBe('committed');
+		const afterSnapshot: AtomicRunner = async (statements) => {
+			if (change === 'generation') {
+				const staged = await sealSignInSigningSeed({
+					kid: fixtureId(4),
+					dbIdentity,
+					pqCrypto,
+					kekDocument,
+				});
+				const result = await custody.stage({
+					opId: fixtureId(6),
+					expectedGen: 1,
+					sealedSeed: staged,
+				});
+				if (result.kind !== 'committed') throw new Error('Concurrent stage failed');
+			} else {
+				sqlite.prepare('UPDATE sign_in_signing_key_state SET restore_epoch = 1 WHERE id = 1').run();
+			}
+			return options.platform.runAtomically(statements);
+		};
+		const writer = createSignInSigningKeyCustody({
+			...options,
+			platform: { ...options.platform, runAtomically: afterSnapshot },
+		});
+		const request = { opId: fixtureId(7), expectedGen: change === 'generation' ? 2 : 1 };
+		const outcome = await writer.fenceOldDatabase(request);
+		const snapshot = await custody.readFreshCustodySnapshot();
+		if (change === 'epoch') {
+			expect(outcome).toEqual({ kind: 'guard-rejected', reason: 'stale-or-ineligible' });
+			expect(snapshot.state).toMatchObject({
+				lifecycleMode: 'normal',
+				restoreEpoch: 1,
+				keySetGeneration: 1,
+			});
+			expect(
+				sqlite
+					.prepare('SELECT op_id FROM sign_in_signing_key_operations WHERE op_id = ?')
+					.get(request.opId),
+			).toBeUndefined();
+		} else {
+			const result = {
+				oldDbIdentity: dbIdentity,
+				fencedAt: platform.clock.now(),
+				lastRestoreEpoch: 0,
+				lastKeySetGeneration: request.expectedGen,
+			};
+			expect(outcome).toEqual({ kind: 'committed', result });
+			expect(snapshot.state).toMatchObject({ lifecycleMode: 'fenced', keySetGeneration: 2 });
+			expect(await custody.fenceOldDatabase(request)).toEqual({
+				kind: 'acknowledged-prior',
+				result,
+			});
+		}
+	} finally {
+		sqlite.close();
+	}
+});
+
+it('reports committed activation when revocation removes the active key after the snapshot', async () => {
+	const sqlite = new Database(':memory:');
+	try {
+		const options = custodyOptions(sqlite);
+		const { runAtomically } = options.platform;
+		const custody = createSignInSigningKeyCustody(options);
+		const stagedKid = fixtureId(4);
+		const initial = await wrap(new Uint8Array(32).fill(2));
+		const staged = await sealSignInSigningSeed({
+			kid: stagedKid,
+			dbIdentity,
+			pqCrypto,
+			kekDocument,
+		});
+		expect((await custody.genesis({ opId: fixtureId(5), sealedSeed: initial })).kind).toBe(
+			'committed',
+		);
+		expect(
+			(await custody.stage({ opId: fixtureId(6), expectedGen: 1, sealedSeed: staged })).kind,
+		).toBe('committed');
+
+		// The activation batch is prepared against generation 2, then runs at generation 3.
+		let activationCounts: number[] = [];
+		const afterSnapshot: AtomicRunner = async (statements) => {
+			const revoked = await custody.revoke({ opId: fixtureId(7), expectedGen: 2, kid });
+			if (revoked.kind !== 'committed') throw new Error('Concurrent revocation failed');
+			const result = await runAtomically(statements);
+			if (result.kind === 'committed') activationCounts = result.rows.map((rows) => rows.length);
+			return result;
+		};
+		const writer = createSignInSigningKeyCustody({
+			...options,
+			platform: { ...options.platform, runAtomically: afterSnapshot },
+		});
+		const activation = await writer.activate({ opId: fixtureId(8), expectedGen: 3, stagedKid });
+
+		expect(activationCounts).toEqual([1, 0, 1, 1]);
+		const snapshot = await custody.readFreshCustodySnapshot();
+		expect(snapshot.state?.keySetGeneration).toBe(4);
+		expect(snapshot.keys.find((row) => row.kid === kid)?.slot).toBe('revoked');
+		expect(snapshot.keys.find((row) => row.kid === stagedKid)?.slot).toBe('active');
+		expect(activation).toEqual({ kind: 'committed', result: { kid: stagedKid } });
+	} finally {
+		sqlite.close();
+	}
+});

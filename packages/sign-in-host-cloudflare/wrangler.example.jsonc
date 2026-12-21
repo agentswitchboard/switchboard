@@ -3,7 +3,7 @@
 	"name": "agent-sign-in-example",
 	"main": "dist/index.js",
 	"compatibility_date": "2026-08-15",
-	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
 	"workers_dev": false,
 	"preview_urls": false,
 	"observability": {
@@ -28,6 +28,7 @@
 			"AUTH_SECRET",
 			"GOOGLE_CLIENT_SECRET",
 			"GITHUB_CLIENT_SECRET",
+			"SIGN_IN_KEY_WRAP_KEKS",
 		],
 	},
 	"ratelimits": [
@@ -66,6 +67,7 @@
 		// Set its linkUrlTemplate to central's own
 		// https://<central host>/v1/organizations/{organization_id}/link: sign-in serves no link.
 		"SIGN_IN_CONFIGURATION": "replace-with-private-deployment-configuration",
+		"SIGN_IN_DB_IDENTITY": "replace-with-sign-in-db-identity",
 		"GOOGLE_CLIENT_ID": "replace-with-provider-client",
 		"GITHUB_CLIENT_ID": "replace-with-provider-client",
 	},
@@ -84,6 +86,7 @@
 					"AUTH_SECRET",
 					"GOOGLE_CLIENT_SECRET",
 					"GITHUB_CLIENT_SECRET",
+					"SIGN_IN_KEY_WRAP_KEKS",
 				],
 			},
 			"ratelimits": [
@@ -113,6 +116,7 @@
 			],
 			"vars": {
 				"SIGN_IN_CONFIGURATION": "replace-with-private-staging-deployment-configuration",
+				"SIGN_IN_DB_IDENTITY": "replace-with-staging-sign-in-db-identity",
 				"GOOGLE_CLIENT_ID": "replace-with-staging-provider-client",
 				"GITHUB_CLIENT_ID": "replace-with-staging-provider-client",
 			},
@@ -131,6 +135,7 @@
 					"AUTH_SECRET",
 					"GOOGLE_CLIENT_SECRET",
 					"GITHUB_CLIENT_SECRET",
+					"SIGN_IN_KEY_WRAP_KEKS",
 				],
 			},
 			"ratelimits": [
@@ -160,6 +165,7 @@
 			],
 			"vars": {
 				"SIGN_IN_CONFIGURATION": "replace-with-private-production-deployment-configuration",
+				"SIGN_IN_DB_IDENTITY": "replace-with-production-sign-in-db-identity",
 				"GOOGLE_CLIENT_ID": "replace-with-production-provider-client",
 				"GITHUB_CLIENT_ID": "replace-with-production-provider-client",
 			},

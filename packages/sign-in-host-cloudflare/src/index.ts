@@ -20,6 +20,7 @@ import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-confi
 import { workerSignInTracer } from '#sign-in-host-cloudflare/worker-tracer';
 
 export { resolveWorkerComposeRateLimit };
+export * from '#sign-in-host-cloudflare/pq-crypto-adapter';
 export { OperatorTokenIssuer } from '#sign-in-host-cloudflare/operator-token-issuer-entrypoint';
 export { AuthBff } from '#sign-in-host-cloudflare/auth-bff-entrypoint';
 

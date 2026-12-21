@@ -32,6 +32,15 @@ function fixtureBindings(
 			withSession: unexpectedStorage,
 		},
 		CENTRAL: { fetch: unexpectedStorage, connect: unexpectedStorage },
+		SIGN_IN_DB_IDENTITY: '019f0000-0000-7000-8000-000000000001',
+		SIGN_IN_KEY_WRAP_KEKS: JSON.stringify([
+			{
+				kek_id: '019f0000-0000-7000-8000-000000000002',
+				generation: 1,
+				role: 'write',
+				key_b64url: 'A'.repeat(43),
+			},
+		]),
 		SIGN_IN_ATTEMPTS: limiter,
 		AUTH_REQUESTS: limiter,
 		PERSON_LINK_TOKENS: limiter,

@@ -13,6 +13,14 @@ import {
 	unique,
 } from 'drizzle-orm/sqlite-core';
 
+import {
+	signInSigningKeys,
+	signInSigningKeyState,
+	signInSigningKeyOperations,
+} from '#sign-in-core/storage/sign-in-signing-key-schema';
+
+export { signInSigningKeys, signInSigningKeyState, signInSigningKeyOperations };
+
 export const user = sqliteTable(
 	'user',
 	{
@@ -613,6 +621,9 @@ export const personOrganizationAuthorizationRevisions = sqliteTable(
 );
 
 export const signInSchema = {
+	signInSigningKeys,
+	signInSigningKeyState,
+	signInSigningKeyOperations,
 	twoFactor,
 	organization,
 	member,

@@ -14,7 +14,6 @@ const discoveryPath = '/.well-known/oauth-authorization-server';
 const keysCallerName = 'sign-in-keys-caller';
 const keysCaller = {
 	config: {
-		type: 'worker',
 		name: keysCallerName,
 		compatibilityDate: '2026-08-15',
 		manifest: {
@@ -28,7 +27,7 @@ const keysCaller = {
 			},
 		},
 		env: {
-			SIGN_IN_KEYS: { type: 'worker', workerName: 'sign-in', exportName: 'SignInJwks' },
+			SIGN_IN_KEYS: { type: 'worker', worker: 'sign-in', exportName: 'SignInJwks' },
 		},
 	},
 } satisfies WorkerOptions;

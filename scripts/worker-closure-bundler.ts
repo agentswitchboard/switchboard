@@ -32,15 +32,15 @@ export async function resolveWorkerClosureBundler(
 	const wrangler = await readManifest(wranglerPackagePath);
 	if (
 		wrangler.name !== 'wrangler' ||
-		wrangler.version !== '4.124.0' ||
+		wrangler.version !== '4.176.0' ||
 		!isManifest(wrangler.dependencies) ||
-		wrangler.dependencies.esbuild !== '0.28.1'
+		wrangler.dependencies.esbuild !== '0.28.2'
 	)
 		throw new Error('Worker closure Wrangler dependency drift');
 	const wranglerRequire = createRequire(wranglerPackagePath);
 	const esbuildPackagePath = await realpath(wranglerRequire.resolve('esbuild/package.json'));
 	const esbuild = await readManifest(esbuildPackagePath);
-	if (esbuild.name !== 'esbuild' || esbuild.version !== '0.28.1')
+	if (esbuild.name !== 'esbuild' || esbuild.version !== '0.28.2')
 		throw new Error('Worker closure esbuild dependency drift');
 	return {
 		esbuildUrl: pathToFileURL(await realpath(wranglerRequire.resolve('esbuild'))).href,

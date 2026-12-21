@@ -41,11 +41,10 @@ it('native signing preserves identical verified JWTs and isolates two overlappin
 		workers: [
 			{
 				config: {
-					type: 'worker',
 					name: 'native-signing-proof',
 					manifest,
 					compatibilityDate: '2026-08-15',
-					compatibilityFlags: ['nodejs_compat'],
+					compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 				},
 				dev: {
 					outboundService: {

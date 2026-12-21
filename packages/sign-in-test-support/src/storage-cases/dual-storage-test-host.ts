@@ -120,7 +120,6 @@ export async function createStorageTestHost(
 	};
 	const workerOptions: WorkerOptions = {
 		config: {
-			type: 'worker',
 			name: 'storage-proof',
 			manifest: clockedWorkerManifest({
 				kind: 'storage-proof',
@@ -129,7 +128,7 @@ export async function createStorageTestHost(
 				clock: controlledWorkerDateScript(),
 			}),
 			compatibilityDate: '2026-08-15',
-			compatibilityFlags: ['nodejs_compat'],
+			compatibilityFlags: ['nodejs_compat', 'webcrypto_modern_algorithms'],
 			env: {
 				DB: { type: 'd1', id: localSignInDatabaseId },
 				...proofRateLimitBindings,

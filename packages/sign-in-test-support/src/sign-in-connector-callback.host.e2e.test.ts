@@ -46,7 +46,6 @@ export default {
 
 const peer = {
 	config: {
-		type: 'worker',
 		name: peerName,
 		compatibilityDate: '2026-08-15',
 		manifest: {
@@ -57,7 +56,7 @@ const peer = {
 } satisfies WorkerOptions;
 const binding = {
 	type: 'worker',
-	workerName: peerName,
+	worker: peerName,
 	exportName: 'VaultOAuth',
 } satisfies WorkerEnvironmentBinding;
 

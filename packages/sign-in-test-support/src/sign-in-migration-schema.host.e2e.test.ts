@@ -182,9 +182,7 @@ it('Wrangler D1 migrations and the Drizzle SQLite migrator install the same appr
 					.filter((table) => !serviceNames.has(table.name))
 					.map((table) => table.name);
 				expect(metadataNames).toEqual(
-					leg === 'd1-workerd'
-						? ['_cf_METADATA', 'd1_migrations', 'sqlite_sequence']
-						: ['__drizzle_migrations'],
+					leg === 'd1-workerd' ? ['d1_migrations', 'sqlite_sequence'] : ['__drizzle_migrations'],
 				);
 				expect(
 					snapshot.tables
