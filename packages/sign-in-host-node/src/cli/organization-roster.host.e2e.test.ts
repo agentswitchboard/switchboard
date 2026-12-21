@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,8 +33,14 @@ const peerRequest = z.strictObject({
 	organizationStatement: z.string().optional(),
 });
 
-async function runOperator(command: string, config: string, expectedCode = 0): Promise<unknown> {
-	const result = await new Promise<{ code: unknown; stdout: string; stderr: string }>((resolve) => {
+interface OperatorExit {
+	readonly code: unknown;
+	readonly stdout: string;
+	readonly stderr: string;
+}
+
+function executeOperator(command: string, config: string): Promise<OperatorExit> {
+	return new Promise<OperatorExit>((resolve) => {
 		execFile(
 			process.execPath,
 			[fileURLToPath(signInRunnerExecutable), command, '--config', config],
@@ -42,11 +48,39 @@ async function runOperator(command: string, config: string, expectedCode = 0): P
 			(error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }),
 		);
 	});
+}
+
+async function runOperator(command: string, config: string, expectedCode = 0): Promise<unknown> {
+	const result = await executeOperator(command, config);
 	expect(result.code).toBe(expectedCode);
 	expect(result.stderr).toBe('');
 	expect(result.stdout.includes(fixtureSecrets.secret)).toBe(false);
 	return JSON.parse(result.stdout);
 }
+
+it.each(['verify-organization-roster-completeness', 'backfill-organization-roster'])(
+	'%s refuses a missing database without creating sign-in.sqlite',
+	async (command) => {
+		const root = await mkdtemp(join(tmpdir(), 'r-'));
+		try {
+			const settings = signInRunnerSettings({ root });
+			const config = join(root, 'sign-in.jsonc');
+			const secretsFile = join(root, 'secrets.json');
+			await mkdir(settings.stateDirectory, { mode: 0o700 });
+			await writeFile(config, JSON.stringify({ ...settings, secretsFile }));
+			await writeFile(secretsFile, JSON.stringify(fixtureSecrets), { mode: 0o600 });
+
+			const result = await executeOperator(command, config);
+
+			expect(result.code).toBe(1);
+			expect(result.stdout).toBe('');
+			expect(JSON.parse(result.stderr)).toEqual({ error: 'database-error', paths: [] });
+			expect(await readdir(settings.stateDirectory)).not.toContain('sign-in.sqlite');
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+);
 
 it('runs both one-shot commands over the private socket and persists recovery before reporting completeness', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'r-'));

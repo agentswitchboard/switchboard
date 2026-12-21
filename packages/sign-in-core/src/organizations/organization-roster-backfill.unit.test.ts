@@ -160,6 +160,19 @@ function fixture(
 	};
 }
 
+it('rejects both roster operations when the organization inventory is unavailable', async () => {
+	const { deps } = fixture();
+	vi.spyOn(deps.organizations, 'allOrganizationIds').mockResolvedValue({
+		kind: 'store-unavailable',
+		reason: 'database-error',
+	});
+	const inventoryError = /^Organization inventory unavailable: database-error$/u;
+	await expect(runOrganizationRosterBackfill(deps)).rejects.toThrow(inventoryError);
+	await expect(
+		verifyOrganizationRosterCompleteness({ ...deps, transport: { fetch: vi.fn() } }),
+	).rejects.toThrow(inventoryError);
+});
+
 it('replays a current key on each run with no predecessor or stamp write', async () => {
 	const f = fixture();
 	const initial = f.record();

@@ -1,3 +1,7 @@
+import type {
+	OrganizationRosterBackfill,
+	OrganizationRosterCompleteness,
+} from '@agent-collaboration/sign-in-core';
 import type { AgentClientManagementPort } from '@agent-collaboration/tool-host-core';
 import { expectTypeOf, it } from 'vitest';
 
@@ -8,6 +12,12 @@ type ManagementEntrypoint = InstanceType<
 it('keeps the generated sign-in entrypoint and its RPC results typed', () => {
 	expectTypeOf<ManagementEntrypoint>().not.toBeAny();
 	expectTypeOf<ManagementEntrypoint>().toMatchTypeOf<AgentClientManagementPort>();
+	expectTypeOf<ManagementEntrypoint['backfillOrganizationRoster']>().returns.toEqualTypeOf<
+		Promise<OrganizationRosterBackfill>
+	>();
+	expectTypeOf<
+		ManagementEntrypoint['verifyOrganizationRosterCompleteness']
+	>().returns.toEqualTypeOf<Promise<OrganizationRosterCompleteness>>();
 	expectTypeOf<ManagementEntrypoint['isLiveOwner']>().parameters.toEqualTypeOf<
 		[{ readonly token: string; readonly organizationId: string }]
 	>();
