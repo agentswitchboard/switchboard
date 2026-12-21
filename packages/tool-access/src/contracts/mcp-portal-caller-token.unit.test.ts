@@ -91,7 +91,7 @@ describe('MCP portal caller proof', () => {
 		const { sign, options } = await createMcpTestIssuer();
 		const jwksFetch = vi.fn(options.jwksFetch);
 		const verifier = createMcpPortalCallerTokenVerifier({ ...options, jwksFetch });
-		expect((await verifier.verify('pcv1.payload.tag', { workspaceId })).kind).toBe('refused');
+		expect((await verifier.verify('pcv2.payload.iv.tag', { workspaceId })).kind).toBe('refused');
 		expect((await verifier.verify(await sign(claims, { typ: 'JWT' }), { workspaceId })).kind).toBe(
 			'refused',
 		);

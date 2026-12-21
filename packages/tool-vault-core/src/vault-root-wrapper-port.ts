@@ -16,8 +16,6 @@ interface TenantScope {
 export interface WrapTenantKekProps extends TenantScope {
 	readonly plaintextTenantKek: Uint8Array<ArrayBuffer>;
 	readonly orgKeyGeneration: number;
-	readonly rootKeyRef?: string;
-	readonly rootProvider?: string;
 }
 export interface UnwrapTenantKekProps extends TenantScope {
 	readonly wrapped: WrappedTenantKek;

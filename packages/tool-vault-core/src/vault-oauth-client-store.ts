@@ -2,6 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { pinnedHostSchema } from '#tool-vault-core/central-portal-rpc-contracts';
+import { isActiveOrgKey, readVaultOwnerOrgId } from '#tool-vault-core/org-key-lifecycle-store';
 import { decodeUtf8, encodeUtf8 } from '#tool-vault-core/vault-byte-encoding';
 import {
 	areCanonicalUuidV7s,
@@ -9,17 +10,21 @@ import {
 	type InvalidEntityIdentifier,
 } from '#tool-vault-core/vault-entity-identifiers';
 import {
-	openVaultEnvelopeV1,
-	sealVaultEnvelopeV1,
-	type VaultEnvelopeBinding,
-} from '#tool-vault-core/vault-envelope-crypto';
-import { vaultOAuthClients, type VaultOAuthClientMode } from '#tool-vault-core/vault-sqlite-schema';
+	sealVaultEnvelopeV2,
+	type VaultEnvelopeBindingV2,
+} from '#tool-vault-core/vault-envelope-v2-crypto';
+import {
+	vaultOAuthClientsV2,
+	type VaultOAuthClientModeV2,
+} from '#tool-vault-core/vault-sqlite-v2-schema';
 import {
 	normalizeAllowedHosts,
-	refuseWriterBelowCommitFloor,
+	resolveActiveOrgKeyForWrite,
+	openStoredEnvelopeV2,
+	type OrgKeyUnavailableFailure,
 	vaultTimestamp,
 	type VaultStoreContext,
-	type VaultWriterRefusal,
+	type VaultWriterFailure,
 } from '#tool-vault-core/vault-store-port';
 
 /**
@@ -30,7 +35,7 @@ import {
 export interface VaultOAuthClientConfig {
 	readonly clientConfigId: string;
 	readonly connectorId: string;
-	readonly clientMode: VaultOAuthClientMode;
+	readonly clientMode: VaultOAuthClientModeV2;
 	readonly issuerUrl: string;
 	readonly tokenEndpointUrl: string;
 	/** API destinations for this connector, independent of its OAuth token endpoint. */
@@ -46,15 +51,18 @@ const allowedHostsSchema = z
 	.pipe(z.array(pinnedHostSchema).min(1));
 const invalidAllowedHosts = { ok: false, reason: 'invalid_allowed_hosts' } as const;
 
-function clientSecretBinding(orgId: string, clientConfigId: string): VaultEnvelopeBinding {
-	return { orgId, rowId: clientConfigId, rowGeneration: 0, rowVersion: 0 };
+function clientSecretBinding(
+	orgId: string,
+	vaultEnvironment: string,
+	clientConfigId: string,
+): VaultEnvelopeBindingV2 {
+	return { orgId, vaultEnvironment, rowId: clientConfigId, rowGeneration: 0, rowVersion: 0 };
 }
 
 export type SaveOAuthClientResult =
 	| { readonly ok: true }
-	| InvalidEntityIdentifier
 	| typeof invalidAllowedHosts
-	| { readonly ok: false; readonly reason: VaultWriterRefusal };
+	| VaultWriterFailure;
 
 /** Inserts or replaces the connector's client configuration. */
 export async function saveOAuthClient(
@@ -67,22 +75,31 @@ export async function saveOAuthClient(
 	}
 	const parsedHosts = allowedHostsSchema.safeParse(client.allowedHosts);
 	if (!parsedHosts.success) return invalidAllowedHosts;
+	const { clientSecret } = client;
+	const active =
+		clientSecret === null ? null : await resolveActiveOrgKeyForWrite(context, props.nowMs);
+	if (active !== null && !active.ok) return active;
 	const sealedSecret =
-		client.clientSecret === null
+		active === null || clientSecret === null
 			? null
-			: await sealVaultEnvelopeV1({
-					keyRing: context.keyRing,
-					binding: clientSecretBinding(context.orgId, client.clientConfigId),
-					plaintext: encodeUtf8(client.clientSecret),
+			: await sealVaultEnvelopeV2({
+					orgKey: active.key,
+					binding: clientSecretBinding(
+						context.orgId,
+						context.vaultEnvironment,
+						client.clientConfigId,
+					),
+					plaintext: encodeUtf8(clientSecret),
 				});
-	const writeKekGen = context.keyRing.writeKey.kekGen;
 	return context.transactions.runInTransaction((database): SaveOAuthClientResult => {
-		const refusal = refuseWriterBelowCommitFloor(database, writeKekGen);
-		if (refusal !== null) {
-			return { ok: false, reason: refusal };
-		}
+		if (active === null) {
+			const owner = readVaultOwnerOrgId(database);
+			if (owner !== undefined && owner !== context.orgId)
+				return { ok: false, reason: 'org_mismatch' };
+		} else if (!isActiveOrgKey(database, active.key)) return { ok: false, reason: 'stale_writer' };
+
 		database
-			.insert(vaultOAuthClients)
+			.insert(vaultOAuthClientsV2)
 			.values({
 				clientConfigId: client.clientConfigId,
 				connectorId: client.connectorId,
@@ -92,11 +109,11 @@ export async function saveOAuthClient(
 				allowedHostsJson: JSON.stringify(parsedHosts.data),
 				clientId: client.clientId,
 				sealedClientSecretEnv: sealedSecret,
-				kekGeneration: sealedSecret === null ? null : writeKekGen,
+				kekGeneration: active?.key.orgKeyGeneration ?? null,
 				updatedAt: vaultTimestamp(props.nowMs),
 			})
 			.onConflictDoUpdate({
-				target: vaultOAuthClients.clientConfigId,
+				target: vaultOAuthClientsV2.clientConfigId,
 				set: {
 					connectorId: sql`excluded.connector_id`,
 					clientMode: sql`excluded.client_mode`,
@@ -116,6 +133,7 @@ export async function saveOAuthClient(
 
 export type ReadOAuthClientResult =
 	| { readonly ok: true; readonly client: VaultOAuthClientConfig }
+	| OrgKeyUnavailableFailure
 	| InvalidEntityIdentifier
 	| typeof invalidAllowedHosts
 	| { readonly ok: false; readonly reason: 'not_found' | 'secret_unreadable' };
@@ -131,8 +149,8 @@ export async function readOAuthClient(
 	const row = context.transactions.runInTransaction((database) =>
 		database
 			.select()
-			.from(vaultOAuthClients)
-			.where(eq(vaultOAuthClients.connectorId, props.connectorId))
+			.from(vaultOAuthClientsV2)
+			.where(eq(vaultOAuthClientsV2.connectorId, props.connectorId))
 			.get(),
 	);
 	if (row === undefined) {
@@ -148,11 +166,12 @@ export async function readOAuthClient(
 	if (!parsedHosts.success) return invalidAllowedHosts;
 	let clientSecret: string | null = null;
 	if (row.sealedClientSecretEnv !== null) {
-		const opened = await openVaultEnvelopeV1({
-			keyRing: context.keyRing,
-			binding: clientSecretBinding(context.orgId, row.clientConfigId),
+		const opened = await openStoredEnvelopeV2(context, {
+			binding: clientSecretBinding(context.orgId, context.vaultEnvironment, row.clientConfigId),
 			envelopeBytes: row.sealedClientSecretEnv,
+			expectedOrgKeyGeneration: row.kekGeneration,
 		});
+		if (!opened.ok && opened.reason === 'org_key_unavailable') return opened;
 		clientSecret = opened.ok ? decodeUtf8(opened.plaintext) : null;
 		if (clientSecret === null) {
 			return { ok: false, reason: 'secret_unreadable' };

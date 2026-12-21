@@ -12,7 +12,8 @@ import {
 	createCentralPortalRpcClient,
 	createVaultOutboundGuard,
 	createVaultPortalDispatch,
-	parseVaultKekRing,
+	parseRootKekRing,
+	vaultEnvironmentSchema,
 } from '@agent-collaboration/tool-vault-core';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 
@@ -64,8 +65,9 @@ export interface NodeVaultOutboundPorts {
 export interface CreateNodeVaultDispatchProps {
 	/** Private directory holding one `<org_id>.sqlite` Vault database per organization. */
 	readonly vaultDirectory: string;
-	/** The `MCP_VAULT_KEKS` key ring JSON (Worker-secret format), for example from a keyfile. */
-	readonly kekRingJson: string;
+	/** Validated at startup, before any organization database is opened. */
+	readonly rootKeyRingJson: string;
+	readonly vaultEnvironment: string;
 	readonly central: NodeCentralPortalTarget;
 	readonly nowMs?: () => number;
 	readonly callerAuth?: {
@@ -78,10 +80,12 @@ export interface CreateNodeVaultDispatchProps {
 }
 
 export function createNodeVaultDispatch(props: CreateNodeVaultDispatchProps): NodeVaultDispatch {
-	const parsedRing = parseVaultKekRing(props.kekRingJson);
+	const parsedRing = parseRootKekRing(props.rootKeyRingJson);
 	if (!parsedRing.ok) {
-		throw new Error(`MCP_VAULT_KEKS is not usable: ${parsedRing.reason}`);
+		throw new Error(`Vault root key ring is not usable: ${parsedRing.reason}`);
 	}
+	const rootKeyRing = parsedRing.ring;
+	const vaultEnvironment = vaultEnvironmentSchema.parse(props.vaultEnvironment);
 	const nowMs = props.nowMs ?? ((): number => Date.now());
 	const auth = props.callerAuth;
 	const callerTokenVerifier =
@@ -95,13 +99,14 @@ export function createNodeVaultDispatch(props: CreateNodeVaultDispatchProps): No
 				});
 	const vaults = openNodeOrgVaultDirectory({
 		directory: props.vaultDirectory,
-		keyRing: parsedRing.keyRing,
-		nowMs,
+		rootKeyRing,
+		vaultEnvironment,
 	});
 	return {
 		dispatch: createVaultPortalDispatch({
 			...(callerTokenVerifier === undefined ? {} : { callerTokenVerifier }),
-			keyRing: parsedRing.keyRing,
+			rootKeyRing,
+			vaultEnvironment,
 			nowMs,
 			central: createCentralPortalRpcClient(createNodeCentralPortalFetch(props.central)),
 			orgVaults: vaults.access,

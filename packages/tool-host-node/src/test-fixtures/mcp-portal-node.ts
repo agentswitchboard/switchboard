@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createOrgVaultSession, encodeBase64Url } from '@agent-collaboration/tool-vault-core';
+import { createOrgVaultSession } from '@agent-collaboration/tool-vault-core';
 import { openNodeVaultSqliteDatabase } from '@agent-collaboration/tool-vault-core/node-sqlite';
 import { expect } from 'vitest';
 
@@ -25,13 +25,14 @@ import {
 	alice,
 	connectorLinear,
 	credentialMaterial,
-	syntheticKeyRing,
+	syntheticRootKeyRing,
 	syntheticUuidV7,
 } from '../../../tool-vault-core/src/vault-store-test-fixture.js';
 
 export const workspaceId = syntheticUuidV7(13);
 export const name = 'linear__create_issue';
-const keyRing = syntheticKeyRing(1);
+const rootKeyRing = syntheticRootKeyRing(1);
+const vaultEnvironment = 'node-test';
 export const host = 'api.linear.example';
 export const material = credentialMaterial('synthetic-upstream-token', {
 	grantedScopes: ['issues:write'],
@@ -40,8 +41,13 @@ export const material = credentialMaterial('synthetic-upstream-token', {
 async function seedVault(directory: string, orgId: string, nowMs: number): Promise<void> {
 	const db = openNodeVaultSqliteDatabase({ filePath: nodeOrgVaultFilePath(directory, orgId) });
 	try {
-		const session = createOrgVaultSession({ orgId, keyRing, transactions: db.transactions });
-		expect((await session.ensureBooted(nowMs)).ok).toBe(true);
+		const session = createOrgVaultSession({
+			orgId,
+			rootKeyRing,
+			vaultEnvironment,
+			transactions: db.transactions,
+		});
+		expect(session.store.inspectOrgKeyLifecycle()).toEqual({ state: 'uninitialized' });
 		await seedCredentialThroughCeremony(session.store, {
 			ceremonyId: syntheticUuidV7(11),
 			personId: alice,
@@ -119,9 +125,8 @@ export async function startPortalFixture(props: {
 	let keyReads = 0;
 	const vault = createNodeVaultDispatch({
 		vaultDirectory: directory,
-		kekRingJson: JSON.stringify({
-			writeKey: { kekId: 'kek-1', kekGen: 1, key: encodeBase64Url(keyRing.writeKey.keyMaterial) },
-		}),
+		rootKeyRingJson: JSON.stringify(rootKeyRing),
+		vaultEnvironment,
 		central: { kind: 'loopback', origin: peer.origin },
 		nowMs: () => now,
 		callerAuth: {

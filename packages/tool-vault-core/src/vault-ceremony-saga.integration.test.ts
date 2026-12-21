@@ -15,7 +15,7 @@ import {
 	createTemporaryVaultFile,
 	credentialMaterial,
 	orgB,
-	syntheticKeyRing,
+	syntheticRootKeyRing,
 	syntheticUuidV7,
 	type TemporaryVaultFile,
 } from '#tool-vault-core/vault-store-test-fixture';
@@ -133,6 +133,7 @@ async function stageCeremony(
 	if (!consumed.ok) throw new Error(`consume failed: ${consumed.reason}`);
 	expect(consumed.ceremony.pkceVerifier).toBe(`pkce-${ceremonyId}`);
 	const staged = await store.stageOAuthCeremonyResult({
+		nowMs,
 		ceremonyId,
 		material: credentialMaterial(accessToken),
 	});
@@ -161,16 +162,11 @@ async function connectFirstTime(central: CentralAccountModel): Promise<void> {
 	});
 }
 
-beforeEach(async () => {
+beforeEach(() => {
 	vaultFile = createTemporaryVaultFile();
-	store = vaultFile.open(syntheticKeyRing(1)).store;
+	store = vaultFile.open(syntheticRootKeyRing(1)).store;
 	nowMs = 1_000_000;
-	expect(await store.bootKeyRing(nowMs)).toEqual({
-		ok: true,
-		status: 'initialized',
-		floorGeneration: 1,
-		needsResweep: false,
-	});
+	expect(store.inspectOrgKeyLifecycle()).toEqual({ state: 'uninitialized' });
 });
 
 afterEach(() => {
@@ -178,22 +174,23 @@ afterEach(() => {
 });
 
 describe('ceremony-fenced connect saga on better-sqlite3', () => {
-	it('bootstraps all five tables on an empty store from the clean-start DDL', () => {
+	it('bootstraps all six tables on an empty store from the clean-start DDL', () => {
 		// Act
 		const connection = new Database(vaultFile.filePath, { readonly: true });
 		const tables = connection
 			.prepare(
-				"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'vault_%' ORDER BY name",
+				"SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'vault_%' OR name='org_encryption_keys') ORDER BY name",
 			)
 			.all();
 		connection.close();
 
 		// Assert
 		expect(tables).toEqual([
+			{ name: 'org_encryption_keys' },
 			{ name: 'vault_credentials' },
-			{ name: 'vault_kek_commit_floor' },
 			{ name: 'vault_oauth_ceremonies' },
 			{ name: 'vault_oauth_clients' },
+			{ name: 'vault_org_metadata' },
 			{ name: 'vault_outbound_audit' },
 		]);
 	});
@@ -244,7 +241,7 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 			nowMs,
 		});
 		if (!created.ok) throw new Error(created.reason);
-		const orgBStore = vaultFile.open(syntheticKeyRing(1), orgB).store;
+		const orgBStore = vaultFile.open(syntheticRootKeyRing(1), orgB).store;
 
 		// Act
 		const consumed = await orgBStore.consumeOAuthCeremony({

@@ -6,33 +6,20 @@ import {
 	openNodeVaultSqliteDatabase,
 	type NodeVaultSqliteDatabase,
 } from '#tool-vault-core/node-sqlite/node-vault-sqlite-database';
+import type { VaultSqliteDatabaseV2 } from '#tool-vault-core/org-key-lifecycle-store';
+import type { RootKekRing } from '#tool-vault-core/root-kek-ring';
+import { encodeBase64Url } from '#tool-vault-core/vault-byte-encoding';
 import type { VaultCredentialMaterial } from '#tool-vault-core/vault-credential-payload';
-import type { VaultKek, VaultKekRing } from '#tool-vault-core/vault-kek-ring';
-import {
-	createVaultLifecycleStore,
-	type VaultLifecycleStore,
-} from '#tool-vault-core/vault-lifecycle-store';
-import type {
-	VaultSqliteDatabase,
-	VaultSqliteTransactionPort,
-} from '#tool-vault-core/vault-store-port';
+import type { VaultLifecycleStore } from '#tool-vault-core/vault-lifecycle-store';
+import { createOrgVaultSession } from '#tool-vault-core/vault-org-session';
+import type { VaultSqliteTransactionPort } from '#tool-vault-core/vault-store-port';
 
-/** A deterministic synthetic KEK; `seed` varies the key bytes independently of the generation. */
-export function syntheticKek(kekGen: number, seed: number = kekGen): VaultKek {
-	const keyMaterial = new Uint8Array(32);
-	for (let index = 0; index < keyMaterial.length; index += 1) {
-		keyMaterial[index] = (seed * 31 + index * 7) % 256;
-	}
-	return { kekId: `kek-${kekGen}`, kekGen, keyMaterial };
-}
-
-export function syntheticKeyRing(
-	writeKekGen: number,
-	readKekGens: readonly number[] = [],
-): VaultKekRing {
+export const vaultEnvironment = 'test';
+export function syntheticRootKeyRing(index: number, seed: number = index): RootKekRing {
+	const rootKeyRef = `root.${index}`;
 	return {
-		writeKey: syntheticKek(writeKekGen),
-		readKeys: readKekGens.map((kekGen) => syntheticKek(kekGen)),
+		activeRootKeyRef: rootKeyRef,
+		keys: [{ rootKeyRef, keyBase64Url: encodeBase64Url(new Uint8Array(32).fill(seed)) }],
 	};
 }
 
@@ -74,7 +61,8 @@ export function interceptTransactions(
 ): VaultSqliteTransactionPort {
 	let transactionNumber = 0;
 	return {
-		runInTransaction<Result>(work: (database: VaultSqliteDatabase) => Result): Result {
+		database: inner.database,
+		runInTransaction<Result>(work: (database: VaultSqliteDatabaseV2) => Result): Result {
 			transactionNumber += 1;
 			beforeTransaction(transactionNumber);
 			return inner.runInTransaction(work);
@@ -86,12 +74,12 @@ export function interceptTransactions(
 export interface TemporaryVaultFile {
 	readonly filePath: string;
 	open(
-		keyRing: VaultKekRing,
+		rootKeyRing: RootKekRing,
 		orgId?: string,
 	): { store: VaultLifecycleStore; database: NodeVaultSqliteDatabase };
 	/** Opens a connection whose transactions each run `beforeTransaction` first. */
 	openIntercepted(
-		keyRing: VaultKekRing,
+		rootKeyRing: RootKekRing,
 		beforeTransaction: (transactionNumber: number) => void,
 	): VaultLifecycleStore;
 	dispose(): void;
@@ -103,22 +91,28 @@ export function createTemporaryVaultFile(): TemporaryVaultFile {
 	const opened: NodeVaultSqliteDatabase[] = [];
 	return {
 		filePath,
-		open(keyRing, orgId = orgA) {
+		open(rootKeyRing, orgId = orgA) {
 			const database = openNodeVaultSqliteDatabase({ filePath });
 			opened.push(database);
 			return {
-				store: createVaultLifecycleStore({ orgId, keyRing, transactions: database.transactions }),
+				store: createOrgVaultSession({
+					orgId,
+					rootKeyRing,
+					vaultEnvironment,
+					transactions: database.transactions,
+				}).store,
 				database,
 			};
 		},
-		openIntercepted(keyRing, beforeTransaction) {
+		openIntercepted(rootKeyRing, beforeTransaction) {
 			const database = openNodeVaultSqliteDatabase({ filePath });
 			opened.push(database);
-			return createVaultLifecycleStore({
+			return createOrgVaultSession({
+				vaultEnvironment,
 				orgId: orgA,
-				keyRing,
+				rootKeyRing,
 				transactions: interceptTransactions(database.transactions, beforeTransaction),
-			});
+			}).store;
 		},
 		dispose() {
 			for (const database of opened) {
@@ -127,4 +121,44 @@ export function createTemporaryVaultFile(): TemporaryVaultFile {
 			rmSync(directory, { recursive: true, force: true });
 		},
 	};
+}
+
+export const secretClient = {
+	clientConfigId: syntheticUuidV7(310),
+	connectorId: connectorLinear,
+	clientMode: 'platform_app',
+	issuerUrl: 'https://accounts.example',
+	tokenEndpointUrl: 'https://accounts.example/token',
+	allowedHosts: ['api.linear.example'],
+	clientId: 'synthetic',
+	clientSecret: 'synthetic-secret',
+} as const;
+export const firstCeremony = {
+	ceremonyId: syntheticUuidV7(311),
+	personId: alice,
+	connectorId: connectorLinear,
+	accountId: accountLinear,
+	expectedPriorGeneration: 0,
+	targetGeneration: 1,
+	pkceVerifier: 'synthetic-verifier',
+	nowMs: 2_000_000,
+	expiresAtMs: 2_900_000,
+} as const;
+export const firstRefreshLease = {
+	accountId: accountLinear,
+	accountGeneration: 1,
+	refreshLeaseId: syntheticUuidV7(312),
+	leaseDurationMs: 30_000,
+	nowMs: firstCeremony.nowMs,
+};
+
+export async function consumeFirstCeremony(store: VaultLifecycleStore): Promise<void> {
+	const created = await store.createOAuthCeremony(firstCeremony);
+	if (!created.ok) throw new Error(created.reason);
+	const consumed = await store.consumeOAuthCeremony({
+		sealedState: created.sealedState,
+		sessionPersonId: alice,
+		nowMs: firstCeremony.nowMs,
+	});
+	if (!consumed.ok) throw new Error(consumed.reason);
 }

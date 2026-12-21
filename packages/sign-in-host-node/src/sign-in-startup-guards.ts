@@ -1,7 +1,7 @@
 import { link, lstat, mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-export async function isPrivateCentralSocketDirectory(socketPath: string): Promise<boolean> {
+export async function isPrivateSocketDirectory(socketPath: string): Promise<boolean> {
 	try {
 		const directory = await lstat(dirname(socketPath));
 		return (

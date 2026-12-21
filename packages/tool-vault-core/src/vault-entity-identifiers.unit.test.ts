@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-	openOAuthStateV1,
-	openPollCapabilityV1,
-	sealOAuthStateV1,
-	sealPollCapabilityV1,
-} from '#tool-vault-core/vault-capability-sealing';
+	openOAuthStateV2,
+	openPollCapabilityV2,
+	sealOAuthStateV2,
+	sealPollCapabilityV2,
+} from '#tool-vault-core/vault-capability-v2-sealing';
 import {
 	decodeVaultCredentialPayload,
 	encodeVaultCredentialPayload,
@@ -21,7 +21,8 @@ import {
 	alice,
 	connectorLinear,
 	orgA,
-	syntheticKeyRing,
+	syntheticRootKeyRing,
+	vaultEnvironment,
 } from '#tool-vault-core/vault-store-test-fixture';
 
 const validUuidV7 = '01936f3a-8b2c-7d4e-9f10-a1b2c3d4e5f6';
@@ -39,7 +40,7 @@ const rejectedIdentifiers = [
 	['empty', ''],
 ] as const;
 
-const keyRing = syntheticKeyRing(1);
+const keyRing = syntheticRootKeyRing(1);
 
 describe('canonical lowercase UUIDv7 entity identifiers', () => {
 	it('accepts a canonical lowercase UUIDv7', () => {
@@ -76,39 +77,51 @@ describe('entity identifiers at the sealed-payload boundary', () => {
 		'refuses to seal OAuth state whose ceremony id is %s',
 		async (_label, identifier) => {
 			// Act
-			const sealing = sealOAuthStateV1(keyRing, {
-				orgId: orgA,
-				personId: alice,
-				connectorId: connectorLinear,
-				accountId: accountLinear,
-				ceremonyId: identifier,
-				expectedPriorGeneration: 0,
-				targetGeneration: 1,
-				expiresAtMs: 900_000,
+			const sealing = sealOAuthStateV2({
+				keyRing,
+				vaultEnvironment,
+				nowMs: 0,
+				payload: {
+					orgId: orgA,
+					personId: alice,
+					connectorId: connectorLinear,
+					accountId: accountLinear,
+					ceremonyId: identifier,
+					expectedPriorGeneration: 0,
+					targetGeneration: 1,
+					expiresAtMs: 900_000,
+				},
 			});
 
 			// Assert
-			await expect(sealing).rejects.toThrow('canonical lowercase UUIDv7');
+			await expect(sealing).resolves.toEqual({ ok: false, reason: 'malformed' });
 		},
 	);
 
 	it('refuses to open OAuth state for a session person that is not a UUIDv7', async () => {
 		// Arrange
-		const sealedState = await sealOAuthStateV1(keyRing, {
-			orgId: orgA,
-			personId: alice,
-			connectorId: connectorLinear,
-			accountId: accountLinear,
-			ceremonyId: validUuidV7,
-			expectedPriorGeneration: 0,
-			targetGeneration: 1,
-			expiresAtMs: 900_000,
+		const sealedState = await sealOAuthStateV2({
+			keyRing,
+			vaultEnvironment,
+			nowMs: 0,
+			payload: {
+				orgId: orgA,
+				personId: alice,
+				connectorId: connectorLinear,
+				accountId: accountLinear,
+				ceremonyId: validUuidV7,
+				expectedPriorGeneration: 0,
+				targetGeneration: 1,
+				expiresAtMs: 900_000,
+			},
 		});
 
 		// Act
-		const opened = await openOAuthStateV1({
+		if (!sealedState.ok) throw new Error(sealedState.reason);
+		const opened = await openOAuthStateV2({
 			keyRing,
-			sealedState,
+			vaultEnvironment,
+			sealedState: sealedState.token,
 			sessionPersonId: alice.toUpperCase(),
 			nowMs: 1,
 		});
@@ -123,19 +136,26 @@ describe('entity identifiers at the sealed-payload boundary', () => {
 		['claimed org id', { claimedOrgId: orgA.toUpperCase() }],
 	] as const)('refuses a poll request whose %s is not a UUIDv7', async (_label, override) => {
 		// Arrange
-		const pollCapability = await sealPollCapabilityV1(keyRing, {
-			orgId: orgA,
-			workspaceId: validUuidV7,
-			operationId: validUuidV7,
-			principal: 'machine-session-7',
-			centralPollToken: 'central-poll-token-1',
-			expiresAtMs: 400_000,
+		const pollCapability = await sealPollCapabilityV2({
+			keyRing,
+			vaultEnvironment,
+			nowMs: 0,
+			centralExpiresAtMs: 400_000,
+			payload: {
+				orgId: orgA,
+				workspaceId: validUuidV7,
+				operationId: validUuidV7,
+				principal: 'machine-session-7',
+				centralPollToken: 'central-poll-token-1',
+			},
 		});
 
 		// Act
-		const opened = await openPollCapabilityV1({
+		if (!pollCapability.ok) throw new Error(pollCapability.reason);
+		const opened = await openPollCapabilityV2({
 			keyRing,
-			pollCapability,
+			vaultEnvironment,
+			pollCapability: pollCapability.token,
 			requestedMethod: 'pollDecision',
 			operationId: validUuidV7,
 			workspaceId: validUuidV7,

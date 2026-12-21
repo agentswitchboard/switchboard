@@ -1,6 +1,8 @@
 {
 	// Use absolute paths owned by the login user that runs both services.
 	"stateDirectory": "/absolute/path/to/sign-in-state",
+	// Optional connector callbacks require a Vault listener in an owner-only (0700) directory.
+	// "vaultOAuthSocketPath": "/absolute/path/to/vault/oauth.sock",
 	"centralSocketPath": "/absolute/path/to/central-state/signin.sock",
 	"secretsFile": "/absolute/path/to/sign-in-host-node.secrets.json",
 	"hostname": "127.0.0.1",

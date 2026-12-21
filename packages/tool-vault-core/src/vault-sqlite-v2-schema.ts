@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { check, index, customType, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
-/** Clean-start schema for one organization. Shared columns follow vault-sqlite-schema.ts. */
+/** Clean-start schema for one organization. Each sealed envelope tracks its own organization key generation. */
 
 /** Blob column holding a packed envelope; drivers return a Buffer (Node) or ArrayBuffer (workerd). */
 const packedEnvelopeBlob = customType<{ data: Uint8Array; driverData: Uint8Array | ArrayBuffer }>({

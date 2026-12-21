@@ -190,6 +190,58 @@ it('protects a staged gen-2 result beside gen-1 PKCE through a root swap and a 5
 		);
 	});
 });
+it('rejects a sweep whose target drains while the prior generation is unwrapping', async () => {
+	await withFixture(async (ctx) => {
+		const slots = ['credential', 'client', 'pkce', 'result'] as const;
+		await Promise.all([
+			writeSecret(ctx, 'credential'),
+			writeSecret(ctx, 'client'),
+			writeSecret(ctx, 'pkce'),
+		]);
+		await writeSecret(ctx, 'result');
+		await rotate(ctx, 1);
+		ctx.resolver.invalidateAll();
+		const plainCtx = { ...ctx, resolver: new OrgKeyResolver() };
+		const unwrapPaused = Promise.withResolvers<void>();
+		const releaseUnwrap = Promise.withResolvers<void>();
+		const { rootWrapper } = ctx;
+		const sweepCtx: Fixture = {
+			...ctx,
+			rootWrapper: {
+				activeProvider: rootWrapper.activeProvider,
+				activeRootKeyRef: rootWrapper.activeRootKeyRef,
+				hasRootKey: rootWrapper.hasRootKey.bind(rootWrapper),
+				wrapTenantKek: rootWrapper.wrapTenantKek.bind(rootWrapper),
+				async unwrapTenantKek(props) {
+					if (props.wrapped.orgKeyGeneration === 1) {
+						unwrapPaused.resolve();
+						await releaseUnwrap.promise;
+					}
+					return await rootWrapper.unwrapTenantKek(props);
+				},
+			},
+		};
+		const sweepPromise = sweepOrgKeyRewrap({ ...sweepCtx, batchSize: 10 });
+		await unwrapPaused.promise;
+		try {
+			expect(
+				await rotateOrgKey({ ...plainCtx, expectedActiveGeneration: 2, nowMs: ctx.nowMs + 1000 }),
+			).toEqual({ ok: true, orgKeyGeneration: 3 });
+		} finally {
+			releaseUnwrap.resolve();
+		}
+		expect(await sweepPromise).toEqual({ ok: false, reason: 'stale_writer' });
+		await Promise.all(slots.map((slot) => checkSecret(plainCtx, slot, 1)));
+		expect(await sweepOrgKeyRewrap({ ...plainCtx, batchSize: 10 })).toEqual({
+			ok: true,
+			completed: true,
+			rewrapped: 3,
+			unreadableRows: 0,
+			changedRows: 0,
+		});
+		await Promise.all(slots.map((slot) => checkSecret(plainCtx, slot, 3)));
+	});
+});
 it('a concurrent cancellation survives the sweep CAS and a later sweep finishes', async () => {
 	await withFixture(async (ctx) => {
 		await writeSecret(ctx, 'pkce');

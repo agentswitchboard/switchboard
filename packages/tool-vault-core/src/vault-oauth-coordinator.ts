@@ -6,10 +6,11 @@ import {
 	wireCredentialStateOfVaultProjection,
 	type CentralPortalRpcClient,
 } from '#tool-vault-core/central-portal-rpc-contracts';
+import type { RootKekRing } from '#tool-vault-core/root-kek-ring';
 import {
-	openOAuthStateV1,
-	type OpenOAuthStateResult,
-} from '#tool-vault-core/vault-capability-sealing';
+	openOAuthStateV2,
+	type OpenOAuthStateV2Result,
+} from '#tool-vault-core/vault-capability-v2-sealing';
 import type {
 	ConsumeOAuthCeremonyResult,
 	PromoteOAuthCeremonyResult,
@@ -24,7 +25,6 @@ import {
 	canonicalUuidV7Schema,
 	invalidEntityIdentifier,
 } from '#tool-vault-core/vault-entity-identifiers';
-import type { VaultKekRing } from '#tool-vault-core/vault-kek-ring';
 import type {
 	ReadOAuthClientResult,
 	VaultOAuthClientConfig,
@@ -37,7 +37,7 @@ import {
 	type OAuthTokenResult,
 	type VerifiedOAuthTokenResponse,
 } from '#tool-vault-core/vault-oauth-protocol';
-import type { OrgVaultSession, VaultBootRefusal } from '#tool-vault-core/vault-org-session';
+import type { OrgVaultSession } from '#tool-vault-core/vault-org-session';
 import { normalizeAllowedHosts } from '#tool-vault-core/vault-store-port';
 
 export type OAuthProviderIdentityResolver = (props: {
@@ -73,28 +73,23 @@ const callbackSchema = z.strictObject({
 });
 export type OAuthCallbackRequest = z.infer<typeof callbackSchema>;
 export interface OAuthCallbackOptions extends OAuthTokenEndpointOptions {
-	readonly keyRing: VaultKekRing;
+	readonly vaultEnvironment: string;
+	readonly rootKeyRing: RootKekRing;
 	readonly orgVaults: { openSession(orgId: string): OrgVaultSession | Promise<OrgVaultSession> };
 	readonly central: Pick<CentralPortalRpcClient, 'activateAccount'>;
 	readonly resolveIdentity: OAuthProviderIdentityResolver;
 }
 
 type Failure<Result> = Extract<Result, { ok: false }>;
-type BootFailure = {
-	readonly ok: false;
-	readonly reason: 'vault_boot_refused';
-	readonly bootRefusal: VaultBootRefusal;
-};
 export type CeremonyActivationResult =
 	| PromoteOAuthCeremonyResult
 	| Failure<ReadPendingCeremonyActivationResult>
-	| BootFailure
 	| { readonly ok: false; readonly reason: 'central_sync_pending'; readonly ceremonyId: string }
 	| { readonly ok: false; readonly reason: 'staleOrCancelledCeremony' | 'accountNotFound' };
 export type OAuthCallbackResult =
 	| CeremonyActivationResult
 	| Failure<
-			| OpenOAuthStateResult
+			| OpenOAuthStateV2Result
 			| ConsumeOAuthCeremonyResult
 			| ReadOAuthClientResult
 			| OAuthTokenResult
@@ -113,7 +108,7 @@ async function activatePending(
 	{ session, central, nowMs }: ActivationContext,
 	ceremonyId: string,
 ): Promise<CeremonyActivationResult> {
-	const pending = await session.readPendingCeremonyActivation({ ceremonyId }, nowMs());
+	const pending = await session.readPendingCeremonyActivation({ ceremonyId });
 	if (!pending.ok) return pending;
 	const {
 		accountId,
@@ -159,8 +154,9 @@ export async function completeOAuthCallback(
 	const parsed = callbackSchema.safeParse(request);
 	if (!parsed.success) return { ok: false, reason: 'invalid_callback' };
 	const { sessionPersonId, state, code, redirectUri } = parsed.data;
-	const opened = await openOAuthStateV1({
-		keyRing: options.keyRing,
+	const opened = await openOAuthStateV2({
+		keyRing: options.rootKeyRing,
+		vaultEnvironment: options.vaultEnvironment,
 		sealedState: state,
 		sessionPersonId,
 		nowMs: options.nowMs(),
@@ -168,8 +164,6 @@ export async function completeOAuthCallback(
 	if (!opened.ok) return opened;
 	const session = await options.orgVaults.openSession(opened.state.orgId);
 	if (session.store.orgId !== opened.state.orgId) return { ok: false, reason: 'org_mismatch' };
-	const boot = await session.ensureBooted(options.nowMs());
-	if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
 	const consumed = await session.store.consumeOAuthCeremony({
 		sealedState: state,
 		sessionPersonId,
@@ -212,6 +206,7 @@ export async function completeOAuthCallback(
 		return { ok: false, reason: 'identity_unverified' };
 	const { tokenType, accessToken, refreshToken, accessExpiresAtMs } = tokenResponse;
 	const staged = await session.store.stageOAuthCeremonyResult({
+		nowMs: options.nowMs(),
 		ceremonyId,
 		material: { ...verified.data, tokenType, accessToken, refreshToken, accessExpiresAtMs },
 	});
@@ -222,18 +217,16 @@ export async function completeOAuthCallback(
 	);
 }
 
-export async function retryPendingCeremonyActivations(context: ActivationContext): Promise<
-	| BootFailure
-	| {
-			readonly ok: true;
-			readonly results: readonly {
-				readonly ceremonyId: string;
-				readonly result: CeremonyActivationResult;
-			}[];
-	  }
-> {
-	const boot = await context.session.ensureBooted(context.nowMs());
-	if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
+export type RetryPendingCeremoniesResult = {
+	readonly ok: true;
+	readonly results: readonly {
+		readonly ceremonyId: string;
+		readonly result: CeremonyActivationResult;
+	}[];
+};
+export async function retryPendingCeremonyActivations(
+	context: ActivationContext,
+): Promise<RetryPendingCeremoniesResult> {
 	const ids = context.session.store.listCeremoniesPendingCentralSync();
 	const results = await Promise.all(
 		ids.map(async (ceremonyId) => ({
@@ -249,17 +242,16 @@ interface HealthContext {
 	readonly central: Pick<CentralPortalRpcClient, 'projectCredentialHealth'>;
 	readonly nowMs: () => number;
 }
-export type HealthFlushResult =
-	| BootFailure
-	| { readonly ok: true; readonly acknowledged: number; readonly pending: number };
+export type HealthFlushResult = {
+	readonly ok: true;
+	readonly acknowledged: number;
+	readonly pending: number;
+};
 
 export async function flushPendingHealthProjections({
 	session,
 	central,
-	nowMs,
 }: HealthContext): Promise<HealthFlushResult> {
-	const boot = await session.ensureBooted(nowMs());
-	if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
 	const { store } = session;
 	const entries = store.listPendingHealthProjections();
 	const results = await Promise.all(
@@ -295,7 +287,6 @@ const refreshRequest = z.strictObject({
 });
 export type SingleFlightRefreshRequest = z.infer<typeof refreshRequest>;
 export type SingleFlightRefreshResult =
-	| BootFailure
 	| Failure<ReadCredentialForRefreshResult | ReadOAuthClientResult | OAuthTokenResult>
 	| WriteRefreshedCredentialResult
 	| { readonly ok: false; readonly reason: 'busy' | 'unavailable' | 'invalid_request' };
@@ -307,8 +298,6 @@ export async function refreshCredentialSingleFlight(
 	const parsed = refreshRequest.safeParse(request);
 	if (!parsed.success) return { ok: false, reason: 'invalid_request' };
 	const { session, nowMs } = options;
-	const boot = await session.ensureBooted(nowMs());
-	if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
 	const { accountId, accountGeneration, refreshLeaseId, leaseDurationMs } = parsed.data;
 	const lease = { accountId, accountGeneration, refreshLeaseId };
 	const acquiredAt = nowMs();

@@ -1,8 +1,11 @@
 import { lookup } from 'node:dns/promises';
+import type { IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIPv6, type LookupFunction } from 'node:net';
 
-import type { OutboundFetch, ResolveHostAddresses } from '@agent-collaboration/tool-vault-core';
+import type { ResolveHostAddresses } from '@agent-collaboration/tool-vault-core';
+
+import type { NodeVaultOAuthOutboundPorts } from '#node-host/mcp-portal-server/node-vault-oauth-callback';
 
 /**
  * Node outbound ports for the Vault's guarded dispatch. The guard resolves the pinned host and
@@ -24,7 +27,39 @@ function pinnedLookup(address: string): LookupFunction {
 	};
 }
 
-export const pinnedHttpsOutboundFetch: OutboundFetch = async (url, init) => {
+function responseFromIncomingMessage(incoming: IncomingMessage): Response {
+	const status = incoming.statusCode;
+	if (status === undefined || !Number.isInteger(status) || status < 200 || status > 599) {
+		throw new Error(`Invalid upstream HTTP status: ${String(status)}`);
+	}
+	const headers = new Headers();
+	for (const [name, value] of Object.entries(incoming.headers)) {
+		if (typeof value === 'string') headers.set(name, value);
+	}
+	if (status === 204 || status === 205 || status === 304) {
+		incoming.resume();
+		return new Response(null, { status, headers });
+	}
+	const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+		start(controller) {
+			incoming.on('data', (chunk: Buffer) => {
+				controller.enqueue(new Uint8Array(chunk));
+				if ((controller.desiredSize ?? 0) <= 0) incoming.pause();
+			});
+			incoming.on('end', () => controller.close());
+			incoming.on('error', (error) => controller.error(error));
+		},
+		pull() {
+			incoming.resume();
+		},
+		cancel() {
+			incoming.destroy();
+		},
+	});
+	return new Response(body, { status, headers });
+}
+
+export const pinnedHttpsOutboundFetch: NodeVaultOAuthOutboundPorts['fetch'] = async (url, init) => {
 	const target = new URL(url);
 	const address = init.resolvedAddresses[0];
 	if (address === undefined || target.protocol !== 'https:') {
@@ -37,28 +72,22 @@ export const pinnedHttpsOutboundFetch: OutboundFetch = async (url, init) => {
 				port: target.port === '' ? 443 : Number(target.port),
 				path: `${target.pathname}${target.search}`,
 				method: init.method,
-				headers: { ...init.headers, 'content-length': String(Buffer.byteLength(init.body)) },
+				agent: false,
+				headers:
+					init.method === 'GET'
+						? init.headers
+						: { ...init.headers, 'content-length': String(Buffer.byteLength(init.body)) },
 				servername: target.hostname,
 				lookup: pinnedLookup(address),
 				signal: init.signal,
 			},
 			(incoming) => {
-				const headers = new Headers();
-				for (const [name, value] of Object.entries(incoming.headers)) {
-					if (typeof value === 'string') headers.set(name, value);
+				try {
+					resolve(responseFromIncomingMessage(incoming));
+				} catch (error) {
+					incoming.destroy();
+					reject(error);
 				}
-				const body = new ReadableStream<Uint8Array>({
-					start(controller) {
-						incoming.on('data', (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)));
-						incoming.on('end', () => controller.close());
-						incoming.on('error', (error) => controller.error(error));
-					},
-					cancel() {
-						incoming.destroy();
-					},
-				});
-				const status = incoming.statusCode ?? 502;
-				resolve(new Response(status === 204 || status === 304 ? null : body, { status, headers }));
 			},
 		);
 		outgoing.on('error', reject);
