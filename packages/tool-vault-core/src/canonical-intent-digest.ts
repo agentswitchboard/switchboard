@@ -1,7 +1,7 @@
-import { encodeUtf8, sha256Hex } from '#tool-vault-core/vault-byte-encoding';
+import { encodeUtf8, sha512Hex } from '#tool-vault-core/vault-byte-encoding';
 
 /**
- * E6 `intent_digest` (spec E6, D13): SHA-256 over the canonical JSON of the exact invocation
+ * E6 `intent_digest` (spec E6, D13): SHA-512 over the canonical JSON of the exact invocation
  * Central approved. Vault recomputes it from the armed payload before dispatch and refuses any
  * difference, so an altered tool, argument, host or account generation never leaves Vault.
  *
@@ -86,7 +86,7 @@ export function serializeCanonicalIntent(intent: CanonicalIntent): string {
 	});
 }
 
-/** Lowercase hex SHA-256 of {@link serializeCanonicalIntent}. */
+/** Lowercase hex SHA-512 of {@link serializeCanonicalIntent}. */
 export async function computeCanonicalIntentDigest(intent: CanonicalIntent): Promise<string> {
-	return await sha256Hex(encodeUtf8(serializeCanonicalIntent(intent)));
+	return await sha512Hex(encodeUtf8(serializeCanonicalIntent(intent)));
 }

@@ -298,7 +298,7 @@ async function steadyOrganization(
 			id: organizationId,
 			revision: 2,
 			state: 'active',
-			permissionPolicyDigest: 'a'.repeat(64),
+			permissionPolicyDigest: 'a'.repeat(128),
 			acknowledgedRevision: 2,
 			...fence,
 		});
@@ -319,7 +319,7 @@ async function steadyOrganization(
 		organizationId,
 		revision: 2,
 		state: 'active',
-		permissionPolicyDigest: 'a'.repeat(64),
+		permissionPolicyDigest: 'a'.repeat(128),
 	});
 	await central.push({
 		kind: 'person',
@@ -570,7 +570,7 @@ async function staleNoneLosesToAnotherWriter(context: StorageCaseContext): Promi
 		if (before.kind !== 'available' || before.value?.confirmed == null)
 			throw new Error('Steady record missing');
 		const newer = {
-			digest: 'e'.repeat(64),
+			digest: 'e'.repeat(128),
 			expiresAt: before.value.confirmed.expiresAt + 86_400,
 			signingKeyId: before.value.confirmed.signingKeyId,
 		};

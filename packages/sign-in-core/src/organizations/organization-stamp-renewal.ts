@@ -8,6 +8,7 @@ import type {
 } from '#sign-in-core/central-link/generated/central-sign-in.gen';
 import {
 	organizationStatementClaimsSchema,
+	organizationStatementDigestSchema,
 	organizationStatementRenewalWindowSeconds,
 } from '#sign-in-core/contracts/organization-statement';
 import type { SignInClock, SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
@@ -190,15 +191,28 @@ export async function renewOrganizationStampForUse(
 		const record = await props.stamps.readStampRecord(props.organizationId);
 		if (record.kind === 'store-unavailable') return { kind: 'unavailable', renewal: record };
 		if (record.value === null) return { kind: 'ready', renewal: { kind: 'not-ready' } };
+		const { confirmed, sent } = record.value;
+		const sentExpiresAt = sent === null ? null : statementExpiry(sent);
+		// Invalid predecessor bytes cannot authorize a call, even while the confirmed stamp is live.
+		if (
+			(confirmed !== null &&
+				!organizationStatementDigestSchema.safeParse(confirmed.digest).success) ||
+			(sent !== null && sentExpiresAt === null)
+		)
+			return {
+				kind: 'unavailable',
+				renewal: { kind: 'store-unavailable', reason: 'row-unparseable' },
+			};
 		const nowSeconds = Math.floor(props.clock.now() / 1000);
 		const decision = decideOrganizationStampStep({
 			record: record.value,
-			sentExpiresAt: record.value.sent === null ? null : statementExpiry(record.value.sent),
+			sentExpiresAt,
 			nowSeconds,
 			currentSigningKeyId: props.currentSigningKeyId,
 		});
 		// oxlint-disable-next-line no-await-in-loop -- one step at a time, against the fresh record.
 		const next = await takeStampStep(props, decision);
+		if (next.kind === 'blocked') return { kind: 'unavailable', renewal: next.renewal };
 		if (next.kind === 'again') {
 			renewal = next.renewal;
 			continue;
@@ -219,6 +233,7 @@ export async function renewOrganizationStampForUse(
 }
 
 type StampStepResult =
+	| { readonly kind: 'blocked'; readonly renewal: OrganizationStampRenewal }
 	| { readonly kind: 'done'; readonly renewal: OrganizationStampRenewal }
 	| { readonly kind: 'again'; readonly renewal: OrganizationStampRenewal };
 
@@ -262,10 +277,38 @@ async function takeStampStep(
 	}
 }
 
+/** A malformed digest is neither an absent stamp nor a transient link failure. */
+async function blockMalformedDigest(
+	props: OrganizationStampRenewalProps,
+	statement: string | null,
+): Promise<StampStepResult> {
+	const attempt = {
+		organizationId: props.organizationId,
+		outcome: 'unanswered-malformed-reply',
+		now: props.clock.now(),
+	} as const;
+	const recorded =
+		statement === null
+			? await props.stamps.recordUnsentTry(attempt)
+			: await props.stamps.recordStampTry({
+					...attempt,
+					statement,
+					settlement: { kind: 'keep-sent' },
+				});
+	return {
+		kind: 'blocked',
+		renewal:
+			recorded.kind === 'store-unavailable'
+				? recorded
+				: { kind: 'unanswered', reason: 'malformed-reply' },
+	};
+}
+
 async function seedFromCentral(props: OrganizationStampRenewalProps): Promise<StampStepResult> {
 	const current = await readCentralStamp(props);
 	// WS7: central answered that it holds no stamp (it started empty): set the organization up again.
 	if (current.kind === 'none') return { kind: 'done', renewal: await reprovisionFresh(props) };
+	if (current.kind === 'malformed-reply') return blockMalformedDigest(props, null);
 	if (current.kind !== 'current') {
 		// No answer to seed from: nothing to sign against yet; the next guard run reads again.
 		const recorded = await props.stamps.recordUnsentTry({
@@ -354,6 +397,7 @@ async function reconcileStale(
 ): Promise<StampStepResult> {
 	const sent = await readOrganizationStatementFacts(props.crypto, statement);
 	const read = await readCentralStamp(props);
+	if (read.kind === 'malformed-reply') return blockMalformedDigest(props, statement);
 	// D7: a deadline anywhere in the run is unanswered, never refused; the stamp stays in doubt.
 	if (read.kind === 'timeout')
 		return recordTry(
@@ -434,7 +478,7 @@ export async function readOrganizationStatementFacts(
 		OrganizationStampHeader,
 		'kid'
 	>;
-	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(statement));
+	const digest = await crypto.subtle.digest('SHA-512', new TextEncoder().encode(statement));
 	return {
 		digest: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
 			'',
@@ -444,7 +488,7 @@ export async function readOrganizationStatementFacts(
 	};
 }
 
-/** An unreadable stored statement counts as expired: it can never be sent again. */
+/** A null expiry marks a stored statement whose claims failed validation. */
 function statementExpiry(statement: string): number | null {
 	try {
 		const claims = organizationStatementClaimsSchema.safeParse(decodeJwt(statement));

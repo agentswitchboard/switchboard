@@ -90,3 +90,7 @@ export function constantTimeTextEqual(left: string, right: string): boolean {
 export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 	return encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
 }
+
+export async function sha512Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+	return encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-512', bytes)));
+}

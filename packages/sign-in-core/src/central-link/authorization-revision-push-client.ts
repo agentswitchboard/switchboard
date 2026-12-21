@@ -6,6 +6,7 @@ import type {
 	AuthorizationRevisionAcknowledgement,
 } from '#sign-in-core/central-link/generated/central-sign-in.gen';
 import type { AssertWireType, WireTypesEqual } from '#sign-in-core/central-link/wire-type-equality';
+import { fleetPermissionPolicyDigestSchema } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 import type { CentralLinkUncertainty } from '#sign-in-core/organizations/organization-provisioning';
 
 // Producer fixtures: contract-fixtures/central-authorization-revisions/.
@@ -16,7 +17,7 @@ export const organizationRevisionPushSchema = z.strictObject({
 	organizationId: lowercaseUuid7Schema,
 	revision: revisionSchema,
 	state: z.enum(['active', 'stopped', 'deleted']),
-	permissionPolicyDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+	permissionPolicyDigest: fleetPermissionPolicyDigestSchema,
 });
 export const personRevisionPushSchema = z.strictObject({
 	kind: z.literal('person'),

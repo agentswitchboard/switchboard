@@ -348,7 +348,7 @@ describe('outer response release of a person-fleet token', () => {
 			authorization_subject_id: '019a3dce-2000-7000-8000-0000000000a4',
 			person_revision: 1,
 			organization_revision: 1,
-			permission_policy_digest: 'd'.repeat(64),
+			permission_policy_digest: 'd'.repeat(128),
 			permissions: ['organization:view'],
 			session_expires_at_ms: nowMilliseconds + 3_600_000,
 			authorization_snapshot_at_ms: nowMilliseconds - 100_000,

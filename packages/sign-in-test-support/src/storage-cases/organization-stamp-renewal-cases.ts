@@ -259,7 +259,7 @@ async function lateSettlementKeepsNewerSent(context: StorageCaseContext): Promis
 	const stamps = context.store.organizationStamps;
 	const older = await setup.sign({ organizationId });
 	context.setTime(context.platform.clock.now() + 1_000);
-	const newer = await setup.sign({ organizationId, replaces: 'a'.repeat(64) });
+	const newer = await setup.sign({ organizationId, replaces: 'a'.repeat(128) });
 	const olderFacts = await readOrganizationStatementFacts(context.platform.crypto, older);
 	const id = organizationId;
 	const now = context.platform.clock.now();

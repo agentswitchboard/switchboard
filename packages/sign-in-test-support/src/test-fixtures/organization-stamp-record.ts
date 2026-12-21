@@ -15,7 +15,7 @@ export async function holdExpiredStampRecord(props: {
 		.update(organization)
 		.set({
 			fleetState: 'ready',
-			fleetStampDigest: 'f'.repeat(64),
+			fleetStampDigest: 'f'.repeat(128),
 			fleetStampExpiresAt: Math.floor(props.nowMilliseconds / 1000) - 1,
 			fleetStampSigningKeyId: 'expired-stamp-key',
 			fleetStampSent: null,

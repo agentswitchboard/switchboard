@@ -8,7 +8,7 @@ import {
 } from '#sign-in-core/organizations/person-fleet-issuance';
 
 const snapshotAt = epochMillisecondsSchema.parse(2_208_988_800_000);
-const digest = 'd'.repeat(64);
+const digest = 'd'.repeat(128);
 const organizationId = '019a3dce-2000-7000-8000-000000000001';
 const subjectId = '019a3dce-2000-7000-8000-000000000002';
 // Literals from PD 2530c3a3's permission names, unsorted on purpose.
@@ -126,7 +126,7 @@ it.each<{
 	{
 		name: 'a fence naming a newer policy than this process loaded',
 		value: snapshot({
-			organizationFence: { revision: 3, state: 'active', permissionPolicyDigest: 'e'.repeat(64) },
+			organizationFence: { revision: 3, state: 'active', permissionPolicyDigest: 'e'.repeat(128) },
 		}),
 		reason: 'policy-mismatch',
 	},

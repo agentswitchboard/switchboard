@@ -26,7 +26,7 @@ const fleet = {
 	authorization_subject_id: sub,
 	person_revision: 1,
 	organization_revision: 2,
-	permission_policy_digest: 'a'.repeat(64),
+	permission_policy_digest: 'a'.repeat(128),
 	permissions: [],
 	session_expires_at_ms: (issued + 600) * 1000,
 	authorization_snapshot_at_ms: issued * 1000,

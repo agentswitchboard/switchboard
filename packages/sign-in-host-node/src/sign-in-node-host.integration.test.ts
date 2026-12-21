@@ -42,12 +42,13 @@ it('starts the production composition with migrated SQLite, serves the real prov
 	const output: string[] = [];
 	const drainSummaries: number[] = [];
 	const drainSummaryArrived: (() => void)[] = [];
-	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-10-sign-in-node-host-'));
+	// Keep the absolute Central socket path within macOS's Unix socket limit.
+	const stateDirectory = await mkdtemp(path.join(tmpdir(), 'stamp-'));
 	await chmod(stateDirectory, 0o700);
 	const centralSocketPath = path.join(stateDirectory, 'central.sock');
 	// Before a ready organization exists the peer is unavailable; afterwards it holds one due stamp.
 	const dueOrganizationId = '019a3dce-2000-7000-8000-0000000000d1';
-	const heldDigest = 'e'.repeat(64);
+	const heldDigest = 'e'.repeat(128);
 	let centralCalls = 0;
 	let heldStampKeyId: string | undefined;
 	const centralSends: { readonly path: string; readonly body: unknown }[] = [];
@@ -203,7 +204,7 @@ it('starts the production composition with migrated SQLite, serves the real prov
 			id: dueOrganizationId,
 			revision: 1,
 			state: 'active',
-			permissionPolicyDigest: 'a'.repeat(64),
+			permissionPolicyDigest: 'a'.repeat(128),
 			nextAttemptAt: 2_208_988_800_000,
 			createdAt: 2_208_988_800_000,
 			updatedAt: 2_208_988_800_000,
@@ -248,7 +249,7 @@ it('starts the production composition with migrated SQLite, serves the real prov
 			.from(organization);
 		expect(record).toEqual([
 			{
-				digest: createHash('sha256').update(replacement.organizationStatement).digest('hex'),
+				digest: createHash('sha512').update(replacement.organizationStatement).digest('hex'),
 				expiresAt: 2_208_988_800 + 10_368_000,
 				sent: null,
 				renewedAt: new Date(2_208_988_800_000),
@@ -280,7 +281,7 @@ it('rejects malformed settings as a value before starting a listener', async () 
 
 it('startup gives a store populated before the fence tables its fences before the listener serves', async () => {
 	// Arrange: a migrated store holding an organization and membership but no fences.
-	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-backfill-'));
+	const stateDirectory = await mkdtemp(path.join(tmpdir(), 'fence-'));
 	await chmod(stateDirectory, 0o700);
 	const seeded = await openNodeSignInDatabase({ stateDirectory });
 	if (seeded.kind !== 'available') throw new Error('Seed database did not open');
@@ -418,7 +419,7 @@ it('startup gives a store populated before the fence tables its fences before th
 
 it('no timer drains a pending fence: the next Fleet call delivers it, and after a lost ACK the next call delivers it again', async () => {
 	// Arrange: a migrated store holding an organization and membership, which startup backfills.
-	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-drain-'));
+	const stateDirectory = await mkdtemp(path.join(tmpdir(), 'drain-'));
 	await chmod(stateDirectory, 0o700);
 	const seeded = await openNodeSignInDatabase({ stateDirectory });
 	if (seeded.kind !== 'available') throw new Error('Seed database did not open');
@@ -602,7 +603,7 @@ it('a renewal the central peer never answers ends at the injected deadline: the 
 	// Arrange: two ready organizations due at central with pending fences; one stamp is still
 	// valid, one has expired. The peer holds every renewal until told otherwise and never replies.
 	const now = 2_208_988_800_000;
-	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-deadline-'));
+	const stateDirectory = await mkdtemp(path.join(tmpdir(), 'renew-'));
 	await chmod(stateDirectory, 0o700);
 	const centralSocketPath = path.join(stateDirectory, 'central.sock');
 	const validOrganizationId = '019a3dce-2000-7000-8000-0000000000e1';
@@ -631,7 +632,7 @@ it('a renewal the central peer never answers ends at the injected deadline: the 
 				const { organizationId } = z.object({ organizationId: z.string() }).parse(body);
 				response.writeHead(200, { 'content-type': 'application/json' }).end(
 					JSON.stringify({
-						digest: (organizationId === validOrganizationId ? 'a' : 'b').repeat(64),
+						digest: (organizationId === validOrganizationId ? 'a' : 'b').repeat(128),
 						// The valid stamp has 59 days left (due); the expired one ended a second ago.
 						expiresAt:
 							organizationId === validOrganizationId ? now / 1000 + 59 * 86_400 : now / 1000 - 1,
@@ -760,7 +761,7 @@ it('a renewal the central peer never answers ends at the injected deadline: the 
 						id,
 						revision: 1,
 						state: 'active',
-						permissionPolicyDigest: 'a'.repeat(64),
+						permissionPolicyDigest: 'a'.repeat(128),
 						nextAttemptAt: 0,
 						createdAt: 0,
 						updatedAt: 0,

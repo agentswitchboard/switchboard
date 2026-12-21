@@ -462,8 +462,8 @@ it('refuses refresh and both mints when the organization still has the previous 
 		await fixture.harness.database
 			.update(organizationAuthorizationRevisions)
 			.set({
-				// The digest on active organization fences created by 79d4b4a.
-				permissionPolicyDigest: '2d31b5d72716e64e255d8858c231f593155289fb03ed354c4b762890667a3c22',
+				// Keep the digest well-formed so issuance reaches the policy mismatch check.
+				permissionPolicyDigest: 'e'.repeat(128),
 			})
 			.where(eq(organizationAuthorizationRevisions.id, fixture.target.organizationId));
 		const web = await mintWebToken({

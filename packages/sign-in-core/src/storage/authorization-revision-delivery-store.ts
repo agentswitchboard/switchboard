@@ -2,6 +2,7 @@ import { and, asc, eq, gt, gte, inArray, lt, lte } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
+import { fleetPermissionPolicyDigestSchema } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 import { atomicStoreRows } from '#sign-in-core/storage/atomic-store-rows';
 import type {
 	SignInDatabaseFactory,
@@ -112,7 +113,7 @@ const pendingOrganizationSchema = z.strictObject({
 	organizationId: z.string(),
 	revision: z.number().int(),
 	state: z.enum(['active', 'stopped', 'deleted']),
-	permissionPolicyDigest: z.string(),
+	permissionPolicyDigest: fleetPermissionPolicyDigestSchema,
 });
 const pendingPersonSchema = z.strictObject({
 	subjectId: z.string(),

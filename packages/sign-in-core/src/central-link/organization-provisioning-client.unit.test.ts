@@ -12,7 +12,7 @@ import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store
 
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-000000000001');
 const organizationStatement = 'eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvcmcifQ.c2lnbmF0dXJl';
-const digest = 'ab'.repeat(32);
+const digest = 'ab'.repeat(64);
 
 /** A transport that records each private send and answers from a scripted reply. */
 function scriptedTransport(reply: () => Promise<Response>): {
@@ -200,9 +200,13 @@ describe('private statement digest read', (): void => {
 	});
 
 	it.each([
+		{
+			body: { digest: 'ab'.repeat(32), expiresAt: 1, signingKeyId: 'k' },
+			reason: 'malformed-reply',
+		},
 		{ body: { digest }, reason: 'malformed-reply' },
 		{
-			body: { digest: 'AB'.repeat(32), expiresAt: 1, signingKeyId: 'k' },
+			body: { digest: 'AB'.repeat(64), expiresAt: 1, signingKeyId: 'k' },
 			reason: 'malformed-reply',
 		},
 		{ body: { digest, expiresAt: 1.5, signingKeyId: 'k' }, reason: 'malformed-reply' },

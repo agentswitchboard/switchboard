@@ -261,10 +261,34 @@ it('statement digest: stamp renewal digests exactly the statement it sent, throu
 	if (sent === undefined) throw new Error('Nothing was sent to central');
 	expect(recordsOf(capabilities, 'digest')).toContainEqual({
 		kind: 'digest',
-		algorithm: 'SHA-256',
+		algorithm: 'SHA-512',
 		inputSha256: sha256Hex(sent),
 	});
 	expect(recordsOf(capabilities, 'clock-read').length).toBeGreaterThan(0);
+});
+
+it('rejects an unexpired restored organization row with a 64-hex stamp digest', async (): Promise<void> => {
+	const configuration = await recordedSignInConfiguration(recording());
+	const organizationId = organizationIdSchema.parse(controlledSignInIds.nextId());
+	await configuration
+		.openDatabase()
+		.insert(organization)
+		.values({
+			id: organizationId,
+			name: 'Invalid stamp',
+			slug: `invalid-stamp-${organizationId}`,
+			createdAt: new Date(injectedNow),
+			fleetState: 'ready',
+			fleetStampDigest: 'a'.repeat(64),
+			fleetStampExpiresAt: Math.floor(injectedNow / 1000) + 10_368_000,
+			fleetStampSigningKeyId: 'active-key',
+		});
+	await expect(
+		configuration.store.organizationStamps.readStampRecord(organizationId),
+	).resolves.toEqual({
+		kind: 'store-unavailable',
+		reason: 'row-unparseable',
+	});
 });
 
 it("private key export and import: the CLI's Keychain store exports and imports through the host", async () => {

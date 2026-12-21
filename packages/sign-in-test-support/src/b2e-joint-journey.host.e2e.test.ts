@@ -406,7 +406,7 @@ const isDigestRead = ({ path }: { readonly path: string }): boolean =>
 	path === '/internal/organization-statement-digest';
 
 /**
- * The private digest read's closed reply, as it must be for a stored statement: its SHA-256 as
+ * The private digest read's closed reply, as it must be for a stored statement: its SHA-512 as
  * lowercase hex, its protected header's `kid` and its `exp` in seconds, all taken from the bytes.
  */
 function digestReplyFor(statement: string): {
@@ -415,7 +415,7 @@ function digestReplyFor(statement: string): {
 	readonly signingKeyId: unknown;
 } {
 	return {
-		digest: createHash('sha256').update(statement).digest('hex'),
+		digest: createHash('sha512').update(statement).digest('hex'),
 		expiresAt: jwsPart(statement, 1)['exp'],
 		signingKeyId: jwsPart(statement, 0)['kid'],
 	};

@@ -166,7 +166,7 @@ async function pendingOrganization(
 			...(stamp === 'due'
 				? {
 						fleetState: 'ready',
-						fleetStampDigest: 'c'.repeat(64),
+						fleetStampDigest: 'c'.repeat(128),
 						fleetStampExpiresAt: nowSeconds + 59 * 86_400,
 						fleetStampSigningKeyId: 'held-native-key',
 					}
@@ -179,7 +179,7 @@ async function pendingOrganization(
 			id: organizationId,
 			revision: 2,
 			state: 'active',
-			permissionPolicyDigest: 'a'.repeat(64),
+			permissionPolicyDigest: 'a'.repeat(128),
 			acknowledgedRevision: 1,
 			nextAttemptAt: now + 60_000,
 			createdAt: now,

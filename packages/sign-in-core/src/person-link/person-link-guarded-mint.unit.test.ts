@@ -26,7 +26,7 @@ const claims = personLinkTokenClaimsSchema.parse({
 	authorization_subject_id: '019a3dce-2000-7000-8000-000000000002',
 	person_revision: 1,
 	organization_revision: 1,
-	permission_policy_digest: 'a'.repeat(64),
+	permission_policy_digest: 'a'.repeat(128),
 	permissions: [],
 	session_expires_at_ms: 2_208_992_400_000,
 	authorization_snapshot_at_ms: 2_208_988_800_000,

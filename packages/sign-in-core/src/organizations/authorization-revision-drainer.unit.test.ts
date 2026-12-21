@@ -128,7 +128,7 @@ const organizationRow = {
 	organizationId,
 	revision: 2,
 	state: 'active' as const,
-	permissionPolicyDigest: 'd'.repeat(64),
+	permissionPolicyDigest: 'd'.repeat(128),
 	acknowledgedRevision: 1,
 };
 const personRow = {

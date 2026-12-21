@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { epochMillisecondsSchema } from '#sign-in-core/contracts/sign-in-platform';
+import { fleetPermissionPolicyDigestSchema } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 import type { PersonFleetAuthorizationSnapshot } from '#sign-in-core/organizations/person-fleet-issuance';
 import { secondFactorConfirmationSchema } from '#sign-in-core/second-factors/second-factor-step-up';
 import type {
@@ -42,7 +43,7 @@ const snapshotRowSchema = z.strictObject({
 	subjectState: z.enum(['active', 'inactive']).nullable(),
 	organizationRevision: z.number().int().nullable(),
 	organizationState: z.enum(['active', 'stopped', 'deleted']).nullable(),
-	organizationPolicyDigest: z.string().nullable(),
+	organizationPolicyDigest: fleetPermissionPolicyDigestSchema.nullable(),
 });
 
 export function createPersonFleetAuthorizationStore(
