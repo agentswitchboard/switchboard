@@ -37,13 +37,14 @@ import {
 } from '#sign-in-host-node/sign-in-http-listener';
 import { createNodeSignInLogging } from '#sign-in-host-node/sign-in-logging';
 import {
-	isPrivateCentralSocketDirectory,
+	isPrivateSocketDirectory,
 	pinPasskeyRelyingPartyId,
 } from '#sign-in-host-node/sign-in-startup-guards';
 import {
 	isTailscaleServeClientAddressPolicy,
 	trustedClientAddressSchema,
 } from '#sign-in-host-node/trusted-client-address';
+import { createNodeVaultOAuthUnixClient } from '#sign-in-host-node/vault-oauth-unix-client';
 
 const providerCredentialsSchema = z.strictObject({
 	clientId: z.string().min(1),
@@ -56,6 +57,11 @@ export const nodeSignInSettingsSchema = z
 			.string()
 			.min(1)
 			.refine(isAbsolute, 'Central requires an absolute Unix socket path'),
+		vaultOAuthSocketPath: z
+			.string()
+			.min(1)
+			.refine(isAbsolute, 'Vault OAuth requires an absolute Unix socket path')
+			.optional(),
 		hostname: z.string().min(1).default('127.0.0.1'),
 		port: z.number().int().min(0).max(65535),
 		configuration: signInConfigurationSchema,
@@ -126,6 +132,7 @@ export type StartNodeSignInHostResult =
 				| 'database-error'
 				| 'listener-error'
 				| 'central-socket-directory-refused'
+				| 'vault-oauth-socket-directory-refused'
 				| 'passkey-relying-party-changed';
 	  };
 
@@ -190,8 +197,13 @@ export async function startNodeSignInHost(props: {
 		.optional()
 		.safeParse(settings.otlpEndpoint ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
 	if (!endpoint.success) return { kind: 'unavailable', reason: 'invalid-configuration' };
-	if (!(await isPrivateCentralSocketDirectory(settings.centralSocketPath)))
+	if (!(await isPrivateSocketDirectory(settings.centralSocketPath)))
 		return { kind: 'unavailable', reason: 'central-socket-directory-refused' };
+	if (
+		settings.vaultOAuthSocketPath !== undefined &&
+		!(await isPrivateSocketDirectory(settings.vaultOAuthSocketPath))
+	)
+		return { kind: 'unavailable', reason: 'vault-oauth-socket-directory-refused' };
 	try {
 		if (!(await pinPasskeyRelyingPartyId(settings.stateDirectory, settings.configuration.issuer)))
 			return { kind: 'unavailable', reason: 'passkey-relying-party-changed' };
@@ -236,7 +248,11 @@ export async function startNodeSignInHost(props: {
 		clientAddress: settings.clientAddress,
 		handle: createSignInHttpHandler(configuration, {
 			deferAfterResponse,
-			vaultOAuthCallback: props.vaultOAuthCallback,
+			vaultOAuthCallback:
+				props.vaultOAuthCallback ??
+				(settings.vaultOAuthSocketPath === undefined
+					? undefined
+					: createNodeVaultOAuthUnixClient(settings.vaultOAuthSocketPath)),
 		}),
 		logging,
 	});

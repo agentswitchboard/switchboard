@@ -14,8 +14,12 @@ import {
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 
-import { createNodeVaultOAuthCallbackClient } from '#node-host/mcp-portal-server/index';
+import {
+	createNodeVaultOAuthCallbackClient,
+	startNodeVaultOAuthUnixListener,
+} from '#node-host/mcp-portal-server/index';
 import { openNodeOrgVaultDirectory } from '#node-host/mcp-portal-server/node-org-vault-directory';
+import { oidcSigningKey } from '#node-host/test-fixtures/oidc-signing-key';
 
 import {
 	epochMillisecondsSchema,
@@ -134,13 +138,24 @@ async function begin(directory: string): Promise<{ state: string; challenge: str
 	}
 }
 
-it.each(['connected', 'pending'] as const)(
+it.each(['connected', 'pending', 'wrong signature', 'private JWKS'] as const)(
 	'completes a live cookie callback through Node Vault and reopens %s state',
 	async (outcome) => {
 		const root = await mkdtemp(join(tmpdir(), 'node-connector-'));
 		onTestFinished(async () => await rm(root, { recursive: true, force: true }));
 		await chmod(root, 0o700);
 		const { state, challenge } = await begin(root);
+		const algorithm = outcome === 'pending' ? 'RS256' : 'EdDSA';
+		const signingKey = oidcSigningKey(algorithm);
+		const idToken = (outcome === 'wrong signature' ? oidcSigningKey(algorithm) : signingKey).issue({
+			iss: provider,
+			sub: 'verified-subject',
+			aud: 'fixture-client',
+			exp: now / 1000 + 300,
+		});
+		const jwksHost =
+			outcome === 'private JWKS' ? 'private.example.invalid' : 'keys.example.invalid';
+		const metadataRequests: string[] = [];
 		const exchanges: URLSearchParams[] = [];
 		const activations: CentralAccountRequest[] = [];
 		const unexpected: string[] = [];
@@ -150,6 +165,16 @@ it.each(['connected', 'pending'] as const)(
 			request.on('end', () => {
 				const body = Buffer.concat(chunks).toString();
 				response.setHeader('content-type', 'application/json');
+				if (request.method === 'GET' && request.url === '/.well-known/openid-configuration') {
+					response.end(
+						JSON.stringify({ issuer: provider, jwks_uri: 'https://' + jwksHost + '/keys' }),
+					);
+					return;
+				}
+				if (request.method === 'GET' && request.url === '/keys') {
+					response.end(JSON.stringify({ keys: [signingKey.jwk] }));
+					return;
+				}
 				if (request.method === 'POST' && request.url === '/token') {
 					const form = new URLSearchParams(body);
 					exchanges.push(form);
@@ -166,6 +191,7 @@ it.each(['connected', 'pending'] as const)(
 					}
 					response.end(
 						JSON.stringify({
+							id_token: idToken,
 							access_token: 'fixture-access',
 							refresh_token: 'fixture-refresh',
 							scope: 'issues:write',
@@ -221,29 +247,35 @@ it.each(['connected', 'pending'] as const)(
 			central: { kind: 'loopback', origin },
 			outbound: {
 				resolveHostAddresses: async (hostname) =>
-					hostname === 'auth.example.invalid' ? ['93.184.216.34'] : [],
+					hostname === 'private.example.invalid'
+						? ['10.0.0.5']
+						: hostname === 'keys.example.invalid' || hostname === 'auth.example.invalid'
+							? ['93.184.216.34']
+							: [],
 				fetch: async (url, init) => {
-					expect(url).toBe(provider + '/token');
+					if (init.method === 'GET') metadataRequests.push(url);
+					else expect(url).toBe(provider + '/token');
+					expect(init.resolvedAddresses).toEqual(['93.184.216.34']);
 					expect(init.redirect).toBe('manual');
-					return await fetch(origin + '/token', {
+					return await fetch(origin + new URL(url).pathname, {
 						method: init.method,
 						headers: init.headers,
-						body: init.body,
+						...(init.method === 'POST' ? { body: init.body } : {}),
 						redirect: init.redirect,
 						signal: init.signal,
 					});
 				},
 			},
-			resolveIdentity: async ({ tokenResponse }) => ({
-				ok: true,
-				providerSubject: 'verified-subject',
-				grantedScopes: tokenResponse.grantedScopes ?? [],
-				allowedHosts: target.allowedHosts,
-				ownerPersonId: alice,
-			}),
 		});
 		onTestFinished(() => vault.close());
+		const vaultOAuthSocketPath = join(root, 'vault.sock');
+		const listener = await startNodeVaultOAuthUnixListener({
+			socketPath: vaultOAuthSocketPath,
+			callbackClient: vault,
+		});
+		onTestFinished(async () => await listener.close());
 		const settings = {
+			vaultOAuthSocketPath,
 			stateDirectory: join(root, 'state'),
 			centralSocketPath: join(root, 'signin.sock'),
 			port: 0,
@@ -283,7 +315,6 @@ it.each(['connected', 'pending'] as const)(
 			await entry.startNodeSignInHost({
 				settings,
 				clock: { now: () => now },
-				vaultOAuthCallback: vault,
 			}),
 		);
 		onTestFinished(async () => await host.close());
@@ -307,27 +338,39 @@ it.each(['connected', 'pending'] as const)(
 		vaultNow = now;
 		expect(exchanges).toHaveLength(0);
 		expect(activations).toHaveLength(0);
-		expect(await visit(owner, state)).toBe(issuer + '/owner-ready?connector=' + outcome);
+		const refused = outcome === 'wrong signature' || outcome === 'private JWKS';
+		expect(await visit(owner, state)).toBe(
+			refused ? error + 'identity_unverified' : issuer + '/owner-ready?connector=' + outcome,
+		);
+		expect(metadataRequests).toEqual([
+			provider + '/.well-known/openid-configuration',
+			...(outcome === 'private JWKS' ? [] : ['https://keys.example.invalid/keys']),
+		]);
 		expect(await visit(owner, state)).toBe(error + 'state_replayed');
 		expect(exchanges).toHaveLength(1);
 		expect(exchanges[0]?.get('grant_type')).toBe('authorization_code');
 		expect(exchanges[0]?.get('client_id')).toBe('fixture-client');
-		expect(activations).toEqual([
-			{
-				organizationId: orgId,
-				call: {
-					operation: 'activateAccount',
-					accountId,
-					ceremonyId,
-					expectedPriorGeneration: 0,
-					targetGeneration: 1,
-					providerSubject: 'verified-subject',
-					grantedScopes: ['issues:write'],
-					pinnedHosts: target.allowedHosts,
-				},
-			},
-		]);
+		expect(activations).toEqual(
+			refused
+				? []
+				: [
+						{
+							organizationId: orgId,
+							call: {
+								operation: 'activateAccount',
+								accountId,
+								ceremonyId,
+								expectedPriorGeneration: 0,
+								targetGeneration: 1,
+								providerSubject: 'verified-subject',
+								grantedScopes: ['issues:write'],
+								pinnedHosts: target.allowedHosts,
+							},
+						},
+					],
+		);
 		expect(unexpected).toEqual([]);
+		await listener.close();
 		vault.close();
 		const reopened = openNodeOrgVaultDirectory({ directory: root, keyRing, nowMs: () => now });
 		onTestFinished(() => reopened.close());
@@ -338,10 +381,16 @@ it.each(['connected', 'pending'] as const)(
 				ok: true,
 				credential: { accessToken: 'fixture-access', credentialVersion: 1 },
 			});
+			expect(
+				await reopened.access.unlockForArmedDispatch(orgId, {
+					...target,
+					targetHost: new URL(provider).host,
+				}),
+			).toEqual({ ok: false, reason: 'host_not_allowed' });
 			expect(pending).toEqual([]);
 		} else {
 			expect(unlocked).toEqual({ ok: false, reason: 'not_found' });
-			expect(pending).toEqual([ceremonyId]);
+			expect(pending).toEqual(refused ? [] : [ceremonyId]);
 		}
 	},
 );

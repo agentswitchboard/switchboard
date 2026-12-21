@@ -89,11 +89,17 @@ async function runSignInHost(args: readonly string[]): Promise<void> {
 		const started = await startNodeSignInHost({ settings: loaded.settings, output: startupOutput });
 		if (started.kind === 'unavailable') {
 			const reason = started.reason;
-			if (reason === 'database-error' || reason === 'listener-error')
-				return writeFailure(reason, [], 1);
-			const paths =
-				reason === 'invalid-configuration' ? rejectedSettingsPaths(loaded.settings) : [];
-			return writeFailure(reason, paths, 2);
+			switch (reason) {
+				case 'database-error':
+				case 'listener-error':
+					return writeFailure(reason, [], 1);
+				case 'invalid-configuration':
+					return writeFailure(reason, rejectedSettingsPaths(loaded.settings), 2);
+				case 'central-socket-directory-refused':
+				case 'vault-oauth-socket-directory-refused':
+				case 'passkey-relying-party-changed':
+					return writeFailure(reason, [], 2);
+			}
 		}
 		host = started.host;
 		startupOutput.pipe(process.stderr, { end: false });

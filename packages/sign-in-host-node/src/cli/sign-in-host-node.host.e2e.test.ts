@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { stagingVerificationOwnerSessionPath } from '@agent-collaboration/sign-in-core';
+import { stagingVerificationOwnerSessionSchema } from '@agent-collaboration/sign-in-core/better-auth';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import {
@@ -18,6 +20,7 @@ import {
 	fixtureSecrets,
 	signInRunnerSettings,
 } from '#sign-in-host-node/test-fixtures/sign-in-runner-settings';
+import { pairHttp } from '#sign-in-host-node/test-fixtures/tokio-pair-person-client';
 
 let root: string;
 let config: string;
@@ -271,3 +274,108 @@ it('exits 1 on a second signal while close awaits the final telemetry export', a
 		await (firstStop ?? child?.stop());
 	}
 });
+
+it('refuses a shared Vault socket directory before opening storage', async (): Promise<void> => {
+	const settings = signInRunnerSettings({ root });
+	const shared = join(root, 'shared');
+	await mkdir(shared);
+	await chmod(shared, 0o755);
+	await writeSettings({ ...settings, vaultOAuthSocketPath: 'relative.sock' });
+	await expectFailure('invalid-configuration', [['vaultOAuthSocketPath']]);
+	await writeFile(settings.stateDirectory, 'not a directory');
+	await writeSettings({ ...settings, vaultOAuthSocketPath: join(shared, 'vault.sock') });
+	await expectFailure('vault-oauth-socket-directory-refused', []);
+});
+
+it.each([true, false])(
+	'serves a signed-in callback with Vault socket configured=%s',
+	async (configured) => {
+		const settings = signInRunnerSettings({ root });
+		const socketPath = join(root, 'vault.sock');
+		const issuer = 'http://127.0.0.1:9000';
+		await writeSettings({
+			...settings,
+			...(configured ? { vaultOAuthSocketPath: socketPath } : {}),
+			configuration: {
+				...settings.configuration,
+				issuer,
+				stagingVerificationEntry: { kind: 'enabled' },
+			},
+		});
+		const calls: unknown[] = [];
+		const peer = createHttpServer((request, response) => {
+			const chunks: Buffer[] = [];
+			request.on('data', (chunk: Buffer) => chunks.push(chunk));
+			request.on('end', () => {
+				calls.push({
+					method: request.method,
+					path: request.url,
+					contentType: request.headers['content-type'],
+					body: JSON.parse(Buffer.concat(chunks).toString()),
+				});
+				response.end(JSON.stringify({ ok: true, outcome: 'promoted' }));
+			});
+		});
+		await new Promise<void>((resolve, reject) => {
+			peer.once('error', reject);
+			peer.listen(socketPath, resolve);
+		});
+		const child = startPairProcess(runner, ['serve', '--config', config]);
+		try {
+			const ready = await child.waitForLine('sign-in listening: ');
+			const origin = ready.split(' ')[2];
+			if (!origin) throw new Error('Missing sign-in origin');
+			const host = new URL(issuer).host;
+			const entry = await pairHttp(new URL(stagingVerificationOwnerSessionPath, origin), {
+				method: 'POST',
+				headers: {
+					host,
+					authorization: 'Bearer ' + fixtureSecrets.stagingVerificationSecret,
+					'content-type': 'application/json',
+				},
+				body: '{}',
+			});
+			expect(entry.status).toBe(200);
+			const { userId } = stagingVerificationOwnerSessionSchema.parse(JSON.parse(entry.body));
+			const cookie = entry.headers.getSetCookie()[0]?.split(';')[0];
+			if (!cookie) throw new Error('Missing owner cookie');
+			const path = '/oauth/connectors/callback';
+			const url = new URL(
+				path + '?code=fixture-code&state=opaque-state&sessionPersonId=ignored',
+				origin,
+			);
+			const result = await pairHttp(url, { headers: { host, cookie } });
+			expect(calls).toEqual(
+				configured
+					? [
+							{
+								method: 'POST',
+								path: '/internal/vault-oauth/callback',
+								contentType: 'application/json',
+								body: {
+									code: 'fixture-code',
+									state: 'opaque-state',
+									sessionPersonId: userId,
+									redirectUri: issuer + path,
+								},
+							},
+						]
+					: [],
+			);
+			if (configured) {
+				expect(result.status).toBe(303);
+				expect(result.headers.get('location')).toBe(issuer + '/owner-ready?connector=connected');
+				expect(result.body).toBe('');
+			} else {
+				expect(result.status).toBe(503);
+				expect(JSON.parse(result.body)).toEqual({ error: 'connector-callback-unavailable' });
+			}
+		} finally {
+			await new Promise<void>((resolve) => {
+				peer.close(() => resolve());
+				peer.closeAllConnections();
+			});
+			expect(await child.stop()).toEqual({ code: 0, signal: null });
+		}
+	},
+);
