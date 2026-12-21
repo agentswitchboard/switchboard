@@ -87,7 +87,7 @@ export function compileNodeHostCredentialSet(
 				serviceGeneration: parsed.serviceGeneration,
 			}),
 			// Opaque admission identity includes authority generation; operation keys use agentId separately.
-			credentialId: createHash('sha256')
+			credentialId: createHash('sha512')
 				.update(
 					JSON.stringify([
 						parsed.serviceGeneration,

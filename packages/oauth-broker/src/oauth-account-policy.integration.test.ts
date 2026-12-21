@@ -131,7 +131,7 @@ describe('atomic account policy storage', () => {
 				before,
 				after,
 				envelope: envelope(after),
-				expectedDefaultsRevision: 'a'.repeat(64),
+				expectedDefaultsRevision: 'a'.repeat(128),
 			}).kind,
 		).toBe('defaults-changed');
 		expect(catalog.getPolicy(before.authorizationId)).toEqual(initial);

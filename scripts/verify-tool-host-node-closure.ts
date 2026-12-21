@@ -125,7 +125,7 @@ function consumerSource(subpaths: readonly string[]): string {
  if(module.nodeHostConfigSchema.safeParse({schemaVersion:1}).success)throw new Error('packed host accepts incomplete configuration');
  } else if(subpath==='./catalog-typescript') {
  const bundle=await module.compileCatalogTypescriptModules({tools:[{namespace:'alpha',name:'read',inputSchema:{type:'object'}}]});
- if(bundle.manifest.generatorVersion!=='2'||bundle.manifest.sdkContractVersion!=='1'||bundle.nativeTools[0]?.registeredName!=='alpha__read__151160dc30'||bundle.files.length!==1)throw new Error('packed compiler contract failed');
+ if(bundle.manifest.generatorVersion!=='2'||bundle.manifest.sdkContractVersion!=='1'||bundle.nativeTools[0]?.registeredName!=='alpha__read__ef19ad5ec4'||bundle.files.length!==1)throw new Error('packed compiler contract failed');
  } else throw new Error('No probe for '+subpath);
  count++;
  }if(count===0)throw new Error('empty entrypoints');console.log('packed Node consumers: '+count+' entrypoints, actual compiler and strict host schema passed');`;

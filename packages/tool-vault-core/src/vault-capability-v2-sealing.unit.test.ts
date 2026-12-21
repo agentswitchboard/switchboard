@@ -153,3 +153,12 @@ it('separates purpose, environment, removed roots and expiry for both tags', asy
 		reason: 'expired',
 	});
 });
+
+it('binds the opened state to the SHA-512 of the entire sealed token', async (): Promise<void> => {
+	const opened = await openOAuthStateV2(oauthRequest);
+	if (!opened.ok) throw new Error(opened.reason);
+	expect(opened.stateDigest).toMatch(/^[0-9a-f]{128}$/u);
+	expect(opened.stateDigest).toBe(
+		'89f7cd15dc00eeba0ec7bbb90bc87650ce55103cb0c1518fe3f433d162285dfceeecd4d41c12a5ae76c1d320828cfd94b93e82edf399d8554bac8391ea6576a1',
+	);
+});

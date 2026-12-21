@@ -40,6 +40,7 @@ interface CompiledToolSource extends CompiledCatalogTypescriptTool {
 	readonly inputSchema: JsonObject;
 }
 
+// The definitionFingerprint and file checksums move with agent-portal-sdk in P4-1.
 function sha256(value: string): string {
 	return createHash('sha256').update(value).digest('hex');
 }
@@ -74,7 +75,11 @@ function canonicalizeJsonObject(value: JsonObject): JsonObject {
 }
 
 function shortDigest(value: string): string {
-	return sha256(value).slice(0, 8);
+	return createHash('sha512')
+		.update('switchboard/ts-catalog-ident/v1\0')
+		.update(value)
+		.digest('hex')
+		.slice(0, 8);
 }
 
 function identifierWords(value: string): readonly string[] {

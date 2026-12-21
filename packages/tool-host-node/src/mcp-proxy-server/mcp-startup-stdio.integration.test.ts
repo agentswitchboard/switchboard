@@ -205,10 +205,10 @@ describe('Node process startup and long-lived stdio connection', () => {
 				'mcp_portal_describe',
 				'mcp_portal_call',
 			]);
-			expect(direct).toEqual(expect.arrayContaining([...indirect, 'alpha__read__151160dc30']));
+			expect(direct).toEqual(expect.arrayContaining([...indirect, 'alpha__read__ef19ad5ec4']));
 			expect(await names('')).toEqual(indirect);
 			expect(await names('?tools=direct')).toEqual(direct);
-			expect(await names('?tools=direct', 'credential-b')).toContain('beta__read__08da93d672');
+			expect(await names('?tools=direct', 'credential-b')).toContain('beta__read__12f291e034');
 			expect(alpha.listings).toEqual(['alpha']);
 			expect(beta.listings).toEqual(['beta']);
 		} finally {

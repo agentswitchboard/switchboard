@@ -211,3 +211,39 @@ it('distinguishes a wrong key from a corrupted credential across refresh and dis
 		}),
 	);
 });
+
+it('refuses a stored 64-hex OAuth digest and leaves the ceremony unconsumed', async (): Promise<void> => {
+	const { store } = openSession();
+	const created = await store.createOAuthCeremony(firstCeremony);
+	if (!created.ok) throw new Error(created.reason);
+	expect(created.stateDigest).toMatch(/^[a-f0-9]{128}$/u);
+	db.database
+		.update(vaultOAuthCeremoniesV2)
+		.set({ stateDigest: created.stateDigest.slice(0, 64) })
+		.run();
+	expect(
+		await store.consumeOAuthCeremony({ sealedState: created.sealedState, nowMs, sessionPersonId }),
+	).toEqual({
+		ok: false,
+		reason: 'replayed_or_unknown',
+	});
+	expect(db.database.select().from(vaultOAuthCeremoniesV2).get()?.consumedAt).toBeNull();
+});
+
+it('names a stored v1 client envelope before resolving a key', async (): Promise<void> => {
+	const { store } = openSession();
+	expect(await store.saveOAuthClient({ client: secretClient, nowMs })).toEqual({ ok: true });
+	const row = db.database.select().from(vaultOAuthClientsV2).get();
+	if (!row?.sealedClientSecretEnv) throw new Error('Missing client secret');
+	const legacy = new Uint8Array(row.sealedClientSecretEnv);
+	legacy[0] = 1;
+	db.database.update(vaultOAuthClientsV2).set({ sealedClientSecretEnv: legacy }).run();
+	const wrapper = new LocalKeyRingRootWrapper(wrongRing);
+	const unwrap = vi.spyOn(wrapper, 'unwrapTenantKek');
+	const reader = openSession(wrongRing, wrapper);
+	expect(await reader.store.readOAuthClient({ connectorId: secretClient.connectorId })).toEqual({
+		ok: false,
+		reason: 'unsupported_version',
+	});
+	expect(unwrap).not.toHaveBeenCalled();
+});

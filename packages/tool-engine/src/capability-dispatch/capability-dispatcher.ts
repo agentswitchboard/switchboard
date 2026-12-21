@@ -115,7 +115,7 @@ export function createCapabilityDispatcher(props: {
 				// Validate the JSON object before giving it an intent identity.
 				const parsed = dispatchInvocationSchema.parse({
 					...intent,
-					intentDigest: '0'.repeat(64),
+					intentDigest: '0'.repeat(128),
 					approvalReceiptRef: null,
 				});
 				invocation = { ...parsed, intentDigest: await dispatchIntentDigest(parsed) };

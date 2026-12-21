@@ -28,7 +28,7 @@ export function deriveStandaloneOperationId(props: {
 	readonly stablePrincipal: string;
 	readonly surfaceClass: string;
 }): string {
-	const digest = createHash('sha256')
+	const digest = createHash('sha512')
 		.update(
 			[
 				'tool-portal-operation-v1',
@@ -53,7 +53,7 @@ export function deriveStandaloneDirectFingerprint(props: {
 	readonly principal: unknown;
 	readonly semanticSnapshot: StandaloneSemanticRevisions;
 	readonly surfaceClass: string;
-}): `sha256:${string}` {
+}): `sha512:${string}` {
 	const fingerprintInput = {
 		backendKind: 'mcp_provider',
 		capability: { name: props.call.name, namespace: props.call.namespace },
@@ -71,5 +71,5 @@ export function deriveStandaloneDirectFingerprint(props: {
 		surfaceClass: props.surfaceClass,
 		version: 'tool-portal-direct-dispatch-v1',
 	};
-	return `sha256:${createHash('sha256').update(canonicalStandaloneAuthorityJson(fingerprintInput), 'utf8').digest('hex')}`;
+	return `sha512:${createHash('sha512').update(canonicalStandaloneAuthorityJson(fingerprintInput), 'utf8').digest('hex')}`;
 }

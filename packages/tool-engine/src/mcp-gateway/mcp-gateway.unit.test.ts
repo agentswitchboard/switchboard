@@ -20,7 +20,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 				mode === 'indirect'
 					? await h.gateway.call(callInput())
 					: await h.gateway.callDirect({
-							name: 'alpha__read__151160dc30',
+							name: 'alpha__read__ef19ad5ec4',
 							arguments: { value: 42 },
 							item: 'original-item',
 							catalog,
@@ -58,7 +58,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 				},
 			]);
 			expect(h.inputDigests).toEqual([
-				'dc60e632a90329ccfd34fbe904d94704dbbb6669575185e26389854ff64139c3',
+				'5ccfc9c437b1d875bf9764db3b0d48726fd67244cd1353998cb21d46cfc0558358362a80206f1ff159ce73dcf290bf57f325f6e5debe7e6153e52f4ac58091f9',
 			]);
 		},
 	);
@@ -68,7 +68,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 		expect((await h.gateway.call(callInput('read', 'normalized', { value: '42' }))).ok).toBe(true);
 		expect(h.effects.map((effect) => effect.arguments)).toEqual([{ value: 42 }]);
 		expect(h.inputDigests).toEqual([
-			'dc60e632a90329ccfd34fbe904d94704dbbb6669575185e26389854ff64139c3',
+			'5ccfc9c437b1d875bf9764db3b0d48726fd67244cd1353998cb21d46cfc0558358362a80206f1ff159ce73dcf290bf57f325f6e5debe7e6153e52f4ac58091f9',
 		]);
 	});
 
@@ -81,7 +81,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 				mode === 'indirect'
 					? await h.gateway.call(callInput('ask'))
 					: await h.gateway.callDirect({
-							name: 'alpha__ask__645775a667',
+							name: 'alpha__ask__7a721f4f0c',
 							arguments: { value: 42 },
 							item: 'original-item',
 							catalog,
@@ -101,7 +101,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 				mode === 'indirect'
 					? await h.gateway.call(callInput('read', 'invalid', {}))
 					: await h.gateway.callDirect({
-							name: 'alpha__read__151160dc30',
+							name: 'alpha__read__ef19ad5ec4',
 							arguments: {},
 							item: 'invalid',
 							catalog,
@@ -166,7 +166,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 		expect(
 			(
 				await h.gateway.callDirect({
-					name: 'alpha__read__151160dc30',
+					name: 'alpha__read__ef19ad5ec4',
 					arguments: { value: 42 },
 					item: 'stale',
 					catalog,
@@ -189,7 +189,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 				mode === 'indirect'
 					? await h.gateway.call(callInput())
 					: await h.gateway.callDirect({
-							name: 'alpha__read__151160dc30',
+							name: 'alpha__read__ef19ad5ec4',
 							arguments: { value: 42 },
 							item: 'stale',
 							catalog,
@@ -206,7 +206,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 		expect(
 			(
 				await h.gateway.callDirect({
-					name: 'alpha__read__151160dc30',
+					name: 'alpha__read__ef19ad5ec4',
 					arguments: { value: 42 },
 					item: 'stale',
 					catalog,
@@ -233,7 +233,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 			expect(
 				(
 					await h.gateway.callDirect({
-						name: 'alpha__read__151160dc30',
+						name: 'alpha__read__ef19ad5ec4',
 						arguments: { value: 42 },
 						item: 'foreign',
 						catalog: await h.gateway.prepareCatalog(),
@@ -245,7 +245,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 			expect(
 				(
 					await h.gateway.callDirect({
-						name: 'alpha__read__151160dc30',
+						name: 'alpha__read__ef19ad5ec4',
 						arguments: { value: 42 },
 						item: 'control',
 						catalog: await h.gateway.prepareCatalog(),
@@ -266,7 +266,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 					namespace: 'alpha',
 					toolName: 'hidden',
 					bindingRevision: revision,
-					descriptor: { name: 'alpha__hidden__ba2f2074fe', inputSchema },
+					descriptor: { name: 'alpha__hidden__e60b33155e', inputSchema },
 				},
 			],
 		}));
@@ -275,7 +275,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 		expect(
 			(
 				await h.gateway.callDirect({
-					name: 'alpha__hidden__ba2f2074fe',
+					name: 'alpha__hidden__e60b33155e',
 					arguments: { value: 42 },
 					item: 'hidden',
 					catalog,
@@ -309,7 +309,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 				mode === 'indirect'
 					? await h.gateway.call(callInput('ask'))
 					: await h.gateway.callDirect({
-							name: 'alpha__ask__645775a667',
+							name: 'alpha__ask__7a721f4f0c',
 							arguments: { value: 42 },
 							item: 'original-item',
 							catalog,
@@ -378,13 +378,13 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 							? [await h.gateway.call({ calls: [good, bad] })]
 							: await Promise.all([
 									h.gateway.callDirect({
-										name: 'beta__read__08da93d672',
+										name: 'beta__read__12f291e034',
 										arguments: { value: 42 },
 										item: 'sibling',
 										catalog,
 									}),
 									h.gateway.callDirect({
-										name: 'alpha__read__151160dc30',
+										name: 'alpha__read__ef19ad5ec4',
 										arguments: { value: 43 },
 										item: 'failure',
 										catalog,
@@ -446,7 +446,7 @@ describe('portable MCP gateway through the neutral dispatcher', () => {
 					mode === 'indirect'
 						? await h.gateway.call(callInput())
 						: await h.gateway.callDirect({
-								name: 'alpha__read__151160dc30',
+								name: 'alpha__read__ef19ad5ec4',
 								arguments: { value: 42 },
 								item: 'original-item',
 								catalog: await h.gateway.prepareCatalog(),

@@ -19,8 +19,8 @@ function toIdentifierPart(value: string): string {
 
 async function shortToolRefHash(toolRef: string): Promise<string> {
 	const digest = await globalThis.crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(toolRef),
+		'SHA-512',
+		new TextEncoder().encode('switchboard/ts-catalog-tool-ref/v1\0' + toolRef),
 	);
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0'))
 		.join('')

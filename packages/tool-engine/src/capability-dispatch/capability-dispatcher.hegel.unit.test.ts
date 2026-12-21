@@ -31,7 +31,7 @@ function request(): DispatchRequest {
 		access: assessAccessInput.parse({
 			capability: { namespace: 'github', tool: 'get_issue' },
 			surface: 'protected_uds',
-			call: { arguments: { issue: 42 }, account: null, digest: 'a'.repeat(64) },
+			call: { arguments: { issue: 42 }, account: null, digest: 'a'.repeat(128) },
 			facts: {
 				workspace: { kind: 'not-configured' },
 				assignment: {
@@ -229,7 +229,7 @@ function mutateReceipt(
 			receipt.operationKey = { ...receipt.operationKey, item: `different-${value}` };
 			break;
 		case 'digest':
-			receipt.intentDigest = 'b'.repeat(64);
+			receipt.intentDigest = 'b'.repeat(128);
 			break;
 		case 'backend':
 			receipt.backendKind = 'tool_vm_runner';

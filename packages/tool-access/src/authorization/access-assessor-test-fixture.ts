@@ -14,7 +14,7 @@ import {
 } from '@agent-collaboration/tool-access/contracts';
 import { expect } from 'vitest';
 
-export const digest = 'a'.repeat(64);
+export const digest = 'a'.repeat(128);
 export const accountId = oauthAccountIdSchema.parse('10000000-0000-4000-8000-000000000001');
 export const driveService = oauthServiceIdSchema.parse('drive');
 export const gmailService = oauthServiceIdSchema.parse('gmail');
@@ -117,7 +117,7 @@ export function googleFixture(): AssessAccessInput {
 				communications: 'gmail-app',
 				youtube: 'youtube-app',
 			},
-			revision: 'b'.repeat(64),
+			revision: 'b'.repeat(128),
 		},
 	};
 	input.facts.accounts = [
@@ -132,7 +132,7 @@ export function googleFixture(): AssessAccessInput {
 				kind: 'ready',
 				disposition: 'allow',
 				overrideRevision: 1,
-				defaultsRevision: 'defaults-v1',
+				defaultsRevision: 'd'.repeat(128),
 			},
 			boundToCall: digest,
 			decisions: [

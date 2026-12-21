@@ -78,11 +78,14 @@ it('carries only non-secret metadata across a full store replacement and sends t
 	expect(stored).toEqual({
 		call: original.call,
 		operationId: firstOperationId,
-		payloadDigest: expect.stringMatching(/^[a-f0-9]{64}$/u),
+		payloadDigest: expect.stringMatching(/^[a-f0-9]{128}$/u),
 		actionLabel: original.call,
 		returnTo: '/organization-admin',
 		expiresAt: now + 300_000,
 	});
+	expect(pendingStepUpSchema.safeParse({ ...stored, payloadDigest: 'a'.repeat(64) }).success).toBe(
+		false,
+	);
 	expect(JSON.stringify(stored)).not.toContain('Private workspace draft');
 	first.close();
 	let retryCount = 0;
@@ -129,7 +132,7 @@ it('discards expired, malformed and explicitly cleared metadata without restorin
 		JSON.stringify({
 			call: original.call,
 			operationId: firstOperationId,
-			payloadDigest: 'a'.repeat(64),
+			payloadDigest: 'a'.repeat(128),
 			actionLabel: original.call,
 			returnTo: '/organization-admin',
 			expiresAt: now,
@@ -144,7 +147,7 @@ it('discards expired, malformed and explicitly cleared metadata without restorin
 		JSON.stringify({
 			call: original.call,
 			operationId: firstOperationId,
-			payloadDigest: 'a'.repeat(64),
+			payloadDigest: 'a'.repeat(128),
 			actionLabel: original.call,
 			returnTo: '/organization-admin',
 			expiresAt: now + 300_000,

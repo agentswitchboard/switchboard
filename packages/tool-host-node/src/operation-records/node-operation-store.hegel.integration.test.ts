@@ -36,7 +36,7 @@ function invocation(): DispatchInvocation {
 		approvalReceiptRef: null,
 		surface: 'mcp',
 		correlation: {},
-		intentDigest: 'a'.repeat(64),
+		intentDigest: 'a'.repeat(128),
 	});
 }
 const states: readonly OperationRecord['state'][] = [

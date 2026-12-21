@@ -79,7 +79,7 @@ function portalToolFromMcpTool(namespace: string, tool: Tool): PortalToolRecord 
 
 async function createSourceHash(tools: readonly PortalToolRecord[]): Promise<string> {
 	const digest = await globalThis.crypto.subtle.digest(
-		'SHA-256',
+		'SHA-512',
 		new TextEncoder().encode(JSON.stringify(tools)),
 	);
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');

@@ -12,9 +12,9 @@ import {
 	baselineBundleJson,
 	baselineArtifactSource,
 } from '#node-host/test-fixtures/catalog-v2-baseline';
-// Frozen S3a behavior; only SDK scope, byte lengths and hashes changed under the approved M0 rename.
+// Frozen compiler output with the domain-separated SHA-512 identifiers.
 describe('frozen compiler v2 baseline', () => {
-	it('pins the legacy TypeScript helper artifact source bytes', async () => {
+	it('pins the TypeScript helper artifact source bytes', async () => {
 		const tools = baselineInput.tools.map((tool) => ({
 			namespace: tool.namespace,
 			toolName: tool.name,
@@ -28,7 +28,7 @@ describe('frozen compiler v2 baseline', () => {
 	it('pins module sources, manifest, native names, fingerprints, file paths, lengths, hashes and versions', async () => {
 		const expected: unknown = JSON.parse(baselineBundleJson);
 		expect(await fingerprintCatalogTypescriptInput(baselineInput)).toBe(
-			'a61c3ff1d9806028ca41523237939dadc7f1015f03b0e7a9987ee198a9cc8ad3',
+			'4c0efdc3b69ed61b70584e095adcefbbaa369ce87b9a71f36406470b4902f78d',
 		);
 		expect(
 			z

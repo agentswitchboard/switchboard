@@ -1,6 +1,8 @@
 import { createAccessAssessor } from '@agent-collaboration/tool-access/authorization';
 import {
 	assessAccessInput,
+	callDigest,
+	compiledGoogleCommandSetSchema,
 	type AccessState,
 	type AssessAccessInput,
 } from '@agent-collaboration/tool-access/contracts';
@@ -171,7 +173,7 @@ describe('10-step first-unmet order', () => {
 					kind: 'ready',
 					disposition: 'ask',
 					overrideRevision: 1,
-					defaultsRevision: 'd',
+					defaultsRevision: 'd'.repeat(128),
 				};
 				input.facts.upstream.status = 'unavailable';
 			},
@@ -185,7 +187,7 @@ describe('10-step first-unmet order', () => {
 					kind: 'ready',
 					disposition: 'ask',
 					overrideRevision: 1,
-					defaultsRevision: 'd',
+					defaultsRevision: 'd'.repeat(128),
 				};
 			},
 			expected: { kind: 'approval-each-call' },
@@ -314,7 +316,7 @@ describe('account facts and binding', () => {
 	it('matching digest admitted; different or null admission binding refused', () => {
 		const input = googleFixture();
 		expect(state(input)).toEqual({ kind: 'usable' });
-		for (const bound of ['b'.repeat(64), null]) {
+		for (const bound of ['b'.repeat(128), null]) {
 			account(input).boundToCall = bound;
 			expect(assessor(input)).toEqual({
 				kind: 'facts-rejected',
@@ -452,4 +454,11 @@ describe('surface and workspace binding', () => {
 			}).success,
 		).toBe(false);
 	});
+});
+
+it('requires full SHA-512 hex for call digests and compiled Google command revisions', (): void => {
+	for (const schema of [callDigest, compiledGoogleCommandSetSchema.shape.revision]) {
+		expect(schema.parse('a'.repeat(128))).toBe('a'.repeat(128));
+		expect(schema.safeParse('a'.repeat(64)).success).toBe(false);
+	}
 });

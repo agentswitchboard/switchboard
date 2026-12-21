@@ -30,7 +30,7 @@ function invocation(item = 'one'): DispatchInvocation {
 		approvalReceiptRef: null,
 		surface: 'mcp',
 		correlation: {},
-		intentDigest: 'a'.repeat(64),
+		intentDigest: 'a'.repeat(128),
 	});
 }
 
@@ -68,7 +68,7 @@ describe('process-local approval operation entries', () => {
 		if (first?.kind !== 'created' && first?.kind !== 'existing') throw new Error('Missing record');
 		expect(
 			await store.createOrRead({
-				invocation: { ...call, intentDigest: 'b'.repeat(64) },
+				invocation: { ...call, intentDigest: 'b'.repeat(128) },
 				requiresApproval: true,
 			}),
 		).toEqual({ kind: 'conflict' });

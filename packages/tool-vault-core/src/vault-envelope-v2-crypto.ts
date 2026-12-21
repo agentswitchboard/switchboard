@@ -31,10 +31,16 @@ export interface VaultEnvelopeBindingV2 extends WrapBinding {
 	readonly rowGeneration: number;
 	readonly rowVersion: number;
 }
-type Refusal = {
+export type UnsupportedEnvelopeVersion = {
 	readonly ok: false;
-	readonly reason: 'malformed' | 'authentication_failed' | 'unknown_key_generation';
+	readonly reason: 'unsupported_version';
 };
+type Refusal =
+	| UnsupportedEnvelopeVersion
+	| {
+			readonly ok: false;
+			readonly reason: 'malformed' | 'authentication_failed' | 'unknown_key_generation';
+	  };
 const malformed = { ok: false, reason: 'malformed' } as const;
 const authenticationFailed = { ok: false, reason: 'authentication_failed' } as const;
 
@@ -93,6 +99,17 @@ export function unpackVaultEnvelopeV2(packed: Uint8Array): PackedVaultEnvelopeV2
 	};
 }
 
+export function parseVaultEnvelopeV2(
+	packed: Uint8Array,
+):
+	| UnsupportedEnvelopeVersion
+	| typeof malformed
+	| { readonly ok: true; readonly fields: PackedVaultEnvelopeV2 } {
+	if (packed[0] === 1) return { ok: false, reason: 'unsupported_version' };
+	const fields = unpackVaultEnvelopeV2(packed);
+	return fields ? { ok: true, fields } : malformed;
+}
+
 async function wrapKey(orgKey: ResolvedOrgKey, binding: WrapBinding): Promise<CryptoKey> {
 	const { vaultEnvironment, orgId } = binding;
 	vaultEnvironmentSchema.parse(vaultEnvironment);
@@ -124,8 +141,9 @@ async function unwrapDek(
 	binding: WrapBinding,
 	envelopeBytes: Uint8Array,
 ): Promise<Refusal | { ok: true; fields: PackedVaultEnvelopeV2; dek: Bytes }> {
-	const fields = unpackVaultEnvelopeV2(envelopeBytes);
-	if (!fields) return malformed;
+	const parsed = parseVaultEnvelopeV2(envelopeBytes);
+	if (!parsed.ok) return parsed;
+	const { fields } = parsed;
 	if (fields.orgKeyGeneration !== orgKey.orgKeyGeneration)
 		return { ok: false, reason: 'unknown_key_generation' };
 	if (fields.orgKeyId !== orgKey.orgKeyId) return authenticationFailed;

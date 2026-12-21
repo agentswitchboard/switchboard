@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { ToolPortalMcpClient } from '@agent-collaboration/agent-portal-sdk/tool-portal-mcp-client';
 import { createNodeToolPortalMcpTransport } from '@agent-collaboration/agent-portal-sdk/tool-portal-mcp-client/node-transport';
 /* oxlint-disable no-await-in-loop -- These controls sequence the same live host/provider state so effects, failure changes and replay races remain attributable. */
@@ -37,7 +39,7 @@ import {
 } from '#node-host/test-fixtures/standalone-host-fixture';
 
 for (const length of [4, 257, 10_000]) {
-	it(`preserves all four old standalone operations and canonical call identity with public names of ${length} characters`, async () => {
+	it(`preserves four standalone operations with SHA-512 identities with public names of ${length} characters`, async () => {
 		const namespace = length === 4 ? 'example' : 'n'.repeat(length);
 		const name = length === 4 ? 'read' : 't'.repeat(length);
 		const provider = await startControlledProvider(
@@ -121,7 +123,6 @@ for (const length of [4, 257, 10_000]) {
 			},
 		});
 		// Use the existing public resource-session port to choose the same owning generation.
-		// No canonical result field is removed or rewritten by this comparison.
 		const backend = factory.createBackend(
 			{
 				agentId: 'agent-a',
@@ -232,6 +233,51 @@ for (const length of [4, 257, 10_000]) {
 			const call = PortalCallRequestSchema.parse({
 				calls: [{ id: 'call', namespace, name, arguments: { value: 42 } }],
 			});
+			// Only the helper suffix and the two surface-specific operation IDs change.
+			const ref = [
+				'mcp',
+				Buffer.from(namespace).toString('base64url'),
+				Buffer.from(name).toString('base64url'),
+			].join(':');
+			const oldSuffix = createHash('sha256').update(ref).digest('hex').slice(0, 8) + 'Tool';
+			const suffix =
+				createHash('sha512')
+					.update('switchboard/ts-catalog-tool-ref/v1\0')
+					.update(ref)
+					.digest('hex')
+					.slice(0, 8) + 'Tool';
+			function expectedResponse(previous: unknown, surface: 'mcp' | 'http'): unknown {
+				let bytes = JSON.stringify(previous).replaceAll(oldSuffix, suffix);
+				for (const callId of ['call', 'denied']) {
+					const input = [
+						'tool-portal-operation-v1',
+						activeRevision,
+						surface,
+						'standalone-v1',
+						'agent-a',
+						'builder',
+						'assignment:1',
+						'1',
+						callId,
+					].join('\0');
+					function operationId(hash: 'sha256' | 'sha512'): string {
+						const id = createHash(hash).update(input).digest().subarray(0, 16);
+						id[6] = ((id[6] ?? 0) & 15) | 80;
+						id[8] = ((id[8] ?? 0) & 63) | 128;
+						return [
+							id.subarray(0, 4),
+							id.subarray(4, 6),
+							id.subarray(6, 8),
+							id.subarray(8, 10),
+							id.subarray(10),
+						]
+							.map((part) => part.toString('hex'))
+							.join('-');
+					}
+					bytes = bytes.replaceAll(operationId('sha256'), operationId('sha512'));
+				}
+				return JSON.parse(bytes);
+			}
 			const expectedList = await oldClient.list(list);
 			expect(await client.list(list)).toEqual(expectedList);
 			const selected = PortalListRequestSchema.parse({
@@ -240,7 +286,7 @@ for (const length of [4, 257, 10_000]) {
 			expect(await client.list(selected)).toEqual(await oldClient.list(selected));
 			expect(await client.search(search)).toEqual(await oldClient.search(search));
 			const expectedDescription = await oldClient.describe(describe);
-			expect(await client.describe(describe)).toEqual(expectedDescription);
+			expect(await client.describe(describe)).toEqual(expectedResponse(expectedDescription, 'mcp'));
 			if (length === 10_000) {
 				const oversized = PortalDescribeRequestSchema.parse({
 					requests: describe.requests.map((item) => ({ ...item, includeTypescriptHelper: true })),
@@ -248,7 +294,7 @@ for (const length of [4, 257, 10_000]) {
 				await expect(oldClient.describe(oversized)).rejects.toThrow();
 				await expect(client.describe(oversized)).rejects.toThrow();
 			}
-			expect(await client.call(call)).toEqual(await oldClient.call(call));
+			expect(await client.call(call)).toEqual(expectedResponse(await oldClient.call(call), 'mcp'));
 			expect(provider.effects).toHaveLength(2);
 			for (const [operation, request] of [
 				['list', list],
@@ -268,13 +314,17 @@ for (const length of [4, 257, 10_000]) {
 					expect(response.status).toBe(200);
 					return response.json();
 				};
-				expect(await post(currentJson.endpoint)).toEqual(await post(oldJson.endpoint));
+				expect(await post(currentJson.endpoint)).toEqual(
+					expectedResponse(await post(oldJson.endpoint), 'http'),
+				);
 			}
 			expect(provider.effects).toHaveLength(4);
 			const denied = {
 				calls: [{ id: 'denied', namespace, name: 'blocked', arguments: { value: 42 } }],
 			};
-			expect(await client.call(denied)).toEqual(await oldClient.call(denied));
+			expect(await client.call(denied)).toEqual(
+				expectedResponse(await oldClient.call(denied), 'mcp'),
+			);
 			expect(provider.effects).toHaveLength(4);
 		} finally {
 			await Promise.all([client.close(), oldClient.close()]);

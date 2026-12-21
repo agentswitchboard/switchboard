@@ -90,7 +90,7 @@ for (const exposure of ['compact', 'catalog'] as const) {
 							},
 						}
 					: {
-							name: tool === 'ask' ? 'alpha__ask__645775a667' : 'alpha__read__151160dc30',
+							name: tool === 'ask' ? 'alpha__ask__7a721f4f0c' : 'alpha__read__ef19ad5ec4',
 							arguments: { value: 42 },
 							_meta: { 'tool-portal/operation-item': item },
 						};
@@ -115,6 +115,7 @@ for (const exposure of ['compact', 'catalog'] as const) {
 				const originalContext = compileNodeHostCredentialSet(config.auth).credentials[0]
 					?.credentialId;
 				if (originalContext === undefined) throw new Error('Missing authenticated fixture context');
+				expect(originalContext).toMatch(/^[a-f0-9]{128}$/u);
 				const before = await host.composition.operations.lookup({
 					version: 'tool-operation-v1',
 					key,

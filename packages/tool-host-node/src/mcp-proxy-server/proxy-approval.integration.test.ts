@@ -82,7 +82,7 @@ for (const mode of ['indirect', 'direct'] as const) {
 							},
 						}
 					: {
-							name: 'alpha__ask__645775a667',
+							name: 'alpha__ask__7a721f4f0c',
 							arguments: { value: 42 },
 							...(approval === undefined
 								? {}

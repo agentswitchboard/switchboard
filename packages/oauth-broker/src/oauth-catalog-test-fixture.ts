@@ -113,7 +113,7 @@ export function enrollmentInput(props: {
 						payload: policySnapshot,
 					})
 				: undefined,
-		materialRevision: `sha256:${'A'.repeat(43)}`,
+		materialRevision: `sha512:${'A'.repeat(86)}`,
 		requestedScopes: ['https://www.googleapis.com/auth/gmail.readonly'],
 		selectedGroupIds: ['gmail.read'],
 	});

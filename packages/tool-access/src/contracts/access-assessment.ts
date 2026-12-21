@@ -31,7 +31,7 @@ export const capabilityRef = z.strictObject({
 	namespace: NamespaceNameSchema,
 	tool: CapabilityNameSchema,
 });
-export const callDigest = z.string().regex(/^[a-f0-9]{64}$/u);
+export const callDigest = z.string().regex(/^[a-f0-9]{128}$/u);
 export const hostAccessBinding = z.strictObject({
 	workspaceLayer: z.enum(['not-configured', 'configured']),
 	config: revisionRef,

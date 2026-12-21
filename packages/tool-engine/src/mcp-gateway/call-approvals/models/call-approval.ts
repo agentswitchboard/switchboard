@@ -79,7 +79,7 @@ export type VerifyApprovalTokenResult =
 
 const approvalTokenCallDigestSchema = z
 	.object({
-		argumentsHash: z.string().min(1),
+		argumentsHash: z.string().regex(/^[A-Za-z0-9_-]{86}$/u),
 		namespace: z.string().min(1),
 		toolName: z.string().min(1),
 	})

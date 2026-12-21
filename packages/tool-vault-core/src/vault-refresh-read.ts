@@ -12,7 +12,8 @@ import {
 } from '#tool-vault-core/vault-entity-identifiers';
 import { vaultCredentialsV2 } from '#tool-vault-core/vault-sqlite-v2-schema';
 import {
-	type OrgKeyUnavailableFailure,
+	type VaultEnvelopeReadFailure,
+	isVaultEnvelopeReadFailure,
 	openStoredEnvelopeV2,
 	type VaultStoreContext,
 } from '#tool-vault-core/vault-store-port';
@@ -33,7 +34,7 @@ export type RefreshCredential = Pick<
 > & { readonly credentialVersion: number; readonly refreshToken: string };
 export type ReadCredentialForRefreshResult =
 	| { readonly ok: true; readonly credential: RefreshCredential }
-	| OrgKeyUnavailableFailure
+	| VaultEnvelopeReadFailure
 	| InvalidEntityIdentifier
 	| {
 			readonly ok: false;
@@ -72,7 +73,7 @@ export async function readCredentialForRefresh(
 		envelopeBytes: row.sealedCredentialEnv,
 		expectedOrgKeyGeneration: row.kekGeneration,
 	});
-	if (!opened.ok && opened.reason === 'org_key_unavailable') return opened;
+	if (isVaultEnvelopeReadFailure(opened)) return opened;
 	const payload = opened.ok ? decodeVaultCredentialPayload(opened.plaintext) : null;
 	if (!payload) return { ok: false, reason: 'credential_unreadable' };
 	if (payload.orgId !== context.orgId)

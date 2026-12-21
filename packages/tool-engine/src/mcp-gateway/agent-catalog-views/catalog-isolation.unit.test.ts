@@ -70,7 +70,7 @@ describe('published catalog object isolation', () => {
 				surface === 'native'
 					? (await harness.gateway.listTools('direct')).tools
 					: (await harness.gateway.prepareCatalog()).tools.map((tool) => tool.descriptor);
-			const tool = published.find((entry) => entry.name === 'alpha__read__151160dc30');
+			const tool = published.find((entry) => entry.name === 'alpha__read__ef19ad5ec4');
 			if (tool === undefined) throw new Error('Expected allowed descriptor');
 			corruptInputSchema(tool.inputSchema);
 			mutableRecord(mutableRecord(tool.annotations).category).label = 'corrupted';

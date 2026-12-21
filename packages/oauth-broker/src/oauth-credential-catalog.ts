@@ -82,20 +82,29 @@ export async function openOAuthCredentialCatalog(props: {
 			verifyOrInitializeKeyEncryptionKey(keyEncryptionKey): void {
 				if (keyEncryptionKey.byteLength !== 32)
 					throw new Error('OAuth key-encryption key must contain exactly 32 bytes.');
-				const fingerprint = createHash('sha256')
-					.update('agent-vm/oauth/kek-verifier/v1\0')
+				const fingerprint = createHash('sha512')
+					.update('agent-vm/oauth/kek-verifier/v2\0')
 					.update(keyEncryptionKey)
 					.digest('base64url');
 				database.transaction((transaction) => {
+					const legacy = transaction
+						.select({ key: oauthSchemaMetadataTable.key })
+						.from(oauthSchemaMetadataTable)
+						.where(eq(oauthSchemaMetadataTable.key, 'kek-verifier-v1'))
+						.get();
+					if (legacy !== undefined)
+						throw new Error(
+							'Legacy OAuth catalog KEK verifier (kek-verifier-v1) is unsupported. Clean start required.',
+						);
 					const existing = transaction
 						.select()
 						.from(oauthSchemaMetadataTable)
-						.where(eq(oauthSchemaMetadataTable.key, 'kek-verifier-v1'))
+						.where(eq(oauthSchemaMetadataTable.key, 'kek-verifier-v2'))
 						.get();
 					if (existing === undefined) {
 						transaction
 							.insert(oauthSchemaMetadataTable)
-							.values({ key: 'kek-verifier-v1', value: fingerprint })
+							.values({ key: 'kek-verifier-v2', value: fingerprint })
 							.run();
 						return;
 					}

@@ -1,4 +1,4 @@
-// Legacy call-argument bytes are distinct from the dispatch-intent contract.
+// Approval call-argument bytes are distinct from the dispatch-intent contract.
 export interface ApprovalTokenCallDigest {
 	readonly argumentsHash: string;
 	readonly namespace: string;
@@ -24,7 +24,7 @@ export async function hashCallArguments(args: unknown): Promise<string> {
 	if (serializedArguments === undefined)
 		throw new TypeError('Call arguments are not serializable.');
 	const digest = await globalThis.crypto.subtle.digest(
-		'SHA-256',
+		'SHA-512',
 		new TextEncoder().encode(serializedArguments),
 	);
 	return btoa(Array.from(new Uint8Array(digest), (byte) => String.fromCharCode(byte)).join(''))

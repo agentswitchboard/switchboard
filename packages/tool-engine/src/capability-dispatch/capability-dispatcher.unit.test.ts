@@ -33,7 +33,7 @@ function request(): DispatchRequest {
 		access: assessAccessInput.parse({
 			capability: { namespace: 'github', tool: 'get_issue' },
 			surface: 'protected_uds',
-			call: { arguments: { issue: 42 }, account: null, digest: 'a'.repeat(64) },
+			call: { arguments: { issue: 42 }, account: null, digest: 'a'.repeat(128) },
 			facts: {
 				workspace: { kind: 'not-configured' },
 				assignment: {
@@ -277,7 +277,7 @@ describe('neutral capability dispatch', () => {
 				receipt.operationKey = { ...receipt.operationKey, item: 'another-item' };
 			if (field === 'principal')
 				receipt.operationKey = { ...receipt.operationKey, principal: 'another-agent' };
-			if (field === 'digest') receipt.intentDigest = 'b'.repeat(64);
+			if (field === 'digest') receipt.intentDigest = 'b'.repeat(128);
 			if (field === 'backend') receipt.backendKind = 'tool_vm_runner';
 			if (field === 'revision') receipt.bindingRevision = { ...revision, revision: 'stale' };
 			if (field === 'admission-revision')
@@ -301,7 +301,7 @@ describe('neutral capability dispatch', () => {
 			'{"a":{"a":null,"b":true},"z":[2,1]}',
 		);
 		expect(await dispatchIntentDigest(incoming)).toBe(
-			'6199b07f98bc86557c7f7a1ddd51e36f10e460122286df72d5d9cd8f501e125b',
+			'fd515ad4284c485ce030fd13e38e8a57c11b9225f9c403cbf80f362adad74008ca3a5c5f8d14c90bd20638a1089f288dffcba08480a9ce388439afa1247076b3',
 		);
 		expect(dispatchInvocationSchema.safeParse({ ...incoming, version: 'legacy-v1' }).success).toBe(
 			false,

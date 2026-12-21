@@ -21,7 +21,8 @@ import {
 	normalizeAllowedHosts,
 	resolveActiveOrgKeyForWrite,
 	openStoredEnvelopeV2,
-	type OrgKeyUnavailableFailure,
+	type VaultEnvelopeReadFailure,
+	isVaultEnvelopeReadFailure,
 	vaultTimestamp,
 	type VaultStoreContext,
 	type VaultWriterFailure,
@@ -133,7 +134,7 @@ export async function saveOAuthClient(
 
 export type ReadOAuthClientResult =
 	| { readonly ok: true; readonly client: VaultOAuthClientConfig }
-	| OrgKeyUnavailableFailure
+	| VaultEnvelopeReadFailure
 	| InvalidEntityIdentifier
 	| typeof invalidAllowedHosts
 	| { readonly ok: false; readonly reason: 'not_found' | 'secret_unreadable' };
@@ -171,7 +172,7 @@ export async function readOAuthClient(
 			envelopeBytes: row.sealedClientSecretEnv,
 			expectedOrgKeyGeneration: row.kekGeneration,
 		});
-		if (!opened.ok && opened.reason === 'org_key_unavailable') return opened;
+		if (isVaultEnvelopeReadFailure(opened)) return opened;
 		clientSecret = opened.ok ? decodeUtf8(opened.plaintext) : null;
 		if (clientSecret === null) {
 			return { ok: false, reason: 'secret_unreadable' };

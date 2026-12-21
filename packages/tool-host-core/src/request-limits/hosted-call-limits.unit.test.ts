@@ -124,7 +124,7 @@ it.each(['ambiguous', 'thrown'] as const)(
 			approvalReceiptRef: null,
 			surface: 'mcp',
 			correlation: {},
-			intentDigest: '1'.repeat(64),
+			intentDigest: '1'.repeat(128),
 		};
 		limits.begin(
 			{

@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 
 import {
 	signAudienceScopedApprovalToken,
+	hashCallArguments,
 	verifyAudienceScopedApprovalToken,
 } from '#mcp-gateway/signed-tokens/approval-token-signing';
 
@@ -16,8 +17,16 @@ it('binds the audience, ordered call fields, key, agent, and expiry', async () =
 			tc.note(`value=${value} issued=${issuedAtMs} lifetime=${lifetime}`);
 			const key = new Uint8Array(32).fill(17);
 			const calls = [
-				{ namespace: `namespace-${value}`, toolName: 'first', argumentsHash: `hash-${value}` },
-				{ namespace: 'other', toolName: 'second', argumentsHash: `other-${value}` },
+				{
+					namespace: `namespace-${value}`,
+					toolName: 'first',
+					argumentsHash: await hashCallArguments({ value }),
+				},
+				{
+					namespace: 'other',
+					toolName: 'second',
+					argumentsHash: await hashCallArguments({ other: value }),
+				},
 			];
 			const expiresAtMs = issuedAtMs + lifetime;
 			const signed = {
@@ -81,7 +90,7 @@ it('binds the audience, ordered call fields, key, agent, and expiry', async () =
 	);
 });
 
-it('matches a frozen HMAC-SHA256 audience-scoped token vector', async () => {
+it('matches a frozen HMAC-SHA512 audience-scoped token vector', async () => {
 	const token = await signAudienceScopedApprovalToken({
 		key: new Uint8Array(32).fill(17),
 		audience: 'audience',
@@ -92,7 +101,7 @@ it('matches a frozen HMAC-SHA256 audience-scoped token vector', async () => {
 		jti: '018f0000-0000-7000-8000-000000000001',
 	});
 	expect(token).toBe(
-		'eyJhZ2VudElkIjoiYWdlbnQiLCJjYWxscyI6W10sImV4cCI6MjAwLCJpYXQiOjEwMCwianRpIjoiMDE4ZjAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMDAxIn0.xBEz8wA4QlSfHlW2pn_oDf9usVKBF9ITIWeUi-c0-rk',
+		'eyJhZ2VudElkIjoiYWdlbnQiLCJjYWxscyI6W10sImV4cCI6MjAwLCJpYXQiOjEwMCwianRpIjoiMDE4ZjAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMDAxIn0.GCxqvv3Vd_HTimaySyq4hM-gsiFmEBY4-5brk9VYOgsxmwjZnROM1raeAhuvYRt4ttqmIKqUV3Wydi3w859xsw',
 	);
 });
 
@@ -117,11 +126,13 @@ it('binds generated keys and variable batches with adversarial identity and dige
 				),
 			);
 			const count = tc.draw(generators.integers({ minValue: 0, maxValue: 5 }));
-			const calls = Array.from({ length: count }, () => ({
-				namespace: tc.draw(content),
-				toolName: tc.draw(content),
-				argumentsHash: tc.draw(content),
-			}));
+			const calls = await Promise.all(
+				Array.from({ length: count }, async () => ({
+					namespace: tc.draw(content),
+					toolName: tc.draw(content),
+					argumentsHash: await hashCallArguments(tc.draw(content)),
+				})),
+			);
 			const lifetime = tc.draw(generators.integers({ minValue: 1, maxValue: 10000 }));
 			tc.note(
 				`audience=${JSON.stringify(audience)} agent=${JSON.stringify(agentId)} key=${JSON.stringify(Array.from(key))} calls=${JSON.stringify(calls)} lifetime=${lifetime}`,

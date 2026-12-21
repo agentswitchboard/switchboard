@@ -21,7 +21,11 @@ export const webSignInCrypto: SignInCrypto =
 /** Each input is kept only as its SHA-256 (lowercase hex); key material is never recorded. */
 export type SignInCapabilityRecord =
 	| { readonly kind: 'random'; readonly byteLength: number }
-	| { readonly kind: 'digest'; readonly algorithm: 'SHA-256'; readonly inputSha256: string }
+	| {
+			readonly kind: 'digest';
+			readonly algorithm: Parameters<SignInCrypto['subtle']['digest']>[0];
+			readonly inputSha256: string;
+	  }
 	| {
 			readonly kind: 'generate-key';
 			readonly algorithm: SignInEcdsaKeyAlgorithm;

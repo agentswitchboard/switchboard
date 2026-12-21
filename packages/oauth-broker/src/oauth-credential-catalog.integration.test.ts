@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { oauthMaterialRevisionSchema } from '@agent-collaboration/oauth-broker-contracts';
+import BetterSqlite3 from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 
 import { createOAuthEnvelopeCodec, oauthEnvelopeBindingSchema } from './envelope-codec.js';
@@ -17,6 +18,71 @@ import type { OAuthCredentialCatalog } from './oauth-credential-catalog-contract
 import { openOAuthCredentialCatalog } from './oauth-credential-catalog.js';
 
 describe('OAuth credential catalog', () => {
+	it('stores the tagged SHA-512 KEK verifier and refuses a different key after reopening', async (): Promise<void> => {
+		const directory = await mkdtemp(path.join(tmpdir(), 'oauth-kek-verifier-'));
+		const databasePath = path.join(directory, 'credentials.sqlite');
+		const catalog = await openOAuthCredentialCatalog({ databasePath });
+		try {
+			catalog.verifyOrInitializeKeyEncryptionKey(wrappingKey);
+		} finally {
+			catalog.close();
+		}
+
+		const expected = createHash('sha512')
+			.update('agent-vm/oauth/kek-verifier/v2\0')
+			.update(wrappingKey)
+			.digest('base64url');
+		const database = new BetterSqlite3(databasePath, { readonly: true });
+		try {
+			const rows = database
+				.prepare("SELECT key, value FROM oauth_schema_metadata WHERE key LIKE 'kek-verifier-%'")
+				.all();
+			expect(rows).toEqual([{ key: 'kek-verifier-v2', value: expected }]);
+			expect(expected).toMatch(/^[A-Za-z0-9_-]{86}$/u);
+		} finally {
+			database.close();
+		}
+
+		const reopened = await openOAuthCredentialCatalog({ databasePath });
+		try {
+			expect(() => reopened.verifyOrInitializeKeyEncryptionKey(new Uint8Array(32).fill(7))).toThrow(
+				'does not match the catalog verifier',
+			);
+			reopened.verifyOrInitializeKeyEncryptionKey(wrappingKey);
+		} finally {
+			reopened.close();
+		}
+	});
+
+	it.each(['v1 only', 'v1 and v2'])(
+		'refuses legacy KEK metadata without writing to the catalog (%s)',
+		async (versions: string): Promise<void> => {
+			const directory = await mkdtemp(path.join(tmpdir(), 'oauth-legacy-verifier-'));
+			const databasePath = path.join(directory, 'credentials.sqlite');
+			const catalog = await openOAuthCredentialCatalog({ databasePath });
+			const database = new BetterSqlite3(databasePath);
+			try {
+				const insert = database.prepare(
+					'INSERT INTO oauth_schema_metadata (key, value) VALUES (?, ?)',
+				);
+				insert.run('kek-verifier-v1', 'A'.repeat(43));
+				if (versions === 'v1 and v2') insert.run('kek-verifier-v2', 'B'.repeat(86));
+				const metadata = database.prepare(
+					'SELECT key, value FROM oauth_schema_metadata ORDER BY key',
+				);
+				const before = metadata.all();
+
+				expect(() => catalog.verifyOrInitializeKeyEncryptionKey(wrappingKey)).toThrow(
+					'Legacy OAuth catalog KEK verifier (kek-verifier-v1) is unsupported. Clean start required.',
+				);
+				expect(metadata.all()).toEqual(before);
+			} finally {
+				database.close();
+				catalog.close();
+			}
+		},
+	);
+
 	it('retains human-owned account metadata and policy after its last authorization disconnects', async () => {
 		// Arrange
 		const directory = await mkdtemp(path.join(tmpdir(), 'oauth-account-retention-'));
@@ -130,7 +196,7 @@ describe('OAuth credential catalog', () => {
 				lastRefreshAttemptAtMs: 1_900,
 				lastRefreshSucceededAtMs: 2_000,
 				lifecycleKind: 'active' as const,
-				materialRevision: oauthMaterialRevisionSchema.parse('sha256:' + 'B'.repeat(43)),
+				materialRevision: oauthMaterialRevisionSchema.parse('sha512:' + 'B'.repeat(86)),
 				nextRefreshEligibleAtMs: null,
 				providerCredentialVersion: 2,
 				reauthorizationReason: null,
