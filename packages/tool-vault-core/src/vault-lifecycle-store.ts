@@ -1,4 +1,12 @@
 import {
+	initializeOrgKey,
+	inspectOrgKeyLifecycle,
+	rotateOrgKey,
+	retireOrgKey,
+	type OrgKeyStoreContext,
+} from '#tool-vault-core/org-key-lifecycle-store';
+import { sweepOrgKeyRewrap } from '#tool-vault-core/org-key-rewrap-sweep';
+import {
 	cancelOAuthCeremony,
 	consumeOAuthCeremony,
 	createOAuthCeremony,
@@ -18,19 +26,12 @@ import {
 	releaseCredentialForDispatch,
 	writeRefreshedCredential,
 } from '#tool-vault-core/vault-credential-store';
-import {
-	bootVaultKeyRing,
-	canRetireVaultKek,
-	sweepVaultKekRotation,
-} from '#tool-vault-core/vault-key-rotation-store';
 import { readOAuthClient, saveOAuthClient } from '#tool-vault-core/vault-oauth-client-store';
-import type { VaultStoreContext } from '#tool-vault-core/vault-store-port';
+import { toOrgKeyStoreContext, type VaultStoreContext } from '#tool-vault-core/vault-store-port';
 
-/**
- * One organization's Vault lifecycle store: every Group D mutation, bound to its org id, key
- * ring and injected SQLite transaction port. Runtime adapters (cloud and Node)
- * construct it once per org and call `bootKeyRing` before anything else.
- */
+type BoundKeyOperation<Operation extends (context: never) => unknown> = (
+	props: Omit<Parameters<Operation>[0], keyof OrgKeyStoreContext>,
+) => ReturnType<Operation>;
 type WithoutContext<Operation> = Operation extends (
 	context: VaultStoreContext,
 	...rest: infer Rest
@@ -40,9 +41,11 @@ type WithoutContext<Operation> = Operation extends (
 
 export interface VaultLifecycleStore {
 	readonly orgId: string;
-	readonly bootKeyRing: WithoutContext<typeof bootVaultKeyRing>;
-	readonly sweepKekRotation: WithoutContext<typeof sweepVaultKekRotation>;
-	readonly canRetireKek: WithoutContext<typeof canRetireVaultKek>;
+	readonly inspectOrgKeyLifecycle: () => ReturnType<typeof inspectOrgKeyLifecycle>;
+	readonly initializeOrgKey: BoundKeyOperation<typeof initializeOrgKey>;
+	readonly rotateOrgKey: BoundKeyOperation<typeof rotateOrgKey>;
+	readonly retireOrgKey: BoundKeyOperation<typeof retireOrgKey>;
+	readonly sweepOrgKeyRewrap: BoundKeyOperation<typeof sweepOrgKeyRewrap>;
 	readonly saveOAuthClient: WithoutContext<typeof saveOAuthClient>;
 	readonly readOAuthClient: WithoutContext<typeof readOAuthClient>;
 	readonly createOAuthCeremony: WithoutContext<typeof createOAuthCeremony>;
@@ -66,11 +69,16 @@ export interface VaultLifecycleStore {
 }
 
 export function createVaultLifecycleStore(context: VaultStoreContext): VaultLifecycleStore {
+	const keys = toOrgKeyStoreContext(context);
 	return {
 		orgId: context.orgId,
-		bootKeyRing: async (nowMs) => await bootVaultKeyRing(context, nowMs),
-		sweepKekRotation: async (props) => await sweepVaultKekRotation(context, props),
-		canRetireKek: (props) => canRetireVaultKek(context, props),
+		inspectOrgKeyLifecycle: () => inspectOrgKeyLifecycle(keys.database),
+		initializeOrgKey: ({ nowMs }) => initializeOrgKey({ ...keys, nowMs }),
+		rotateOrgKey: ({ nowMs, expectedActiveGeneration }) =>
+			rotateOrgKey({ ...keys, nowMs, expectedActiveGeneration }),
+		retireOrgKey: ({ nowMs, orgKeyGeneration }) =>
+			retireOrgKey({ ...keys, nowMs, orgKeyGeneration }),
+		sweepOrgKeyRewrap: ({ batchSize }) => sweepOrgKeyRewrap({ ...keys, batchSize }),
 		saveOAuthClient: async (props) => await saveOAuthClient(context, props),
 		readOAuthClient: async (props) => await readOAuthClient(context, props),
 		createOAuthCeremony: async (props) => await createOAuthCeremony(context, props),

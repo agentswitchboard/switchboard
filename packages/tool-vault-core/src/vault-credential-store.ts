@@ -1,5 +1,6 @@
 import { and, eq, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 
+import { isActiveOrgKey, readVaultOwnerOrgId } from '#tool-vault-core/org-key-lifecycle-store';
 import { credentialBinding } from '#tool-vault-core/vault-ceremony-store';
 import {
 	decodeVaultCredentialPayload,
@@ -11,19 +12,21 @@ import {
 	invalidEntityIdentifier,
 	type InvalidEntityIdentifier,
 } from '#tool-vault-core/vault-entity-identifiers';
-import { openVaultEnvelopeV1, sealVaultEnvelopeV1 } from '#tool-vault-core/vault-envelope-crypto';
+import { sealVaultEnvelopeV2 } from '#tool-vault-core/vault-envelope-v2-crypto';
 import {
-	vaultCredentials,
-	vaultOutboundAudit,
-	type VaultCredentialHealthProjection,
-	type VaultOutboundOutcome,
-} from '#tool-vault-core/vault-sqlite-schema';
+	vaultCredentialsV2,
+	vaultOutboundAuditV2,
+	type VaultCredentialHealthProjectionV2,
+	type VaultOutboundOutcomeV2,
+} from '#tool-vault-core/vault-sqlite-v2-schema';
 import {
 	normalizeAllowedHosts,
-	refuseWriterBelowCommitFloor,
+	resolveActiveOrgKeyForWrite,
+	openStoredEnvelopeV2,
+	type OrgKeyUnavailableFailure,
 	vaultTimestamp,
 	type VaultStoreContext,
-	type VaultWriterRefusal,
+	type VaultWriterFailure,
 } from '#tool-vault-core/vault-store-port';
 
 /**
@@ -58,7 +61,7 @@ export function purgeCredential(
 	const nowText = vaultTimestamp(props.nowMs);
 	const affected = context.transactions.runInTransaction((database) =>
 		database
-			.insert(vaultCredentials)
+			.insert(vaultCredentialsV2)
 			.values({
 				accountId: props.accountId,
 				accountGeneration: props.disconnectGeneration,
@@ -77,7 +80,7 @@ export function purgeCredential(
 				updatedAt: nowText,
 			})
 			.onConflictDoUpdate({
-				target: vaultCredentials.accountId,
+				target: vaultCredentialsV2.accountId,
 				set: {
 					connectorIdHint: null,
 					sealedCredentialEnv: null,
@@ -88,9 +91,9 @@ export function purgeCredential(
 					accountGeneration: sql`excluded.account_generation`,
 					updatedAt: sql`excluded.updated_at`,
 				},
-				setWhere: sql`${vaultCredentials.accountGeneration} <= excluded.account_generation`,
+				setWhere: sql`${vaultCredentialsV2.accountGeneration} <= excluded.account_generation`,
 			})
-			.returning({ accountId: vaultCredentials.accountId })
+			.returning({ accountId: vaultCredentialsV2.accountId })
 			.all(),
 	);
 	return affected.length === 1 ? 'purged' : 'superseded_no_op';
@@ -116,35 +119,35 @@ export function acquireRefreshLease(
 	}
 	return context.transactions.runInTransaction((database): AcquireRefreshLeaseResult => {
 		const acquired = database
-			.update(vaultCredentials)
+			.update(vaultCredentialsV2)
 			.set({
 				refreshLeaseId: props.refreshLeaseId,
 				refreshLeaseExpiresAt: props.nowMs + props.leaseDurationMs,
 			})
 			.where(
 				and(
-					eq(vaultCredentials.accountId, props.accountId),
-					eq(vaultCredentials.accountGeneration, props.accountGeneration),
-					isNotNull(vaultCredentials.sealedCredentialEnv),
+					eq(vaultCredentialsV2.accountId, props.accountId),
+					eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
+					isNotNull(vaultCredentialsV2.sealedCredentialEnv),
 					or(
-						isNull(vaultCredentials.refreshLeaseId),
-						lte(vaultCredentials.refreshLeaseExpiresAt, props.nowMs),
+						isNull(vaultCredentialsV2.refreshLeaseId),
+						lte(vaultCredentialsV2.refreshLeaseExpiresAt, props.nowMs),
 					),
 				),
 			)
-			.returning({ accountId: vaultCredentials.accountId })
+			.returning({ accountId: vaultCredentialsV2.accountId })
 			.all();
 		if (acquired.length === 1) {
 			return 'acquired';
 		}
 		const held = database
-			.select({ accountId: vaultCredentials.accountId })
-			.from(vaultCredentials)
+			.select({ accountId: vaultCredentialsV2.accountId })
+			.from(vaultCredentialsV2)
 			.where(
 				and(
-					eq(vaultCredentials.accountId, props.accountId),
-					eq(vaultCredentials.accountGeneration, props.accountGeneration),
-					isNotNull(vaultCredentials.sealedCredentialEnv),
+					eq(vaultCredentialsV2.accountId, props.accountId),
+					eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
+					isNotNull(vaultCredentialsV2.sealedCredentialEnv),
 				),
 			)
 			.get();
@@ -160,11 +163,8 @@ export interface RefreshedTokens {
 
 export type WriteRefreshedCredentialResult =
 	| { readonly ok: true; readonly credentialVersion: number }
-	| InvalidEntityIdentifier
-	| {
-			readonly ok: false;
-			readonly reason: VaultWriterRefusal | 'lease_lost' | 'credential_unreadable';
-	  };
+	| VaultWriterFailure
+	| { readonly ok: false; readonly reason: 'lease_lost' | 'credential_unreadable' };
 
 export interface WriteRefreshedCredentialProps {
 	readonly accountId: string;
@@ -185,12 +185,12 @@ export async function writeRefreshedCredential(
 	const row = context.transactions.runInTransaction((database) =>
 		database
 			.select()
-			.from(vaultCredentials)
+			.from(vaultCredentialsV2)
 			.where(
 				and(
-					eq(vaultCredentials.accountId, props.accountId),
-					eq(vaultCredentials.accountGeneration, props.accountGeneration),
-					eq(vaultCredentials.refreshLeaseId, props.refreshLeaseId),
+					eq(vaultCredentialsV2.accountId, props.accountId),
+					eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
+					eq(vaultCredentialsV2.refreshLeaseId, props.refreshLeaseId),
 				),
 			)
 			.get(),
@@ -198,24 +198,30 @@ export async function writeRefreshedCredential(
 	if (row === undefined || row.sealedCredentialEnv === null) {
 		return { ok: false, reason: 'lease_lost' };
 	}
-	const opened = await openVaultEnvelopeV1({
-		keyRing: context.keyRing,
-		binding: credentialBinding(
-			context.orgId,
-			row.accountId,
-			row.accountGeneration,
-			row.credentialVersion,
-		),
+	const opened = await openStoredEnvelopeV2(context, {
+		binding: credentialBinding(context, {
+			accountId: row.accountId,
+			accountGeneration: row.accountGeneration,
+			credentialVersion: row.credentialVersion,
+		}),
 		envelopeBytes: row.sealedCredentialEnv,
+		expectedOrgKeyGeneration: row.kekGeneration,
 	});
+	if (!opened.ok && opened.reason === 'org_key_unavailable') return opened;
 	const current = opened.ok ? decodeVaultCredentialPayload(opened.plaintext) : null;
 	if (current === null) {
 		return { ok: false, reason: 'credential_unreadable' };
 	}
 	const nextVersion = row.credentialVersion + 1;
-	const sealed = await sealVaultEnvelopeV1({
-		keyRing: context.keyRing,
-		binding: credentialBinding(context.orgId, row.accountId, row.accountGeneration, nextVersion),
+	const active = await resolveActiveOrgKeyForWrite(context, props.nowMs);
+	if (!active.ok) return active;
+	const sealed = await sealVaultEnvelopeV2({
+		orgKey: active.key,
+		binding: credentialBinding(context, {
+			accountId: row.accountId,
+			accountGeneration: row.accountGeneration,
+			credentialVersion: nextVersion,
+		}),
 		plaintext: encodeVaultCredentialPayload({
 			...current,
 			accessToken: props.refreshed.accessToken,
@@ -225,16 +231,13 @@ export async function writeRefreshedCredential(
 	});
 	const recovered = row.pendingHealthProjection !== 'active';
 	return context.transactions.runInTransaction((database): WriteRefreshedCredentialResult => {
-		const refusal = refuseWriterBelowCommitFloor(database, context.keyRing.writeKey.kekGen);
-		if (refusal !== null) {
-			return { ok: false, reason: refusal };
-		}
+		if (!isActiveOrgKey(database, active.key)) return { ok: false, reason: 'stale_writer' };
 		const written = database
-			.update(vaultCredentials)
+			.update(vaultCredentialsV2)
 			.set({
 				sealedCredentialEnv: sealed,
 				credentialVersion: nextVersion,
-				kekGeneration: context.keyRing.writeKey.kekGen,
+				kekGeneration: active.key.orgKeyGeneration,
 				refreshLeaseId: null,
 				refreshLeaseExpiresAt: null,
 				accessExpiresAt:
@@ -248,13 +251,13 @@ export async function writeRefreshedCredential(
 			})
 			.where(
 				and(
-					eq(vaultCredentials.accountId, props.accountId),
-					eq(vaultCredentials.accountGeneration, props.accountGeneration),
-					eq(vaultCredentials.refreshLeaseId, props.refreshLeaseId),
-					eq(vaultCredentials.credentialVersion, row.credentialVersion),
+					eq(vaultCredentialsV2.accountId, props.accountId),
+					eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
+					eq(vaultCredentialsV2.refreshLeaseId, props.refreshLeaseId),
+					eq(vaultCredentialsV2.credentialVersion, row.credentialVersion),
 				),
 			)
-			.returning({ accountId: vaultCredentials.accountId })
+			.returning({ accountId: vaultCredentialsV2.accountId })
 			.all();
 		return written.length === 1
 			? { ok: true, credentialVersion: nextVersion }
@@ -278,7 +281,7 @@ export function recordRefreshFailure(
 	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId])) {
 		return 'invalid_identifier';
 	}
-	const projection: VaultCredentialHealthProjection =
+	const projection: VaultCredentialHealthProjectionV2 =
 		props.failure === 'invalid_grant' ? 'reauth_required' : 'degraded';
 	const purgeTokens =
 		props.failure === 'invalid_grant'
@@ -291,7 +294,7 @@ export function recordRefreshFailure(
 			: {};
 	const recorded = context.transactions.runInTransaction((database) =>
 		database
-			.update(vaultCredentials)
+			.update(vaultCredentialsV2)
 			.set({
 				...purgeTokens,
 				pendingHealthProjection: projection,
@@ -302,12 +305,12 @@ export function recordRefreshFailure(
 			})
 			.where(
 				and(
-					eq(vaultCredentials.accountId, props.accountId),
-					eq(vaultCredentials.accountGeneration, props.accountGeneration),
-					eq(vaultCredentials.refreshLeaseId, props.refreshLeaseId),
+					eq(vaultCredentialsV2.accountId, props.accountId),
+					eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
+					eq(vaultCredentialsV2.refreshLeaseId, props.refreshLeaseId),
 				),
 			)
-			.returning({ accountId: vaultCredentials.accountId })
+			.returning({ accountId: vaultCredentialsV2.accountId })
 			.all(),
 	);
 	return recorded.length === 1 ? 'recorded' : 'lease_lost';
@@ -316,7 +319,7 @@ export function recordRefreshFailure(
 export interface PendingHealthProjection {
 	readonly accountId: string;
 	readonly accountGeneration: number;
-	readonly projection: VaultCredentialHealthProjection;
+	readonly projection: VaultCredentialHealthProjectionV2;
 }
 
 /** Health projections Central has not acknowledged yet, for the durable retry alarm. */
@@ -326,12 +329,12 @@ export function listPendingHealthProjections(
 	return context.transactions.runInTransaction((database) =>
 		database
 			.select({
-				accountId: vaultCredentials.accountId,
-				accountGeneration: vaultCredentials.accountGeneration,
-				projection: vaultCredentials.pendingHealthProjection,
+				accountId: vaultCredentialsV2.accountId,
+				accountGeneration: vaultCredentialsV2.accountGeneration,
+				projection: vaultCredentialsV2.pendingHealthProjection,
 			})
-			.from(vaultCredentials)
-			.where(eq(vaultCredentials.healthSyncState, 'pending'))
+			.from(vaultCredentialsV2)
+			.where(eq(vaultCredentialsV2.healthSyncState, 'pending'))
 			.all(),
 	);
 }
@@ -351,17 +354,17 @@ export function acknowledgeHealthProjection(
 	}
 	const acknowledged = context.transactions.runInTransaction((database) =>
 		database
-			.update(vaultCredentials)
+			.update(vaultCredentialsV2)
 			.set({ healthSyncState: 'acked' })
 			.where(
 				and(
-					eq(vaultCredentials.accountId, props.accountId),
-					eq(vaultCredentials.accountGeneration, props.accountGeneration),
-					eq(vaultCredentials.pendingHealthProjection, props.projection),
-					eq(vaultCredentials.healthSyncState, 'pending'),
+					eq(vaultCredentialsV2.accountId, props.accountId),
+					eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
+					eq(vaultCredentialsV2.pendingHealthProjection, props.projection),
+					eq(vaultCredentialsV2.healthSyncState, 'pending'),
 				),
 			)
-			.returning({ accountId: vaultCredentials.accountId })
+			.returning({ accountId: vaultCredentialsV2.accountId })
 			.all(),
 	);
 	return acknowledged.length === 1 ? 'acknowledged' : 'not_pending';
@@ -385,6 +388,7 @@ export type ReleasedCredential = Pick<
 
 export type ReleaseCredentialResult =
 	| { readonly ok: true; readonly credential: ReleasedCredential }
+	| OrgKeyUnavailableFailure
 	| InvalidEntityIdentifier
 	| {
 			readonly ok: false;
@@ -438,8 +442,8 @@ export async function releaseCredentialForDispatch(
 	const row = context.transactions.runInTransaction((database) =>
 		database
 			.select()
-			.from(vaultCredentials)
-			.where(eq(vaultCredentials.accountId, target.accountId))
+			.from(vaultCredentialsV2)
+			.where(eq(vaultCredentialsV2.accountId, target.accountId))
 			.get(),
 	);
 	if (row === undefined) {
@@ -451,16 +455,16 @@ export async function releaseCredentialForDispatch(
 	if (row.sealedCredentialEnv === null) {
 		return { ok: false, reason: 'purged' };
 	}
-	const opened = await openVaultEnvelopeV1({
-		keyRing: context.keyRing,
-		binding: credentialBinding(
-			context.orgId,
-			row.accountId,
-			row.accountGeneration,
-			row.credentialVersion,
-		),
+	const opened = await openStoredEnvelopeV2(context, {
+		binding: credentialBinding(context, {
+			accountId: row.accountId,
+			accountGeneration: row.accountGeneration,
+			credentialVersion: row.credentialVersion,
+		}),
 		envelopeBytes: row.sealedCredentialEnv,
+		expectedOrgKeyGeneration: row.kekGeneration,
 	});
+	if (!opened.ok && opened.reason === 'org_key_unavailable') return opened;
 	const payload = opened.ok ? decodeVaultCredentialPayload(opened.plaintext) : null;
 	if (payload === null) {
 		return { ok: false, reason: 'credential_unreadable' };
@@ -503,11 +507,15 @@ export interface OutboundAuditRecord {
 	readonly workspaceId: string;
 	readonly targetHost: string;
 	readonly httpStatus: number | null;
-	readonly outcome: VaultOutboundOutcome;
+	readonly outcome: VaultOutboundOutcomeV2;
 	readonly recordedAtMs: number;
 }
 
-export type RecordOutboundAuditResult = 'recorded' | 'already_recorded' | 'invalid_identifier';
+export type RecordOutboundAuditResult =
+	| 'recorded'
+	| 'already_recorded'
+	| 'invalid_identifier'
+	| 'org_mismatch';
 
 /** Appends one bounded operational HTTP log row; a repeated operation keeps its first row. */
 export function recordOutboundAudit(
@@ -525,9 +533,11 @@ export function recordOutboundAudit(
 	) {
 		return 'invalid_identifier';
 	}
-	const inserted = context.transactions.runInTransaction((database) =>
-		database
-			.insert(vaultOutboundAudit)
+	return context.transactions.runInTransaction((database): RecordOutboundAuditResult => {
+		const owner = readVaultOwnerOrgId(database);
+		if (owner !== undefined && owner !== context.orgId) return 'org_mismatch';
+		const inserted = database
+			.insert(vaultOutboundAuditV2)
 			.values({
 				dispatchId: record.dispatchId,
 				operationId: record.operationId,
@@ -539,10 +549,10 @@ export function recordOutboundAudit(
 				recordedAt: vaultTimestamp(record.recordedAtMs),
 			})
 			.onConflictDoNothing()
-			.returning({ dispatchId: vaultOutboundAudit.dispatchId })
-			.all(),
-	);
-	return inserted.length === 1 ? 'recorded' : 'already_recorded';
+			.returning({ dispatchId: vaultOutboundAuditV2.dispatchId })
+			.all();
+		return inserted.length === 1 ? 'recorded' : 'already_recorded';
+	});
 }
 
 export * from '#tool-vault-core/vault-refresh-read';

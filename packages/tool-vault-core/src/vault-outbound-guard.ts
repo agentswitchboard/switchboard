@@ -10,7 +10,7 @@ import {
 	isBlockedIpAddress,
 	type OutboundUrlRefusal,
 } from '#tool-vault-core/vault-outbound-host-policy';
-import type { VaultOutboundOutcome } from '#tool-vault-core/vault-sqlite-schema';
+import type { VaultOutboundOutcomeV2 } from '#tool-vault-core/vault-sqlite-v2-schema';
 
 /**
  * The last check before a credential leaves Vault (program design §5): the armed invocation
@@ -96,7 +96,7 @@ export type VaultOutboundDispatchResult =
 	| { readonly outcome: 'network_error'; readonly targetHost: string };
 
 /** The audit outcome recorded in `vault_outbound_audit` for a dispatch result. */
-export function outboundAuditOutcome(result: VaultOutboundDispatchResult): VaultOutboundOutcome {
+export function outboundAuditOutcome(result: VaultOutboundDispatchResult): VaultOutboundOutcomeV2 {
 	switch (result.outcome) {
 		case 'dispatched':
 			return 'dispatched';

@@ -266,6 +266,7 @@ export async function seedCredentialThroughCeremony(
 	});
 	if (!consumed.ok) throw new Error(`ceremony not consumed: ${consumed.reason}`);
 	const staged = await store.stageOAuthCeremonyResult({
+		nowMs: props.nowMs,
 		ceremonyId: props.ceremonyId,
 		material: props.material,
 	});

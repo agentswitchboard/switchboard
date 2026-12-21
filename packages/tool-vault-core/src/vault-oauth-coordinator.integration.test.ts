@@ -21,7 +21,8 @@ import { createOrgVaultSession, type OrgVaultSession } from '#tool-vault-core/va
 import { seedCredentialThroughCeremony } from '#tool-vault-core/vault-portal-dispatch-test-fixture';
 import {
 	createTemporaryVaultFile,
-	syntheticKeyRing,
+	syntheticRootKeyRing,
+	vaultEnvironment,
 	syntheticUuidV7,
 	credentialMaterial,
 	accountLinear as accountId,
@@ -33,7 +34,7 @@ import {
 } from '#tool-vault-core/vault-store-test-fixture';
 
 const nowMs = 1_800_000_000_000;
-const keyRing = syntheticKeyRing(1);
+const rootKeyRing = syntheticRootKeyRing(1);
 const ceremonyId = syntheticUuidV7(701);
 const priorCredential = { ok: true, credential: { accessToken: 'prior-token' } };
 const promoted = { ok: true, outcome: 'promoted' };
@@ -88,8 +89,13 @@ let verifier: string;
 
 function reopen(): void {
 	database.close();
-	database = file.open(keyRing).database;
-	session = createOrgVaultSession({ orgId, keyRing, transactions: database.transactions });
+	database = file.open(rootKeyRing).database;
+	session = createOrgVaultSession({
+		orgId,
+		rootKeyRing,
+		vaultEnvironment,
+		transactions: database.transactions,
+	});
 }
 
 function updateRow(statement: string): void {
@@ -143,7 +149,7 @@ async function begin(): Promise<OAuthCallbackRequest> {
 const finishCallback = (): ReturnType<typeof completeOAuthCallback> =>
 	completeOAuthCallback(options, callback);
 function release(accountGeneration = 1): ReturnType<OrgVaultSession['unlockForArmedDispatch']> {
-	return session.unlockForArmedDispatch({ ...target, accountGeneration }, nowMs);
+	return session.unlockForArmedDispatch({ ...target, accountGeneration });
 }
 function refresh(): ReturnType<typeof refreshCredentialSingleFlight> {
 	return refreshCredentialSingleFlight({ ...options, session, central }, lease);
@@ -165,9 +171,13 @@ function activate(alreadyActivated = false): Response {
 
 beforeEach(async () => {
 	file = createTemporaryVaultFile();
-	database = file.open(keyRing).database;
-	session = createOrgVaultSession({ orgId, keyRing, transactions: database.transactions });
-	expect(await session.ensureBooted(nowMs)).toMatchObject({ ok: true });
+	database = file.open(rootKeyRing).database;
+	session = createOrgVaultSession({
+		orgId,
+		rootKeyRing,
+		vaultEnvironment,
+		transactions: database.transactions,
+	});
 	expect(await session.store.saveOAuthClient({ client, nowMs })).toEqual({ ok: true });
 	opens = [];
 	exchanges = [];
@@ -183,7 +193,8 @@ beforeEach(async () => {
 		});
 	options = {
 		central,
-		keyRing,
+		rootKeyRing,
+		vaultEnvironment,
 		nowMs: () => nowMs,
 		orgVaults: {
 			openSession(requestedOrg) {
@@ -280,24 +291,25 @@ describe('lease-bound credential reads on file SQLite', () => {
 		});
 	});
 
-	it('boot-gates both reads on a wrong key before releasing secrets or metadata', async () => {
+	it('refuses both reads on a wrong root before releasing secrets or metadata', async () => {
 		await seed();
 		expect(session.store.acquireRefreshLease({ ...lease, nowMs })).toBe('acquired');
+		callback = await begin();
+		reply = () => new Response(null, { status: 503 });
+		expect(await finishCallback()).toEqual(pendingActivation);
 		const wrong = createOrgVaultSession({
+			vaultEnvironment,
 			orgId,
-			keyRing: {
-				writeKey: { ...keyRing.writeKey, keyMaterial: syntheticKeyRing(2).writeKey.keyMaterial },
-				readKeys: [],
-			},
+			rootKeyRing: syntheticRootKeyRing(1, 42),
 			transactions: database.transactions,
 		});
 		const refused = {
 			ok: false,
-			reason: 'vault_boot_refused',
-			bootRefusal: 'kek_verifier_mismatch',
+			reason: 'org_key_unavailable',
+			keyFailure: 'authentication_failed',
 		};
 		expect(await wrong.readForRefresh({ ...lease, nowMs })).toEqual(refused);
-		expect(await wrong.readPendingCeremonyActivation({ ceremonyId }, nowMs)).toEqual(refused);
+		expect(await wrong.readPendingCeremonyActivation({ ceremonyId })).toEqual(refused);
 	});
 });
 
@@ -371,7 +383,7 @@ describe('OAuth callback and persisted activation', () => {
 			expect(await finishCallback()).toEqual(pendingActivation);
 			expect(await release()).toMatchObject(priorCredential);
 			reopen();
-			expect(await session.readPendingCeremonyActivation({ ceremonyId }, nowMs)).toEqual({
+			expect(await session.readPendingCeremonyActivation({ ceremonyId })).toEqual({
 				ok: true,
 				activation: { ...activation, connectorId },
 			});
@@ -384,7 +396,7 @@ describe('OAuth callback and persisted activation', () => {
 				ok: true,
 				credential: { accessToken: 'next-token' },
 			});
-			expect(await session.readPendingCeremonyActivation({ ceremonyId }, nowMs)).toEqual({
+			expect(await session.readPendingCeremonyActivation({ ceremonyId })).toEqual({
 				ok: false,
 				reason: 'not_pending',
 			});
@@ -433,7 +445,7 @@ describe('OAuth callback and persisted activation', () => {
 				expect(
 					raw
 						.prepare(
-							'SELECT central_sync_state, sealed_result_env IS NULL AS cleared FROM vault_oauth_ceremonies WHERE ceremony_id = ?',
+							'SELECT central_sync_state, sealed_result_env IS NULL AND result_kek_generation IS NULL AS cleared FROM vault_oauth_ceremonies WHERE ceremony_id = ?',
 						)
 						.get(ceremonyId),
 				).toEqual({ central_sync_state: 'cancelled', cleared: 1 });
@@ -450,7 +462,7 @@ describe('OAuth callback and persisted activation', () => {
 			expect(await finishCallback()).toEqual(pendingActivation);
 			updateRow(`UPDATE vault_oauth_ceremonies SET ${change} WHERE central_sync_state = 'pending'`);
 			const denied = { ok: false, reason: 'staged_result_unreadable' };
-			expect(await session.readPendingCeremonyActivation({ ceremonyId }, nowMs)).toEqual(denied);
+			expect(await session.readPendingCeremonyActivation({ ceremonyId })).toEqual(denied);
 			expect(await session.store.promoteOAuthCeremonyResult({ ceremonyId, nowMs })).toEqual(denied);
 			expect(await retry()).toEqual({ ok: true, results: [{ ceremonyId, result: denied }] });
 			expect(centralCalls).toHaveLength(1);
@@ -534,6 +546,35 @@ describe('single-flight refresh and health projection', () => {
 		});
 	});
 
+	it('flushes pending health without opening secrets when the root is unavailable for this org', async () => {
+		expect(session.store.acquireRefreshLease({ ...lease, nowMs })).toBe('acquired');
+		expect(
+			session.store.recordRefreshFailure({ ...lease, nowMs, failure: 'transient_upstream_error' }),
+		).toBe('recorded');
+		session = createOrgVaultSession({
+			orgId,
+			vaultEnvironment,
+			rootKeyRing: syntheticRootKeyRing(2),
+			transactions: database.transactions,
+		});
+		expect(await release()).toEqual({
+			ok: false,
+			reason: 'org_key_unavailable',
+			keyFailure: 'root_key_missing',
+		});
+		expect(await health()).toEqual({ ok: true, acknowledged: 1, pending: 0 });
+		expect(centralCalls).toEqual([
+			{
+				organizationId: orgId,
+				call: {
+					operation: 'projectCredentialHealth',
+					accountId,
+					accountGeneration: 1,
+					credentialState: 'degraded',
+				},
+			},
+		]);
+	});
 	it('keeps tokens on 503 then projects active after successful recovery', async () => {
 		postTokens = async () => new Response(null, { status: 503 });
 		expect(await refresh()).toEqual({ ok: false, reason: 'transient_upstream_error' });

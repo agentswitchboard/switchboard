@@ -1,104 +1,67 @@
+import { LocalKeyRingRootWrapper } from '#tool-vault-core/local-key-ring-root-wrapper';
+import { OrgKeyResolver } from '#tool-vault-core/org-key-resolver';
+import { vaultEnvironmentSchema, type RootKekRing } from '#tool-vault-core/root-kek-ring';
 import type {
 	ReleaseCredentialResult,
 	CredentialDispatchTarget,
 	OutboundAuditRecord,
 	RecordOutboundAuditResult,
 } from '#tool-vault-core/vault-credential-store';
-import type { VaultKekRing } from '#tool-vault-core/vault-kek-ring';
-import type { VaultKeyRingBootResult } from '#tool-vault-core/vault-key-rotation-store';
 import {
 	createVaultLifecycleStore,
 	type VaultLifecycleStore,
 } from '#tool-vault-core/vault-lifecycle-store';
+import type { RootKeyWrapperPort } from '#tool-vault-core/vault-root-wrapper-port';
 import type { VaultSqliteTransactionPort } from '#tool-vault-core/vault-store-port';
 
-/**
- * One organization's Vault as a runtime adapter serves it: the lifecycle store plus the boot
- * gate. No credential leaves, and no audit row is written, until `kek_verifier_v1` has verified
- * the configured `MCP_VAULT_KEKS` against this org's persisted floor. A successful boot is
- * remembered for the session; a refused boot is re-checked on every call and never cached.
- *
- * The cloud adapter and the per-org Node Vault both serve through this one gate.
- */
-export type VaultBootRefusal = Extract<VaultKeyRingBootResult, { ok: false }>['reason'];
+/** An adapter whose root key ring is absent or invalid may refuse before opening an org store. */
+export type RootKeyRingUnavailableFailure = {
+	readonly ok: false;
+	readonly reason: 'root_key_ring_unavailable';
+};
+export type UnlockForArmedDispatchResult = ReleaseCredentialResult | RootKeyRingUnavailableFailure;
+export type RecordDispatchAuditResult = RecordOutboundAuditResult | 'root_key_ring_unavailable';
 
-export type UnlockForArmedDispatchResult =
-	| ReleaseCredentialResult
-	| {
-			readonly ok: false;
-			readonly reason: 'vault_boot_refused';
-			readonly bootRefusal: VaultBootRefusal;
-	  };
-
-export type RecordDispatchAuditResult =
-	| RecordOutboundAuditResult
-	| { readonly reason: 'vault_boot_refused'; readonly bootRefusal: VaultBootRefusal };
-
-type BootDenied = Extract<UnlockForArmedDispatchResult, { reason: 'vault_boot_refused' }>;
+export interface CreateOrgVaultSessionProps {
+	readonly orgId: string;
+	readonly vaultEnvironment: string;
+	readonly rootKeyRing: RootKekRing;
+	readonly rootWrapper?: RootKeyWrapperPort;
+	readonly resolver?: OrgKeyResolver;
+	readonly transactions: VaultSqliteTransactionPort;
+}
 export interface OrgVaultSession {
-	readForRefresh(
-		props: Parameters<VaultLifecycleStore['readCredentialForRefresh']>[0],
-	): Promise<Awaited<ReturnType<VaultLifecycleStore['readCredentialForRefresh']>> | BootDenied>;
-	readPendingCeremonyActivation(
-		props: { readonly ceremonyId: string },
-		nowMs: number,
-	): Promise<
-		Awaited<ReturnType<VaultLifecycleStore['readPendingCeremonyActivation']>> | BootDenied
-	>;
 	readonly store: VaultLifecycleStore;
-	ensureBooted(nowMs: number): Promise<VaultKeyRingBootResult>;
-	unlockForArmedDispatch(
-		target: CredentialDispatchTarget,
-		nowMs: number,
-	): Promise<UnlockForArmedDispatchResult>;
-	recordDispatchAudit(
-		record: OutboundAuditRecord,
-		nowMs: number,
-	): Promise<RecordDispatchAuditResult>;
+	readonly resolver: OrgKeyResolver;
+	invalidateKeyCache(): void;
+	readonly readForRefresh: VaultLifecycleStore['readCredentialForRefresh'];
+	readonly readPendingCeremonyActivation: VaultLifecycleStore['readPendingCeremonyActivation'];
+	unlockForArmedDispatch(target: CredentialDispatchTarget): Promise<UnlockForArmedDispatchResult>;
+	recordDispatchAudit(record: OutboundAuditRecord): Promise<RecordDispatchAuditResult>;
 }
 
-export function createOrgVaultSession(props: {
-	readonly orgId: string;
-	readonly keyRing: VaultKekRing;
-	readonly transactions: VaultSqliteTransactionPort;
-}): OrgVaultSession {
-	const store = createVaultLifecycleStore(props);
-	let booted: Extract<VaultKeyRingBootResult, { ok: true }> | null = null;
-	const ensureBooted = async (nowMs: number): Promise<VaultKeyRingBootResult> => {
-		if (booted !== null) return booted;
-		const result = await store.bootKeyRing(nowMs);
-		if (result.ok) booted = result;
-		return result;
-	};
+export function createOrgVaultSession(props: CreateOrgVaultSessionProps): OrgVaultSession {
+	const resolver = props.resolver ?? new OrgKeyResolver();
+	const store = createVaultLifecycleStore({
+		...props,
+		vaultEnvironment: vaultEnvironmentSchema.parse(props.vaultEnvironment),
+		resolver,
+		rootWrapper: props.rootWrapper ?? new LocalKeyRingRootWrapper(props.rootKeyRing),
+	});
 	return {
 		store,
-		ensureBooted,
-		readForRefresh: async (request) => {
-			const boot = await ensureBooted(request.nowMs);
-			if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
-			return await store.readCredentialForRefresh(request);
-		},
-		readPendingCeremonyActivation: async (request, nowMs) => {
-			const boot = await ensureBooted(nowMs);
-			if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
-			return await store.readPendingCeremonyActivation(request);
-		},
-		unlockForArmedDispatch: async (target, nowMs) => {
-			const boot = await ensureBooted(nowMs);
-			if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
-			return await store.releaseCredentialForDispatch(target);
-		},
-		recordDispatchAudit: async (record, nowMs) => {
-			const boot = await ensureBooted(nowMs);
-			if (!boot.ok) return { reason: 'vault_boot_refused', bootRefusal: boot.reason };
-			return store.recordOutboundAudit(record);
-		},
+		resolver,
+		invalidateKeyCache: () => resolver.invalidateAll(),
+		readForRefresh: store.readCredentialForRefresh,
+		readPendingCeremonyActivation: store.readPendingCeremonyActivation,
+		unlockForArmedDispatch: store.releaseCredentialForDispatch,
+		recordDispatchAudit: async (record) => store.recordOutboundAudit(record),
 	};
 }
 
 /**
  * How the dispatch core reaches one org's Vault: through the cloud runtime adapter, or
- * the per-org Node database. The org id always comes from the authenticated poll capability.
+ * the per-org Node database. The caller proof or authenticated poll capability supplies the org id.
  */
 export interface OrgVaultAccess {
 	unlockForArmedDispatch(

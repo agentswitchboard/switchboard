@@ -5,6 +5,7 @@ import {
 	derivePlatformSealingKey,
 	orgKeyGenerationSchema,
 	rootKekRingSchema,
+	rootKekEntrySchema,
 	wrappedTenantKekSchema,
 	type RootKekRing,
 	type RootKekEntry,
@@ -24,26 +25,22 @@ const providerHeader = z.object({ rootProvider: z.string() });
 export class LocalKeyRingRootWrapper implements RootKeyWrapperPort {
 	readonly activeProvider = 'cloudflare_secret';
 	readonly activeRootKeyRef: string;
+	readonly #activeKey: RootKekEntry;
 	readonly #keys: Map<string, RootKekEntry>;
 	constructor(input: RootKekRing) {
 		const ring = rootKekRingSchema.parse(input);
 		this.activeRootKeyRef = ring.activeRootKeyRef;
 		this.#keys = new Map(ring.keys.map((entry) => [entry.rootKeyRef, entry]));
+		this.#activeKey = rootKekEntrySchema.parse(this.#keys.get(this.activeRootKeyRef));
 	}
 	hasRootKey(provider: string, ref: string): boolean {
 		return provider === this.activeProvider && this.#keys.has(ref);
 	}
 	async wrapTenantKek(props: WrapTenantKekProps): Promise<WrapTenantKekResult> {
-		const {
-			rootProvider = this.activeProvider,
-			rootKeyRef = this.activeRootKeyRef,
-			orgKeyGeneration,
-			plaintextTenantKek,
-		} = props;
-		if (rootProvider !== this.activeProvider) return { ok: false, reason: 'unsupported_provider' };
-		const entry = this.#keys.get(rootKeyRef);
-		if (rootKeyRef !== this.activeRootKeyRef || !entry || entry.deactivatedAt !== undefined)
-			return { ok: false, reason: 'root_key_not_active' };
+		const { orgKeyGeneration, plaintextTenantKek } = props;
+		const rootProvider = this.activeProvider;
+		const rootKeyRef = this.activeRootKeyRef;
+		const entry = this.#activeKey;
 		if (plaintextTenantKek.length !== 32 || props.rootWrapFormat !== rootWrapFormatV1)
 			throw new RangeError('Invalid tenant key or wrap format');
 		orgKeyGenerationSchema.parse(orgKeyGeneration);

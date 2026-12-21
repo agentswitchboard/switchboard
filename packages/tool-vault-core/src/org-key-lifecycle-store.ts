@@ -53,7 +53,7 @@ type PreparedKey =
 function readActive(database: VaultSqliteDatabaseV2): KeyRow | undefined {
 	return database.select().from(keys).where(eq(keys.keyState, 'active')).get();
 }
-function readOwner(database: VaultSqliteDatabaseV2): string | undefined {
+export function readVaultOwnerOrgId(database: VaultSqliteDatabaseV2): string | undefined {
 	return database.select().from(metadata).where(eq(metadata.singletonSlot, 'org')).get()?.orgId;
 }
 
@@ -176,7 +176,7 @@ export async function resolveStoredOrgKey(
 ): Promise<OrgKeyResolveResult> {
 	const { database, orgId, rootWrapper, resolver, vaultEnvironment } = context;
 	if (!isCanonicalUuidV7(orgId)) return invalidEntityIdentifier;
-	if (readOwner(database) !== orgId) return { ok: false, reason: 'org_mismatch' };
+	if (readVaultOwnerOrgId(database) !== orgId) return { ok: false, reason: 'org_mismatch' };
 	const row = database.select().from(keys).where(eq(keys.orgKeyGeneration, generation)).get();
 	if (!row) return { ok: false, reason: 'unknown_generation' };
 	if (row.keyState === 'retired') return { ok: false, reason: 'already_retired' };
@@ -260,7 +260,7 @@ async function bootstrap(context: Mutation, inserted?: () => void): Promise<OrgK
 				.values({ singletonSlot: 'org', orgId, createdAt: prepared.row.createdAt })
 				.onConflictDoNothing()
 				.run();
-			if (readOwner(database) !== orgId) return false;
+			if (readVaultOwnerOrgId(database) !== orgId) return false;
 			return (
 				database
 					.insert(keys)
@@ -300,7 +300,7 @@ export async function initializeOrgKey(
 ): Promise<
 	KeyFailure | { ok: false; reason: 'already_initialized' } | { ok: true; orgKeyGeneration: 1 }
 > {
-	const owner = readOwner(context.database);
+	const owner = readVaultOwnerOrgId(context.database);
 	if (owner !== undefined && owner !== context.orgId) return { ok: false, reason: 'org_mismatch' };
 	if (readActive(context.database)) return { ok: false, reason: 'already_initialized' };
 	let created = false;
@@ -363,7 +363,8 @@ export function retireOrgKey(
 			.where(eq(keys.orgKeyGeneration, orgKeyGeneration))
 			.get();
 		if (!row) return { ok: false, reason: 'unknown_generation' };
-		if (readOwner(database) !== context.orgId) return { ok: false, reason: 'org_mismatch' };
+		if (readVaultOwnerOrgId(database) !== context.orgId)
+			return { ok: false, reason: 'org_mismatch' };
 		if (row.keyState === 'active') return { ok: false, reason: 'key_is_active' };
 		if (row.keyState === 'retired') return { ok: false, reason: 'already_retired' };
 		const remaining = countGeneration(database, orgKeyGeneration);

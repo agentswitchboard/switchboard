@@ -8,7 +8,7 @@ import {
 	connectorLinear,
 	createTemporaryVaultFile,
 	credentialMaterial,
-	syntheticKeyRing,
+	syntheticRootKeyRing,
 	syntheticUuidV7,
 	type TemporaryVaultFile,
 } from '#tool-vault-core/vault-store-test-fixture';
@@ -32,10 +32,9 @@ function countRows(table: string): number {
 	}
 }
 
-beforeEach(async () => {
+beforeEach(() => {
 	vaultFile = createTemporaryVaultFile();
-	store = vaultFile.open(syntheticKeyRing(1)).store;
-	await store.bootKeyRing(nowMs);
+	store = vaultFile.open(syntheticRootKeyRing(1)).store;
 });
 
 afterEach(() => {
@@ -65,10 +64,12 @@ describe('store entry points refuse non-UUIDv7 entity ids before touching SQLite
 	it('refuses stage, promote and cancel for a malformed ceremony id', async () => {
 		// Act
 		const staged = await store.stageOAuthCeremonyResult({
+			nowMs,
 			ceremonyId: 'ceremony-connect',
 			material: credentialMaterial('token'),
 		});
 		const stagedForBadOwner = await store.stageOAuthCeremonyResult({
+			nowMs,
 			ceremonyId: syntheticUuidV7(0xce00),
 			material: credentialMaterial('token', { ownerPersonId: uuidV4 }),
 		});
@@ -192,17 +193,17 @@ describe('store entry points refuse non-UUIDv7 entity ids before touching SQLite
 		expect(countRows('vault_oauth_clients')).toBe(0);
 	});
 
-	it('refuses to boot a store whose org id is not a UUIDv7', async () => {
+	it('refuses to initialize a store whose org id is not a UUIDv7', async () => {
 		// Arrange
 		const otherFile = createTemporaryVaultFile();
-		const badOrgStore = otherFile.open(syntheticKeyRing(1), 'org-a').store;
+		const badOrgStore = otherFile.open(syntheticRootKeyRing(1), 'org-a').store;
 
 		// Act
-		const booted = await badOrgStore.bootKeyRing(nowMs);
+		const initialized = await badOrgStore.initializeOrgKey({ nowMs });
 		otherFile.dispose();
 
 		// Assert
-		expect(booted).toEqual({ ok: false, reason: 'invalid_identifier' });
+		expect(initialized).toEqual({ ok: false, reason: 'invalid_identifier' });
 	});
 });
 
@@ -257,7 +258,7 @@ describe('OAuth client API host boundary', () => {
 			expect(await saveClientHosts([])).toEqual({ ok: false, reason: 'invalid_allowed_hosts' });
 			const allowedHosts = ['a.example', longestHost];
 			expect(stored.get()).toEqual({ allowed_hosts_json: JSON.stringify(allowedHosts) });
-			const reopened = vaultFile.open(syntheticKeyRing(1)).store;
+			const reopened = vaultFile.open(syntheticRootKeyRing(1)).store;
 			expect(await reopened.readOAuthClient({ connectorId: connectorLinear })).toEqual({
 				ok: true,
 				client: { ...client, allowedHosts },
