@@ -454,6 +454,7 @@ describe('Switchboard CI workflow topology', () => {
 			'packages/sign-in-test-support/src/people-passkey-sign-in.host.e2e.test.ts',
 			'packages/sign-in-test-support/src/management-boundaries.host.e2e.test.ts',
 			'packages/sign-in-test-support/src/workspace-member-candidate.host.e2e.test.ts',
+			'packages/sign-in-host-node/src/self-hosted-node-stack-smoke.host.e2e.test.ts',
 			'--reporter=default --reporter=json',
 			'--outputFile.json=${{ runner.temp }}/e2e-host-node-parity.json',
 		]);
@@ -583,6 +584,9 @@ describe('Switchboard CI workflow topology', () => {
 			'--reporter=default --reporter=json',
 			'--outputFile.json=${{ runner.temp }}/e2e-host-node-shard-${{ matrix.shard }}.json',
 		]);
+		const joined = requireNamedStep(node, 'Verify joined self-hosted staging');
+		expect(joined).toContain("if: matrix.shard == 1 && env.SIGN_IN_PAIR_CENTRAL_BIN != ''");
+		expect(joined).toContain('run: pnpm verify:self-hosted:staging');
 		assertE2eWaitSteps(node, 'e2e-host-node');
 		assertArtifactStep(node, {
 			name: 'Upload shard timing report',

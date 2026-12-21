@@ -49,6 +49,10 @@ function rejectedSettingsPaths(settings: unknown): SignInDiagnosticPaths {
 }
 
 async function runSignInHost(args: readonly string[]): Promise<void> {
+	if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+		process.stdout.write('Usage: sign-in-host-node serve --config <sign-in.jsonc>\n');
+		return;
+	}
 	const configPath = parseConfigPath(args);
 	if (configPath === undefined) return writeFailure('invalid-arguments', [], 2);
 
@@ -95,8 +99,12 @@ async function runSignInHost(args: readonly string[]): Promise<void> {
 					return writeFailure(reason, [], 1);
 				case 'invalid-configuration':
 					return writeFailure(reason, rejectedSettingsPaths(loaded.settings), 2);
+				case 'composer-proxy-socket-directory-refused':
+					return writeFailure(reason, [['composerProxySocketPath']], 2);
 				case 'central-socket-directory-refused':
+					return writeFailure(reason, [['centralSocketPath']], 2);
 				case 'vault-oauth-socket-directory-refused':
+					return writeFailure(reason, [['vaultOAuthSocketPath']], 2);
 				case 'passkey-relying-party-changed':
 					return writeFailure(reason, [], 2);
 			}

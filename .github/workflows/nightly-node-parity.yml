@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
+      SIGN_IN_PAIR_CENTRAL_BIN: ${{ vars.SIGN_IN_PAIR_CENTRAL_BIN }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
     strategy:
       fail-fast: false
@@ -76,6 +77,10 @@ jobs:
           --shard=${{ matrix.shard }}/3
           --reporter=default --reporter=json
           --outputFile.json=${{ runner.temp }}/e2e-host-node-shard-${{ matrix.shard }}.json
+
+      - name: Verify joined self-hosted staging
+        if: matrix.shard == 1 && env.SIGN_IN_PAIR_CENTRAL_BIN != ''
+        run: pnpm verify:self-hosted:staging
 
       - name: Upload shard timing report
         if: always()

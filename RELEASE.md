@@ -22,6 +22,14 @@ Switchboard ships as one coupled cross-repository system across:
 
 ---
 
+## Self-hosted loopback staging
+
+PR Tier 1 runs the three Node binaries with controlled providers and a Central stand-in. For Tier 3, use Node 24+, the pinned pnpm, installed workspace dependencies, Chromium for Playwright and a compatible local `codex-router` executable. Run `pnpm build`, then `pnpm verify:self-hosted:staging --central-bin <path>` or set `SIGN_IN_PAIR_CENTRAL_BIN` and run `pnpm verify:self-hosted:staging`. Missing binaries fail with exit 2.
+
+The gate creates isolated HTTP/WS loopback state, enrolls a synthetic owner, checks discovery, link refusals and five authenticated Chromium pages, then checks shutdown. `--composer` adds a socket readiness check only. The portal uses `signin.sock` by default. Pass `--central-portal-socket mcp-portal.sock` if Central serves the portal on that separate socket. Use `--central-kek-file <private-file>` only with a Central build that supports `ticketSigningKekFile`. See [automations](AUTOMATIONS.md) for the planned Ubuntu build workflow.
+
+Production Router `wss://` WebPKI dialing needs HTTPS/Tailscale Serve. Live providers, that dial and hosted cutover remain separate proofs.
+
 ## 1. Cross-Repo Compatibility & Expand-Before-Contract Gate (Mandatory Before Staging)
 
 > **Clean-start boundary (`AGENTS.md` — `Where This Repository Is Going`):** Until the owner declares the initial production change-over, the clean-start policy governs — do **not** write migrations of legacy `0.1.125` stored state, backward-compatibility shims, or old-store upgrade proofs. The expand-before-contract, mixed-version wire-parity, and live-data backfill checks below apply to ongoing releases **after** the owner-authorized initial change-over (and to staging cutovers of the new system).

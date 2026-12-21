@@ -5,6 +5,9 @@
 	"description": "Isolated stateless LLM Composer Proxy Worker for Switchboard Request Bar (zero auth, Drizzle, JWKS, or C8 authority).",
 	"license": "AGPL-3.0-only",
 	"author": "Shravan Sunder, doing business as AskLuna",
+	"bin": {
+		"composer-proxy-node": "./dist/bin/composer-proxy-node.js"
+	},
 	"type": "module",
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
@@ -22,7 +25,7 @@
 		"build": "tsdown",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
 		"test": "vitest run --root ../../ --config vitest.config.ts --project unit packages/composer-proxy/src",
-		"eval": "tsx src/eval/run-eval.ts"
+		"eval": "tsx src/eval/eval-cli.ts"
 	},
 	"dependencies": {
 		"@agent-collaboration/switchboard-auth-ui": "workspace:*",
