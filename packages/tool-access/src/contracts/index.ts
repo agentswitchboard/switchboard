@@ -16,6 +16,7 @@ export * from '#tool-access/contracts/provider-config';
 export * from '#tool-access/contracts/provider-secret-reference';
 
 export * from '#tool-access/contracts/profile-assignment';
+export * from '#tool-access/contracts/standalone-tool-portal-config';
 
 export * from '#tool-access/contracts/config-schema-identities';
 

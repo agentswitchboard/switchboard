@@ -130,9 +130,6 @@ importers:
       '@agent-collaboration/tool-access':
         specifier: workspace:*
         version: link:../tool-access
-      '@agent-collaboration/tool-host-node':
-        specifier: workspace:*
-        version: link:../tool-host-node
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1

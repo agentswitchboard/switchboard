@@ -15,12 +15,10 @@ import {
 	toolPortalNamespaceCallPolicySchema,
 	toolPortalToolSelectorSchema,
 	type ToolPortalNamespaceCallPolicy,
-} from '@agent-collaboration/tool-access/contracts';
-import {
 	standaloneToolPortalConfigSchema,
 	validateStandaloneToolPortalConfig,
 	type StandaloneToolPortalConfig,
-} from '@agent-collaboration/tool-host-node';
+} from '@agent-collaboration/tool-access/contracts';
 import { z } from 'zod';
 
 import {

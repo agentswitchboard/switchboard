@@ -590,6 +590,103 @@ function auditOne(filePath: string, sourceText: string): readonly string[] {
 	return collectPortalArchitectureViolations({ files: [{ filePath, sourceText }] });
 }
 
+describe('config-contracts package boundary', () => {
+	const manifestPath = 'packages/config-contracts/package.json';
+
+	it.each([
+		'portal-config.ts',
+		'portal-config.unit.test.ts',
+		'nested/portal-config.integration.test.ts',
+	])('rejects server and UI imports in %s', (fileName: string) => {
+		const filePath = `packages/config-contracts/src/${fileName}`;
+		const sourceText = [
+			"import { loadMcpPortalConfig } from '@agent-collaboration/tool-host-node';",
+			"import type { Config } from '@agent-collaboration/tool-host-core';",
+			"export * from '@agent-collaboration/tool-engine/mcp-gateway';",
+			"export type Broker = import('@agent-collaboration/oauth-broker').Broker;",
+			"const host = await import('@agent-collaboration/tool-host-cloudflare');",
+			"const ui = require('@agent-collaboration/switchboard-ui');",
+			"import vault = require('@agent-collaboration/tool-vault-core');",
+			"import '@agent-collaboration/tool-access-ui';",
+		].join('\n');
+
+		expect(auditOne(filePath, sourceText)).toEqual(
+			[
+				'oauth-broker',
+				'switchboard-ui',
+				'tool-access-ui',
+				'tool-engine/mcp-gateway',
+				'tool-host-cloudflare',
+				'tool-host-core',
+				'tool-host-node',
+				'tool-vault-core',
+			].map(
+				(name) => `${filePath}: config-contracts forbidden import @agent-collaboration/${name}`,
+			),
+		);
+	});
+
+	it.each(['dependencies', 'devDependencies', 'peerDependencies'])(
+		'rejects server and UI packages in %s',
+		(field: string) => {
+			const forbiddenPackages = [
+				'app-host-cloudflare',
+				'composer-proxy',
+				'oauth-approval-ui',
+				'oauth-broker',
+				'sign-in-core',
+				'state-machine-core',
+				'switchboard-auth-ui',
+				'tool-access-ui',
+				'tool-engine',
+				'tool-host-node',
+				'tool-vault-core',
+			];
+			const dependencies = Object.fromEntries(
+				forbiddenPackages.map((name) => [`@agent-collaboration/${name}`, 'workspace:*']),
+			);
+
+			expect(auditOne(manifestPath, JSON.stringify({ [field]: dependencies }))).toEqual(
+				forbiddenPackages.map(
+					(name) =>
+						`${manifestPath}: config-contracts must not declare @agent-collaboration/${name} in ${field}`,
+				),
+			);
+		},
+	);
+
+	it('allows portable packages and ignores import examples in comments and strings', () => {
+		const sourceText = [
+			"import { secretValueSchema } from '@agent-collaboration/tool-access/contracts';",
+			"export * from '@agent-collaboration/oauth-broker-contracts';",
+			"import type { Request } from '@agent-collaboration/agent-portal-sdk/contracts';",
+			"// import '@agent-collaboration/tool-host-node';",
+			`const example = "require('@agent-collaboration/oauth-broker')";`,
+		].join('\n');
+		const manifest = JSON.stringify({
+			dependencies: {
+				'@agent-collaboration/tool-access': 'workspace:*',
+				'@agent-collaboration/oauth-broker-contracts': 'workspace:*',
+				'@agent-collaboration/agent-portal-sdk': 'workspace:*',
+			},
+		});
+
+		expect(auditOne('packages/config-contracts/src/portal-config.ts', sourceText)).toEqual([]);
+		expect(auditOne(manifestPath, manifest)).toEqual([]);
+	});
+
+	it('rejects a relative import across the workspace boundary only inside config-contracts', () => {
+		const specifier = '../../tool-host-node/src/index.js';
+		const filePath = 'packages/config-contracts/src/portal-config.ts';
+		const sourceText = `export * from '${specifier}';`;
+
+		expect(auditOne(filePath, sourceText)).toEqual([
+			`${filePath}: config-contracts forbidden import ${specifier}`,
+		]);
+		expect(auditOne('packages/another-package/src/portal-config.ts', sourceText)).toEqual([]);
+	});
+});
+
 describe('sign-in core runtime globals (S6, R30)', () => {
 	it.each([
 		{
@@ -1152,17 +1249,18 @@ describe('UUIDv7 only in the sign-in packages (S12, R32)', () => {
 	});
 });
 
-describe('sign-in source discovery (S7, S12)', () => {
-	it('collects a .tsx helper in sign-in test support, and still no .tsx outside the sign-in packages', async () => {
-		// Arrange: a repository tree on disk with one in-scope .tsx helper and one out-of-scope page.
+describe('portal source discovery', () => {
+	it('collects .tsx in sign-in test support and config-contracts while skipping unrelated pages', async () => {
 		const root = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-discovery-'));
 		const helper = 'packages/sign-in-test-support/src/test-fixtures/clock-helper.tsx';
+		const configTest = 'packages/config-contracts/src/nested/config-example.unit.test.tsx';
 		const outside = 'packages/tool-portal/src/tool-page/tool-page-view.tsx';
 		for (const [relativePath, text] of [
 			[
 				helper,
 				'export const wait = (run: () => void) => setTimeout(run, 1);\nexport const id = crypto.randomUUID();\n',
 			],
+			[configTest, "import '@agent-collaboration/sign-in-core';\n"],
 			[outside, 'export const view = 1;\n'],
 		] as const) {
 			await mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });
@@ -1173,8 +1271,10 @@ describe('sign-in source discovery (S7, S12)', () => {
 		const violations = collectPortalArchitectureViolations({ files });
 		// Assert
 		expect(files.map((file) => file.filePath)).toContain(helper);
+		expect(files.map((file) => file.filePath)).toContain(configTest);
 		expect(files.map((file) => file.filePath)).not.toContain(outside);
 		expect(violations).toEqual([
+			`${configTest}: config-contracts forbidden import @agent-collaboration/sign-in-core`,
 			`${helper}:1: sign-in test real timer setTimeout`,
 			`${helper}:2: sign-in UUIDv7 only: randomUUID`,
 		]);
