@@ -123,7 +123,12 @@ async function runRosterCommand(
 async function runSignInHost(args: readonly string[]): Promise<void> {
 	if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
 		process.stdout.write(
-			'Usage: sign-in-host-node <serve|backfill-organization-roster|verify-organization-roster-completeness> --config <sign-in.jsonc>\n',
+			[
+				'Usage: sign-in-host-node serve --config <sign-in.jsonc>',
+				'       sign-in-host-node backfill-organization-roster --config <sign-in.jsonc>',
+				'       sign-in-host-node verify-organization-roster-completeness --config <sign-in.jsonc>',
+				'',
+			].join('\n'),
 		);
 		return;
 	}
