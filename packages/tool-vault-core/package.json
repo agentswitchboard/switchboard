@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/tool-vault-core",
 	"version": "0.0.153",
+	"private": true,
 	"description": "Runtime-neutral MCP Portal vault core: WebCrypto envelope sealing, sealed capabilities, Drizzle SQLite schema, lifecycle store and outbound dispatch guard.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
@@ -24,9 +26,6 @@
 			"types": "./dist/node-sqlite/index.d.ts",
 			"import": "./dist/node-sqlite/index.js"
 		}
-	},
-	"publishConfig": {
-		"access": "public"
 	},
 	"scripts": {
 		"build": "tsdown",

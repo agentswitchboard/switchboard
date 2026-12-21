@@ -4,6 +4,7 @@
 	"private": true,
 	"description": "Standalone Switchboard UI visual workbench and prototype demo app.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"type": "module",
 	"scripts": {
 		"build": "vite build --config vite.config.ts",

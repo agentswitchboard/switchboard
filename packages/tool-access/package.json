@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/tool-access",
 	"version": "0.0.153",
+	"private": false,
 	"description": "Portable Tool Portal contracts and effect-free access assessment.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",

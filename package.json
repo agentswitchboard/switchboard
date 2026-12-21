@@ -4,7 +4,7 @@
 	"private": true,
 	"description": "Switchboard tool access and sign-in packages",
 	"license": "AGPL-3.0-only",
-	"author": "Shravan Sunder <ShravanSunder@users.noreply.github.com>",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"type": "module",
 	"imports": {
 		"#auth-owner-cli": "./packages/sign-in-owner-cli/dist/index.js"

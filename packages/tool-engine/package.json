@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/tool-engine",
 	"version": "0.0.153",
+	"private": true,
 	"description": "Portable capability dispatch over resource-owned backends and approval ports.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
@@ -36,9 +38,6 @@
 			"types": "./dist/upstream-mcp-connectors/index.d.ts",
 			"import": "./dist/upstream-mcp-connectors/index.js"
 		}
-	},
-	"publishConfig": {
-		"access": "public"
 	},
 	"scripts": {
 		"build": "tsdown",

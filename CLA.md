@@ -10,13 +10,13 @@ By submitting a pull request or otherwise contributing to this repository, you a
 
 **1. License Grant**
 
-You grant to Shravan Sunder and to recipients of software distributed as Switchboard a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to use, reproduce, modify, prepare derivative works of, publicly display, publicly perform, distribute, and sublicense your contributions — including the right to sublicense under any license, including proprietary licenses.
+You grant to Shravan Sunder, doing business as AskLuna, and his successors and assigns, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable copyright license to use, reproduce, modify, prepare derivative works of, publicly display, publicly perform, distribute, and sublicense your contributions — including the right to sublicense under any license, including proprietary or commercial licenses. Recipients of software distributed by Shravan Sunder, doing business as AskLuna, receive rights to your contributions strictly under the license applicable to the relevant repository or package.
 
 You retain full copyright ownership of your contributions.
 
 **2. Patent Grant**
 
-You grant to Shravan Sunder and to recipients of software distributed as Switchboard a perpetual, worldwide, non-exclusive, royalty-free, irrevocable patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer your contributions, where such license applies only to patents you own or have the right to license.
+You grant to Shravan Sunder, doing business as AskLuna, and to recipients of software distributed under the applicable repository license, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer your contributions, where such license applies only to patents you own or have the right to license.
 
 **3. Representations**
 
@@ -40,6 +40,6 @@ One agreement covers all future contributions from the same GitHub account. You 
 
 ### Dual Licensing Notice
 
-Switchboard is licensed under AGPL-3.0-only. The project maintainer reserves the right to offer the software under additional commercial licenses. This CLA enables that through the sublicensing rights granted above. Contributors always retain full copyright ownership and can use their own contributions for any purpose.
+Each repository and package is distributed under the license specified in its root LICENSE file(s) and package manifest. Shravan Sunder, doing business as AskLuna, reserves the right to offer the software under additional commercial or proprietary licenses, enabled by the sublicensing rights granted above. Contributors always retain full copyright ownership and can use their own contributions for any purpose.
 
-This agreement covers contributions made under it. It does not apply retroactively to older third-party contributions or withdraw existing MIT grants.
+This agreement covers contributions made under it going forward. It does not apply retroactively to older third-party contributions or withdraw existing open-source grants.

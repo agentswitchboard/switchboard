@@ -1,13 +1,14 @@
 {
 	"name": "@agent-collaboration/oauth-broker-contracts",
 	"version": "0.0.153",
+	"private": false,
 	"description": "Portable OAuth broker schemas and TypeScript contracts.",
 	"homepage": "https://github.com/agent-collaboration/switchboard#readme",
 	"bugs": {
 		"url": "https://github.com/agent-collaboration/switchboard/issues"
 	},
 	"license": "AGPL-3.0-only",
-	"author": "Shravan Sunder <ShravanSunder@users.noreply.github.com>",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",

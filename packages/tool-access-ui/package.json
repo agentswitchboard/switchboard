@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/tool-access-ui",
 	"version": "0.0.153",
+	"private": true,
 	"description": "Reusable Tool Portal admin panel with a host-neutral view port.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
@@ -36,9 +38,6 @@
 			"types": "./dist/ui/*.d.ts",
 			"import": "./dist/ui/*.js"
 		}
-	},
-	"publishConfig": {
-		"access": "public"
 	},
 	"scripts": {
 		"build": "tsdown && cp src/panel-theme.css dist/panel-theme.css && tailwindcss -i src/panel-theme.css -o dist/styles.css --minify && vite build --config vite.config.ts",

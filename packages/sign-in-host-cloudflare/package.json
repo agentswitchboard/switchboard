@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/sign-in-host-cloudflare",
 	"version": "0.0.153",
+	"private": true,
 	"description": "Cloudflare Worker composition and D1 adapter for sign-in.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
@@ -26,9 +28,6 @@
 			"types": "./dist/worker-configuration.d.ts",
 			"import": "./dist/worker-configuration.js"
 		}
-	},
-	"publishConfig": {
-		"access": "public"
 	},
 	"scripts": {
 		"build": "tsdown",

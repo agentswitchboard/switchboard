@@ -1,8 +1,10 @@
 {
 	"name": "@agent-collaboration/tool-host-cloudflare",
 	"version": "0.0.153",
+	"private": true,
 	"description": "Workspace-scoped Tool Portal host for Cloudflare Workers.",
 	"license": "AGPL-3.0-only",
+	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
@@ -27,9 +29,6 @@
 			"types": "./dist/mcp-portal-worker.d.ts",
 			"import": "./dist/mcp-portal-worker.js"
 		}
-	},
-	"publishConfig": {
-		"access": "public"
 	},
 	"scripts": {
 		"build": "tsdown",
