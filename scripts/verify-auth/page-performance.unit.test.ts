@@ -372,15 +372,18 @@ function createFakeObservedPage(options: {
 
 describe('browser paint observation', () => {
 	afterEach(() => {
-		vi.useRealTimers();
+		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});
 
 	it.each([
-		{ delivery: 'split', expected: 42 },
-		{ delivery: 'silent', expected: null },
-	])('collects FCP with $delivery paint notifications', async ({ delivery, expected }) => {
-		vi.useFakeTimers();
+		{ delivery: 'split', expected: 42, expectedFrame: 65 },
+		{ delivery: 'silent', expected: null, expectedFrame: null },
+		{ delivery: 'stalled frame', expected: 42, expectedFrame: null },
+	])('collects FCP with $delivery delivery', async ({ delivery, expected, expectedFrame }) => {
+		const cutoff = new AbortController();
+		const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(cutoff.signal);
+		const observing = Promise.withResolvers<Observer>();
 		const disconnected = vi.fn();
 		class NavigationTiming {
 			responseStart = 12;
@@ -395,12 +398,10 @@ describe('browser paint observation', () => {
 				this.type = type ?? '';
 				if (!buffered) return;
 				if (type === 'navigation') this.notify({ getEntries: () => [new NavigationTiming()] });
-				if (type !== 'paint' || delivery === 'silent') return;
-				this.notify({ getEntries: () => [{ name: 'first-paint', startTime: 10 }] });
-				setTimeout(() => {
-					if (this.active)
-						this.notify({ getEntries: () => [{ name: 'first-contentful-paint', startTime: 42 }] });
-				}, 50);
+				if (type === 'paint') observing.resolve(this);
+			}
+			emit(name: string, startTime: number): void {
+				if (this.active) this.notify({ getEntries: () => [{ name, startTime }] });
 			}
 			takeRecords(): readonly unknown[] {
 				return [];
@@ -414,24 +415,46 @@ describe('browser paint observation', () => {
 		vi.stubGlobal('PerformanceNavigationTiming', NavigationTiming);
 		vi.stubGlobal('window', globalThis);
 		vi.stubGlobal('document', { querySelectorAll: () => [] });
-		vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
-			setTimeout(() => callback(65), 1),
-		);
-		vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+		const frames = new Map<number, FrameRequestCallback>();
+		let nextFrameId = 0;
+		vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback): number => {
+			nextFrameId += 1;
+			frames.set(nextFrameId, callback);
+			return nextFrameId;
+		});
+		vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+		function runFrame(timestamp: number): void {
+			const callbacks = [...frames.values()];
+			frames.clear();
+			for (const callback of callbacks) callback(timestamp);
+		}
 		const route = '/sign-in';
 		const { page } = createFakeObservedPage({ url: origin + route, contentType: 'text/html' });
 		page.evaluate = (evaluate, timeoutMs) => evaluate(timeoutMs);
 
 		const sample = observePagePerformance({ page, origin, route, timeoutMs: 100 });
-		await vi.advanceTimersByTimeAsync(49);
-		expect(disconnected).not.toHaveBeenCalled();
-		await vi.advanceTimersByTimeAsync(51);
-		expect(disconnected).toHaveBeenCalledTimes(1);
-		expect(vi.getTimerCount()).toBe(0);
+		const paint = await observing.promise;
+		expect(timeout).toHaveBeenCalledWith(100);
+		if (delivery !== 'silent') {
+			paint.emit('first-paint', 10);
+			expect(disconnected).not.toHaveBeenCalled();
+			expect(frames.size).toBe(0);
+			paint.emit('first-contentful-paint', 42);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+			expect(frames.size).toBe(1);
+		}
+		if (delivery === 'split') {
+			runFrame(65);
+			runFrame(80);
+		} else {
+			cutoff.abort();
+		}
 		expect(await sample).toMatchObject({
 			kind: 'measured',
-			metrics: { firstContentfulPaintMs: expected },
+			metrics: { firstContentfulPaintMs: expected, timeToUsefulInteractionMs: expectedFrame },
 		});
+		expect(disconnected).toHaveBeenCalledTimes(1);
+		expect(frames.size).toBe(0);
 	});
 });
 

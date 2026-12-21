@@ -356,35 +356,40 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 				let largestContentfulPaintMs: number | null = null;
 				let frame: number | null = null;
 				let pendingFrame: number | undefined;
-				const ready = Promise.withResolvers<void>();
+				const ready = Promise.withResolvers<void | Event>();
+				const cutoff = AbortSignal.timeout(paintTimeoutMs);
 				const paint = new PerformanceObserver((list) => {
 					// Chromium can report first-paint in a separate, earlier batch.
 					const fcp = list.getEntries().find((entry) => entry.name === 'first-contentful-paint');
 					if (!fcp) return;
+					paint.disconnect();
 					firstContentfulPaintMs = fcp.startTime;
 					pendingFrame = requestAnimationFrame((timestamp) => {
 						pendingFrame = requestAnimationFrame(() => {
+							pendingFrame = undefined;
 							frame = timestamp;
-							ready.resolve();
+							ready.resolve(undefined);
 						});
 					});
 				});
 				const largestPaint = new PerformanceObserver((list) => {
 					largestContentfulPaintMs = list.getEntries().at(-1)?.startTime ?? null;
 				});
-				const cutoff = window.setTimeout(ready.resolve, paintTimeoutMs);
+				cutoff.addEventListener('abort', ready.resolve, { once: true });
 				try {
 					largestPaint.observe({ type: 'largest-contentful-paint', buffered: true });
 					paint.observe({ type: 'paint', buffered: true });
 					await ready.promise;
-					firstContentfulPaintMs ??=
-						paint.takeRecords().find((entry) => entry.name === 'first-contentful-paint')
-							?.startTime ?? null;
 				} finally {
-					window.clearTimeout(cutoff);
+					cutoff.removeEventListener('abort', ready.resolve);
 					if (pendingFrame !== undefined) cancelAnimationFrame(pendingFrame);
-					paint.disconnect();
 					largestPaint.disconnect();
+					if (firstContentfulPaintMs === null) {
+						const queued = paint.takeRecords();
+						paint.disconnect();
+						firstContentfulPaintMs =
+							queued.find((entry) => entry.name === 'first-contentful-paint')?.startTime ?? null;
+					}
 				}
 				return new Promise((resolve, reject) => {
 					const observer = new PerformanceObserver((entryList) => {
