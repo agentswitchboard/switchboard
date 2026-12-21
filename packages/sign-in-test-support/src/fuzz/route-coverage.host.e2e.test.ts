@@ -56,6 +56,7 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 		{ endpointName: 'signMcpPortalCallerToken', serverOnly: true },
 		{ endpointName: 'signOrganizationStatement', serverOnly: true },
 		{ endpointName: 'signPersonLinkToken', serverOnly: true },
+		{ endpointName: 'signVaultAdminOperatorToken', serverOnly: true },
 		{ endpointName: 'verifyJWT', serverOnly: true },
 		{ endpointName: 'viewBackupCodes', serverOnly: true },
 	]);
