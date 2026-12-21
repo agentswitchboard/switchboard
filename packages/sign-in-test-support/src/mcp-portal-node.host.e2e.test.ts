@@ -49,7 +49,7 @@ it('uses live Sign-in keys, unlocks only armed calls and finishes approval over 
 		}
 		expect(central.requests).toHaveLength(before);
 	};
-	await refused('pcv1.synthetic');
+	await refused('pcv2.synthetic');
 	expect(keyReads()).toBe(0);
 	const forged = token.replace(/[.](.)(?=[^.]+$)/u, (_match, first: string) =>
 		first === 'a' ? '.b' : '.a',
@@ -110,7 +110,7 @@ it('uses live Sign-in keys, unlocks only armed calls and finishes approval over 
 	expect(events).toContain('notifications/progress');
 	expect(events).toContain('created LIN-7');
 	expect(events).not.toContain('private-poll');
-	expect(events).not.toContain('pcv1.');
+	expect(events).not.toContain('pcv2.');
 	expect(events).not.toContain(material.accessToken);
 	expect(nowMs()).toBeGreaterThan(expiresAt * 1000);
 	await refused(token);

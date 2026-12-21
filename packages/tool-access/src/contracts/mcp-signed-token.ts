@@ -25,7 +25,7 @@ export interface McpTokenVerifierOptions {
 	readonly jwksFetch?: FetchImplementation;
 }
 
-export type McpTokenVerification<Proof> =
+type SignatureVerification<Proof> =
 	| { readonly kind: 'verified'; readonly proof: Proof }
 	| {
 			readonly kind: 'refused';
@@ -35,11 +35,13 @@ export type McpTokenVerification<Proof> =
 				| 'invalid-claims'
 				| 'wrong-issuer'
 				| 'expired'
-				| 'issued-in-future'
-				| 'wrong-workspace'
-				| 'wrong-organization';
+				| 'issued-in-future';
 	  }
 	| { readonly kind: 'unavailable'; readonly reason: 'keys-unreachable' };
+
+export type McpTokenVerification<Proof> =
+	| SignatureVerification<Proof>
+	| { readonly kind: 'refused'; readonly reason: 'wrong-workspace' | 'wrong-organization' };
 
 class McpKeysUnavailable extends Error {}
 
@@ -48,13 +50,13 @@ class McpKeysUnavailable extends Error {}
 export function createMcpSignatureCheck<Claims extends { iss: string; exp: number; iat: number }>(
 	options: McpTokenVerifierOptions,
 	schema: z.ZodType<Claims>,
-): (token: string) => Promise<McpTokenVerification<Claims>> {
+): (token: string) => Promise<SignatureVerification<Claims>> {
 	const keys = createRemoteJWKSet(
 		options.jwksUrl,
 		options.jwksFetch === undefined ? {} : { [customFetch]: options.jwksFetch },
 	);
 	return async (token) => {
-		if (token.startsWith('pcv1.')) return { kind: 'refused', reason: 'wrong-token-type' };
+		if (token.startsWith('pcv2.')) return { kind: 'refused', reason: 'wrong-token-type' };
 		try {
 			const header = decodeProtectedHeader(token);
 			if (header.typ !== mcpTokenType || header.alg !== 'EdDSA')

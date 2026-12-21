@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import {
 	centralAccountRequestSchema,
 	derivePkceCodeChallengeS256,
-	encodeBase64Url,
 	generatePkceVerifier,
 	type CentralAccountRequest,
 } from '@agent-collaboration/tool-vault-core';
@@ -28,7 +27,7 @@ import {
 	type SignInDatabaseFactory,
 } from '../../../sign-in-core/dist/index.js';
 import {
-	syntheticKeyRing,
+	syntheticRootKeyRing,
 	syntheticUuidV7,
 	orgA as orgId,
 	alice,
@@ -40,11 +39,9 @@ const issuer = 'https://localhost:9000';
 const callbackPath = '/oauth/connectors/callback';
 const provider = 'https://auth.example.invalid';
 const now = epochMillisecondsSchema.parse(2_208_988_800_000);
-const keyRing = syntheticKeyRing(1);
-const { kekGen, kekId, keyMaterial } = keyRing.writeKey;
-const kekRingJson = JSON.stringify({
-	writeKey: { kekGen, kekId, key: encodeBase64Url(keyMaterial) },
-});
+const rootKeyRing = syntheticRootKeyRing(1);
+const rootKeyRingJson = JSON.stringify(rootKeyRing);
+const vaultEnvironment = 'node-test';
 const ceremonyId = syntheticUuidV7(701);
 const target = {
 	accountId,
@@ -96,11 +93,10 @@ async function signedInCookie(
 }
 
 async function begin(directory: string): Promise<{ state: string; challenge: string }> {
-	const vaults = openNodeOrgVaultDirectory({ directory, keyRing, nowMs: () => now });
+	const vaults = openNodeOrgVaultDirectory({ directory, rootKeyRing, vaultEnvironment });
 	try {
 		const vault = vaults.sessionFor(orgId);
 		if (!vault) throw new Error('Missing test organization');
-		expect((await vault.ensureBooted(now)).ok).toBe(true);
 		expect(
 			await vault.store.saveOAuthClient({
 				nowMs: now,
@@ -116,6 +112,7 @@ async function begin(directory: string): Promise<{ state: string; challenge: str
 				},
 			}),
 		).toEqual({ ok: true });
+		expect(vault.store.inspectOrgKeyLifecycle()).toEqual({ state: 'uninitialized' });
 		const pkceVerifier = generatePkceVerifier();
 		const result = await vault.store.createOAuthCeremony({
 			ceremonyId,
@@ -129,6 +126,11 @@ async function begin(directory: string): Promise<{ state: string; challenge: str
 			expiresAtMs: now + 60000,
 		});
 		if (!result.ok) throw new Error(result.reason);
+		expect(result.sealedState).toMatch(/^osv2[.]/u);
+		expect(vault.store.inspectOrgKeyLifecycle()).toMatchObject({
+			state: 'ready',
+			generations: [{ generationNumber: 1, status: 'active' }],
+		});
 		return {
 			state: result.sealedState,
 			challenge: await derivePkceCodeChallengeS256(pkceVerifier),
@@ -242,7 +244,8 @@ it.each(['connected', 'pending', 'wrong signature', 'private JWKS'] as const)(
 		let vaultNow: number = now;
 		const vault = createNodeVaultOAuthCallbackClient({
 			vaultDirectory: root,
-			kekRingJson,
+			rootKeyRingJson,
+			vaultEnvironment,
 			nowMs: () => vaultNow,
 			central: { kind: 'loopback', origin },
 			outbound: {
@@ -372,7 +375,7 @@ it.each(['connected', 'pending', 'wrong signature', 'private JWKS'] as const)(
 		expect(unexpected).toEqual([]);
 		await listener.close();
 		vault.close();
-		const reopened = openNodeOrgVaultDirectory({ directory: root, keyRing, nowMs: () => now });
+		const reopened = openNodeOrgVaultDirectory({ directory: root, rootKeyRing, vaultEnvironment });
 		onTestFinished(() => reopened.close());
 		const unlocked = await reopened.access.unlockForArmedDispatch(orgId, target);
 		const pending = reopened.sessionFor(orgId)?.store.listCeremoniesPendingCentralSync();

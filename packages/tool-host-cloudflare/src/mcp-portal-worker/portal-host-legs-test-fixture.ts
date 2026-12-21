@@ -16,7 +16,7 @@ import {
 } from '@agent-collaboration/tool-host-node';
 import {
 	createOrgVaultSession,
-	parseVaultKekRing,
+	parseRootKekRing,
 	type OrgVaultSession,
 	type VaultCredentialMaterial,
 } from '@agent-collaboration/tool-vault-core';
@@ -63,7 +63,8 @@ export interface SeedCredentialProps {
 
 export interface StartPortalHostLegProps {
 	readonly peers: ControlledPortalPeers;
-	readonly kekRingJson: string;
+	readonly rootKeyRingJson: string;
+	readonly vaultEnvironment: string;
 	/** Persisted Vault state for this leg; reused across restarts. */
 	readonly stateDirectory: string;
 	readonly waitIntervalMs: number;
@@ -113,7 +114,9 @@ function workerScripts(): Promise<PortalWorkerScripts> {
 function createPeerBackedNodeVault(props: StartPortalHostLegProps): NodeVaultDispatch {
 	return createNodeVaultDispatch({
 		vaultDirectory: props.stateDirectory,
-		kekRingJson: props.kekRingJson,
+		rootKeyRingJson: props.rootKeyRingJson,
+		vaultEnvironment: props.vaultEnvironment,
+		nowMs: () => props.peers.clock.nowMs(),
 		central: { kind: 'unix_socket', socketPath: props.peers.centralSocketPath },
 		outbound: {
 			fetch: async (url, init) => {
@@ -136,7 +139,7 @@ async function seedNodeVaultCredential(
 	props: StartPortalHostLegProps,
 	seed: SeedCredentialProps,
 ): Promise<void> {
-	const parsedRing = parseVaultKekRing(props.kekRingJson);
+	const parsedRing = parseRootKekRing(props.rootKeyRingJson);
 	if (!parsedRing.ok) throw new Error(parsedRing.reason);
 	const database = openNodeVaultSqliteDatabase({
 		filePath: nodeOrgVaultFilePath(props.stateDirectory, seed.orgId),
@@ -145,7 +148,8 @@ async function seedNodeVaultCredential(
 		await seedThroughSession(
 			createOrgVaultSession({
 				orgId: seed.orgId,
-				keyRing: parsedRing.keyRing,
+				rootKeyRing: parsedRing.ring,
+				vaultEnvironment: props.vaultEnvironment,
 				transactions: database.transactions,
 			}),
 			seed,
@@ -355,8 +359,6 @@ async function seedThroughSession(
 	session: OrgVaultSession,
 	seed: SeedCredentialProps,
 ): Promise<void> {
-	const boot = await session.ensureBooted(seed.nowMs);
-	if (!boot.ok) throw new Error(`boot refused: ${boot.reason}`);
 	const created = await session.store.createOAuthCeremony({
 		ceremonyId: seed.ceremonyId,
 		personId: seed.personId,
@@ -376,6 +378,7 @@ async function seedThroughSession(
 	});
 	if (!consumed.ok) throw new Error(consumed.reason);
 	const staged = await session.store.stageOAuthCeremonyResult({
+		nowMs: seed.nowMs,
 		ceremonyId: seed.ceremonyId,
 		material: seed.material,
 	});

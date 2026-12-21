@@ -2,7 +2,7 @@ import { exposedToolNameSchema, isMcpToolName } from '@agent-collaboration/tool-
 import { z } from 'zod';
 
 import { mcpScopeSchema } from '#tool-vault-core/vault-oauth-values';
-import type { VaultCredentialHealthProjection } from '#tool-vault-core/vault-sqlite-schema';
+import type { VaultCredentialHealthProjectionV2 } from '#tool-vault-core/vault-sqlite-v2-schema';
 export { mcpScopeSchema };
 
 import type {
@@ -313,7 +313,7 @@ export const centralAccountCredentialStates = ['active', 'degraded', 'reauthRequ
 export type CentralAccountCredentialState = (typeof centralAccountCredentialStates)[number];
 
 export function wireCredentialStateOfVaultProjection(
-	projection: VaultCredentialHealthProjection,
+	projection: VaultCredentialHealthProjectionV2,
 ): CentralAccountCredentialState {
 	switch (projection) {
 		case 'active':

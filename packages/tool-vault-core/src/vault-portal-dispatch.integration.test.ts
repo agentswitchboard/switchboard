@@ -1,3 +1,4 @@
+import { createMcpPortalCallerTokenVerifier } from '@agent-collaboration/tool-access/contracts';
 import type { VaultDispatchPort } from '@agent-collaboration/tool-host-core';
 import Database from 'better-sqlite3';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -5,17 +6,19 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { CanonicalIntent } from '#tool-vault-core/canonical-intent-digest';
 import {
 	CentralPortalRpcError,
+	createCentralPortalRpcClient,
 	type CentralPollDecisionReply,
 	type CentralSettledAmbiguity,
 } from '#tool-vault-core/central-portal-rpc-contracts';
-import { sealPollCapabilityV1 } from '#tool-vault-core/vault-capability-sealing';
+import type { RootKekRing } from '#tool-vault-core/root-kek-ring';
+import { sealPollCapabilityV2 } from '#tool-vault-core/vault-capability-v2-sealing';
 import {
 	createTestDispatch,
 	seedTestDispatchVault,
 } from '#tool-vault-core/vault-dispatch-test-ports';
-import type { VaultKekRing } from '#tool-vault-core/vault-kek-ring';
 import {
 	callerAuthenticationUnavailableMessage,
+	createVaultPortalDispatch,
 	pollCapabilityNotAcceptedMessage,
 } from '#tool-vault-core/vault-portal-dispatch';
 import {
@@ -31,18 +34,24 @@ import {
 	createTemporaryVaultFile,
 	orgA,
 	orgB,
-	syntheticKek,
-	syntheticKeyRing,
+	syntheticRootKeyRing,
+	vaultEnvironment,
 	syntheticUuidV7,
 	type TemporaryVaultFile,
 } from '#tool-vault-core/vault-store-test-fixture';
+
+import {
+	baseClaims,
+	createMcpTestIssuer,
+	issuedAt,
+} from '../../tool-access/src/contracts/mcp-token-test-fixture.js';
 
 /**
  * Vault dispatch on real Node SQLite, the real outbound guard and a real local upstream, with a
  * controlled Central peer speaking the merged `DEL-MP-1a` wire (`McpPortalRequest` /
  * `McpPortalReply`). Proves: B1 refusal with no effect, poll-capability authentication before
  * Central, canonical armed checks (org, operation, workspace, digest) before any credential
- * unlock, guarded dispatch with the `McpSettledAmbiguity` codes, reply relaying, and boot refusal
+ * unlock, guarded dispatch with the `McpSettledAmbiguity` codes, reply relaying, and key refusal
  * on a persisted store opened with the wrong KEK ring.
  */
 const nowMs = 1_800_000_000_000;
@@ -83,9 +92,13 @@ afterEach(() => {
 	vaultFile.dispose();
 });
 
-function dispatchWith(keyRing: VaultKekRing): VaultDispatchPort {
+function dispatchWith(
+	keyRing: RootKekRing,
+	orgVaults?: Parameters<typeof createTestDispatch>[0]['orgVaults'],
+): VaultDispatchPort {
 	return createTestDispatch({
-		keyRing,
+		rootKeyRing: keyRing,
+		...(orgVaults ? { orgVaults } : {}),
 		central,
 		upstream,
 		vaultFile,
@@ -129,17 +142,28 @@ async function armedFor(
 }
 
 async function capability(
-	keyRing: VaultKekRing = syntheticKeyRing(1),
-	overrides: { readonly expiresAtMs?: number; readonly operationId?: string } = {},
+	keyRing: RootKekRing = syntheticRootKeyRing(1),
+	overrides: {
+		readonly vaultEnvironment?: string;
+		readonly expiresAtMs?: number;
+		readonly operationId?: string;
+	} = {},
 ): Promise<string> {
-	return await sealPollCapabilityV1(keyRing, {
-		orgId: orgA,
-		workspaceId,
-		operationId: overrides.operationId ?? operationId,
-		principal: 'machine:01900000-0000-7000-8000-0000000000aa',
-		centralPollToken: pollToken,
-		expiresAtMs: overrides.expiresAtMs ?? nowMs + 600_000,
+	const sealed = await sealPollCapabilityV2({
+		keyRing,
+		vaultEnvironment: overrides.vaultEnvironment ?? vaultEnvironment,
+		nowMs: nowMs - 1,
+		centralExpiresAtMs: overrides.expiresAtMs ?? nowMs + 600_000,
+		payload: {
+			orgId: orgA,
+			workspaceId,
+			operationId: overrides.operationId ?? operationId,
+			principal: 'machine:01900000-0000-7000-8000-0000000000aa',
+			centralPollToken: pollToken,
+		},
 	});
+	if (!sealed.ok) throw new Error(sealed.reason);
+	return sealed.token;
 }
 
 async function poll(dispatch: VaultDispatchPort): ReturnType<VaultDispatchPort['pollDecision']> {
@@ -179,7 +203,7 @@ function ambiguousSettle(reason: CentralSettledAmbiguity): unknown {
 
 describe('Vault portal dispatch: pre-Stage-1 caller refusal (B1)', () => {
 	it('refuses listTools and evaluateAndStart unauthenticated with no Central, store or upstream effect', async () => {
-		const dispatch = dispatchWith(syntheticKeyRing(1));
+		const dispatch = dispatchWith(syntheticRootKeyRing(1));
 		const sealed = await capability();
 		await expect(
 			dispatch.listTools({ workspaceId, callerToken: 'eyJ.caller.jwt' }),
@@ -207,11 +231,149 @@ describe('Vault portal dispatch: pre-Stage-1 caller refusal (B1)', () => {
 	});
 });
 
+describe.each([
+	{ missing: 'root key ring', rootKeyRing: null, vaultEnvironment },
+	{ missing: 'vault environment', rootKeyRing: syntheticRootKeyRing(1), vaultEnvironment: null },
+])(
+	'Vault portal dispatch without a $missing',
+	({ missing, rootKeyRing, vaultEnvironment: environment }) => {
+		const claims = {
+			...baseClaims,
+			exp: issuedAt + 300,
+			sub: 'person:alice',
+			caller: { kind: 'person', person_id: 'alice' },
+			workspace_id: workspaceId,
+			aud: 'switchboard-mcp-portal',
+			token_profile: 'mcp-portal-caller',
+		};
+		const start = {
+			workspaceId,
+			toolName: 'linear__create_issue',
+			arguments: {},
+			operationKey: null,
+		};
+		let issuer: Awaited<ReturnType<typeof createMcpTestIssuer>>;
+		let callerToken: string;
+		beforeAll(async () => {
+			issuer = await createMcpTestIssuer();
+			callerToken = await issuer.sign(claims);
+		});
+
+		function unexpectedEffect(): never {
+			throw new Error(`Unexpected Vault or outbound access without a ${missing}`);
+		}
+		function dispatch(withVerifier: boolean = true): VaultDispatchPort {
+			return createVaultPortalDispatch({
+				rootKeyRing,
+				vaultEnvironment: environment,
+				...(withVerifier
+					? { callerTokenVerifier: createMcpPortalCallerTokenVerifier(issuer.options) }
+					: {}),
+				nowMs: () => nowMs,
+				central: createCentralPortalRpcClient(central.fetchCentral),
+				orgVaults: {
+					unlockForArmedDispatch: unexpectedEffect,
+					recordDispatchAudit: unexpectedEffect,
+				},
+				outbound: { dispatchMcpToolCall: unexpectedEffect },
+			});
+		}
+
+		it('lists tools through Central using the authenticated organization and workspace', async () => {
+			central.listResponder = () => ({
+				result: 'tools',
+				tools: [
+					{
+						exposedName: start.toolName,
+						attachmentId: syntheticUuidV7(40),
+						toolName: 'create_issue',
+						inputSchema: { type: 'object' },
+						loadingMode: 'direct',
+					},
+				],
+			});
+			expect(await dispatch().listTools({ workspaceId, callerToken })).toEqual({
+				kind: 'listed',
+				tools: [
+					{ name: start.toolName, description: 'create_issue', inputSchema: { type: 'object' } },
+				],
+			});
+			expect(central.requests).toEqual([
+				{
+					path: '/internal/mcp-portal',
+					entry: 'private-mcp-portal',
+					body: {
+						organizationId: claims.organization_id,
+						call: { operation: 'listTools', workspaceId, callerToken },
+					},
+				},
+			]);
+		});
+
+		it('refuses unauthenticated discovery and starts before revealing configuration availability', async () => {
+			const other = await createMcpTestIssuer();
+			const verified = dispatch();
+			const cases = [
+				{ port: dispatch(false), token: callerToken },
+				{ port: verified, token: await other.sign(claims) },
+				{
+					port: verified,
+					token: await issuer.sign({ ...claims, iat: issuedAt - 300, exp: issuedAt }),
+				},
+				{
+					port: verified,
+					token: await issuer.sign({ ...claims, workspace_id: syntheticUuidV7(99) }),
+				},
+				{ port: verified, token: await capability() },
+			];
+			await Promise.all(
+				cases.map(async ({ port, token }) => {
+					const refused = {
+						kind: 'refused',
+						code: 'unauthenticated',
+						message: token.startsWith('pcv2.')
+							? pollCapabilityNotAcceptedMessage
+							: callerAuthenticationUnavailableMessage,
+					};
+					expect(await port.listTools({ workspaceId, callerToken: token })).toEqual(refused);
+					expect(await port.evaluateAndStart({ ...start, callerToken: token })).toEqual(refused);
+				}),
+			);
+			expect(central.requests).toEqual([]);
+		});
+
+		it('refuses a verified start before Central can create an unpollable operation', async () => {
+			expect(await dispatch().evaluateAndStart({ ...start, callerToken })).toEqual({
+				kind: 'refused',
+				code: 'invalid_request',
+				message: 'MCP Portal request refused.',
+			});
+			expect(central.requests).toEqual([]);
+		});
+
+		it('refuses an otherwise valid poll as forged before contacting Central', async () => {
+			expect(await poll(dispatch())).toEqual({
+				decision: 'refused',
+				reason: 'poll_capability_forged',
+			});
+			expect(central.requests).toEqual([]);
+		});
+	},
+);
+
 describe('Vault portal dispatch: poll capability authentication', () => {
 	it.each([
 		{
 			name: 'forged',
-			make: async () => `${(await capability()).slice(0, -2)}AA`,
+			make: async () => {
+				const token = await capability();
+				return token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A');
+			},
+			reason: 'poll_capability_forged',
+		},
+		{
+			name: 'sealed in another environment',
+			make: async () => await capability(undefined, { vaultEnvironment: 'other' }),
 			reason: 'poll_capability_forged',
 		},
 		{
@@ -226,11 +388,11 @@ describe('Vault portal dispatch: poll capability authentication', () => {
 		},
 		{
 			name: 'sealed by a key the Vault does not hold',
-			make: async () => await capability({ writeKey: syntheticKek(9), readKeys: [] }),
-			reason: 'poll_capability_unknown_key_generation',
+			make: async () => await capability(syntheticRootKeyRing(9)),
+			reason: 'poll_capability_unknown_root_key',
 		},
 	])('refuses a $name capability before Central is reached', async ({ make, reason }) => {
-		const dispatch = dispatchWith(syntheticKeyRing(1));
+		const dispatch = dispatchWith(syntheticRootKeyRing(1));
 		const answer = await dispatch.pollDecision({
 			workspaceId,
 			operationId,
@@ -241,7 +403,7 @@ describe('Vault portal dispatch: poll capability authentication', () => {
 	});
 
 	it('sends McpPortalRequest pollDecision with org, operation and token from the capability only', async () => {
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual({
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toEqual({
 			decision: 'pending',
 		});
 		expect(central.requests).toEqual([
@@ -289,7 +451,7 @@ describe('Vault portal dispatch: McpPortalReply relaying', () => {
 		},
 	])('relays $name to the Portal without dispatching', async ({ reply, answer }) => {
 		central.pollResponder = () => reply;
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual(answer);
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toEqual(answer);
 		expect(upstream.requests).toHaveLength(0);
 		expect(settleRequests()).toEqual([]);
 	});
@@ -298,7 +460,9 @@ describe('Vault portal dispatch: McpPortalReply relaying', () => {
 		const armed = await armedFor(intentFor('/mcp'));
 		central.fetchCentral = async () =>
 			Response.json({ ...armed, dispatch: { ...armed.dispatch, backendKind: 'remote_mcp' } });
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).rejects.toThrow(CentralPortalRpcError);
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).rejects.toThrow(
+			CentralPortalRpcError,
+		);
 		expect(upstream.requests).toHaveLength(0);
 	});
 });
@@ -328,7 +492,9 @@ describe('Vault portal dispatch: reply operation correlation', () => {
 		},
 	])('refuses a $name poll reply that names another operation', async ({ reply }) => {
 		central.pollResponder = () => reply;
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).rejects.toThrow(CentralPortalRpcError);
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).rejects.toThrow(
+			CentralPortalRpcError,
+		);
 		expect(upstream.requests).toHaveLength(0);
 		expect(settleRequests()).toEqual([]);
 	});
@@ -336,7 +502,7 @@ describe('Vault portal dispatch: reply operation correlation', () => {
 	it('reports settle_unconfirmed when Central confirms a settle for another operation', async () => {
 		central.pollResponder = await armedFor(intentFor('/mcp')).then((armed) => () => armed);
 		central.settleResponder = () => ({ result: 'settled', operationId: otherOperationId });
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual({
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toEqual({
 			decision: 'ambiguous',
 			reason: 'settle_unconfirmed',
 		});
@@ -355,7 +521,7 @@ describe('Vault portal dispatch: armed value domains match Central mcp_values', 
 		central.pollResponder = await armedFor(intentFor('/mcp'), {
 			allowedHosts: thirtyThreeHosts,
 		}).then((armed) => () => armed);
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual({
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toEqual({
 			decision: 'refused',
 			reason: 'dispatch_refused:credential_dispatch_target_mismatch',
 		});
@@ -372,7 +538,7 @@ describe('Vault portal dispatch: armed value domains match Central mcp_values', 
 		},
 	])('dispatches $name', async ({ intent }) => {
 		central.pollResponder = await armedFor(intent).then((armed) => () => armed);
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toMatchObject({
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toMatchObject({
 			decision: 'completed',
 		});
 	});
@@ -383,7 +549,7 @@ describe('Vault portal dispatch: armed value domains match Central mcp_values', 
 			...armed,
 			dispatch: { ...armed.dispatch, armedDeadline: '2027-01-15T08:01:00.123456789+00:00' },
 		});
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toMatchObject({
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toMatchObject({
 			decision: 'completed',
 		});
 	});
@@ -430,7 +596,9 @@ describe('Vault portal dispatch: armed value domains match Central mcp_values', 
 		const armed = await arm();
 		// Answered raw: the controlled Central validates its own replies and would refuse to send it.
 		central.fetchCentral = async () => Response.json(armed);
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).rejects.toThrow(CentralPortalRpcError);
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).rejects.toThrow(
+			CentralPortalRpcError,
+		);
 		expect(upstream.requests).toHaveLength(0);
 		expect(auditOutcomes()).toEqual([]);
 	});
@@ -441,7 +609,7 @@ describe('Vault portal dispatch: armed dispatch', () => {
 		const armed = await armedFor(intentFor('/mcp'));
 		expect(armed.dispatch.backendKind).toBe('remoteMcp');
 		central.pollResponder = () => armed;
-		const answer = await poll(dispatchWith(syntheticKeyRing(1)));
+		const answer = await poll(dispatchWith(syntheticRootKeyRing(1)));
 		const result = { content: [{ type: 'text', text: 'created LIN-7' }] };
 		expect(answer).toEqual({ decision: 'completed', result });
 		expect(upstream.requests).toEqual([
@@ -511,7 +679,7 @@ describe('Vault portal dispatch: armed dispatch', () => {
 	])('refuses $name before the credential leaves Vault', async ({ arm, reason }) => {
 		const armed = await arm();
 		central.pollResponder = () => armed;
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual({
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toEqual({
 			decision: 'refused',
 			reason,
 		});
@@ -527,7 +695,7 @@ describe('Vault portal dispatch: armed dispatch', () => {
 		'settles $path as networkError without following or buffering past 256 KB',
 		async ({ path, reason, audit }) => {
 			central.pollResponder = await armedFor(intentFor(path)).then((armed) => () => armed);
-			await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual({
+			await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toEqual({
 				decision: 'ambiguous',
 				reason,
 			});
@@ -539,7 +707,7 @@ describe('Vault portal dispatch: armed dispatch', () => {
 
 	it('settles a hung upstream as vaultFetchTimeout when the 45s deadline fires', async () => {
 		central.pollResponder = await armedFor(intentFor('/hang')).then((armed) => () => armed);
-		const answer = poll(dispatchWith(syntheticKeyRing(1)));
+		const answer = poll(dispatchWith(syntheticRootKeyRing(1)));
 		await upstream.hangReached;
 		// The dispatch asked for exactly the contract bound; the abort below stands in for it firing.
 		expect(requestedDeadlinesMs).toEqual([contractDispatchTimeoutMs]);
@@ -551,7 +719,7 @@ describe('Vault portal dispatch: armed dispatch', () => {
 	it('refuses a pinned host that resolves to a private address without sending, settling networkError', async () => {
 		resolvedAddresses = ['10.0.0.5'];
 		central.pollResponder = await armedFor(intentFor('/mcp')).then((armed) => () => armed);
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual({
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toEqual({
 			decision: 'refused',
 			reason: 'dispatch_refused:private_resolved_address',
 		});
@@ -562,14 +730,28 @@ describe('Vault portal dispatch: armed dispatch', () => {
 	it('reports ambiguous when Central refuses a late settle', async () => {
 		central.pollResponder = await armedFor(intentFor('/mcp')).then((armed) => () => armed);
 		central.settleResponder = () => ({ result: 'refused', reason: { kind: 'alreadyAmbiguous' } });
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual({
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toEqual({
 			decision: 'ambiguous',
 			reason: 'settle_refused:alreadyAmbiguous',
 		});
 	});
 
+	it('settles a missing root ring without an upstream call or audit row', async () => {
+		central.pollResponder = await armedFor(intentFor('/mcp')).then((armed) => () => armed);
+		const dispatch = dispatchWith(syntheticRootKeyRing(1), {
+			unlockForArmedDispatch: async () => ({ ok: false, reason: 'root_key_ring_unavailable' }),
+			recordDispatchAudit: async () => 'root_key_ring_unavailable',
+		});
+		expect(await poll(dispatch)).toEqual({
+			decision: 'refused',
+			reason: 'dispatch_refused:credential_root_key_ring_unavailable',
+		});
+		expect(upstream.requests).toHaveLength(0);
+		expect(auditOutcomes()).toEqual([]);
+		expect(settleRequests()).toEqual([ambiguousSettle('portalDropped')]);
+	});
 	it('refuses to unlock a persisted store reopened with the wrong KEK ring', async () => {
-		const wrongRing: VaultKekRing = { writeKey: syntheticKek(1, 42), readKeys: [] };
+		const wrongRing: RootKekRing = syntheticRootKeyRing(1, 42);
 		central.pollResponder = await armedFor(intentFor('/mcp')).then((armed) => () => armed);
 		await expect(
 			dispatchWith(wrongRing).pollDecision({
@@ -579,11 +761,12 @@ describe('Vault portal dispatch: armed dispatch', () => {
 			}),
 		).resolves.toEqual({
 			decision: 'refused',
-			reason: 'dispatch_refused:credential_vault_boot_refused',
+			reason: 'dispatch_refused:credential_org_key_unavailable',
 		});
 		expect(upstream.requests).toHaveLength(0);
-		expect(auditOutcomes()).toEqual([]);
-		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toMatchObject({
+		expect(auditOutcomes()).toEqual(['error']);
+		expect(settleRequests()).toEqual([ambiguousSettle('portalDropped')]);
+		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toMatchObject({
 			decision: 'completed',
 		});
 	});

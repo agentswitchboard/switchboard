@@ -1,68 +1,97 @@
-import { eq } from 'drizzle-orm';
-import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
-
-import type { VaultKekRing } from '#tool-vault-core/vault-kek-ring';
 import {
-	vaultKekCommitFloor,
-	vaultKekCommitFloorSlot,
-	type VaultSqliteSchema,
-} from '#tool-vault-core/vault-sqlite-schema';
-
-/**
- * The one storage seam the Vault lifecycle store needs: a synchronous SQLite transaction over
- * the Drizzle Vault schema. Cloudflare composes it from Durable Object SQLite
- * (`storage.transactionSync`); Node composes it from `better-sqlite3` (`./node-sqlite`).
- *
- * WebCrypto is asynchronous and SQLite transactions here are synchronous, so the store seals or
- * opens envelopes outside a transaction and then commits with a conditional write that
- * re-checks every fence it read (generation, version, lease, envelope bytes).
- */
-export type VaultSqliteDatabase = BaseSQLiteDatabase<'sync', unknown, VaultSqliteSchema>;
+	ensureActiveOrgKeyForWrite,
+	resolveStoredOrgKey,
+	type OrgKeyStoreContext,
+	type VaultSqliteDatabaseV2,
+} from '#tool-vault-core/org-key-lifecycle-store';
+import type { OrgKeyResolver, OrgKeyResolveResult } from '#tool-vault-core/org-key-resolver';
+import type { RootKekRing } from '#tool-vault-core/root-kek-ring';
+import {
+	openVaultEnvelopeV2,
+	unpackVaultEnvelopeV2,
+	type VaultEnvelopeBindingV2,
+} from '#tool-vault-core/vault-envelope-v2-crypto';
+import type { RootKeyWrapperPort } from '#tool-vault-core/vault-root-wrapper-port';
 
 export interface VaultSqliteTransactionPort {
-	/** Runs `work` in one SQLite transaction; a throw rolls the whole transaction back. */
-	runInTransaction<Result>(work: (database: VaultSqliteDatabase) => Result): Result;
+	/** Adapters pass this same per-org connection to every transaction to preserve resolver scope. */
+	readonly database: VaultSqliteDatabaseV2;
+	/** Throwing rolls back the transaction. */
+	runInTransaction<Result>(work: (database: VaultSqliteDatabaseV2) => Result): Result;
 }
-
-/** Everything a lifecycle operation runs against: one organization's Vault and its key ring. */
 export interface VaultStoreContext {
 	readonly orgId: string;
-	readonly keyRing: VaultKekRing;
+	readonly vaultEnvironment: string;
+	readonly rootKeyRing: RootKekRing;
+	readonly rootWrapper: RootKeyWrapperPort;
+	readonly resolver: OrgKeyResolver;
 	readonly transactions: VaultSqliteTransactionPort;
 }
+export type OrgKeyFailureReason = Extract<OrgKeyResolveResult, { ok: false }>['reason'];
+export type OrgKeyUnavailableFailure = {
+	readonly ok: false;
+	readonly reason: 'org_key_unavailable';
+	readonly keyFailure: OrgKeyFailureReason;
+};
+export type VaultWriterFailure =
+	| { readonly ok: false; readonly reason: 'stale_writer' | 'org_mismatch' | 'invalid_identifier' }
+	| OrgKeyUnavailableFailure;
 
-/** Refusal shared by every envelope write: the writer's key is older than the commit floor. */
-export type VaultWriterRefusal = 'vault_not_booted' | 'stale_writer';
+export function toOrgKeyStoreContext(context: VaultStoreContext): OrgKeyStoreContext {
+	const { orgId, vaultEnvironment, rootWrapper, resolver, transactions } = context;
+	return {
+		orgId,
+		vaultEnvironment,
+		rootWrapper,
+		resolver,
+		database: transactions.database,
+		transactionSync: <Result>(work: () => Result): Result => transactions.runInTransaction(work),
+	};
+}
+export async function resolveActiveOrgKeyForWrite(
+	context: VaultStoreContext,
+	nowMs: number,
+): Promise<Extract<OrgKeyResolveResult, { ok: true }> | VaultWriterFailure> {
+	const result = await ensureActiveOrgKeyForWrite({ ...toOrgKeyStoreContext(context), nowMs });
+	if (result.ok) return result;
+	const { reason } = result;
+	if (reason === 'stale_writer' || reason === 'org_mismatch' || reason === 'invalid_identifier')
+		return { ok: false, reason };
+	return { ok: false, reason: 'org_key_unavailable', keyFailure: reason };
+}
+
+export async function openStoredEnvelopeV2(
+	context: VaultStoreContext,
+	props: {
+		readonly binding: VaultEnvelopeBindingV2;
+		readonly envelopeBytes: Uint8Array;
+		readonly expectedOrgKeyGeneration: number | null;
+	},
+): Promise<Awaited<ReturnType<typeof openVaultEnvelopeV2>> | OrgKeyUnavailableFailure> {
+	// A damaged header must never select the key or masquerade as an unavailable key.
+	const header = unpackVaultEnvelopeV2(props.envelopeBytes);
+	if (
+		header === null ||
+		props.expectedOrgKeyGeneration === null ||
+		header.orgKeyGeneration !== props.expectedOrgKeyGeneration
+	)
+		return { ok: false, reason: 'malformed' };
+	const resolved = await resolveStoredOrgKey(
+		toOrgKeyStoreContext(context),
+		props.expectedOrgKeyGeneration,
+	);
+	if (!resolved.ok)
+		return { ok: false, reason: 'org_key_unavailable', keyFailure: resolved.reason };
+	return await openVaultEnvelopeV2({
+		orgKey: resolved.key,
+		binding: props.binding,
+		envelopeBytes: props.envelopeBytes,
+	});
+}
 
 /** UTC RFC 3339 text for the store's TEXT timestamps; the caller always supplies the time. */
 export function vaultTimestamp(epochMs: number): string {
 	return new Date(epochMs).toISOString();
-}
-
-export function readCommitFloorRow(
-	database: VaultSqliteDatabase,
-): typeof vaultKekCommitFloor.$inferSelect | undefined {
-	return database
-		.select()
-		.from(vaultKekCommitFloor)
-		.where(eq(vaultKekCommitFloor.singletonSlot, vaultKekCommitFloorSlot))
-		.get();
-}
-
-/**
- * Checked inside every transaction that writes an envelope: a writer whose key generation is
- * below `kek_commit_floor_generation` must not commit, so a stale instance still holding the
- * old ring can never add rows the rotation sweep has already passed.
- */
-export function refuseWriterBelowCommitFloor(
-	database: VaultSqliteDatabase,
-	writeKekGen: number,
-): VaultWriterRefusal | null {
-	const floor = readCommitFloorRow(database);
-	if (floor === undefined) {
-		return 'vault_not_booted';
-	}
-	return writeKekGen < floor.kekCommitFloorGeneration ? 'stale_writer' : null;
 }
 
 /** Sorted, lower-cased, de-duplicated host list: the one form hints and payloads are compared in. */

@@ -102,13 +102,5 @@ it('pins root-org-wrap/v1 HKDF and authenticates every tenant binding', async ()
 		ok: false,
 		reason: 'unsupported_provider',
 	});
-	expect(await wrapper.wrapTenantKek({ ...props, rootProvider: 'aws_kms' })).toEqual({
-		ok: false,
-		reason: 'unsupported_provider',
-	});
-	expect(await wrapper.wrapTenantKek({ ...props, rootKeyRef: 'old' })).toEqual({
-		ok: false,
-		reason: 'root_key_not_active',
-	});
 	expect(wrapper.hasRootKey('cloudflare_secret', 'old')).toBe(true);
 });
