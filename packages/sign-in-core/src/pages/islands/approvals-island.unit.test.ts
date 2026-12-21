@@ -153,29 +153,37 @@ it('for a person with no enrolled passkey, one press opens the step-up dialog on
 	expect(document.querySelector('[data-sb-step-up-switch="passkey"]')).toBeNull();
 });
 
-it('for a person with an enrolled passkey and WebAuthn, the press arms the button into Confirm with passkey and sends nothing yet', async () => {
-	// Arrange
-	const central = standInCentral({ views: [], sessionApproval: stepUpThenDecided });
-	await renderApprovalsIsland({ central, hasEnrolledPasskey: true, webAuthnAvailable: true });
-	const { approvalId } = admissionApproval;
-	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+it.each([undefined, 120_000])(
+	'arms Confirm with passkey without a request anchor even with %s ms remaining',
+	async (remainingMs) => {
+		// Arrange
+		const central = standInCentral({ views: [], sessionApproval: stepUpThenDecided });
+		await renderApprovalsIsland({
+			central,
+			hasEnrolledPasskey: true,
+			webAuthnAvailable: true,
+			...(remainingMs === undefined ? {} : { remainingMs }),
+		});
+		const { approvalId } = admissionApproval;
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
-	// Act
-	await click(cardButton(approvalId, 'Approve admission'));
+		// Act
+		await click(cardButton(approvalId, 'Approve admission'));
 
-	// Assert: arming first, then the armed passkey label; no decision is sent and no dialog opens.
-	expect(cardButton(approvalId, 'Approve admission')?.getAttribute('data-sb-confirm-phase')).toBe(
-		'arming',
-	);
-	await React.act(async () => {
-		vi.advanceTimersByTime(500);
-	});
-	expect(
-		cardButton(approvalId, 'Confirm with passkey')?.getAttribute('data-sb-confirm-phase'),
-	).toBe('armed');
-	expect(decisionLinks(central)).toEqual([]);
-	expect(document.querySelector('[data-sb-step-up-dialog]')).toBeNull();
-});
+		// Assert: arming first, then the armed passkey label; no decision is sent and no dialog opens.
+		expect(cardButton(approvalId, 'Approve admission')?.getAttribute('data-sb-confirm-phase')).toBe(
+			'arming',
+		);
+		await React.act(async () => {
+			vi.advanceTimersByTime(500);
+		});
+		expect(
+			cardButton(approvalId, 'Confirm with passkey')?.getAttribute('data-sb-confirm-phase'),
+		).toBe('armed');
+		expect(decisionLinks(central)).toEqual([]);
+		expect(document.querySelector('[data-sb-step-up-dialog]')).toBeNull();
+	},
+);
 
 it('treats a stub localStorage as unavailable for drafts and placement', () => {
 	vi.stubGlobal('localStorage', {});

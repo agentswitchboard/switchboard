@@ -192,7 +192,6 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	const { organizationId, personLink, onWaitingCountChange, focusedApprovalId } = props;
 	const shared = usePersonLinkStore();
 	const now = props.now ?? Date.now;
-	const [fallbackStepUpAnchorMs] = useState(now);
 	const stepUpLapsedGeneration = useSyncExternalStore(
 		shared ? shared.subscribe : noopSubscribe,
 		() => shared?.getSnapshot().stepUpLapsedGeneration ?? 0,
@@ -252,8 +251,9 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 
 	const freshness = useApprovalStepUpFreshness({
 		scopeKey: organizationId,
-		initialRemainingMs: props.initialStepUpRemainingMs,
-		initialAnchorMs: props.initialStepUpAnchorMs ?? fallbackStepUpAnchorMs,
+		initialRemainingMs:
+			props.initialStepUpAnchorMs === undefined ? undefined : props.initialStepUpRemainingMs,
+		initialAnchorMs: props.initialStepUpAnchorMs ?? 0,
 		deadlineTickMs: deadlineTick,
 		stepUpLapsedGeneration,
 		hasPasskeyConfirmation: props.sessionApprovalFactors?.confirmPasskey !== undefined,

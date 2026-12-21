@@ -485,7 +485,9 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 						}),
 					),
 				);
-				if (answer.kind === 'signed-in-app') stepUpAnchors.set(answer, requestStartedAtMs);
+				// Concurrent loaders share one answer. Only the first request starts its freshness window.
+				if (answer.kind === 'signed-in-app' && !stepUpAnchors.has(answer))
+					stepUpAnchors.set(answer, requestStartedAtMs);
 				if (disposed || abortController.signal.aborted) return { kind: 'refused' };
 				if (answer.kind === 'signed-in-app' && !session) session = start(answer.navigation);
 				if (

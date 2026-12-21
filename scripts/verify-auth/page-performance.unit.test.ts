@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	observePagePerformance,
@@ -369,6 +369,71 @@ function createFakeObservedPage(options: {
 	};
 	return { page, emitter };
 }
+
+describe('browser paint observation', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	it.each([
+		{ delivery: 'split', expected: 42 },
+		{ delivery: 'silent', expected: null },
+	])('collects FCP with $delivery paint notifications', async ({ delivery, expected }) => {
+		vi.useFakeTimers();
+		const disconnected = vi.fn();
+		class NavigationTiming {
+			responseStart = 12;
+			domContentLoadedEventEnd = 25;
+			loadEventEnd = 40;
+		}
+		class Observer {
+			private active = true;
+			private type = '';
+			constructor(private readonly notify: (list: { getEntries(): readonly unknown[] }) => void) {}
+			observe({ type, buffered }: PerformanceObserverInit): void {
+				this.type = type ?? '';
+				if (!buffered) return;
+				if (type === 'navigation') this.notify({ getEntries: () => [new NavigationTiming()] });
+				if (type !== 'paint' || delivery === 'silent') return;
+				this.notify({ getEntries: () => [{ name: 'first-paint', startTime: 10 }] });
+				setTimeout(() => {
+					if (this.active)
+						this.notify({ getEntries: () => [{ name: 'first-contentful-paint', startTime: 42 }] });
+				}, 50);
+			}
+			takeRecords(): readonly unknown[] {
+				return [];
+			}
+			disconnect(): void {
+				this.active = false;
+				if (this.type === 'paint') disconnected();
+			}
+		}
+		vi.stubGlobal('PerformanceObserver', Observer);
+		vi.stubGlobal('PerformanceNavigationTiming', NavigationTiming);
+		vi.stubGlobal('window', globalThis);
+		vi.stubGlobal('document', { querySelectorAll: () => [] });
+		vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+			setTimeout(() => callback(65), 1),
+		);
+		vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+		const route = '/sign-in';
+		const { page } = createFakeObservedPage({ url: origin + route, contentType: 'text/html' });
+		page.evaluate = (evaluate, timeoutMs) => evaluate(timeoutMs);
+
+		const sample = observePagePerformance({ page, origin, route, timeoutMs: 100 });
+		await vi.advanceTimersByTimeAsync(49);
+		expect(disconnected).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(51);
+		expect(disconnected).toHaveBeenCalledTimes(1);
+		expect(vi.getTimerCount()).toBe(0);
+		expect(await sample).toMatchObject({
+			kind: 'measured',
+			metrics: { firstContentfulPaintMs: expected },
+		});
+	});
+});
 
 describe('page performance observation guards', () => {
 	it('fails when an in-flight JS chunk never settles before cutoff so it cannot pass a tight budget', async () => {

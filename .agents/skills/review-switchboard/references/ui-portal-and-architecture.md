@@ -157,7 +157,7 @@ Trace approval cards, raw `title` and command text through `composer-proxy` to t
 **`UI-APPROVALS-HONESTY`**
 
 - **Trigger:** A diff touches approval queue rows, the approval reader or its decided-card grace, session approvals (`sessionAdmission`), step-up action copy, or `packages/sign-in-core/src/pages/islands/approval-step-up-freshness.ts`.
-- **Check:** Action copy follows `resolveSessionActionStepUpMode`: `immediate`, `armed-confirm` (step-up fresh, so no passkey prompt) or `armed-passkey` (absent, stale or lapsed). `sessionAdmission` rows show a short, untruncated Session ID. Expiry reads as time left, never an age-like bare duration. Waiting lists only waiting requests; decided-reader grace is never queue membership.
+- **Check:** Action copy follows `resolveSessionActionStepUpMode`: `immediate`, `armed-confirm` (step-up fresh, so no passkey prompt) or `armed-passkey` (absent, stale or lapsed). `sessionAdmission` rows show a short, untruncated Session ID. Expiry reads as time left, never an age-like bare duration. In the workbench queue (`ApprovalsWorkbenchPanel`), Waiting lists only waiting requests; decided-reader grace is never queue membership (`M2ApprovalsInboxView` Waiting-tab grace via `use-decided-approval-grace.ts` is the documented legacy exception).
 - **Source:** `approval-step-up-freshness.ts`; `REVIEW.md` "Sensitive data and UI state"; #156 and #157.
 - **Insufficient:** A text assertion in one freshness state. Require fresh and stale frames or cases, and a queue check after a decision.
 - **Retire:** When browser tests assert the copy for all three modes and Waiting membership after a decision.
