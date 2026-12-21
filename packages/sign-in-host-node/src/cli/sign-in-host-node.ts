@@ -1,20 +1,34 @@
 #!/usr/bin/env node
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import process from 'node:process';
 import { PassThrough } from 'node:stream';
 import { parseArgs } from 'node:util';
 
+import { createOrganizationRosterOperations } from '@agent-collaboration/sign-in-core';
+import {
+	createProviderRequestState,
+	createSignInProvider,
+} from '@agent-collaboration/sign-in-core/better-auth';
 import { z } from 'zod';
 
+import { createCentralUnixTransport } from '#sign-in-host-node/central-unix-transport';
 import {
 	loadSignInSettings,
 	signInIssuePaths,
 	type SignInDiagnosticPaths,
 } from '#sign-in-host-node/cli/load-sign-in-settings';
+import { openNodeSignInDatabase } from '#sign-in-host-node/sign-in-database';
 import {
+	createNodeSignInConfiguration,
 	nodeSignInSettingsSchema,
 	startNodeSignInHost,
 	type NodeSignInHost,
 } from '#sign-in-host-node/sign-in-node-host';
+import {
+	isPrivateSocketDirectory,
+	pinPasskeyRelyingPartyId,
+} from '#sign-in-host-node/sign-in-startup-guards';
 
 function writeFailure(error: string, paths: SignInDiagnosticPaths, exitCode: 1 | 2): void {
 	process.stderr.write(`${JSON.stringify({ error, paths })}\n`, (): never =>
@@ -24,7 +38,12 @@ function writeFailure(error: string, paths: SignInDiagnosticPaths, exitCode: 1 |
 
 function parseConfigPath(args: readonly string[]): string | undefined {
 	const [command, ...options] = args;
-	if (command !== 'serve') return undefined;
+	if (
+		command !== 'serve' &&
+		command !== 'backfill-organization-roster' &&
+		command !== 'verify-organization-roster-completeness'
+	)
+		return undefined;
 	try {
 		const parsed = parseArgs({
 			args: options,
@@ -48,13 +67,79 @@ function rejectedSettingsPaths(settings: unknown): SignInDiagnosticPaths {
 	}
 }
 
+async function runRosterCommand(
+	command: 'backfill-organization-roster' | 'verify-organization-roster-completeness',
+	configPath: string,
+): Promise<void> {
+	const loaded = await loadSignInSettings(configPath);
+	if (loaded.kind === 'refused') return writeFailure(loaded.error, loaded.paths, 2);
+	const parsed = nodeSignInSettingsSchema.safeParse(loaded.settings);
+	if (!parsed.success)
+		return writeFailure('invalid-configuration', signInIssuePaths(parsed.error), 2);
+	const settings = parsed.data;
+	if (!(await isPrivateSocketDirectory(settings.centralSocketPath)))
+		return writeFailure('central-socket-directory-refused', [['centralSocketPath']], 2);
+	// A mistyped state directory must not create an empty database and pass the audit.
+	const file = await stat(join(settings.stateDirectory, 'sign-in.sqlite')).catch(() => undefined);
+	if (!file?.isFile() || file.size === 0) return writeFailure('database-error', [], 1);
+	if (!(await pinPasskeyRelyingPartyId(settings.stateDirectory, settings.configuration.issuer)))
+		return writeFailure('passkey-relying-party-changed', [], 2);
+	const opened = await openNodeSignInDatabase({ stateDirectory: settings.stateDirectory });
+	if (opened.kind === 'unavailable') return writeFailure(opened.reason, [], 1);
+	try {
+		const configuration = createNodeSignInConfiguration({
+			settings,
+			database: opened.database,
+			log: () => undefined,
+		});
+		const operations = createOrganizationRosterOperations({
+			...configuration,
+			transport: createCentralUnixTransport(settings.centralSocketPath),
+			native: (deadlines) =>
+				createSignInProvider({
+					...configuration,
+					platform: { ...configuration.platform, deadlines },
+					authority: { kind: 'public' },
+					requestState: createProviderRequestState(),
+				}).api,
+		});
+		const result =
+			command === 'backfill-organization-roster'
+				? await operations.backfillOrganizationRoster()
+				: await operations.verifyOrganizationRosterCompleteness();
+		const incomplete =
+			'failed' in result
+				? result.failed.length > 0
+				: result.missingFromRoster.length > 0 ||
+					result.digestErrors.length > 0 ||
+					result.rosterErrors.length > 0;
+		process.stdout.write(`${JSON.stringify(result)}\n`);
+		process.exitCode = incomplete ? 1 : 0;
+	} finally {
+		opened.database.close();
+	}
+}
+
 async function runSignInHost(args: readonly string[]): Promise<void> {
 	if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
-		process.stdout.write('Usage: sign-in-host-node serve --config <sign-in.jsonc>\n');
+		process.stdout.write(
+			'Usage: sign-in-host-node <serve|backfill-organization-roster|verify-organization-roster-completeness> --config <sign-in.jsonc>\n',
+		);
 		return;
 	}
 	const configPath = parseConfigPath(args);
 	if (configPath === undefined) return writeFailure('invalid-arguments', [], 2);
+	const command = args[0];
+	if (
+		command === 'backfill-organization-roster' ||
+		command === 'verify-organization-roster-completeness'
+	) {
+		return runRosterCommand(command, configPath).catch((error: unknown) => {
+			if (error instanceof z.ZodError)
+				return writeFailure('invalid-configuration', signInIssuePaths(error), 2);
+			return writeFailure('roster-operation-unavailable', [], 1);
+		});
+	}
 
 	let host: NodeSignInHost | undefined;
 	let stopping = false;

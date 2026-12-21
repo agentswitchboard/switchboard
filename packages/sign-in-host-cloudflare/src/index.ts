@@ -1,10 +1,15 @@
 /// <reference types="../worker-configuration.gen.d.ts" preserve="true" />
 
 import {
+	createOrganizationRosterOperations,
+	type OrganizationRosterBackfill,
+	type OrganizationRosterCompleteness,
 	runAuthorizationRevisionBackfill,
 	scrubSignInSpanRoute,
 } from '@agent-collaboration/sign-in-core';
 import {
+	createProviderRequestState,
+	createSignInProvider,
 	createSignInHttpHandler,
 	createSignInManagementBinding,
 	readSignInJwksResponse,
@@ -24,8 +29,33 @@ export * from '#sign-in-host-cloudflare/pq-crypto-adapter';
 export { OperatorTokenIssuer } from '#sign-in-host-cloudflare/operator-token-issuer-entrypoint';
 export { AuthBff } from '#sign-in-host-cloudflare/auth-bff-entrypoint';
 
+function workerRosterOperations(
+	env: AuthWorkerEnv,
+): ReturnType<typeof createOrganizationRosterOperations> {
+	const configuration = signInWorkerConfiguration(env);
+	return createOrganizationRosterOperations({
+		...configuration,
+		transport: { fetch: (request) => env.CENTRAL.fetch(request) },
+		native: (deadlines) =>
+			createSignInProvider({
+				...configuration,
+				platform: { ...configuration.platform, deadlines },
+				authority: { kind: 'public' },
+				requestState: createProviderRequestState(),
+			}).api,
+	});
+}
+
 /** Only the named service binding can reach agent management; the public fetch handler exposes no RPC route. */
 export class AgentClientManagement extends WorkerEntrypoint<AuthWorkerEnv> {
+	async backfillOrganizationRoster(): Promise<OrganizationRosterBackfill> {
+		return workerRosterOperations(this.env).backfillOrganizationRoster();
+	}
+
+	async verifyOrganizationRosterCompleteness(): Promise<OrganizationRosterCompleteness> {
+		return workerRosterOperations(this.env).verifyOrganizationRosterCompleteness();
+	}
+
 	/** Option D's deploy step: run once right after each deploy. There is no cron (owner, 12 Nov);
 	 * a fenced write that meets a missing fence backfills its own organizations and retries once. */
 	async backfillAuthorizationRevisions(): ReturnType<typeof runAuthorizationRevisionBackfill> {

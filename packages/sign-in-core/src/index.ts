@@ -35,6 +35,7 @@ export * from '#sign-in-core/organizations/person-organization-context';
 export * from '#sign-in-core/organizations/invitation-view';
 export * from '#sign-in-core/organizations/checked-read-transitions';
 export * from '#sign-in-core/organizations/organization-key-change';
+export * from '#sign-in-core/organizations/organization-roster-backfill';
 export * from '#sign-in-core/organizations/organization-fleet-call';
 export * from '#sign-in-core/organizations/organization-central-recovery';
 export * from '#sign-in-core/organizations/organization-stamp-renewal';
