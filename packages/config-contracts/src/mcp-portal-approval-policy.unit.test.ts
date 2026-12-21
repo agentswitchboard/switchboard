@@ -3,11 +3,9 @@ import {
 	mcpPortalCallRequiresApproval,
 	resolveMcpPortalProfile,
 } from '@agent-collaboration/tool-access/authorization';
-import { type McpPortalConfig } from '@agent-collaboration/tool-host-node';
 import { describe, expect, it } from 'vitest';
 
 const portalConfig = {
-	agents: { shravan: { credentialVersion: 1, profile: 'builder' } },
 	profiles: {
 		builder: {
 			namespaces: {
@@ -21,8 +19,7 @@ const portalConfig = {
 			},
 		},
 	},
-	schemaVersion: 1,
-} satisfies McpPortalConfig;
+} satisfies Parameters<typeof resolveMcpPortalProfile>[0];
 
 describe('mcpPortalCallRequiresApproval', () => {
 	const profile = resolveMcpPortalProfile(portalConfig, 'builder');

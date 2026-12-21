@@ -1,10 +1,9 @@
 import { fileURLToPath } from 'node:url';
 
+import { compileOAuthPolicy, loadJsonConfigFile } from '@agent-collaboration/config-contracts';
 import { describe, expect, it } from 'vitest';
 
-import { getGooglePolicyCatalog } from '../../oauth-broker/src/google/google-policy-catalog.js';
-import { loadJsonConfigFile } from './json-config-file.js';
-import { compileOAuthPolicy } from './oauth-tool-portal-config.js';
+import { getGooglePolicyCatalog } from './google-policy-catalog.js';
 
 const configurationExamplesDirectory = fileURLToPath(
 	new URL('./test-fixtures/configuration-examples/', import.meta.url),
