@@ -105,3 +105,56 @@ it('anchors cold documents at navigation start and SPA answers before their fetc
 		history.destroy();
 	}
 });
+
+it('keeps the first request anchor when two SPA loaders share an in-flight approvals fetch', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	vi.stubGlobal('scrollTo', vi.fn());
+	let now = 30_000;
+	vi.spyOn(Date, 'now').mockImplementation(() => now);
+	const requested = Promise.withResolvers<void>();
+	const response = Promise.withResolvers<Response>();
+	const people = {
+		...initialState,
+		navigation: { ...initialState.navigation, page: '/people' },
+	} as const;
+	const fetchApprovals = vi.fn(() => {
+		requested.resolve();
+		return response.promise;
+	});
+	vi.stubGlobal('fetch', async (input: string): Promise<Response> =>
+		new URL(input, location.origin).searchParams.get('route') === '/people'
+			? Response.json(people)
+			: fetchApprovals(),
+	);
+	const history = createMemoryHistory({ initialEntries: ['/people'] });
+	const app = createSignedInApp({
+		initialState: people,
+		history,
+	});
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		await act(async () => root.render(createElement(RouterProvider, { router: app.router })));
+		routeProbe.render.mockClear();
+		await act(async () => {
+			const first = app.router.navigate({ to: '/approvals' });
+			await requested.promise;
+			await app.router.navigate({ to: '/people' });
+			now = 45_000;
+			const queries = vi.spyOn(app.queryClient, 'fetchQuery');
+			const second = app.router.navigate({ to: '/approvals' });
+			await vi.waitFor(() => expect(queries).toHaveBeenCalledTimes(1));
+			expect(fetchApprovals).toHaveBeenCalledTimes(1);
+			response.resolve(Response.json(initialState));
+			await Promise.all([first, second]);
+		});
+		expect(routeProbe.render.mock.lastCall).toEqual([
+			expect.objectContaining({ kind: 'signed-in-app' }),
+			false,
+			30_000,
+		]);
+	} finally {
+		await act(async () => root.unmount());
+		app.dispose();
+		history.destroy();
+	}
+});

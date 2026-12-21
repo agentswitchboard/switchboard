@@ -1,18 +1,12 @@
 # UI, portal and architecture
 
-Load this reference (from `<policy-revision>`) when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, `pnpm-lock.yaml`, a `package.json` or a `tsconfig*.json`.
+Load this reference (from `<policy-revision>`) when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/composer-proxy/**`, `packages/state-machine-core/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, `pnpm-lock.yaml`, a `package.json` or a `tsconfig*.json`.
 
 ## Screenshots-first UI design craft gate
 
-The 🔬 Verifier captures full-resolution PNGs for Chromium at 4× CPU slowdown and WebKit with the iPhone 15 Pro profile. A fresh 🔎 Delivery Reviewer using Claude Opus 5.5 with no prior conversation opens the deciding PNGs **before reading test results or gate summaries**. Record **Working** and **Quality** separately. Reject Quality for visible craft defects even when automated checks pass. Missing current frames leave Quality unknown.
+The screenshots-first taste and craft checklist (inspection order, accepted-design fidelity, craft dimensions, Working vs Quality) lives only in [ui-taste-review.md](ui-taste-review.md). Load it for any change that can alter what a page renders; the [storyboard recipe](../../verify-auth/references/ui-taste-and-flow.md) owns capture, measurements and thresholds.
 
-- **Accepted-design fidelity first:** Open the actually accepted design artifacts (approved mockups, settled design specs, and any owner-annotated reference screenshots for the PR) **side-by-side** with the rendered full-resolution PNGs. Any unapproved drift in anatomy, chrome density, proportions, hierarchy, or copy fails Quality even when every automated DOM check is green.
-- On the first phone frame, flag a chrome ratio above 0.40, any orphan action row, or misaligned left edges between the Workspaces tab rows. Identify the first real card or empty state in the PNG.
-- Check that the 32 px controls keep distinct, unclipped 44 × 44 px tap areas through `.sb-phone-hitbox`. Inspect edge hits and all flagged labels. Enlarging the visible buttons to fill the hit areas costs space on the first screen.
-- Compare neighboring top bar controls for consistent height, corner radius and surface. On Approvals, Refresh belongs beside the command trigger and the self-linking count stays hidden.
-- Confirm `webFontLoaded.interLoaded === true` on every journey. Check that the workspace count sits beside its badge, clear of the scroll indicator, and long titles wrap cleanly.
-
-Use the [storyboard recipe](../../verify-auth/references/ui-taste-and-flow.md) for the populated Workspaces fixture, hit tests, font checks and density measurements.
+Local rules below (§4a, §4b, §5a, §5b) use six clauses: **Handle**, **Trigger** (visible in a diff), **Check**, **Source**, **Insufficient** (proof that does not satisfy the check) and **Retire** (what would let the rule go).
 
 ## 1. Package ownership
 
@@ -74,7 +68,7 @@ Gaps the gates leave:
 - **Layer 2 (`switchboard-genui`).** No `switchboard-auth-ui`, `sign-in-core`, `@agent-collaboration/tool-host-`, `@better-auth` or legacy `tool-access-ui`.
 - **Layer 3A (`switchboard-auth-ui`).** No `@agent-collaboration/tool-access-ui`, `@better-auth-ui/react`, `better-auth`, `@agent-collaboration/sign-in-core`, `fetch(`, `XMLHttpRequest`, `localStorage` or `document.cookie`, no hardcoded relative JSX `href="/..."` or `action="/..."` literals or template expressions (`findHardcodedRelativeHrefViolations`), and `@xyflow/react` / `@agent-collaboration/switchboard-ui/topology` remain transitively isolated behind the dedicated `./machines-topology` subpath (`findTopologyIsolationViolations`, covering source and built `.js`/`.d.ts` outputs across all other `tsdown.config.ts` entries). Data arrives through props only.
 - **`oauth-approval-ui` Zero-SSR & legacy copy.** No `@agent-collaboration/tool-access-ui`, `hono/jsx`, `react-dom/server` or `node:fs` in code, and no legacy copy `Hermes` or `household administrator` anywhere in source (including comments).
-- **`@shadcn/lint`.** `shadcn/no-raw-colors`, `no-arbitrary-values`, `no-inline-styles` and `no-restyle` are `error` across all five UI scopes in `.oxlintrc.json`.
+- **`@shadcn/lint`.** Every `shadcn/*` rule in the `.oxlintrc.json` UI override is `error` on every scope in `REQUIRED_SHADCN_SCOPES`. The rule list and scopes are owned by `.oxlintrc.json` and the `enforces @shadcn/lint drift rules as errors` case in `ui-architecture-gates.unit.test.ts`; read them there rather than trusting a count here.
 - **R14.** `packages/sign-in-core/src` forbids `/api/approvals` relays, `ENABLE_M2_APPROVALS`, and any match for `/\b(?:ENABLE_|FEATURE_|FLAG_)?M2_APPROVALS(?:_[A-Z0-9]+)?\b|\bm2Approvals(?:Enabled|Flag|Feature)\b/u` everywhere (the `\b` word boundaries matter — for example, `MY_M2_APPROVALS_DRAFT` does not match — and `m2Approvals` matches only the exact suffixes `Enabled`, `Flag`, `Feature`). Outside the three Release 1 Live Browser `/approvals` modules, none of the M2 approvals tokens (`M2ApprovalsInboxView`, `m2DecideCallRequest`, `providerApproval`, `providerQuestion`, `unprovenCall`, `ProviderApprovalCard`, `ProviderQuestionCard`, `UnprovenCallCard`) may appear. Inside those three modules, only exact per-file tokens are allowed: `person-link/person-approval-wire.ts` (`providerApproval`, `providerQuestion`, `unprovenCall`), `pages/islands/person-approvals-calls.ts` (those three plus `m2DecideCallRequest`), and `pages/islands/live-approvals-view.tsx` (`M2ApprovalsInboxView`, `m2DecideCallRequest`).
 
 What the gates cannot see:
@@ -83,12 +77,98 @@ What the gates cannot see:
 - Read the import graph of the changed files yourself. Gate evasion is Blocking even when the gate is green.
 - Changing the gate's token lists or scopes is a contract change and needs the owner's agreement.
 
+## 4a. Settled design system and Layer 1 controls
+
+The owner-settled design system `UI-C1`–`UI-C4` shipped in #143 and #144; #156 moved search and select into Layer 1.
+
+**`UI-DS-TOKENS`**
+
+- **Trigger:** A diff edits `packages/switchboard-ui/src/tokens/semantic-tones.ts`, adds or changes a `Badge` `variant`, or gives a status, role or workspace label a new color.
+- **Check:** Status color comes from the six `SEMANTIC_TONES` (`neutral`, `info`, `positive`, `warning`, `destructive`, `composer`), each kept to its one meaning (`UI-C1`). A seventh tone, or one tone reused for a second meaning, is a design-system change that needs the owner.
+- **Source:** `semantic-tones.ts`; `ui/badge.tsx` (its variants are `semanticBadgeToneClasses`); the static AST gate `packages/switchboard-auth-ui/src/ui-semantic-color-and-safety-gates.unit.test.ts`, which rejects `accent` badges, `positive` pressed toggles and hand-made success alerts across `switchboard-ui`, `switchboard-auth-ui`, `switchboard-genui`, `oauth-approval-ui`, `switchboard-ui-demo` and `sign-in-core/src/pages`; `UI-C1` in #143 and #144.
+- **Insufficient:** Typecheck, `@shadcn/lint` and the AST gate prove a valid token is used and the known misuses are absent, not that a tone means the right thing. Read the meaning in the frames ([ui-taste-review.md](ui-taste-review.md) dimension 3).
+- **Retire:** When a test binds each domain state to its tone, or the owner replaces `UI-C1`.
+
+**`UI-CONFIRM-TIERS`**
+
+- **Trigger:** A diff adds or changes a destructive or irreversible action, calls `window.confirm`, or edits `ui/destructive-confirm-dialog.tsx` or an `ArmedActionButton` caller.
+- **Check:** An irreversible action arms first, then confirms in `DestructiveConfirmDialog`, which names the target, the consequence and whether it can be undone. No `window.confirm`. A confirmed action cannot fire twice.
+- **Source:** `packages/switchboard-ui/src/ui/destructive-confirm-dialog.tsx`; the static AST gate `packages/switchboard-auth-ui/src/ui-semantic-color-and-safety-gates.unit.test.ts`, which already rejects global `confirm` calls (`window.confirm`, `globalThis.confirm`, unbound `confirm`) across the six UI scopes and flags `DestructiveConfirmDialog` / `ConfirmedDestructiveButton` uses with empty consequences or reversibility copy outside `switchboard-ui`; `UI-C1`–`UI-C4` in #143 and #144.
+- **Insufficient:** The static gate alone, or a single-click component test. The gate proves the dialog is used with filled copy, not how the caller behaves; require the double-activation and keyboard (Enter) bypass cases for the changed caller.
+- **Retire:** When every destructive caller has a double-fire and Enter-bypass test; the static `confirm` and copy checks already live in `ui-semantic-color-and-safety-gates.unit.test.ts`.
+
+**`UI-SHARED-CONTROLS`**
+
+- **Trigger:** A diff adds a raw `<input>` used for search, a raw `<select>`, a bespoke pressed toggle or a bespoke armed button outside `packages/switchboard-ui/src/ui/`, or edits `ui/search-input.tsx`, `ui/select.tsx` or `ui/toggle-chip.tsx`.
+- **Check:** Use Layer 1 `SearchInput`, `Select`, `ToggleChip` and `ArmedActionButton`. Keep their compact `text-sm` (14 px) scale and phone size tokens (`h-phone-input`, `h-phone-control`). A new look is a new Layer 1 variant, never a consumer `className`.
+- **Source:** `packages/switchboard-ui/src/ui/{search-input,select,toggle-chip}.tsx`; #156 (supersedes #147's 16 px phone-input rule); the `shadcn/no-restyle` contracts in `.oxlintrc.json`.
+- **Insufficient:** A green lint. `shadcn/no-restyle` checks design-system components, not raw HTML controls, so read the JSX.
+- **Retire:** When a gate rejects raw form controls outside Layer 1.
+
+## 4b. React effect ban, `PersonLinkStore`, TanStack Query and Router, bundle budgets
+
+**`UI-EFFECT-BAN`** (`V7`)
+
+- **Trigger:** A diff under `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/src/**` or `packages/switchboard-auth-ui/src/**` adds `useEffect`, `useLayoutEffect` or `useInsertionEffect` in any form, adds a default or namespace `react` import, or edits the effect-ban override or its exception list in `.oxlintrc.json`.
+- **Check:** No new effect hooks. Lifecycle belongs to Router loaders or events, TanStack Query, `useSyncExternalStore`, event handlers or React 19 ref cleanups. The Layer 1/3A exception list only shrinks, and the effect-ban override stays after the `@shadcn/lint` override.
+- **Source:** `.oxlintrc.json` (effect-ban override and exception list); `ui-architecture-gates.unit.test.ts`; [verify-auth V7](../../verify-auth/references/signed-in-spa-shell.md#effect-ban-and-architecture-gates-v7).
+- **Insufficient:** A green lint after a file was added to the exception list; that is a suppression by configuration (§2). The allowlist-ratchet case in `ui-architecture-gates.unit.test.ts` must pass unchanged.
+- **Retire:** Only when the owner retires `V7`. Emptying the exception list retires the list, not the ban.
+
+**`UI-TANSTACK-OWNERSHIP`**
+
+- **Trigger:** A diff opens a WebSocket, creates a Query client, adds or edits a `queryOptions`/mutation factory or its invalidation, adds `fetch(` or a `@tanstack/react-router` import outside `packages/sign-in-core/src/pages/**`.
+- **Check:** One app-scoped `PersonLinkStore`, read through `useSyncExternalStore`, owns the single `/ws/web` socket across signed-in routes. Query-backed Central reads and mutations go through the TanStack Query v5 factories in `person-link-query-factories.ts`: `retry: false`, `networkMode: 'always'`, `refetchOnWindowFocus: false` and `refetchOnReconnect: false`, a closed `PersonLinkQueryError` union, query keys without `operationId` or `correlationId`, and narrow `refetchType: 'none'` invalidation. The live Approvals island's paginated queue listing, focused re-reads and `decidePersonApproval` (`live-approvals-view.tsx`, `person-approvals-calls.ts`) call Central directly over that same shared `PersonLinkStore` connection; they must not open a second socket. Code-based TanStack Router stays in `sign-in-core/src/pages/**`; Layer 1 and Layer 3A take neither router nor `fetch`.
+- **Source:** `packages/sign-in-core/src/pages/islands/person-link-query-factories.ts`; `person-link-store.unit.test.ts` (`V4`) and `person-link-query-factories.unit.test.ts` (`V5`) in the same directory; `live-approvals-view.tsx` and `person-approvals-calls.ts` for the direct Approvals calls; the router and `fetch` scan in `ui-architecture-gates.unit.test.ts`; [verify-auth V3–V5](../../verify-auth/references/signed-in-spa-shell.md#person-link-persistence-and-query-layer-v3-v4-v5).
+- **Insufficient:** A unit test with a stubbed socket cannot show single-socket reuse across routes. Require `signed-in-person-link-persistence.host.e2e.test.ts` (`V3`) on both hosts (`mintCount === 1`, `wsOpenCount === 1`).
+- **Retire:** When the owner changes the signed-in data-layer decision.
+
+**`UI-BUNDLE-BUDGETS`**
+
+- **Trigger:** A diff adds a static import to a route island or entry, moves a lazy boundary, changes a modulepreload set, or edits a ceiling in `packages/sign-in-core/src/pages/island-lazy-markdown-chunks.unit.test.ts` or `packages/sign-in-test-support/src/page-performance.host.e2e.test.ts`.
+- **Check:** Decoded and transfer bytes are different measures; never compare one with the other. Decoded first-load JavaScript per signed-in route is `<= 975_000` bytes (ceremony `620_000`, device `825_000`) with exact preload sets in `island-lazy-markdown-chunks.unit.test.ts`. Transfer stays below `jsTransferCeiling` (`1_000_000`) in `page-performance.host.e2e.test.ts`. Detail drawer, composer, TipTap and topology stay out of first load.
+- **Source:** The two tests above (they own the literals); [verify-auth page performance](../../verify-auth/references/page-performance.md).
+- **Insufficient:** A byte figure without its measure (decoded or transfer), host and commit. Raising a ceiling in the same diff is a budget change that needs the owner.
+- **Retire:** When the owner changes the budgets; the tests stay the owners of the numbers.
+
 ## 5. No mock data standing in for an API error
 
 - **Layer 3A stays dumb.** Approval and auth views render what the caller passes. Each view takes a discriminated `kind` and handles it exhaustively; `m2-approvals-inbox-view.tsx` throws on an unhandled request kind.
 - **Unavailable is not empty.** The caller that owns the data must keep "unavailable" apart from "empty". `sign-in-core` stores return `store-unavailable` separately from an absent value (README), and island ports return refused or `not-opened` (`pages/islands/organization-admin-calls.ts`). Rendering a failed or refused read as the empty state ("No pending approvals"), as cached data or as fixture data is Blocking.
 - **Fixtures stay in test and demo code.** Fixture data lives in `packages/sign-in-test-support/src/test-fixtures/` (for example `m2-approvals-fixture-app.tsx`) and in `packages/switchboard-ui-demo/src/prototype-state.ts`. A production package importing either, or a runtime `if (!data) return fixtures` fallback, is Blocking.
 - **Contract literals are fixed.** A view or schema change must not quietly rename a public protocol literal (AGENTS.md "Boundaries"). `approval-schema.ts` holds the approvals vocabulary; a change there needs the matching producer contract.
+
+### Sensitive data in Composer and Approvals
+
+Trace approval cards, raw `title` and command text through `composer-proxy` to the serialized outbound model request. Require a unique sentinel in each real production field and verify the input reaches the projection. Check the complete emitted payload for absence, then deliberately bypass the projection to show the test fails. A sentinel in an unused `subject` or a word also present in `actionLabel` cannot isolate a leak.
+
+## 5a. Cmd+K focus, grounding and evals
+
+**`UI-CMDK-CONTRACT`**
+
+- **Trigger:** A diff touches the Cmd+K trigger, the lazy Agent Surface host or its mount and preload, command intents or destinations, approval grounding (`approvalSummaryList`, `visibleItems`), `clarifyChoices`, or the `composer-proxy` prompt, schema or grounding.
+- **Check:** First activation, from the button tap and from the keyboard shortcut, puts keyboard focus in the input at once; typing and Enter work before the lazy host settles; Escape folds the surface and returns focus cleanly. Answers about approvals use browser-local data with explicit loading and unavailable states and never invent `"0 pending"`. `/machines` stays a destination, and `clarifyChoices` turns are clickable. Approval content crossing the compose boundary follows "Sensitive data in Composer and Approvals" above.
+- **Source:** [verify-auth agent surface](../../verify-auth/references/agent-surface.md) (detail drawer, grounding, `/machines`, `clarifyChoices`); the `machines` and `security` journeys in [`ui-taste-and-flow.md`](../../verify-auth/references/ui-taste-and-flow.md); #151, #152 and #156.
+- **Insufficient:** A Playwright `Control+k` press alone; it covers neither the button-tap path nor a physical iOS keyboard. A scripted SSE provider cannot show intent accuracy: a prompt, schema or grounding change needs the live intent eval set introduced in #151 (32 intents) or a named gap.
+- **Retire:** When a host suite asserts focus on both activation paths and the intent eval runs as a required gate.
+
+## 5b. Approvals truthfulness and populated cold load
+
+**`UI-APPROVALS-HONESTY`**
+
+- **Trigger:** A diff touches approval queue rows, the approval reader or its decided-card grace, session approvals (`sessionAdmission`), step-up action copy, or `packages/sign-in-core/src/pages/islands/approval-step-up-freshness.ts`.
+- **Check:** Action copy follows `resolveSessionActionStepUpMode`: `immediate`, `armed-confirm` (step-up fresh, so no passkey prompt) or `armed-passkey` (absent, stale or lapsed). `sessionAdmission` rows show a short, untruncated Session ID. Expiry reads as time left, never an age-like bare duration. In the workbench queue (`ApprovalsWorkbenchPanel`), Waiting lists only waiting requests; decided-reader grace is never queue membership (`M2ApprovalsInboxView` Waiting-tab grace via `use-decided-approval-grace.ts` is the documented legacy exception).
+- **Source:** `approval-step-up-freshness.ts`; `REVIEW.md` "Sensitive data and UI state"; #156 and #157.
+- **Insufficient:** A text assertion in one freshness state. Require fresh and stale frames or cases, and a queue check after a decision.
+- **Retire:** When browser tests assert the copy for all three modes and Waiting membership after a decision.
+
+**`UI-APPROVALS-COLDLOAD`**
+
+- **Trigger:** A diff changes `/approvals` route imports, preloads, the `/ws/web` token mint or connect, the first queue render, or `page-performance.host.e2e.test.ts`.
+- **Check:** `page-performance.host.e2e.test.ts` passes, including `measures populated /approvals cold-load paint and TTUI under mobile WAN throttling` (Cloudflare leg; skipped when `SIGN_IN_TEST_HOST=node`): first and largest contentful paint and time to useful interaction are non-null, `modulePreloadCount > 0`, `duplicateJsRequestCount === 0`, `jsRequestCount <= 55`, and one token mint and one WebSocket connect.
+- **Source:** `packages/sign-in-test-support/src/page-performance.host.e2e.test.ts`; [verify-auth page performance](../../verify-auth/references/page-performance.md); #157.
+- **Insufficient:** An empty-queue run, the Node leg for the Mobile WAN case, or local loopback timings offered as hosted edge latency.
+- **Retire:** When the owner changes the `/approvals` cold-load targets.
 
 ## 6. Strict TypeScript and Zod
 

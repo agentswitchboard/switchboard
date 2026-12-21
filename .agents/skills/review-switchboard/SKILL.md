@@ -5,7 +5,7 @@ description: "Repository review criteria for switchboard-public diffs and PRs: r
 
 # Review a Switchboard change
 
-This skill supplies the repository-specific criteria for reviewing a `switchboard-public` change. It does not own the review.
+Every reviewer (Claude, OpenAI, Gemini or human) must load the full rubric from `<policy-revision>` before judging a diff. Use the commit defined in [Where the rules are read from](../../../REVIEW.md#where-the-rules-are-read-from) and report its SHA.
 
 - **Who owns what.** The commissioned review procedure (for agents, `role-reviewer`) keeps check selection, reviewer independence and the final report. This skill, [REVIEW.md](../../../REVIEW.md) and `.agents/skills/review-switchboard/references/*.md` are extra source criteria for that procedure. They are read where `REVIEW.md` "Where the rules are read from" says: from the destination branch at the commit before the change's own commits, never from the change, and the review names the source it read. That commit is the `<policy-revision>`.
 - **Conflicts.** When this skill, `REVIEW.md`, AGENTS.md and the commissioned procedure disagree, report the conflict and the sources on each side. Do not settle it quietly.
@@ -14,20 +14,23 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
 ## Inputs
 
 - The commissioned `<target>` revision ID and `<merge-base>` revision ID (derive `<merge-base>` via `git merge-base origin/main <target>` when not explicitly supplied; never rely on ambient `HEAD`).
-- The **entire governing rubric** read at the `<policy-revision>` (`git show <policy-revision>:<path>`): `REVIEW.md`, `.agents/skills/review-switchboard/SKILL.md`, and `.agents/skills/review-switchboard/references/*.md`. Never load governing checklists through candidate worktree relative links.
-  - If `<target>` edits `REVIEW.md` or `.agents/skills/review-switchboard/**`, review those edits as **proposed policy** against the base rubric and `AGENTS.md`, together with the governing commission/spec — never let a candidate lower its own bar.
-- `AGENTS.md`, `.cursor/rules/ts-rules.md` and `.cursor/rules/monorepo-rules.md`.
+- The **entire governing rubric** read at the `<policy-revision>` (`git show <policy-revision>:<path>`): `AGENTS.md`, `REVIEW.md`, `.agents/skills/review-switchboard/SKILL.md`, and `.agents/skills/review-switchboard/references/*.md`. Never load governing checklists through candidate worktree relative links.
+  - If `<target>` edits `AGENTS.md`, `REVIEW.md` or `.agents/skills/review-switchboard/**`, review those edits as **proposed policy** against the base rubric and `AGENTS.md`, together with the governing commission or specification. A candidate cannot lower its own bar.
+- `.cursor/rules/ts-rules.md` and `.cursor/rules/monorepo-rules.md`.
 - The author's proof report (commands, exit codes, counts, observed host legs, named gaps) and public metadata (commit messages and proposed PR description; record PR description as open if not yet supplied).
 
 ## Workflow
 
-1. **List the surface.** Run `git diff --no-renames --name-only <merge-base>..<target>` (`--no-renames` emits both old and new paths on a cross-package move so the source package's lenses and gates are never dropped), then match every changed path to its row in `REVIEW.md` (using the fallback row for any other path so zero paths go silently unchecked).
-2. **Load only the references the surface needs — at the `<policy-revision>` (`git show <policy-revision>:.agents/skills/review-switchboard/references/<file>`):**
+1. **List the surface.** Run `git diff --no-renames --name-only <merge-base>..<target>` (`--no-renames` emits both old and new paths on a cross-package move so the source package's lenses and gates are never dropped), then match every changed path to every matching row in `REVIEW.md` (using the fallback row for any other path so zero paths go silently unchecked).
+2. **Apply every matching checklist.** Read references with `git show <policy-revision>:.agents/skills/review-switchboard/references/<file>`.
 
    | Changed surface | Load |
    | --- | --- |
-   | `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/app-host-cloudflare/**` (§1 Wrangler templates + §4), `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**`, Wrangler templates | [references/dual-host-and-auth.md](references/dual-host-and-auth.md) |
+   | `packages/state-machine-core/**`, `packages/tool-vault-core/**` or any signing, key, TLS, JWT, ticket or digest change | [Host isolation and cryptography](references/dual-host-and-auth.md) and [package ownership](references/ui-portal-and-architecture.md) |
+   | `packages/composer-proxy/**` and approval card or command changes | [Sensitive data at the model boundary](references/ui-portal-and-architecture.md) |
+   | `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/app-host-cloudflare/**` (§1 Wrangler templates, §4 and §5), `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**`, Wrangler templates | [references/dual-host-and-auth.md](references/dual-host-and-auth.md) |
    | `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, root or package `pnpm-lock.yaml`, `package.json`, `tsconfig*.json` | [references/ui-portal-and-architecture.md](references/ui-portal-and-architecture.md) |
+   | `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-ui-demo/**`, `packages/oauth-approval-ui/**` | [UI taste and craft](references/ui-taste-review.md) |
    | Any `*.test.ts` or `*.spec.ts`, `packages/sign-in-test-support/**`, `packages/sign-in-owner-cli/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `.github/**`, `docs/specs/**`, `REVIEW.md`, `CLA.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, or the catch-all fallback (`scripts/**` and any other changed path) | [references/verification-and-hygiene.md](references/verification-and-hygiene.md) |
 
    **Behavioral or guarded product changes always load `references/verification-and-hygiene.md` and trigger affected security-check red/restore checks even when no test or driver file was edited.**
@@ -49,7 +52,9 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
 
 ## Evidence rules
 
-- Cite only source on `<target>` or `<merge-base>` (`origin/main`). Never cite a file from an unmerged branch as existing.
+- On each correction, reopen the changed lines, their callers and affected proofs at the new target. Check for new failures even when the original finding closes. Treat actual credential disclosure and staging controls that escape their authorized scope as Blocking.
+
+- Cite only source on `<target>` or `<merge-base>`. Never cite a file from an unmerged branch as existing.
 - Keep the evidence classes apart:
   - Source-text token scans (`ui-architecture-gates.unit.test.ts`) prove token absence over scanned files.
   - TypeScript AST / type-checker symbol audits (`scripts/audit-portal-architecture.ts`) enforce scoped static structural rules (locally declared bindings such as a parameter named `crypto` are distinct from ambient globals), not behavioral runtime proof.
@@ -60,16 +65,31 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
 
 ## Keep the criteria current
 
+For signing and freshness, a successful login alone cannot prove stale credentials fail. Retire a manual check only with its protocol path or a required gate that rejects the same stale or unauthorized operation.
+
 `REVIEW.md` and these references quote live literals. When a diff changes one of the sources below, the same PR must update the matching criteria. Otherwise report the review criteria as stale; that is a Non-blocking finding unless it hides a Blocking one.
 
 | If the diff changes | Re-check |
 | --- | --- |
+| `packages/sign-in-core/src/central-link/generated/central-sign-in.gen.ts` or its producer | Check `central-sign-in-provenance.unit.test.ts` and the tracked contracts in `references/dual-host-and-auth.md` §1 |
+| `packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts`, `central-person-link-provenance.ts` or the upstream export | Verify the pinned commit's ancestry and refresh `central-person-link-provenance.unit.test.ts` and the §1 inventory |
+| `approval-step-up-freshness.ts` or the OAuth callback | Compare UI copy and callback refusal evidence with the active freshness policy |
+| Signing, key custody or a D130/D169 exception | Recheck the allowed algorithms, D1 guards and retirement scope in the dual-host reference |
 | `createCheckGatePlan()` in `scripts/run-check-gate.ts` | The 12-gate list and count |
 | `machine-token-policy.ts` constants | The constants listed in REVIEW.md and the table in `references/dual-host-and-auth.md` |
 | `isStagingVerificationIssuer` or `isLoopbackListenHost` | The fail-closed staging rules |
 | `pageContentSecurityPolicy` | The CSP checks |
 | The token lists or scopes in `ui-architecture-gates.unit.test.ts` | The layer and R14 lists |
+| The `@shadcn/lint` rules or scopes, or the React effect-ban override or its exception list, in `.oxlintrc.json` | `references/ui-portal-and-architecture.md` §4 (`@shadcn/lint`) and §4b (`UI-EFFECT-BAN`) |
+| `packages/switchboard-ui/src/tokens/semantic-tones.ts` | `references/ui-portal-and-architecture.md` §4a (`UI-DS-TOKENS`, `UI-C1`) |
+| `packages/sign-in-core/src/pages/island-lazy-markdown-chunks.unit.test.ts` or `packages/sign-in-test-support/src/page-performance.host.e2e.test.ts` | `references/ui-portal-and-architecture.md` §4b (`UI-BUNDLE-BUDGETS`) and §5b (`UI-APPROVALS-COLDLOAD`), and `../verify-auth/references/page-performance.md` |
+| `scripts/verify-auth/ui-flow-storyboard.ts` or `packages/sign-in-test-support/src/ui-taste/**` | `references/ui-taste-review.md` and `../verify-auth/references/ui-taste-and-flow.md` |
+| `/organization-admin?tab=signing-keys` UI or capture route (`scripts/verify-auth/ui-flow-storyboard.ts`, `packages/sign-in-test-support/src/ui-taste/**`, `../verify-auth/references/ui-taste-and-flow.md`) | Re-check the “Capture routes” note and advisory “Watch items” in [ui-taste-review.md](references/ui-taste-review.md) |
+| `packages/sign-in-test-support/src/test-fixtures/page-performance-observation.ts` | The metric definitions and timing marks in `../verify-auth/references/page-performance.md`, and `references/ui-portal-and-architecture.md` §5b (`UI-APPROVALS-COLDLOAD`) |
+| `packages/switchboard-auth-ui/src/ui-semantic-color-and-safety-gates.unit.test.ts` | `references/ui-portal-and-architecture.md` §4a (`UI-DS-TOKENS`, `UI-CONFIRM-TIERS`) |
+| The `eval` script in `packages/composer-proxy/package.json`, `packages/composer-proxy/src/eval/run-eval.ts` or its intent set (`src/eval/golden-30-intents.ts`) | `references/ui-portal-and-architecture.md` §5a (`UI-CMDK-CONTRACT`) and the intent-eval proof in the REVIEW.md `packages/composer-proxy/**` row |
 | The `verify-auth` journey table | The open-surface rules (Staging sign-in, Machine revocation (B3)) |
+| `packages/composer-proxy/wrangler.example.jsonc` | Compare Worker placeholders, disabled preview settings, empty variables and required secret name with `references/dual-host-and-auth.md` §1 |
 | `packages/app-host-cloudflare/src/{session-cookie,csrf-wall,return-to,oauth-routes,index,bff-proxy,worker-configuration}.ts`, `packages/sign-in-core/src/better-auth/auth-bff-{service,contracts}.ts`, or any `wrangler*.example.jsonc` | The split-origin hosted app checklist and Wrangler templates section in `references/dual-host-and-auth.md` |
 | The routing of a package, or a new package under `packages/` | The REVIEW.md routing table |
 

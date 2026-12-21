@@ -57,6 +57,12 @@ Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for
 
 **Seeded email scope:** The 5 synthetic addresses on `/people` intentionally use short `@`/`.`-delimited segments that fit inside the 3-column phone table. `midWordEmailBreaks` verifies `word-break !== 'break-all'` and single-rect text nodes across every visible email cell (`checkedEmails >= 5` on `/people`), while arbitrarily long unbroken email tokens remain outside this seeded fixture.
 
+### Draft capture route (not yet driven)
+
+The `workspaces` storyboard captures only Inbox and All. It never opens `/organization-admin?tab=signing-keys`. Report the missing signing-keys frames as a coverage gap and keep this route `draft` until you implement and run it.
+
+Capture full-resolution PNGs of the tab in Chromium and WebKit on desktop and phone. Cover the empty (genesis) state, the timed-wait stepper, the active state and an actionable error. Use the [UI taste and craft checklist](../../review-switchboard/references/ui-taste-review.md) to review the frames.
+
 ### Four viewport profiles × two engines
 
 | Profile | Chromium (`cpuThrottleRate: 4`) | WebKit (`cpuThrottleRate: null`) | Phone-only checks (`innerWidth < 640`) | Active scroll owner |
@@ -112,13 +118,17 @@ Report these limits explicitly whenever making a mobile UI claim.
 
 ## Screenshots-first UI design craft gate
 
-The 🔬 Verifier captures full-resolution PNGs for Chromium at 4× CPU slowdown and WebKit with the iPhone 15 Pro profile. A fresh 🔎 Delivery Reviewer using Claude Opus 5.5 with no prior conversation opens the deciding PNGs **before reading test results or gate summaries**. Record **Working** and **Quality** separately. Reject Quality for visible craft defects even when automated checks pass. Missing current frames leave Quality unknown.
+The screenshots-first taste and craft checklist (inspection order, accepted-design fidelity, craft dimensions, Working vs Quality) lives only in [review-switchboard `ui-taste-review.md`](../../review-switchboard/references/ui-taste-review.md). This file owns how the frames are captured and measured; the rubric, hard-reject list and verdict template below grade them.
 
-- **Accepted-design fidelity first:** Open the actually accepted design artifacts (approved mockups, settled design specs, and any owner-annotated reference screenshots for the PR) **side-by-side** with the rendered full-resolution PNGs. Any unapproved drift in anatomy, chrome density, proportions, hierarchy, or copy fails Quality even when every automated DOM check is green.
-- On the first phone frame, flag a chrome ratio above 0.40, any orphan action row, or misaligned left edges between the Workspaces tab rows. Identify the first real card or empty state in the PNG.
-- Check that the 32 px controls keep distinct, unclipped 44 × 44 px tap areas through `.sb-phone-hitbox`. Inspect edge hits and all flagged labels. Enlarging the visible buttons to fill the hit areas costs space on the first screen.
-- Compare neighboring top bar controls for consistent height, corner radius and surface. On Approvals, Refresh belongs beside the command trigger and the self-linking count stays hidden.
-- Confirm `webFontLoaded.interLoaded === true` on every journey. Check that the workspace count sits beside its badge, clear of the scroll indicator, and long titles wrap cleanly.
+### Cmd+K focus and Enter: what each proof covers
+
+- **This storyboard (`machines` and `security` journeys):** `Control+k` opens `combobox "Ask Switchboard"` and `Escape` folds it to `[data-agent-openness="folded"]`, captured in Chromium and WebKit frames. It does not tap the trigger button, type, or press Enter.
+- **`agent-surface.host.e2e.test.ts`:** typed asks, Enter to progressive output, `Escape`, Stop and Retry, and approval grounding on both hosts at `1440 × 900` and `390 × 844` in Chromium ([agent surface](agent-surface.md)).
+- **Neither:** a physical iOS software keyboard staying up after a button tap. State which activation paths (button tap, shortcut) the reported runs covered, and name any path no run covered as a gap.
+
+### Approvals frames
+
+In the `approvals` journey frames, check the queue rows and the selected card against [`ui-taste-review.md`](../../review-switchboard/references/ui-taste-review.md) dimension 6: short Session IDs, remaining time worded as time left, step-up action copy that matches the freshness state, and no decided card listed as Waiting. The seeded journey shows only waiting approvals, so a change to decided or stale step-up states needs frames from a fixture that shows them, or a named gap.
 
 ## Verifier taste and flow critique rubric (6 axes)
 
