@@ -4,6 +4,8 @@ import type { ReactElement, ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { ApprovalLinkPopover } from './approval-link-popover';
+
 export interface MarkdownViewProps {
 	readonly markdown: string;
 	readonly className?: string;
@@ -131,27 +133,30 @@ function ApprovalHeading({
 	return <p className={cn('my-2 font-semibold text-foreground', className)}>{children}</p>;
 }
 
-// Card titles and actions belong to Switchboard. Supplied text can describe a
-// destination, but cannot turn it into an action or load a remote image.
+// Approval prose cannot imitate card headings or status icons. Links open a preview first.
 const approvalMarkdownComponents: Components = {
 	...markdownComponents,
 	h1: ApprovalHeading,
 	h2: ApprovalHeading,
 	h3: ApprovalHeading,
 	h4: ApprovalHeading,
-	a: ({ href, children }) => {
-		if (!href) return <span>{children}</span>;
-		const destination = (
-			<span className="font-mono text-xs text-muted-foreground break-all">{href}</span>
-		);
-		const label = typeof children === 'string' ? children.trim() : children;
-		if (!label || label === href) return destination;
-		return (
-			<span>
-				{children} ({destination})
+	h5: ApprovalHeading,
+	h6: ApprovalHeading,
+	a: ({ href, children }) =>
+		href ? (
+			<ApprovalLinkPopover href={href}>{children}</ApprovalLinkPopover>
+		) : (
+			<span>{children}</span>
+		),
+	input: ({ type, checked }) =>
+		type === 'checkbox' ? (
+			<span
+				data-slot="approval-task-marker"
+				className="mr-1.5 font-mono text-xs text-muted-foreground"
+			>
+				{checked === true ? '[x]' : '[ ]'}
 			</span>
-		);
-	},
+		) : null,
 	img: ({ alt, src }) => <span>{alt || (typeof src === 'string' ? src : '')}</span>,
 };
 

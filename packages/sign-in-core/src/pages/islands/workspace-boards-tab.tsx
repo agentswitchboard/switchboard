@@ -374,6 +374,7 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 					startCursor: threadPostsCursor?.nextCursor ?? lastLoadedPostsCursor,
 					...(threadPostsCursor ? { seenKeys: threadPostsCursor.seenKeys } : {}),
 				}).then((posts): void => {
+					if (posts.kind === 'failed' && posts.refused) postCache.evict(post);
 					if (
 						isLatestRefresh() &&
 						postsReadSeqRef.current === postsReadSeq &&
@@ -521,6 +522,8 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 				threadId: thread.threadId,
 				nextId: ports.nextId,
 			}).then((posts): void => {
+				// A refusal invalidates the thread even when another selection owns the reader.
+				if (posts.kind === 'failed' && posts.refused) postCache.evict(thread);
 				// Only the newest read, for the thread still selected, shows its posts.
 				if (
 					postsReadSeqRef.current === postsReadSeq &&
@@ -707,6 +710,7 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 			seenKeys: threadPostsCursor.seenKeys,
 			nextId: ports.nextId,
 		}).then((result): void => {
+			if (result.kind === 'failed' && result.refused) postCache.evict(thread);
 			if (
 				!mountedRef.current ||
 				sequence !== postsReadSeqRef.current ||
@@ -720,7 +724,6 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 					postCache.record(thread, { ...result, lastFetchedCursor: threadPostsCursor.nextCursor }),
 				);
 			} else if (result.refused) {
-				postCache.evict(thread);
 				setPostPage(result);
 			}
 		});

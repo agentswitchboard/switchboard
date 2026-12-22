@@ -267,6 +267,71 @@ describe('selected thread', () => {
 		expect(visiblePosts()).not.toContain('Removed');
 	});
 
+	it.each(['selection', 'pagination', 'confirmation'] as const)(
+		'evicts A on a late %s refusal without changing the selected B',
+		async (source) => {
+			const refusal = Promise.withResolvers<void>();
+			const fresh = Promise.withResolvers<void>();
+			let readsA = 0;
+			const central = scriptedCentral({
+				reply: ({ call, body }) => {
+					if (call === 'listWorkspaceThreads') return { kind: 'answer', body: threadList() };
+					if (call === 'fetchPersonInbox')
+						return { kind: 'answer', body: { items: [], next: null } };
+					if (call !== 'listThreadPosts') throw new Error('Unexpected call');
+					if (body['threadId'] === threadB)
+						return { kind: 'answer', body: pageOfPosts(threadB, ['Other thread']) };
+					readsA += 1;
+					if (readsA === 2) return { kind: 'refuse', reason: { kind: 'notPermitted' } };
+					return {
+						kind: 'answer',
+						body: pageOfPosts(threadA, [readsA === 1 ? 'Revoked post' : 'Fresh post'], {
+							nextCursor: cursor,
+						}),
+					};
+				},
+				holdReply: ({ body }) => {
+					if (body['threadId'] !== threadA) return undefined;
+					if (readsA === 2) return refusal.promise;
+					return readsA === 3 ? fresh.promise : undefined;
+				},
+			});
+			const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
+			const controls = vi
+				.spyOn(composeNudge, 'useComposeNudge')
+				.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+			const renderBoards = await mountWithPorts(central.ports);
+			await selectThread(threadB);
+			await selectThread(threadA);
+			expect(visiblePosts()).toContain('Revoked post');
+			if (source === 'selection') {
+				await selectThread(threadB);
+				await selectThread(threadA);
+			} else if (source === 'pagination') await loadMorePosts();
+			else {
+				controls.mockReturnValue({
+					openComposer,
+					lastConfirmedBoardPost: { workspaceId, threadId: threadA, operationId: cursor },
+				});
+				await renderBoards();
+			}
+			await until('A read awaiting refusal', () => readsA === 2);
+			await selectThread(threadB);
+			expect(visiblePosts()).toContain('Other thread');
+			await act(async () => refusal.resolve());
+			expect(visiblePosts()).toContain('Other thread');
+			expect(document.body.textContent).not.toContain(
+				'You do not have permission to read this board.',
+			);
+			await selectThread(threadA);
+			await until('A read awaiting fresh access', () => readsA === 3);
+			expect(visiblePosts()).not.toContain('Revoked post');
+			expect(document.querySelector('[aria-label="Loading posts"]')).not.toBeNull();
+			await act(async () => fresh.resolve());
+			await until('fresh A', () => visiblePosts().includes('Fresh post'));
+		},
+	);
+
 	it.each([
 		{
 			reason: { kind: 'notPermitted' },

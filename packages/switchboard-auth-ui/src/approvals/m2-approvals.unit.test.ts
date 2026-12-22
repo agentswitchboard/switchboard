@@ -447,10 +447,13 @@ it('renders safe Markdown for approval descriptions, question fields and full ac
 		'## Details',
 		'### Scope',
 		'#### Note',
+		'##### Context',
+		'###### Extra detail',
 		'**Review** `changes`',
-		'- [Runbook](https://example.invalid/runbook)\n- [Checklist](https://example.invalid/checklist)',
+		'- [Release runbook](https://example.invalid/runbook)\n- [Checklist](https://example.invalid/checklist)',
+		'- [x] Done\n- [ ] Pending',
 		'> Read carefully',
-		'[Hidden ref][r]',
+		'[Audit notes][r]',
 		'[r]: https://evil.example/phish',
 		'![Remote image](https://example.invalid/pixel)',
 		'[Unsafe](javascript:alert(1))',
@@ -516,21 +519,65 @@ it('renders safe Markdown for approval descriptions, question fields and full ac
 		for (const view of rendered) {
 			expect(view.querySelector('strong')?.textContent).toBe('Review');
 			expect(view.querySelector('code')?.textContent).toBe('changes');
-			expect([...view.querySelectorAll('ul li')].map((item) => item.textContent)).toEqual([
-				'Runbook (https://example.invalid/runbook)',
-				'Checklist (https://example.invalid/checklist)',
+			expect([...view.querySelectorAll('ul li')].map((item) => item.textContent?.trim())).toEqual([
+				'Release runbook',
+				'Checklist',
+				'[x] Done',
+				'[ ] Pending',
 			]);
 			expect(view.querySelector('blockquote')?.textContent?.trim()).toBe('Read carefully');
-			expect(view.textContent).toContain('Hidden ref (https://evil.example/phish)');
+			const triggers = view.querySelectorAll('button[data-slot="approval-link-trigger"]');
+			expect(Array.from(triggers, (trigger) => trigger.textContent)).toEqual([
+				'Release runbook',
+				'Checklist',
+				'Audit notes',
+			]);
+			expect(view.textContent).not.toContain('https://');
+			expect(view.querySelector('input, .lucide-check, .task-list-item svg')).toBeNull();
+			expect(
+				Array.from(
+					view.querySelectorAll('[data-slot="approval-task-marker"]'),
+					(marker) => marker.textContent,
+				),
+			).toEqual(['[x]', '[ ]']);
+			expect(Array.from(view.querySelectorAll('p'), (paragraph) => paragraph.textContent)).toEqual(
+				expect.arrayContaining(['Context', 'Extra detail']),
+			);
 			expect(view.textContent).toContain('Remote image');
-			expect(view.textContent).toContain('Unsafe');
+			expect(
+				[...view.querySelectorAll('span')].some(
+					(item) => item.textContent === 'Unsafe' && !item.closest('button'),
+				),
+			).toBe(true);
 			expect(view.textContent).not.toContain('javascript:');
-			expect(view.querySelector('a, h1, h2, h3, h4, img')).toBeNull();
+			expect(view.querySelector('a, h1, h2, h3, h4, h5, h6, img')).toBeNull();
 			expect(view.querySelector('p')?.textContent).toBe('Proposed action');
 			expect(view.textContent).toContain('<script>alert(1)</script>');
 			expect(view.querySelector('script')).toBeNull();
 		}
 	}
+	const card = within(requireCard(container, approval.requestId));
+	expect(document.querySelector('[data-slot="approval-link-popover"]')).toBeNull();
+	fireEvent.click(card.getByRole('button', { name: 'Release runbook' }));
+	const preview = await screen.findByRole('dialog', { name: 'Release runbook' });
+	expect(preview.dataset.slot).toBe('approval-link-popover');
+	expect(preview.querySelector('[data-slot="approval-link-host"]')?.textContent).toBe(
+		'example.invalid',
+	);
+	expect(preview.querySelector('[data-slot="approval-link-url"]')?.textContent).toBe(
+		'https://example.invalid/runbook',
+	);
+	const open = within(preview).getByRole('link', { name: 'Open link' });
+	expect(open.matches('a[data-slot="approval-link-open"]')).toBe(true);
+	expect(open.getAttribute('href')).toBe('https://example.invalid/runbook');
+	expect(open.getAttribute('target')).toBe('_blank');
+	expect(open.getAttribute('rel')).toBe('noopener noreferrer');
+	fireEvent.click(within(preview).getByRole('button', { name: 'Close link preview' }));
+	fireEvent.click(card.getByRole('button', { name: 'Audit notes' }));
+	const reference = await screen.findByRole('dialog', { name: 'Audit notes' });
+	expect(reference.querySelector('[data-slot="approval-link-url"]')?.textContent).toBe(
+		'https://evil.example/phish',
+	);
 });
 
 describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal locking', () => {
