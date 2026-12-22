@@ -1,19 +1,20 @@
 // @vitest-environment jsdom
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { act, createElement, type ReactElement } from 'react';
+import { act, createElement, lazy, useState, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { useComposeNudge } from './live-compose-nudge';
-import { signedInAppStateSchema } from './sign-in-island-state';
+import { LiveSwitchboardShell } from './live-switchboard-shell';
+import { signedInAppStateSchema, type SignedInAppState } from './sign-in-island-state';
 import { createSignedInApp } from './signed-in-app-factory';
 
 const routeProbe = vi.hoisted(() => ({
 	loaded: vi.fn(),
 	boards: vi.fn(),
 	editor: vi.fn<(ready: Promise<void>) => void>(),
-	render: vi.fn(() => null),
+	render: vi.fn<(state: SignedInAppState) => ReactElement | null>(() => null),
 }));
 vi.mock(import('./workspace-boards-tab'), async (importOriginal) => {
 	const boards = await importOriginal();
@@ -35,6 +36,17 @@ vi.mock('./approvals-island', () => {
 	routeProbe.loaded();
 	return { renderApprovalsIsland: routeProbe.render };
 });
+vi.mock(import('./organization-admin-island'), async (importOriginal) => {
+	const island = await importOriginal();
+	return {
+		...island,
+		renderOrganizationAdminIsland: (state, documentEntry) => {
+			const fixture = state.kind === 'signed-in-app' ? routeProbe.render(state) : null;
+			return fixture ?? island.renderOrganizationAdminIsland(state, documentEntry);
+		},
+	};
+});
+vi.mock('./me-island', () => ({ renderMeIsland: routeProbe.render }));
 function ReplyButton(): ReactElement {
 	const composer = useComposeNudge();
 	return createElement(
@@ -250,6 +262,85 @@ it('warms Boards and the editor on navigation intent without preauthorizing a re
 		expect(document.querySelector('[data-sb-view="boards-inbox"]')).toBeNull();
 	} finally {
 		await act(async () => root.unmount());
+		app.dispose();
+		history.destroy();
+	}
+});
+
+function MountedPage(props: {
+	readonly navigation: SignedInAppState['navigation'];
+	readonly initialFullBleed: boolean;
+}): ReactElement {
+	const [fullBleed, setFullBleed] = useState(props.initialFullBleed);
+	return createElement(
+		LiveSwitchboardShell,
+		{ navigation: props.navigation, fullBleed },
+		createElement('button', { id: 'mounted-page', onClick: () => setFullBleed(false) }, 'Manage'),
+	);
+}
+
+const approvalId = '019f0000-0000-7000-8000-0000000000a2';
+it.each([
+	['/approvals', '/approvals', true],
+	[`/approvals/${approvalId}`, '/approvals', true],
+	['/organization-admin', '/organization-admin', true],
+	['/organization-admin?tab=boards', '/organization-admin', true],
+	['/organization-admin?tab=manage', '/organization-admin', false],
+	['/me', '/me', false],
+] as const)('keeps the same column width while %s loads and mounts', async (href, page, wide) => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	vi.stubGlobal('scrollTo', vi.fn());
+	const state = signedInAppStateSchema.parse({
+		...initialState,
+		navigation: {
+			...initialState.navigation,
+			page,
+			...(href.startsWith('/approvals/') ? { focusedApprovalId: approvalId } : {}),
+		},
+		...(page === '/organization-admin'
+			? {
+					initialRouteContext: {
+						kind: 'organization-admin',
+						operationId: organization.organizationId,
+					},
+				}
+			: {}),
+	});
+	// Keep the real route fallback visible even if a previous test warmed the module.
+	const ready = Promise.withResolvers<void>();
+	const Island = lazy(async () => {
+		await ready.promise;
+		return { default: MountedPage };
+	});
+	routeProbe.render.mockImplementation(({ navigation }) =>
+		createElement(Island, { navigation, initialFullBleed: wide }),
+	);
+	const history = createMemoryHistory({ initialEntries: [href] });
+	const app = createSignedInApp({ initialState: state, history });
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		await act(async () => root.render(createElement(RouterProvider, { router: app.router })));
+		const column = document.querySelector('[data-sb-main-column]');
+		if (!column) throw new Error('Missing shell column');
+		expect(column.textContent).toContain('Loading page…');
+		expect(column.querySelector('#mounted-page')).toBeNull();
+		expect(column.classList.contains('max-w-none')).toBe(wide);
+		await act(async () => {
+			ready.resolve();
+			await vi.dynamicImportSettled();
+		});
+		const mounted = column.querySelector<HTMLButtonElement>('#mounted-page');
+		if (!mounted) throw new Error('Missing mounted route');
+		expect(column.textContent).not.toContain('Loading page…');
+		expect(column.classList.contains('max-w-none')).toBe(wide);
+		if (href === '/organization-admin') {
+			await act(async () => mounted.click());
+			expect(column.classList.contains('max-w-none')).toBe(false);
+		}
+	} finally {
+		ready.resolve();
+		await act(async () => root.unmount());
+		routeProbe.render.mockReset();
 		app.dispose();
 		history.destroy();
 	}

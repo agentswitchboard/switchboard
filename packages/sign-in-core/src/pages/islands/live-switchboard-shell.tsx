@@ -145,6 +145,8 @@ interface ShellProps {
 	readonly statusElementId?: string;
 	/** Lets the page use the full content width (a multi-pane Workbench); off, it keeps a column. */
 	readonly fullBleed?: boolean;
+	/** Sets the initial width while the lazy route loads, before it publishes its own fullBleed slot. */
+	readonly defaultFullBleed?: boolean;
 	/** The person's link to central: the composer's default sender posts and nudges over it. */
 	readonly personLink?: PersonLinkCallPorts;
 	/** Replaces the default person-link sender (tests script central's answer through it). */
@@ -157,7 +159,7 @@ interface ShellProps {
 
 // Route views publish their toolbar and agent bindings to the persistent frame.
 // Standalone consumers still own their frame.
-type RouteShellSlots = Omit<ShellProps, 'children'>;
+type RouteShellSlots = Omit<ShellProps, 'children' | 'defaultFullBleed'>;
 type RouteShellStore = PagePublication<RouteShellSlots>;
 
 const slotFields: readonly (keyof RouteShellSlots)[] = [
@@ -217,6 +219,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 		noSlots,
 	);
 	const props = slots?.navigation === frame.navigation ? { ...slots, ...frame } : frame;
+	const fullBleed = props.fullBleed ?? frame.defaultFullBleed;
 	const { navigation, personLink, onSendComposeRequest } = props;
 	const session = useContext(SessionContext);
 	const personId = navigation.personId ?? 'anon';
@@ -332,7 +335,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 									securityMenuItem: { kind: 'document', href: props.authOrigin + '/me' } as const,
 								})}
 						{...(props.extraNavItems === undefined ? {} : { extraNavItems: props.extraNavItems })}
-						{...(props.fullBleed === undefined ? {} : { fullBleed: props.fullBleed })}
+						{...(fullBleed === undefined ? {} : { fullBleed })}
 						pendingApprovalCount={
 							(navigation.pendingDevices?.length ?? 0) + (props.centralWaitingCount ?? 0)
 						}

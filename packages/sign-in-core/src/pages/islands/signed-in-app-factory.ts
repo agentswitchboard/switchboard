@@ -390,6 +390,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		useSyncExternalStore(subscribeShell, isDisposed, isDisposed);
 		const router = useRouter();
 		const match = useRouterState({ select: (state) => state.matches.at(-1) });
+		const searchStr = useRouterState({ select: (state) => state.location.searchStr });
 		const data: unknown = match?.loaderData;
 		const answer = useMemo(() => signedInRouteAnswerSchema.safeParse(data).data, [data]);
 		const route = routes.find((entry) => entry.path === match?.routeId);
@@ -398,6 +399,13 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		);
 		const admitted =
 			match?.status === 'success' && route && answer?.kind === 'signed-in-app' ? answer : null;
+		const requestedTab = new URLSearchParams(searchStr).get('tab');
+		const defaultFullBleed =
+			admitted !== null &&
+			route !== undefined &&
+			(route.path.startsWith('/approvals') ||
+				(route.path === '/organization-admin' &&
+					(requestedTab === null || requestedTab === 'boards')));
 		// Retain only shell navigation across a refusal. Never reuse the previous route view.
 		if (admitted && admitted.navigation !== lastValidNavigation)
 			setLastValidNavigation(admitted.navigation);
@@ -451,6 +459,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			SignedInAppShell,
 			{
 				navigation,
+				defaultFullBleed,
 				...(authOrigin === undefined ? {} : { authOrigin }),
 				...(appOrigin === undefined ? {} : { appOrigin }),
 				personLink: signedInPersonLink,
