@@ -5,7 +5,10 @@ import process from 'node:process';
 import { PassThrough } from 'node:stream';
 import { parseArgs } from 'node:util';
 
-import { createOrganizationRosterOperations } from '@agent-collaboration/sign-in-core';
+import {
+	createOrganizationPolicyDigestOperations,
+	createOrganizationRosterOperations,
+} from '@agent-collaboration/sign-in-core';
 import {
 	createProviderRequestState,
 	createSignInProvider,
@@ -40,6 +43,8 @@ function parseConfigPath(args: readonly string[]): string | undefined {
 	const [command, ...options] = args;
 	if (
 		command !== 'serve' &&
+		command !== 'advance-organization-policy-digest' &&
+		command !== 'verify-organization-policy-digest-completeness' &&
 		command !== 'backfill-organization-roster' &&
 		command !== 'verify-organization-roster-completeness'
 	)
@@ -67,9 +72,12 @@ function rejectedSettingsPaths(settings: unknown): SignInDiagnosticPaths {
 	}
 }
 
-async function runRosterCommand(
-	command: 'backfill-organization-roster' | 'verify-organization-roster-completeness',
+async function withOperatorConfiguration(
 	configPath: string,
+	run: (
+		configuration: ReturnType<typeof createNodeSignInConfiguration>,
+		centralSocketPath: string,
+	) => Promise<void>,
 ): Promise<void> {
 	const loaded = await loadSignInSettings(configPath);
 	if (loaded.kind === 'refused') return writeFailure(loaded.error, loaded.paths, 2);
@@ -92,9 +100,20 @@ async function runRosterCommand(
 			database: opened.database,
 			log: () => undefined,
 		});
+		await run(configuration, settings.centralSocketPath);
+	} finally {
+		opened.database.close();
+	}
+}
+
+async function runRosterCommand(
+	command: 'backfill-organization-roster' | 'verify-organization-roster-completeness',
+	configPath: string,
+): Promise<void> {
+	return withOperatorConfiguration(configPath, async (configuration, centralSocketPath) => {
 		const operations = createOrganizationRosterOperations({
 			...configuration,
-			transport: createCentralUnixTransport(settings.centralSocketPath),
+			transport: createCentralUnixTransport(centralSocketPath),
 			native: (deadlines) =>
 				createSignInProvider({
 					...configuration,
@@ -115,9 +134,45 @@ async function runRosterCommand(
 					result.rosterErrors.length > 0;
 		process.stdout.write(`${JSON.stringify(result)}\n`);
 		process.exitCode = incomplete ? 1 : 0;
-	} finally {
-		opened.database.close();
-	}
+	});
+}
+
+async function runPolicyDigestCommand(
+	command: 'advance-organization-policy-digest' | 'verify-organization-policy-digest-completeness',
+	configPath: string,
+): Promise<void> {
+	return withOperatorConfiguration(configPath, async (configuration) => {
+		const operations = createOrganizationPolicyDigestOperations({
+			...configuration,
+			native: () =>
+				createSignInProvider({
+					...configuration,
+					authority: { kind: 'public' },
+					requestState: createProviderRequestState(),
+				}).api,
+		});
+		if (command === 'advance-organization-policy-digest') {
+			const result = await operations.advanceOrganizationPolicyDigest();
+			process.stdout.write(`${JSON.stringify(result)}\n`);
+			process.exitCode =
+				result.failed.length === 0 &&
+				result.stillPendingOrganizationIds.length === 0 &&
+				result.missingFenceOrganizationIds.length === 0 &&
+				result.orphanActiveFenceOrganizationIds.length === 0
+					? 0
+					: 1;
+			return;
+		}
+		const result = await operations.verifyOrganizationPolicyDigestCompleteness();
+		process.stdout.write(`${JSON.stringify(result)}\n`);
+		process.exitCode =
+			result.mismatchedDigestOrganizationIds.length === 0 &&
+			result.unacknowledgedReadyOrganizationIds.length === 0 &&
+			result.missingFenceOrganizationIds.length === 0 &&
+			result.orphanActiveFenceOrganizationIds.length === 0
+				? 0
+				: 1;
+	});
 }
 
 async function runSignInHost(args: readonly string[]): Promise<void> {
@@ -127,6 +182,8 @@ async function runSignInHost(args: readonly string[]): Promise<void> {
 				'Usage: sign-in-host-node serve --config <sign-in.jsonc>',
 				'       sign-in-host-node backfill-organization-roster --config <sign-in.jsonc>',
 				'       sign-in-host-node verify-organization-roster-completeness --config <sign-in.jsonc>',
+				'       sign-in-host-node advance-organization-policy-digest --config <sign-in.jsonc>',
+				'       sign-in-host-node verify-organization-policy-digest-completeness --config <sign-in.jsonc>',
 				'',
 			].join('\n'),
 		);
@@ -135,6 +192,16 @@ async function runSignInHost(args: readonly string[]): Promise<void> {
 	const configPath = parseConfigPath(args);
 	if (configPath === undefined) return writeFailure('invalid-arguments', [], 2);
 	const command = args[0];
+	if (
+		command === 'advance-organization-policy-digest' ||
+		command === 'verify-organization-policy-digest-completeness'
+	) {
+		return runPolicyDigestCommand(command, configPath).catch((error: unknown) => {
+			if (error instanceof z.ZodError)
+				return writeFailure('invalid-configuration', signInIssuePaths(error), 2);
+			return writeFailure('policy-digest-operation-unavailable', [], 1);
+		});
+	}
 	if (
 		command === 'backfill-organization-roster' ||
 		command === 'verify-organization-roster-completeness'

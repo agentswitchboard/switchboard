@@ -1,6 +1,9 @@
 /// <reference types="../worker-configuration.gen.d.ts" preserve="true" />
 
 import {
+	createOrganizationPolicyDigestOperations,
+	type OrganizationPolicyDigestAdvancement,
+	type OrganizationPolicyDigestCompleteness,
 	createOrganizationRosterOperations,
 	type OrganizationRosterBackfill,
 	type OrganizationRosterCompleteness,
@@ -46,8 +49,31 @@ function workerRosterOperations(
 	});
 }
 
+function workerPolicyDigestOperations(
+	env: AuthWorkerEnv,
+): ReturnType<typeof createOrganizationPolicyDigestOperations> {
+	const configuration = signInWorkerConfiguration(env);
+	return createOrganizationPolicyDigestOperations({
+		...configuration,
+		native: () =>
+			createSignInProvider({
+				...configuration,
+				authority: { kind: 'public' },
+				requestState: createProviderRequestState(),
+			}).api,
+	});
+}
+
 /** Only the named service binding can reach agent management; the public fetch handler exposes no RPC route. */
 export class AgentClientManagement extends WorkerEntrypoint<AuthWorkerEnv> {
+	async advanceOrganizationPolicyDigest(): Promise<OrganizationPolicyDigestAdvancement> {
+		return workerPolicyDigestOperations(this.env).advanceOrganizationPolicyDigest();
+	}
+
+	async verifyOrganizationPolicyDigestCompleteness(): Promise<OrganizationPolicyDigestCompleteness> {
+		return workerPolicyDigestOperations(this.env).verifyOrganizationPolicyDigestCompleteness();
+	}
+
 	async backfillOrganizationRoster(): Promise<OrganizationRosterBackfill> {
 		return workerRosterOperations(this.env).backfillOrganizationRoster();
 	}
