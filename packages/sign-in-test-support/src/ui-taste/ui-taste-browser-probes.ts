@@ -146,6 +146,31 @@ export async function observeLayout(page: Page): Promise<LayoutObservation> {
 	const layout = await page.evaluate(readLayoutHealth, undefined);
 	const details = await page.evaluate(() => {
 		const phone = window.innerWidth < 640;
+		const signInContent = document.querySelector('[data-sb-view="sign-in-card"]');
+		const widget = signInContent?.querySelector('[data-ui-taste-turnstile-stub]');
+		let turnstileOverhangPx: number | null = null;
+		if (
+			signInContent &&
+			widget?.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })
+		) {
+			const card = signInContent.closest('[data-slot="card"]');
+			if (!card) throw new Error('Missing sign-in card around Turnstile');
+			const widgetRect = widget.getBoundingClientRect();
+			const contentRect = signInContent.getBoundingClientRect();
+			const cardRect = card.getBoundingClientRect();
+			const cardStyle = getComputedStyle(card);
+			const cardInnerLeft = cardRect.left + Number.parseFloat(cardStyle.borderLeftWidth);
+			const cardInnerRight = cardRect.right - Number.parseFloat(cardStyle.borderRightWidth);
+			turnstileOverhangPx = Math.round(
+				Math.max(
+					0,
+					contentRect.left - widgetRect.left,
+					widgetRect.right - contentRect.right,
+					cardInnerLeft - widgetRect.left,
+					widgetRect.right - cardInnerRight,
+				),
+			);
+		}
 		const frame = document.querySelector('[data-sb-frame="switchboard-shell"]');
 		const main = document.querySelector('main[data-sb-main]');
 		const tab = document.querySelector(
@@ -353,6 +378,7 @@ export async function observeLayout(page: Page): Promise<LayoutObservation> {
 			),
 		];
 		return {
+			turnstileOverhangPx,
 			deadVoidGapPx,
 			checkedEmails: emails.length,
 			midWordEmailBreaks,

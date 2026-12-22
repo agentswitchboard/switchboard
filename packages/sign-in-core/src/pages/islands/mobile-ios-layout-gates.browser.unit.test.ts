@@ -5,7 +5,11 @@ import {
 	BoardsInboxPanel,
 	type BoardAuthorView,
 } from '@agent-collaboration/switchboard-auth-ui/boards';
-import { SignInCardView } from '@agent-collaboration/switchboard-auth-ui/ceremony';
+import {
+	AuthErrorView,
+	SignInCardView,
+	StepUpConfirmationView,
+} from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import { MachinesPanel } from '@agent-collaboration/switchboard-auth-ui/machines';
 import {
 	AgentSurfaceFrame,
@@ -394,6 +398,74 @@ it.each(controlsViewports)(
 		expectPageFits();
 	},
 );
+
+it.each([
+	{ surface: 'card', desktopPadding: '21px' },
+	{ surface: 'recessed', desktopPadding: '17.5px' },
+] as const)(
+	'fits the six app code slots inside Confirm app on the $surface surface at 360px and preserves desktop padding',
+	async ({ surface, desktopPadding }): Promise<void> => {
+		await page.viewport(360, 800);
+		mount(
+			createElement(StepUpConfirmationView, {
+				surface,
+				activeMethod: 'app',
+				onConfirmAppCode: vi.fn(),
+				onConfirmRecoveryCode: vi.fn(),
+			}),
+		);
+		const card = requiredElement('#step-up');
+		await Promise.all(card.getAnimations({ subtree: true }).map((animation) => animation.finished));
+		const cardRect = card.getBoundingClientRect();
+		const cardStyle = getComputedStyle(card);
+		const otp = requiredElement('#step-up-app [data-slot="otp-input"]');
+		const otpBox = otp.getBoundingClientRect();
+		const confirmButtonBox = page
+			.getByRole('button', { name: 'Confirm app', exact: true })
+			.element()
+			.getBoundingClientRect();
+		expect(otp.querySelectorAll('[data-slot="otp-slot"]')).toHaveLength(6);
+		expect(otpBox.width).toBeGreaterThan(0);
+		expect(otpBox.left).toBeGreaterThanOrEqual(confirmButtonBox.left);
+		expect(otpBox.right).toBeLessThanOrEqual(confirmButtonBox.right);
+		expect(otpBox.left).toBeGreaterThanOrEqual(
+			cardRect.left + Number.parseFloat(cardStyle.borderLeftWidth),
+		);
+		expect(otpBox.right).toBeLessThanOrEqual(
+			cardRect.right - Number.parseFloat(cardStyle.borderRightWidth),
+		);
+		expectPageFits();
+
+		await page.viewport(1440, 900);
+		expect(cardStyle.paddingLeft).toBe(desktopPadding);
+		expect(cardStyle.paddingRight).toBe(desktopPadding);
+	},
+);
+
+it('keeps the CLI retry command on one line inside the error card at 360px', async (): Promise<void> => {
+	await page.viewport(360, 800);
+	const command = 'codex-router central login';
+	mount(
+		createElement(AuthErrorView, {
+			heading: 'Sign-in link expired',
+			description: 'This link is no longer valid.',
+			steps: ['Start again from the sign-in page in this browser.'],
+			commandLineRetryCommand: command,
+		}),
+	);
+	await document.fonts.ready;
+	const content = requiredElement('[data-sb-view="auth-error"]');
+	const kbd = requiredElement('[data-sb-view="auth-error"] kbd');
+	const text = document.createRange();
+	text.selectNodeContents(kbd);
+	expect(kbd.textContent).toBe(command);
+	expect(kbd.getClientRects()).toHaveLength(1);
+	expect(text.getClientRects()).toHaveLength(1);
+	expect(kbd.getBoundingClientRect().right).toBeLessThanOrEqual(
+		content.getBoundingClientRect().right,
+	);
+	expectPageFits();
+});
 
 it('aligns flexible Turnstile with the passkey button at 360px and preserves desktop card padding', async (): Promise<void> => {
 	await page.viewport(360, 800);

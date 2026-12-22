@@ -48,7 +48,7 @@ export function AuthErrorView(props: AuthErrorViewProps): ReactElement {
 					{props.commandLineRetryCommand !== undefined && props.commandLineRetryCommand !== null ? (
 						<li>
 							Signing in from the command line? Run{' '}
-							<kbd className="rounded border border-border-subtle bg-input px-1.5 py-0.5 font-mono text-xs text-foreground">
+							<kbd className="inline-block max-w-full whitespace-nowrap rounded border border-border-subtle bg-input px-1.5 py-0.5 font-mono text-xs text-foreground">
 								{props.commandLineRetryCommand}
 							</kbd>{' '}
 							again in your terminal and use the new link it opens.

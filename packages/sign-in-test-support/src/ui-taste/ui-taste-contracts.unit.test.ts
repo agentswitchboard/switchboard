@@ -69,6 +69,7 @@ const control = {
 	viewportProfile: 'phone-portrait',
 	viewport: viewportFor('chromium', 'phone-portrait'),
 	horizontalOverflowPx: 1,
+	turnstileOverhangPx: null,
 	appViewportZoomLocked: true,
 	undersizedPhoneInputs: [],
 	fixedInsideMainCount: 0,
@@ -212,6 +213,19 @@ describe('frame pacing', () => {
 });
 
 describe('storyboard verdicts', () => {
+	it.each([0, 1])(
+		'allows %i px of Turnstile overhang and shows the measurement',
+		(turnstileOverhangPx: number): void => {
+			const report = evaluateUiTasteReport('node', [
+				{ ...control, journey: 'sign-in-landing', turnstileOverhangPx },
+			]);
+			expect(report.verdict).toBe('PASS');
+			expect(renderStoryboardContactSheetHtml(report)).toContain(
+				`Turnstile overhang · ${String(turnstileOverhangPx)} px`,
+			);
+		},
+	);
+
 	it('holds inclusive limits and reports design advisories without failing the run', () => {
 		const row = evaluateUiTasteJourney(control);
 		expect(row).toEqual({ ...control, verdict: 'PASS', failures: [], clsNeedsImprovement: true });
@@ -233,6 +247,8 @@ describe('storyboard verdicts', () => {
 	const violations: [string, JourneyObservation][] = [
 		['appViewportZoomLocked', { ...control, appViewportZoomLocked: false }],
 		['horizontalOverflowPx', { ...control, horizontalOverflowPx: 2 }],
+		['turnstileOverhangPx', { ...control, journey: 'sign-in-landing', turnstileOverhangPx: 2 }],
+		['turnstileOverhangPx', { ...control, journey: 'sign-in-landing', turnstileOverhangPx: 12 }],
 		[
 			'undersizedPhoneInputs',
 			{ ...control, undersizedPhoneInputs: [{ tag: 'input', fontSize: 11.99 }] },
@@ -344,6 +360,7 @@ describe('storyboard verdicts', () => {
 		expect(html).toContain('&lt;Open &amp; &quot;close&quot;&gt;');
 		expect(html).toContain('&lt;script&gt;');
 		expect(html).not.toContain('<script>');
+		expect(html).not.toContain('Turnstile overhang');
 		for (const label of [
 			'Needs improvement',
 			'Interaction CLS',

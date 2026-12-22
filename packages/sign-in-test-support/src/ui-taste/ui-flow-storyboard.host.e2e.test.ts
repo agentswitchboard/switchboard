@@ -370,3 +370,53 @@ it('P11 distinguishes bare, expanded and clipped buttons and counts only a lone 
 		),
 	);
 });
+
+it('P12 rejects Turnstile overhang inside the 360px sign-in card even when the page fits', async (): Promise<void> => {
+	const evidenceDir = await mkdtemp(path.join(tmpdir(), 'switchboard-turnstile-'));
+	try {
+		await withUiTasteTarget(host, async (target) =>
+			withUiTasteBrowser(
+				target,
+				{ engine: 'chromium', timeoutMs },
+				async (browser): Promise<void> => {
+					const scenario = {
+						...browser,
+						journey: 'sign-in-landing',
+						viewportProfile: 'phone-narrow',
+					} as const;
+					const baseline = await recordJourney(scenario, evidenceDir);
+					expect(baseline.turnstileOverhangPx).toBe(0);
+					expect(evaluateUiTasteJourney(baseline)).toMatchObject({
+						verdict: 'PASS',
+						clsNeedsImprovement: false,
+					});
+
+					await withStoryboardPage(scenario, async ({ page }): Promise<void> => {
+						const widget = page.locator('[data-ui-taste-turnstile-stub]');
+						expect(await widget.getAttribute('data-size')).toBe('flexible');
+						expect((await observeLayout(page)).turnstileOverhangPx).toBe(0);
+						const padding = await page.locator('[data-slot="card"]').evaluate((card): string => {
+							card.classList.replace('px-4', 'px-6');
+							return getComputedStyle(card).paddingLeft;
+						});
+						expect(padding).toBe('21px');
+						await waitAnimationFrames(page, 2);
+						const defective = await observeLayout(page);
+						expect(defective.horizontalOverflowPx).toBeLessThanOrEqual(1);
+						expect(defective.turnstileOverhangPx).toBeGreaterThanOrEqual(10);
+						expect((await readShiftWindow(page)).cspViolations).toBe(0);
+						// Hold all other readings fixed to isolate the new guard.
+						expect(
+							evaluateUiTasteJourney({
+								...baseline,
+								turnstileOverhangPx: defective.turnstileOverhangPx,
+							}),
+						).toMatchObject({ verdict: 'FAIL', failures: ['turnstileOverhangPx'] });
+					});
+				},
+			),
+		);
+	} finally {
+		await rm(evidenceDir, { recursive: true, force: true });
+	}
+});
