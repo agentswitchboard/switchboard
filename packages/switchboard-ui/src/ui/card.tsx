@@ -21,7 +21,7 @@ const cardVariants = cva(
 				none: '',
 				flush: 'overflow-hidden',
 				md: 'p-5',
-				lg: 'p-6 sm:p-9',
+				lg: 'px-4 py-6 sm:p-9',
 			},
 			elevation: {
 				none: '',
