@@ -9,7 +9,7 @@ export async function confirmFreshSigningKeyStepUp(
 	runtime: Awaited<ReturnType<typeof startSplitOriginAppRuntime>>,
 ): Promise<void> {
 	await runtime.confirmFactor('app');
-	const returnTo = '/organization-admin?tab=signing-keys';
+	const returnTo = '/people';
 	const url = new URL('/auth/step-up', runtime.appOrigin);
 	url.search = new URLSearchParams({
 		acr_values: 'urn:switchboard:2fa:passkey',
@@ -38,18 +38,16 @@ export async function confirmFreshSigningKeyStepUp(
 		button.click(),
 	]);
 	expect(callback.status()).toBe(303);
+	await page.waitForURL(runtime.appOrigin + returnTo);
+	await page.getByRole('table', { name: 'Members' }).waitFor();
 
-	await page.waitForURL(runtime.authOrigin + '/me?tab=signing-keys');
-	await page.getByRole('tab', { name: 'Organization keys', selected: true }).waitFor();
-	await page.getByRole('button', { name: 'Create first key' }).waitFor();
 	const signingRequests = (): readonly unknown[] =>
 		runtime.central.calls
 			.filter((call) => call.call === 'organizationTicketSigningKeys')
 			.map((call) => call.body);
-	expect(signingRequests()).toEqual([{ operation: 'list' }]);
 
-	// The old bookmark above checks the existing OAuth callback. Start a fresh document
-	// for the in-place journey so only its own requests count.
+	// /auth/step-up above checks the passkey-only fresh=1 OAuth callback.
+	// Start the in-place auth./me?tab=signing-keys journey on a fresh document.
 	let mints = 0;
 	let sockets = 0;
 	let stepUps = 0;
@@ -103,13 +101,8 @@ export async function confirmFreshSigningKeyStepUp(
 	const calls = signingRequests();
 	const stage = z
 		.strictObject({ operation: z.literal('stage'), operationId: z.uuidv7() })
-		.parse(calls[2]);
-	expect(calls).toEqual([
-		{ operation: 'list' },
-		{ operation: 'list' },
-		stage,
-		{ operation: 'list' },
-	]);
+		.parse(calls[1]);
+	expect(calls).toEqual([{ operation: 'list' }, stage, { operation: 'list' }]);
 	await getCount.dispose();
 	await sameWindow.dispose();
 }
