@@ -1,6 +1,6 @@
 // Initialize the browser schema policy before any runtime UI import.
 import '#sign-in-core/pages/islands/zod-without-jit';
-import { prefetchMarkdownText } from '@agent-collaboration/switchboard-auth-ui';
+import { prefetchMarkdownText } from '@agent-collaboration/switchboard-auth-ui/markdown-text';
 import type {
 	ExtraNavDescriptor as ShellExtraNavDescriptor,
 	ExtraNavIcon,
@@ -311,8 +311,14 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	const stepUpAnchors = new WeakMap<object, number>();
 	if (initialState) {
 		stepUpAnchors.set(initialState, documentBootstrapAnchorMs(Date.now));
-		if (initialState.initialRouteContext?.kind !== 'contribution')
-			preloadRouteChunks(initialState.navigation.page);
+		// Leave secondary chunks off the initial render path until their views need them.
+		const page = initialState.navigation.page;
+		if (
+			initialState.initialRouteContext?.kind !== 'contribution' &&
+			(isSignedInNavigationPath(page) || page === '/organization-admin')
+		) {
+			void coreRoutePreloaders[page].preload().catch(() => undefined);
+		}
 	}
 	const routes: { path: string; title: string; route: RouteView; id?: string }[] =
 		coreRoutes.filter((route) => authOrigin === undefined || route.path !== '/me');
@@ -497,10 +503,10 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			shouldReload: entry.path === '/me' ? ({ cause }) => cause !== 'stay' : true,
 			loader: async ({ location: destination, abortController }): Promise<SignedInRouteAnswer> => {
 				if (disposed || session?.store.isActive() === false) return { kind: 'refused' };
-				if (entry.id === undefined)
-					preloadRouteChunks(entry.path === '/approvals/$requestId' ? '/approvals' : entry.path);
 				const first = bootstrap;
 				bootstrap = undefined;
+				if (!first && entry.id === undefined)
+					preloadRouteChunks(entry.path === '/approvals/$requestId' ? '/approvals' : entry.path);
 				if (first && correspondsTo(first, destination.pathname, entry.id)) return first;
 				const href = destination.pathname + destination.searchStr;
 				const generation = session?.store.getSnapshot().sessionGeneration ?? 0;

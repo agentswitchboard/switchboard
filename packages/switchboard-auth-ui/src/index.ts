@@ -295,5 +295,3 @@ export {
 	type SwitchboardComposerCallbacks,
 	type SwitchboardSectionRendererProps,
 } from './registry/switchboard-registry';
-
-export { prefetchMarkdownText } from './shared/lazy-markdown-text';

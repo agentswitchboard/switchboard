@@ -14,6 +14,7 @@ import {
 	type BoardWorkspaceFailure,
 	type LoadMorePaginationProps,
 } from '@agent-collaboration/switchboard-auth-ui/boards';
+import { prefetchMarkdownText } from '@agent-collaboration/switchboard-auth-ui/markdown-text';
 import { composerNudgeTarget } from '@agent-collaboration/switchboard-auth-ui/registry';
 import {
 	createWorkbenchLayoutStore,
@@ -170,6 +171,7 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 	const subscribeLink = useCallback(() => {
 		mountedRef.current = true;
 		prefetchFloatingComposer();
+		prefetchMarkdownText();
 		return (): void => {
 			mountedRef.current = false;
 			postCache.clear();

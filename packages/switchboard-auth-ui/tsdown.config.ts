@@ -14,6 +14,7 @@ export default defineConfig({
 		'key-lifecycle': 'src/key-lifecycle/index.ts',
 		machines: 'src/machines/index.ts',
 		'machines-topology': 'src/machines/machines-topology-map.tsx',
+		'markdown-text': 'src/shared/lazy-markdown-text.tsx',
 		registry: 'src/registry/switchboard-registry.tsx',
 	},
 	format: 'esm',

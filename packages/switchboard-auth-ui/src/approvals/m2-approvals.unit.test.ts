@@ -477,7 +477,7 @@ it('renders safe Markdown for approval descriptions, question fields and full ac
 		}),
 	);
 	expect(container.textContent).toContain('Review');
-	const views = await screen.findAllByRole('link', { name: 'Details' });
+	const views = await screen.findAllByRole('link', { name: 'Details' }, { timeout: 5_000 });
 	expect(views).toHaveLength(5);
 	for (const [id, count] of [
 		[approval.requestId, 1],

@@ -266,6 +266,7 @@ describe('isolated machine topology renderer', () => {
 			'index',
 			'key-lifecycle',
 			'machines',
+			'markdown-text',
 			'registry',
 		]);
 		expect(findTopologyIsolationViolations(nonTopologyEntries.map(([, file]) => file))).toEqual([]);

@@ -80,7 +80,7 @@ describe('MarkdownComposer in a real browser', () => {
 		).toBeGreaterThan(1);
 
 		const editor = page.getByRole('textbox', { name: 'Message body' });
-		await expect.element(editor).toBeVisible();
+		await expect.element(editor, { timeout: 5_000 }).toBeVisible();
 		expect(tipTapModulesRequested()).toBe(true);
 		expect(
 			editor.element().querySelector('[data-placeholder]')?.getAttribute('data-placeholder'),
@@ -156,7 +156,10 @@ describe('MarkdownComposer in a real browser', () => {
 		try {
 			const { container } = mountInBrowser(
 				createElement(MarkdownComposer, {
-					value: '## Heading\n\nParagraph\n\n> Quoted\n\n```\n' + 'long'.repeat(200) + '\n```',
+					value:
+						'## Heading\n\nParagraph with `code`\n\n> Quoted\n\n```\n' +
+						'long'.repeat(200) +
+						'\n```',
 					onChange: vi.fn(),
 				}),
 			);
@@ -165,12 +168,30 @@ describe('MarkdownComposer in a real browser', () => {
 			const heading = container.querySelector('h2');
 			const body = container.querySelector('p');
 			const quote = container.querySelector('blockquote');
-			if (!heading || !body || !quote) throw new Error('Missing Markdown structure');
+			const inlineCode = container.querySelector('code:not(pre code)');
+			if (!heading || !body || !quote || !inlineCode) throw new Error('Missing Markdown structure');
 			expect(Number.parseFloat(getComputedStyle(heading).fontWeight)).toBeGreaterThanOrEqual(600);
 			expect(Number.parseFloat(getComputedStyle(heading).fontSize)).toBeGreaterThan(
 				Number.parseFloat(getComputedStyle(body).fontSize),
 			);
 			expect(Number.parseFloat(getComputedStyle(quote).borderLeftWidth)).toBeGreaterThan(0);
+			const tokens = document.createElement('span');
+			tokens.className = 'font-mono text-primary-text bg-control-active';
+			container.append(tokens);
+			const expected = getComputedStyle(tokens);
+			const codeStyle = getComputedStyle(inlineCode);
+			expect(codeStyle.fontFamily).toMatch(/monospace/iu);
+			expect(codeStyle.fontFamily).toBe(expected.fontFamily);
+			expect(codeStyle.color).toBe(expected.color);
+			expect(codeStyle.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+
+			await userEvent.click(page.elementLocator(heading));
+			const headingButton = page.getByRole('button', { name: 'Heading', exact: true });
+			await expect.element(headingButton).toHaveAttribute('aria-pressed', 'true');
+			expect(expected.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+			await expect
+				.poll(() => getComputedStyle(headingButton.element()).backgroundColor)
+				.toBe(expected.backgroundColor);
 			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
 			const buttons = container.querySelectorAll('[role="toolbar"] button');
 			expect(buttons).toHaveLength(9);

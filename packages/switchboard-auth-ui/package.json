@@ -54,6 +54,10 @@
 			"types": "./dist/machines-topology.d.ts",
 			"import": "./dist/machines-topology.js"
 		},
+		"./markdown-text": {
+			"types": "./dist/markdown-text.d.ts",
+			"import": "./dist/markdown-text.js"
+		},
 		"./registry": {
 			"types": "./dist/registry.d.ts",
 			"import": "./dist/registry.js"
