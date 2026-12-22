@@ -12,12 +12,16 @@ import {
 	type OpenOAuthStateV2Result,
 } from '#tool-vault-core/vault-capability-v2-sealing';
 import type {
+	ConsumeOAuthCeremonyProps,
+	ConsumedOAuthCeremony,
 	ConsumeOAuthCeremonyResult,
 	PromoteOAuthCeremonyResult,
 	StageOAuthCeremonyResultResult,
 	ReadPendingCeremonyActivationResult,
 } from '#tool-vault-core/vault-ceremony-store';
+import type { VaultCredentialMaterial } from '#tool-vault-core/vault-credential-payload';
 import type {
+	ReadCredentialForRefreshProps,
 	WriteRefreshedCredentialResult,
 	ReadCredentialForRefreshResult,
 } from '#tool-vault-core/vault-credential-store';
@@ -33,6 +37,8 @@ import {
 	exchangeAuthorizationCode,
 	oauthRedirectUriSchema,
 	refreshOAuthAccessToken,
+	type AuthorizationCodeExchange,
+	type OAuthRefreshRequest,
 	type OAuthTokenEndpointOptions,
 	type OAuthTokenResult,
 	type VerifiedOAuthTokenResponse,
@@ -110,14 +116,8 @@ async function activatePending(
 ): Promise<CeremonyActivationResult> {
 	const pending = await session.readPendingCeremonyActivation({ ceremonyId });
 	if (!pending.ok) return pending;
-	const {
-		accountId,
-		expectedPriorGeneration,
-		targetGeneration,
-		providerSubject,
-		grantedScopes,
-		pinnedHosts,
-	} = pending.activation;
+	const { activation } = pending;
+	const { accountId, targetGeneration } = activation;
 	const unconfirmed = { ok: false, reason: 'central_sync_pending', ceremonyId } as const;
 	let reply;
 	try {
@@ -125,11 +125,11 @@ async function activatePending(
 			organizationId: session.store.orgId,
 			accountId,
 			ceremonyId,
-			expectedPriorGeneration,
+			expectedPriorGeneration: activation.expectedPriorGeneration,
 			targetGeneration,
-			providerSubject,
-			grantedScopes: [...grantedScopes],
-			pinnedHosts: [...pinnedHosts],
+			providerSubject: activation.providerSubject,
+			grantedScopes: [...activation.grantedScopes],
+			pinnedHosts: [...activation.pinnedHosts],
 		});
 	} catch {
 		return unconfirmed;
@@ -153,46 +153,70 @@ export async function completeOAuthCallback(
 		return invalidEntityIdentifier;
 	const parsed = callbackSchema.safeParse(request);
 	if (!parsed.success) return { ok: false, reason: 'invalid_callback' };
-	const { sessionPersonId, state, code, redirectUri } = parsed.data;
+	const { sessionPersonId, state: sealedState, code, redirectUri } = parsed.data;
+	const { nowMs, central } = options;
+	const state = { sealedState, sessionPersonId };
 	const opened = await openOAuthStateV2({
 		keyRing: options.rootKeyRing,
 		vaultEnvironment: options.vaultEnvironment,
-		sealedState: state,
-		sessionPersonId,
-		nowMs: options.nowMs(),
+		...state,
+		nowMs: nowMs(),
 	});
 	if (!opened.ok) return opened;
 	const session = await options.orgVaults.openSession(opened.state.orgId);
 	if (session.store.orgId !== opened.state.orgId) return { ok: false, reason: 'org_mismatch' };
-	const consumed = await session.store.consumeOAuthCeremony({
-		sealedState: state,
-		sessionPersonId,
-		nowMs: options.nowMs(),
-	});
+	const consumed = await consumeOAuthCeremonyForExchange({ session, ...state, nowMs: nowMs() });
+	if (!consumed.ok) return consumed;
+	const exchange = { ...consumed, code, redirectUri, sessionPersonId };
+	const verified = await exchangeAndVerifyOAuthCallback(options, exchange);
+	if (!verified.ok) return verified;
+	const { ceremonyId } = consumed;
+	const { material } = verified;
+	return stageAndActivateOAuthCallback({ session, central, nowMs, ceremonyId, material });
+}
+
+type CeremonyForExchange = Pick<
+	ConsumedOAuthCeremony,
+	'ceremonyId' | 'connectorId' | 'pkceVerifier'
+> & {
+	readonly ok: true;
+	readonly client: VaultOAuthClientConfig;
+};
+
+export async function consumeOAuthCeremonyForExchange({
+	session,
+	...request
+}: ConsumeOAuthCeremonyProps & { readonly session: OrgVaultSession }): Promise<
+	CeremonyForExchange | Failure<ConsumeOAuthCeremonyResult | ReadOAuthClientResult>
+> {
+	const consumed = await session.store.consumeOAuthCeremony(request);
 	if (!consumed.ok) return consumed;
 	const { connectorId, ceremonyId, pkceVerifier } = consumed.ceremony;
 	const config = await session.store.readOAuthClient({ connectorId });
 	if (!config.ok) return config;
-	const tokens = await exchangeAuthorizationCode(options, {
-		client: config.client,
-		code,
-		redirectUri,
-		pkceVerifier,
-	});
+	return { ok: true, ceremonyId, connectorId, pkceVerifier, client: config.client };
+}
+
+export async function exchangeAndVerifyOAuthCallback(
+	options: OAuthTokenEndpointOptions & Pick<OAuthCallbackOptions, 'resolveIdentity'>,
+	request: AuthorizationCodeExchange & {
+		readonly connectorId: string;
+		readonly sessionPersonId: string;
+	},
+): Promise<
+	| { readonly ok: true; readonly material: VaultCredentialMaterial }
+	| Failure<OAuthTokenResult | Awaited<ReturnType<OAuthProviderIdentityResolver>>>
+> {
+	const tokens = await exchangeAuthorizationCode(options, request);
 	if (!tokens.ok) return tokens;
+	const { connectorId, client, sessionPersonId } = request;
 	const { tokenResponse } = tokens;
-	const signal =
-		options.createDeadlineSignal?.(options.timeoutMs ?? 15_000) ??
-		AbortSignal.timeout(options.timeoutMs ?? 15_000);
+	const timeout = options.timeoutMs ?? 15_000;
+	const signal = options.createDeadlineSignal?.(timeout) ?? AbortSignal.timeout(timeout);
 	let identity;
 	try {
 		signal.throwIfAborted();
-		identity = await options.resolveIdentity({
-			connectorId,
-			client: config.client,
-			tokenResponse,
-			signal,
-		});
+		identity = await options.resolveIdentity({ connectorId, client, tokenResponse, signal });
 		signal.throwIfAborted();
 	} catch {
 		return { ok: false, reason: 'transient_upstream_error' };
@@ -205,16 +229,26 @@ export async function completeOAuthCallback(
 	)
 		return { ok: false, reason: 'identity_unverified' };
 	const { tokenType, accessToken, refreshToken, accessExpiresAtMs } = tokenResponse;
-	const staged = await session.store.stageOAuthCeremonyResult({
-		nowMs: options.nowMs(),
-		ceremonyId,
+	return {
+		ok: true,
 		material: { ...verified.data, tokenType, accessToken, refreshToken, accessExpiresAtMs },
+	};
+}
+
+export async function stageAndActivateOAuthCallback(
+	context: ActivationContext & {
+		readonly ceremonyId: string;
+		readonly material: VaultCredentialMaterial;
+	},
+): Promise<Failure<StageOAuthCeremonyResultResult> | CeremonyActivationResult> {
+	const { session, ceremonyId, material, nowMs } = context;
+	const staged = await session.store.stageOAuthCeremonyResult({
+		ceremonyId,
+		material,
+		nowMs: nowMs(),
 	});
 	if (!staged.ok) return staged;
-	return await activatePending(
-		{ session, central: options.central, nowMs: options.nowMs },
-		ceremonyId,
-	);
+	return activatePending(context, ceremonyId);
 }
 
 export type RetryPendingCeremoniesResult = {
@@ -286,36 +320,84 @@ const refreshRequest = z.strictObject({
 	leaseDurationMs: z.int().positive(),
 });
 export type SingleFlightRefreshRequest = z.infer<typeof refreshRequest>;
-export type SingleFlightRefreshResult =
-	| Failure<ReadCredentialForRefreshResult | ReadOAuthClientResult | OAuthTokenResult>
-	| WriteRefreshedCredentialResult
+type HeldRefreshLease = {
+	readonly lease: Omit<ReadCredentialForRefreshProps, 'nowMs'>;
+	readonly expiresAt: number;
+};
+type RefreshStore = Pick<HealthContext, 'session' | 'nowMs'>;
+type RefreshExchange = OAuthRefreshRequest & { readonly expiresAt: number };
+type RefreshOutcome = OAuthTokenResult | { readonly ok: false; readonly reason: 'lease_lost' };
+type RefreshReadFailure =
+	| Failure<ReadCredentialForRefreshResult | ReadOAuthClientResult>
 	| { readonly ok: false; readonly reason: 'busy' | 'unavailable' | 'invalid_request' };
+export type SingleFlightRefreshResult =
+	| RefreshReadFailure
+	| Failure<OAuthTokenResult>
+	| WriteRefreshedCredentialResult;
 
 export async function refreshCredentialSingleFlight(
 	options: HealthContext & OAuthTokenEndpointOptions,
 	request: SingleFlightRefreshRequest,
 ): Promise<SingleFlightRefreshResult> {
+	const { session, nowMs, central } = options;
+	const acquired = await acquireAndReadCredentialForRefresh({ session, request, nowMs });
+	if (!acquired.ok) return acquired;
+	const { lease, expiresAt, credentialVersion: expectedCredentialVersion } = acquired;
+	const context = { session, nowMs, lease, expiresAt };
+	const revalidateLeaseBeforeSend = (): Promise<boolean> =>
+		verifyRefreshLeaseOwnership({ ...context, expectedCredentialVersion });
+	const outcome = await executeOAuthRefreshExchange(
+		{ ...options, revalidateLeaseBeforeSend },
+		acquired,
+	);
+	return commitOAuthRefreshOutcome({ ...context, central, outcome });
+}
+
+export async function acquireAndReadCredentialForRefresh({
+	session,
+	nowMs,
+	request,
+}: RefreshStore & { readonly request: SingleFlightRefreshRequest }): Promise<
+	| RefreshReadFailure
+	| (OAuthRefreshRequest &
+			HeldRefreshLease & { readonly ok: true; readonly credentialVersion: number })
+> {
 	const parsed = refreshRequest.safeParse(request);
 	if (!parsed.success) return { ok: false, reason: 'invalid_request' };
-	const { session, nowMs } = options;
-	const { accountId, accountGeneration, refreshLeaseId, leaseDurationMs } = parsed.data;
-	const lease = { accountId, accountGeneration, refreshLeaseId };
+	const { leaseDurationMs, ...lease } = parsed.data;
 	const acquiredAt = nowMs();
 	const expiresAt = acquiredAt + leaseDurationMs;
 	if (!Number.isSafeInteger(expiresAt)) return { ok: false, reason: 'invalid_request' };
-	const acquired = session.store.acquireRefreshLease({
-		...lease,
-		leaseDurationMs,
-		nowMs: acquiredAt,
-	});
+	const acquired = session.store.acquireRefreshLease({ ...parsed.data, nowMs: acquiredAt });
 	if (acquired !== 'acquired') return { ok: false, reason: acquired };
 	const current = await session.readForRefresh({ ...lease, nowMs: nowMs() });
 	if (!current.ok) return current;
-	const config = await session.store.readOAuthClient({
-		connectorId: current.credential.connectorId,
-	});
+	const { connectorId, credentialVersion, refreshToken } = current.credential;
+	const config = await session.store.readOAuthClient({ connectorId });
 	if (!config.ok) return config;
-	const remaining = expiresAt - nowMs();
+	return { ok: true, lease, expiresAt, credentialVersion, client: config.client, refreshToken };
+}
+
+export async function verifyRefreshLeaseOwnership(
+	context: RefreshStore & HeldRefreshLease & { readonly expectedCredentialVersion: number },
+): Promise<boolean> {
+	const { session, lease, nowMs, expiresAt, expectedCredentialVersion } = context;
+	const latest = await session.readForRefresh({ ...lease, nowMs: nowMs() });
+	return (
+		latest.ok &&
+		latest.credential.credentialVersion === expectedCredentialVersion &&
+		nowMs() < expiresAt
+	);
+}
+
+/** Budget for the provider timeout plus two store round trips when choosing the lease duration. */
+export async function executeOAuthRefreshExchange(
+	options: OAuthTokenEndpointOptions & {
+		readonly revalidateLeaseBeforeSend: () => Promise<boolean>;
+	},
+	request: RefreshExchange,
+): Promise<RefreshOutcome> {
+	const remaining = request.expiresAt - options.nowMs();
 	if (remaining <= 0) return { ok: false, reason: 'lease_lost' };
 	// The client lookup and DNS resolution both yield. Revalidate ownership immediately before send.
 	let leaseLost = false;
@@ -324,12 +406,7 @@ export async function refreshCredentialSingleFlight(
 			...options,
 			timeoutMs: Math.min(remaining, options.timeoutMs ?? 15_000),
 			fetch: async (url, init) => {
-				const latest = await session.readForRefresh({ ...lease, nowMs: nowMs() });
-				if (
-					!latest.ok ||
-					latest.credential.credentialVersion !== current.credential.credentialVersion ||
-					nowMs() >= expiresAt
-				) {
+				if (!(await options.revalidateLeaseBeforeSend())) {
 					leaseLost = true;
 					throw new Error('Refresh lease lost before dispatch');
 				}
@@ -337,26 +414,33 @@ export async function refreshCredentialSingleFlight(
 				return await options.fetch(url, init);
 			},
 		},
-		{
-			client: config.client,
-			refreshToken: current.credential.refreshToken,
-		},
+		request,
 	);
-	if (leaseLost || nowMs() >= expiresAt) return { ok: false, reason: 'lease_lost' };
-	if (!response.ok) {
+	if (leaseLost || options.nowMs() >= request.expiresAt) return { ok: false, reason: 'lease_lost' };
+	return response;
+}
+
+export async function commitOAuthRefreshOutcome(
+	context: HealthContext & HeldRefreshLease & { readonly outcome: RefreshOutcome },
+): Promise<SingleFlightRefreshResult> {
+	const { session, nowMs, lease, expiresAt, outcome } = context;
+	if (!outcome.ok && outcome.reason === 'lease_lost') return outcome;
+	// The store's clock can be ahead of the caller that completed the exchange.
+	if (nowMs() >= expiresAt) return { ok: false, reason: 'lease_lost' };
+	if (!outcome.ok) {
 		const failure =
-			response.reason === 'invalid_grant' ? 'invalid_grant' : 'transient_upstream_error';
+			outcome.reason === 'invalid_grant' ? 'invalid_grant' : 'transient_upstream_error';
 		const recorded = session.store.recordRefreshFailure({ ...lease, failure, nowMs: nowMs() });
 		if (recorded !== 'recorded') return { ok: false, reason: recorded };
-		await flushPendingHealthProjections(options);
-		return response;
+		await flushPendingHealthProjections(context);
+		return outcome;
 	}
-	const { accessToken, refreshToken, accessExpiresAtMs } = response.tokenResponse;
+	const { accessToken, refreshToken, accessExpiresAtMs } = outcome.tokenResponse;
 	const written = await session.store.writeRefreshedCredential({
 		...lease,
 		refreshed: { accessToken, refreshToken, accessExpiresAtMs },
 		nowMs: nowMs(),
 	});
-	if (written.ok) await flushPendingHealthProjections(options);
+	if (written.ok) await flushPendingHealthProjections(context);
 	return written;
 }

@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { beforeEach, afterEach, describe, it, expect } from 'vitest';
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 
 import {
 	createCentralPortalRpcClient,
@@ -9,8 +9,15 @@ import {
 import type { NodeVaultSqliteDatabase } from '#tool-vault-core/node-sqlite/node-vault-sqlite-database';
 import type { VaultOAuthClientConfig } from '#tool-vault-core/vault-oauth-client-store';
 import {
+	acquireAndReadCredentialForRefresh,
+	commitOAuthRefreshOutcome,
 	completeOAuthCallback,
+	consumeOAuthCeremonyForExchange,
+	exchangeAndVerifyOAuthCallback,
+	executeOAuthRefreshExchange,
 	refreshCredentialSingleFlight,
+	stageAndActivateOAuthCallback,
+	verifyRefreshLeaseOwnership,
 	retryPendingCeremonyActivations,
 	flushPendingHealthProjections,
 	type OAuthCallbackOptions,
@@ -148,11 +155,70 @@ async function begin(): Promise<OAuthCallbackRequest> {
 }
 const finishCallback = (): ReturnType<typeof completeOAuthCallback> =>
 	completeOAuthCallback(options, callback);
+function consumeCallback(): ReturnType<typeof consumeOAuthCeremonyForExchange> {
+	return consumeOAuthCeremonyForExchange({
+		session,
+		sealedState: callback.state,
+		sessionPersonId: callback.sessionPersonId,
+		nowMs,
+	});
+}
+async function finishSplitCallback(): ReturnType<typeof completeOAuthCallback> {
+	const consumed = structuredClone(await consumeCallback());
+	if (!consumed.ok) return consumed;
+	const { code, redirectUri, sessionPersonId } = callback;
+	const exchanged = await exchangeAndVerifyOAuthCallback(options, {
+		...consumed,
+		code,
+		redirectUri,
+		sessionPersonId,
+	});
+	if (!exchanged.ok) return exchanged;
+	return stageAndActivateOAuthCallback({
+		session,
+		central,
+		nowMs: options.nowMs,
+		ceremonyId: consumed.ceremonyId,
+		material: structuredClone(exchanged.material),
+	});
+}
 function release(accountGeneration = 1): ReturnType<OrgVaultSession['unlockForArmedDispatch']> {
 	return session.unlockForArmedDispatch({ ...target, accountGeneration });
 }
 function refresh(): ReturnType<typeof refreshCredentialSingleFlight> {
 	return refreshCredentialSingleFlight({ ...options, session, central }, lease);
+}
+async function acquireRefresh(): Promise<
+	Extract<Awaited<ReturnType<typeof acquireAndReadCredentialForRefresh>>, { ok: true }>
+> {
+	const acquired = await acquireAndReadCredentialForRefresh({
+		session,
+		request: lease,
+		nowMs: options.nowMs,
+	});
+	if (!acquired.ok) throw new Error(acquired.reason);
+	return structuredClone(acquired);
+}
+async function refreshInPhases(): ReturnType<typeof refreshCredentialSingleFlight> {
+	const acquired = await acquireRefresh();
+	const context = {
+		session,
+		nowMs: options.nowMs,
+		lease: acquired.lease,
+		expiresAt: acquired.expiresAt,
+	};
+	const outcome = await executeOAuthRefreshExchange(
+		{
+			...options,
+			revalidateLeaseBeforeSend: () =>
+				verifyRefreshLeaseOwnership({
+					...context,
+					expectedCredentialVersion: acquired.credentialVersion,
+				}),
+		},
+		acquired,
+	);
+	return commitOAuthRefreshOutcome({ ...context, central, outcome: structuredClone(outcome) });
 }
 function retry(): ReturnType<typeof retryPendingCeremonyActivations> {
 	return retryPendingCeremonyActivations({ session, central, nowMs: () => nowMs });
@@ -357,24 +423,46 @@ describe('OAuth callback and persisted activation', () => {
 		},
 	);
 
-	it('consumes the code once and promotes exactly the verified response', async () => {
-		reopen();
-		expect(await session.store.readOAuthClient({ connectorId })).toEqual({
+	it('cannot replay a consumed ceremony after a crash before exchange', async () => {
+		expect(await consumeCallback()).toEqual({
 			ok: true,
+			ceremonyId,
+			connectorId,
+			pkceVerifier: verifier,
 			client: { ...client, allowedHosts: target.allowedHosts },
 		});
-		expect(target.allowedHosts).not.toContain(new URL(client.tokenEndpointUrl).host);
-		expect(await finishCallback()).toEqual(promoted);
-		expect(await finishCallback()).toEqual({ ok: false, reason: 'replayed_or_unknown' });
-		expect(opens).toEqual([orgId, orgId]);
-		expect(exchanges).toHaveLength(1);
-		expect(exchanges[0]?.get('code_verifier')).toBe(verifier);
-		expect(centralCalls).toEqual([expectedCall]);
-		expect(await release(2)).toMatchObject({
-			ok: true,
-			credential: { accessToken: 'next-token', accessExpiresAtMs: nowMs + 60000 },
-		});
+		reopen();
+		expect(await consumeCallback()).toEqual({ ok: false, reason: 'replayed_or_unknown' });
+		expect(await retry()).toEqual({ ok: true, results: [] });
+		expect(await release()).toMatchObject(priorCredential);
+		expect(exchanges).toEqual([]);
+		expect(centralCalls).toEqual([]);
 	});
+
+	it.each([
+		['composed', finishCallback, [orgId, orgId]],
+		['split', finishSplitCallback, []],
+	] as const)(
+		'%s callback consumes the code once and promotes exactly the verified response',
+		async (_route, finish, expectedOpens) => {
+			reopen();
+			expect(await session.store.readOAuthClient({ connectorId })).toEqual({
+				ok: true,
+				client: { ...client, allowedHosts: target.allowedHosts },
+			});
+			expect(target.allowedHosts).not.toContain(new URL(client.tokenEndpointUrl).host);
+			expect(await finish()).toEqual(promoted);
+			expect(await finish()).toEqual({ ok: false, reason: 'replayed_or_unknown' });
+			expect(opens).toEqual(expectedOpens);
+			expect(exchanges).toHaveLength(1);
+			expect(exchanges[0]?.get('code_verifier')).toBe(verifier);
+			expect(centralCalls).toEqual([expectedCall]);
+			expect(await release(2)).toMatchObject({
+				ok: true,
+				credential: { accessToken: 'next-token', accessExpiresAtMs: nowMs + 60000 },
+			});
+		},
+	);
 
 	it.each([false, true])(
 		'reopens staged activation after outage with alreadyActivated=%s',
@@ -511,40 +599,195 @@ describe('single-flight refresh and health projection', () => {
 		await seed();
 		reply = () => Response.json({ result: 'credentialHealthProjected', accountId });
 	});
-	it('excludes a concurrent caller while the exchange is in flight', async () => {
-		const entered = Promise.withResolvers<void>();
-		const response = Promise.withResolvers<Response>();
-		postTokens = () => {
-			entered.resolve();
-			return response.promise;
+	it.each([
+		['composed', refresh],
+		['split', refreshInPhases],
+	] as const)(
+		'%s refresh excludes a concurrent caller while the exchange is in flight',
+		async (_route, run) => {
+			const entered = Promise.withResolvers<void>();
+			const response = Promise.withResolvers<Response>();
+			postTokens = () => {
+				entered.resolve();
+				return response.promise;
+			};
+			const first = run();
+			await entered.promise;
+			try {
+				const request = { ...lease, refreshLeaseId: syntheticUuidV7(720) };
+				expect(
+					await acquireAndReadCredentialForRefresh({ session, request, nowMs: options.nowMs }),
+				).toEqual({ ok: false, reason: 'busy' });
+				expect(
+					await refreshCredentialSingleFlight({ ...options, central, session }, request),
+				).toEqual({ ok: false, reason: 'busy' });
+			} finally {
+				response.resolve(
+					Response.json({ access_token: 'rotated', refresh_token: 'rotated-refresh' }),
+				);
+				await first;
+			}
+			expect(await first).toEqual({ ok: true, credentialVersion: 2 });
+			expect(exchanges).toHaveLength(1);
+			expect(exchanges[0]?.get('refresh_token')).toBe('fixture-refresh');
+			expect(await release()).toMatchObject({
+				ok: true,
+				credential: { accessToken: 'rotated', credentialVersion: 2 },
+			});
+			expect(session.store.acquireRefreshLease({ ...lease, nowMs })).toBe('acquired');
+			expect(await session.readForRefresh({ ...lease, nowMs })).toMatchObject({
+				ok: true,
+				credential: { refreshToken: 'rotated-refresh' },
+			});
+		},
+	);
+
+	it('checks the lease id, version and remaining time after reading the credential', async () => {
+		const acquired = await acquireRefresh();
+		const context = {
+			session,
+			lease: acquired.lease,
+			expectedCredentialVersion: 1,
+			expiresAt: nowMs + lease.leaseDurationMs,
+			nowMs: options.nowMs,
 		};
-		const first = refresh();
-		await entered.promise;
-		try {
-			expect(
-				await refreshCredentialSingleFlight(
-					{ ...options, central, session },
-					{ ...lease, refreshLeaseId: syntheticUuidV7(720) },
-				),
-			).toEqual({ ok: false, reason: 'busy' });
-		} finally {
-			response.resolve(
-				Response.json({ access_token: 'rotated', refresh_token: 'rotated-refresh' }),
-			);
-		}
-		expect(await first).toEqual({ ok: true, credentialVersion: 2 });
-		expect(exchanges).toHaveLength(1);
-		expect(exchanges[0]?.get('refresh_token')).toBe('fixture-refresh');
-		expect(await release()).toMatchObject({
+		expect(acquired).toEqual({
 			ok: true,
-			credential: { accessToken: 'rotated', credentialVersion: 2 },
+			lease: { accountId, accountGeneration: 1, refreshLeaseId: lease.refreshLeaseId },
+			expiresAt: context.expiresAt,
+			credentialVersion: 1,
+			client: { ...client, allowedHosts: target.allowedHosts },
+			refreshToken: 'fixture-refresh',
 		});
-		expect(session.store.acquireRefreshLease({ ...lease, nowMs })).toBe('acquired');
-		expect(await session.readForRefresh({ ...lease, nowMs })).toMatchObject({
+		expect(await verifyRefreshLeaseOwnership(context)).toBe(true);
+		expect(await verifyRefreshLeaseOwnership({ ...context, expectedCredentialVersion: 2 })).toBe(
+			false,
+		);
+		expect(
+			await verifyRefreshLeaseOwnership({
+				...context,
+				lease: { ...context.lease, refreshLeaseId: syntheticUuidV7(721) },
+			}),
+		).toBe(false);
+		expect(
+			await verifyRefreshLeaseOwnership({
+				...context,
+				nowMs: vi.fn(() => context.expiresAt).mockReturnValueOnce(nowMs),
+			}),
+		).toBe(false);
+	});
+
+	it('fences both commit paths when another lease owns the credential', async () => {
+		const acquired = await acquireRefresh();
+		const outcome = await executeOAuthRefreshExchange(
+			{ ...options, revalidateLeaseBeforeSend: async () => true },
+			acquired,
+		);
+		expect(outcome.ok).toBe(true);
+		const context = {
+			session,
+			central,
+			nowMs: options.nowMs,
+			expiresAt: acquired.expiresAt,
+			lease: { ...acquired.lease, refreshLeaseId: syntheticUuidV7(722) },
+		};
+		const lost = { ok: false, reason: 'lease_lost' };
+		expect(await commitOAuthRefreshOutcome({ ...context, outcome })).toEqual(lost);
+		expect(
+			await commitOAuthRefreshOutcome({
+				...context,
+				outcome: { ok: false, reason: 'invalid_grant' },
+			}),
+		).toEqual(lost);
+		expect(centralCalls).toEqual([]);
+		expect(await session.readForRefresh({ ...acquired.lease, nowMs })).toMatchObject({
 			ok: true,
-			credential: { refreshToken: 'rotated-refresh' },
+			credential: { credentialVersion: 1, refreshToken: 'fixture-refresh' },
 		});
 	});
+
+	it.each(['exchange', 'commit'])(
+		'refuses expiry on the %s clock without touching either write path',
+		async (phase) => {
+			const acquired = await acquireRefresh();
+			const write = vi.spyOn(session.store, 'writeRefreshedCredential');
+			const record = vi.spyOn(session.store, 'recordRefreshFailure');
+			let workerTime = nowMs;
+			const outcome = await executeOAuthRefreshExchange(
+				{
+					...options,
+					nowMs: () => workerTime,
+					revalidateLeaseBeforeSend: async () => true,
+					fetch: async (url, init) => {
+						const response = await options.fetch(url, init);
+						if (phase === 'exchange') workerTime = acquired.expiresAt;
+						return response;
+					},
+				},
+				acquired,
+			);
+			const lost = { ok: false, reason: 'lease_lost' };
+			expect(exchanges).toHaveLength(1);
+			if (phase === 'exchange') expect(outcome).toEqual(lost);
+			else
+				expect(outcome).toMatchObject({ ok: true, tokenResponse: { accessToken: 'next-token' } });
+			const context = {
+				session,
+				central,
+				lease: acquired.lease,
+				expiresAt: acquired.expiresAt,
+				nowMs: () => (phase === 'commit' ? acquired.expiresAt : nowMs),
+			};
+			expect(await commitOAuthRefreshOutcome({ ...context, outcome })).toEqual(lost);
+			if (phase === 'commit') {
+				expect(
+					await commitOAuthRefreshOutcome({
+						...context,
+						outcome: { ok: false, reason: 'invalid_grant' },
+					}),
+				).toEqual(lost);
+			}
+			expect(write).not.toHaveBeenCalled();
+			expect(record).not.toHaveBeenCalled();
+			expect(centralCalls).toEqual([]);
+			expect(await release()).toMatchObject(priorCredential);
+		},
+	);
+
+	it.each([
+		['unauthorized_client', 'oauth_error', 'transient_upstream_error', 'degraded'],
+		['invalid_grant', 'invalid_grant', 'invalid_grant', 'reauthRequired'],
+	] as const)(
+		'records %s under the lease and projects the matching health',
+		async (error, reason, failure, credentialState) => {
+			postTokens = async () => Response.json({ error }, { status: 400 });
+			const record = vi.spyOn(session.store, 'recordRefreshFailure');
+			expect(await refreshInPhases()).toEqual({ ok: false, reason });
+			expect(record).toHaveBeenCalledWith({
+				accountId,
+				accountGeneration: 1,
+				refreshLeaseId: lease.refreshLeaseId,
+				failure,
+				nowMs,
+			});
+			expect(centralCalls).toEqual([
+				{
+					organizationId: orgId,
+					call: {
+						operation: 'projectCredentialHealth',
+						accountId,
+						accountGeneration: 1,
+						credentialState,
+					},
+				},
+			]);
+			expect(session.store.listPendingHealthProjections()).toEqual([]);
+			reopen();
+			if (error === 'invalid_grant')
+				expect(await release()).toEqual({ ok: false, reason: 'purged' });
+			else expect(await release()).toMatchObject(priorCredential);
+		},
+	);
 
 	it('flushes pending health without opening secrets when the root is unavailable for this org', async () => {
 		expect(session.store.acquireRefreshLease({ ...lease, nowMs })).toBe('acquired');
