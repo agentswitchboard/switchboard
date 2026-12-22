@@ -1,4 +1,5 @@
 import {
+	bindPersonProofCrypto,
 	epochMillisecondsSchema,
 	personProofKeyThumbprint,
 } from '@agent-collaboration/sign-in-core';
@@ -8,6 +9,7 @@ import { expect, it } from 'vitest';
 import {
 	createMacosKeychainProofKeyStore,
 	nodeSecurityCommandRunner,
+	LegacyOrInvalidProofKeyRecordError,
 } from '#sign-in-owner-cli/fleet/proof-key-store';
 
 // One bounded test against the real `/usr/bin/security` and the user's default Keychain
@@ -24,24 +26,41 @@ it.skipIf(process.platform !== 'darwin')(
 		const service = `dev.switchboard.fleet-cli.test.${keychainTestCapabilities.ids.nextId()}`;
 		const store = createMacosKeychainProofKeyStore({
 			runner: nodeSecurityCommandRunner,
-			crypto: keychainTestCapabilities.crypto,
+			crypto: bindPersonProofCrypto(keychainTestCapabilities.crypto),
 			issuer: 'https://sign-in.example.invalid',
 			clientId: 'owner-fleet-cli-test',
 			service,
 		});
 		const other = createMacosKeychainProofKeyStore({
 			runner: nodeSecurityCommandRunner,
-			crypto: keychainTestCapabilities.crypto,
+			crypto: bindPersonProofCrypto(keychainTestCapabilities.crypto),
 			issuer: 'https://other.example.invalid',
 			clientId: 'owner-fleet-cli-test',
 			service,
 		});
 		try {
+			const legacy = Buffer.from(
+				JSON.stringify({
+					privateJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d: 'd' },
+					refreshToken: 'legacy',
+				}),
+			).toString('base64url');
+			const seeded = await nodeSecurityCommandRunner({
+				args: ['-i'],
+				stdin:
+					'add-generic-password -s "' +
+					service +
+					'" -a "https://sign-in.example.invalid|owner-fleet-cli-test" -w "' +
+					legacy +
+					'"\n',
+			});
+			expect(seeded.exitCode).toBe(0);
+			await expect(store.load()).rejects.toBeInstanceOf(LegacyOrInvalidProofKeyRecordError);
 			const first = await store.createKey();
-			const second = await store.createKey();
 			// Act
 			await store.save({ key: first, refreshToken: 'first-refresh' });
 			const afterFirst = await store.load();
+			const second = await store.createKey();
 			await store.save({ key: second, refreshToken: 'second-refresh' });
 			const afterOverwrite = await store.load();
 			// A refresh saves the key it loaded with the rotated credential.

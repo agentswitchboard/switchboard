@@ -51,12 +51,6 @@ it('the canonical-JSON digest goes through the host crypto, digesting exactly th
 				digested.push(`${algorithm}:${new TextDecoder().decode(data)}`);
 				return globalThis.crypto.subtle.digest(algorithm, data);
 			},
-			generateKey: async (algorithm, extractable, usages) =>
-				globalThis.crypto.subtle.generateKey(algorithm, extractable, usages),
-			exportKey: async (format, key) => globalThis.crypto.subtle.exportKey(format, key),
-			importKey: async (format, keyData, algorithm, extractable, usages) =>
-				globalThis.crypto.subtle.importKey(format, keyData, algorithm, extractable, usages),
-			sign: async (algorithm, key, data) => globalThis.crypto.subtle.sign(algorithm, key, data),
 		},
 	};
 	// Act

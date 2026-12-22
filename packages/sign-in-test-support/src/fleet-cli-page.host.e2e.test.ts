@@ -30,7 +30,7 @@ import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
 } from '#sign-in-test-support/test-fixtures/people-browser-login';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 import {
 	createServedOwnerBrowser,
 	type ServedOwnerObservation,
@@ -92,7 +92,7 @@ it.each(['signed-out', 'signed-in', 'owner-ready'] as const)(
 		const io =
 			fixture?.io ??
 			fleetCliIoFor({ harness, cookie: '', now: controlledSignInClock.now, sent: [] });
-		const store = createMemoryProofKeyStore(webSignInCrypto);
+		const store = createMemoryProofKeyStore(webPersonProofCrypto);
 		const events: ServedOwnerObservation[] = [];
 		const pages: string[] = [];
 		const actions: { readonly pathname: string; readonly status: number }[] = [];
@@ -235,7 +235,7 @@ it.each(['signed-out', 'signed-in', 'owner-ready'] as const)(
 				client_id: target.ownerFleetCliClientId,
 				token_profile: 'person-fleet',
 				organization_id: selectedOrganizationId,
-				cnf: { jkt: await personProofKeyThumbprint(webSignInCrypto, session.key) },
+				cnf: { jkt: await personProofKeyThumbprint(webPersonProofCrypto, session.key) },
 			});
 			expect(await store.load()).toMatchObject({ refreshToken: expect.stringMatching(/.+/u) });
 			if (entry === 'owner-ready')
@@ -272,7 +272,7 @@ it.each([
 	async (_navigation, expression): Promise<void> => {
 		const fixture = await setupFleetCli();
 		const { harness, target } = fixture;
-		const store = createMemoryProofKeyStore(webSignInCrypto);
+		const store = createMemoryProofKeyStore(webPersonProofCrypto);
 		let callbackCount = 0;
 		try {
 			const browser = createServedOwnerBrowser({
@@ -338,7 +338,7 @@ it.each([
 it('Fleet CLI shows the signed-in member the owner-only refusal and issues no code', async (): Promise<void> => {
 	const fixture = await setupFleetCli();
 	const { harness, target } = fixture;
-	const store = createMemoryProofKeyStore(webSignInCrypto);
+	const store = createMemoryProofKeyStore(webPersonProofCrypto);
 	const email = 'member@example.invalid';
 	const actions: { readonly pathname: string; readonly status: number }[] = [];
 	try {

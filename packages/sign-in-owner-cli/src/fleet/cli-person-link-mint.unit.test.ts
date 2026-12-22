@@ -1,4 +1,4 @@
-import { createPersonProofKey } from '@agent-collaboration/sign-in-core';
+import { bindPersonProofCrypto, createPersonProofKey } from '@agent-collaboration/sign-in-core';
 import { expect, it } from 'vitest';
 
 import type { FleetTarget } from '#sign-in-owner-cli/auth-target';
@@ -33,7 +33,7 @@ async function mintAnswering(url: string): Promise<{
 	const dials: string[] = [];
 	let ids = 0;
 	const io: FleetCliIo = {
-		crypto: globalThis.crypto,
+		crypto: bindPersonProofCrypto(globalThis.crypto),
 		now: () => 2_208_988_800_000,
 		nextId: () => {
 			ids += 1;
@@ -56,7 +56,10 @@ async function mintAnswering(url: string): Promise<{
 	};
 	return {
 		io,
-		session: { accessToken: 'access-1', key: await createPersonProofKey(globalThis.crypto) },
+		session: {
+			accessToken: 'access-1',
+			key: await createPersonProofKey(bindPersonProofCrypto(globalThis.crypto)),
+		},
 		mints,
 		dials,
 	};

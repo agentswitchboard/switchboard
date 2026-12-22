@@ -15,6 +15,11 @@ import {
 	type PersonLinkMintDecision,
 	type PersonLinkMintPorts,
 } from '#sign-in-core/person-link/person-link-mint-route';
+import { signPersonLinkTokenProof } from '#sign-in-core/person-link/person-link-token-proof';
+import {
+	bindPersonProofCrypto,
+	createPersonProofKey,
+} from '#sign-in-core/person-link/person-proof-key';
 import type { SignInStoreResult } from '#sign-in-core/storage/models/sign-in-database';
 import { organizationIdSchema, personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
@@ -35,7 +40,15 @@ const browser = {
 	origin: issuer,
 	'sec-fetch-site': 'same-origin',
 };
-const cli = { ...json, authorization: 'DPoP person-fleet-token', dpop: 'proof' };
+const proofCrypto = bindPersonProofCrypto(globalThis.crypto);
+const proof = await signPersonLinkTokenProof(proofCrypto, {
+	key: await createPersonProofKey(proofCrypto),
+	htu: issuer + '/api/fleet/organizations/' + organizationId + '/ws/cli-token',
+	accessToken: 'person-fleet-token',
+	jti: '019a3dce-2000-7000-8000-0000000000d1',
+	issuedAtSeconds: 2_208_988_800,
+});
+const cli = { ...json, authorization: 'DPoP person-fleet-token', dpop: proof };
 const targetMachineId = '019a3dce-2000-7000-8000-0000000000ab';
 const gateway = { client: 'tui-gateway', headers: cli, body: { targetMachineId } } as const;
 
@@ -140,7 +153,7 @@ it('mints web claims for a live session from the issuer page: web audience and p
 it('mints CLI claims under the CLI audience and profile for a verified DPoP credential', async (): Promise<void> => {
 	const { decision, observed } = await decide({ client: 'cli', headers: cli });
 	if (decision.kind !== 'authorized') throw new Error(`Refused: ${decision.reason}`);
-	expect(observed.cliCredentials).toEqual([{ accessToken: 'person-fleet-token', proof: 'proof' }]);
+	expect(observed.cliCredentials).toEqual([{ accessToken: 'person-fleet-token', proof }]);
 	expect(decision.claims).toMatchObject({
 		aud: cliAudience,
 		token_profile: 'person-ws-cli',
@@ -164,7 +177,7 @@ it.each([{ targetMachineId }, { targetMachineId, previousAttempt: 'not-opened' }
 		});
 		expect(observed).toEqual({
 			bodyReads: [1],
-			cliCredentials: [{ accessToken: 'person-fleet-token', proof: 'proof' }],
+			cliCredentials: [{ accessToken: 'person-fleet-token', proof }],
 			browserSessions: [],
 			reads: [organizationId],
 		});
@@ -257,7 +270,7 @@ it.each<{
 	},
 	{
 		name: 'web: a DPoP header',
-		input: { client: 'web', headers: { ...browser, dpop: 'proof' } },
+		input: { client: 'web', headers: { ...browser, dpop: proof } },
 		status: 401,
 		reason: 'credential-ambiguous',
 	},

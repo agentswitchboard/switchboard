@@ -1,6 +1,6 @@
-import { isDpopProofError } from '@better-auth/core/oauth2';
+import { isDpopProofError, verifyDpopProof } from '@better-auth/core/oauth2';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
-import { calculateJwkThumbprint, exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose';
+import { calculateJwkThumbprint, exportJWK, jwtVerify, SignJWT } from 'jose';
 import { expect, it, vi } from 'vitest';
 
 import {
@@ -24,7 +24,10 @@ import {
 import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
 import { signPersonLinkTokenProof } from '#sign-in-core/person-link/person-link-token-proof';
-import { createPersonProofKey } from '#sign-in-core/person-link/person-proof-key';
+import {
+	bindPersonProofCrypto,
+	createPersonProofKey,
+} from '#sign-in-core/person-link/person-proof-key';
 import {
 	bindSignInWebCrypto,
 	parseSignInKekEntries,
@@ -211,10 +214,18 @@ const accessToken = [
 	.map((part) => Buffer.from(JSON.stringify(part)).toString('base64url'))
 	.concat('c2lnbmF0dXJl')
 	.join('.');
+vi.mock('@better-auth/core/oauth2', { spy: true });
+const proofCrypto = bindPersonProofCrypto(globalThis.crypto);
 const cliHeaders = {
 	'content-type': 'application/json',
 	authorization: `DPoP ${accessToken}`,
-	dpop: 'fixture-proof',
+	dpop: await signPersonLinkTokenProof(proofCrypto, {
+		key: await createPersonProofKey(proofCrypto),
+		htu: issuer + '/api/fleet/organizations/' + organizationId + '/ws/cli-token',
+		accessToken,
+		jti: '019a3dce-2000-7000-8000-0000000000d1',
+		issuedAtSeconds: 2_208_988_800,
+	}),
 };
 
 async function answerOf(response: Response): Promise<{
@@ -335,10 +346,23 @@ it('a JSON body within the cap is read and the mint goes on to authenticate', as
 });
 
 /** A DPoP proof over the CLI mint, signed by a fresh key under `algorithm`, and that key's thumbprint. */
-async function mintProof(algorithm: 'ES256' | 'EdDSA'): Promise<{
+async function mintProof(algorithm: 'ML-DSA-65' | 'ES256' | 'EdDSA'): Promise<{
 	readonly proof: string;
 	readonly jkt: string;
 }> {
+	if (algorithm === 'ML-DSA-65') {
+		const key = await createPersonProofKey(proofCrypto);
+		return {
+			proof: await signPersonLinkTokenProof(proofCrypto, {
+				key,
+				htu: mintUrl,
+				accessToken,
+				jti: '019a3dce-2000-7000-8000-0000000000d1',
+				issuedAtSeconds: 2_208_988_800,
+			}),
+			jkt: await calculateJwkThumbprint(key.publicJwk),
+		};
+	}
 	const keys = await globalThis.crypto.subtle.generateKey(
 		algorithm === 'ES256' ? { name: 'ECDSA', namedCurve: 'P-256' } : { name: 'Ed25519' },
 		true,
@@ -426,7 +450,7 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 			},
 		},
 	});
-	const key = await createPersonProofKey(globalThis.crypto);
+	const key = await createPersonProofKey(proofCrypto);
 	const credential = await new SignJWT({
 		client_id: 'fleet',
 		azp: 'fleet',
@@ -460,7 +484,7 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 			headers: {
 				'content-type': 'application/json',
 				authorization: `DPoP ${credential}`,
-				dpop: await signPersonLinkTokenProof(globalThis.crypto, {
+				dpop: await signPersonLinkTokenProof(proofCrypto, {
 					key,
 					htu,
 					jti: '019a3dce-2000-7000-8000-000000000015',
@@ -494,11 +518,12 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 	expect(edge.fleetCalls()).toBe(1);
 });
 
-it.each<{ readonly algorithm: 'ES256' | 'EdDSA'; readonly accepted: boolean }>([
-	{ algorithm: 'ES256', accepted: true },
+it.each<{ readonly algorithm: 'ML-DSA-65' | 'ES256' | 'EdDSA'; readonly accepted: boolean }>([
+	{ algorithm: 'ML-DSA-65', accepted: true },
+	{ algorithm: 'ES256', accepted: false },
 	{ algorithm: 'EdDSA', accepted: false },
 ])(
-	'a CLI mint proof bound to the token key is accepted only under ES256: $algorithm',
+	'a CLI mint proof bound to the token key is accepted only under ML-DSA-65: $algorithm',
 	async ({ algorithm, accepted }): Promise<void> => {
 		// Arrange: a proof that is valid in every other respect for this POST and token.
 		const { proof, jkt } = await mintProof(algorithm);
@@ -520,3 +545,33 @@ it.each<{ readonly algorithm: 'ES256' | 'EdDSA'; readonly accepted: boolean }>([
 		expect(verified).toBe(accepted ? 'accepted' : 'refused');
 	},
 );
+
+it('rejects oversized proofs before token verification and before Better Auth even on direct calls', async () => {
+	const edge = mintEdge();
+	const token = vi.spyOn(edge.signing.tokenSigner, 'verifyToken');
+	const verifier = vi.mocked(verifyDpopProof);
+	verifier.mockClear();
+	const proof = 'a'.repeat(12_289);
+	const answer = await edge.mint({
+		client: 'cli',
+		headers: { ...cliHeaders, dpop: proof },
+		body: '{}',
+	});
+	expect(await answerOf(answer)).toEqual({
+		status: 401,
+		body: { error: 'proof-refused' },
+		headers: ['no-store', 'nosniff'],
+	});
+	expect(token).not.toHaveBeenCalled();
+	await expect(
+		verifyPersonLinkMintProof({
+			proof,
+			url: mintUrl,
+			accessToken,
+			expectedJkt: 'unused',
+			nowSeconds: 2_208_988_800,
+			replayStore: { reserve: () => true },
+		}),
+	).rejects.toMatchObject({ code: 'invalid_dpop_proof' });
+	expect(verifier).not.toHaveBeenCalled();
+});

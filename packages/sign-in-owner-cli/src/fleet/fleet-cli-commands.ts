@@ -1,6 +1,10 @@
 import { createInterface } from 'node:readline/promises';
 
-import { fleetAdminCreateWords, type PersonLinkCallName } from '@agent-collaboration/sign-in-core';
+import {
+	bindPersonProofCrypto,
+	fleetAdminCreateWords,
+	type PersonLinkCallName,
+} from '@agent-collaboration/sign-in-core';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 import { z } from 'zod';
 
@@ -62,6 +66,7 @@ export function nodeFleetCliEnvironment(props: {
 	readonly openBrowser: (url: string) => Promise<void>;
 }): FleetCliEnvironment {
 	const capabilities = createWebSignInCapabilities();
+	const crypto = bindPersonProofCrypto(capabilities.crypto);
 	const show = async (url: string): Promise<void> => {
 		if (props.noBrowser) process.stdout.write(`AUTHORIZATION_URL=${url}\n`);
 		else await props.openBrowser(url);
@@ -73,7 +78,7 @@ export function nodeFleetCliEnvironment(props: {
 			openPersonLink: openNodePersonLink,
 			now: () => capabilities.clock.now(),
 			nextId: () => capabilities.ids.nextId(),
-			crypto: capabilities.crypto,
+			crypto,
 			browser: show,
 		},
 		store: ({ issuer, clientId }) =>
@@ -81,7 +86,7 @@ export function nodeFleetCliEnvironment(props: {
 				platform: process.platform,
 				memoryOnly: props.memoryOnly,
 				runner: nodeSecurityCommandRunner,
-				crypto: capabilities.crypto,
+				crypto,
 				issuer,
 				clientId,
 				warn: (message) => process.stderr.write(`${message}\n`),

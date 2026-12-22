@@ -445,7 +445,7 @@ export async function startNodeSignInListener(props: {
 	// shared handler as an ordinary request and gets its HTTP answer, never a 101.
 	const registerSocketClose = createSocketCloseRegistry();
 	const server = createServer(
-		{ shouldUpgradeCallback: (): boolean => false },
+		{ shouldUpgradeCallback: (): boolean => false, maxHeaderSize: 32_768 },
 		(request, outgoing): void => {
 			// A client gone before its response finished aborts the handler's `request.signal` and
 			// stops any body still streaming to it.

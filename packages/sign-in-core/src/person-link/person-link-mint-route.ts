@@ -19,6 +19,7 @@ import {
 	decidePersonLinkClaims,
 	type PersonLinkClaimsRefusal,
 } from '#sign-in-core/organizations/person-link-claims';
+import { assertStrictAkpDpopProofEnvelope } from '#sign-in-core/person-link/akp-dpop-proof';
 import type { PersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
 import type { SignInStoreResult } from '#sign-in-core/storage/models/sign-in-database';
 import {
@@ -279,8 +280,13 @@ function cliRequestShape(headers: Headers): RequestShape {
 		return personLinkMintRefusal(403, 'browser-context-refused');
 	const accessToken = /^DPoP ([^\s,]+)$/u.exec(headers.get('authorization') ?? '')?.[1];
 	const proof = headers.get('dpop');
-	if (accessToken === undefined || proof === null || proof.includes(','))
+	if (accessToken === undefined || proof === null)
 		return personLinkMintRefusal(401, 'proof-refused');
+	try {
+		assertStrictAkpDpopProofEnvelope(proof, { mode: 'mint' });
+	} catch {
+		return personLinkMintRefusal(401, 'proof-refused');
+	}
 	return { kind: 'cli', credential: { accessToken, proof } };
 }
 

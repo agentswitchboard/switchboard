@@ -49,7 +49,7 @@ import {
 	signInConfirmedPeopleBrowser,
 } from '#sign-in-test-support/test-fixtures/people-browser-login';
 import { checkPersonLinkToken } from '#sign-in-test-support/test-fixtures/person-link-token-check';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 useControlledSignInClock();
 useCentralProcessTeardown();
@@ -147,7 +147,7 @@ describe('person-link mints, with a stand-in central that only provisions', () =
 		fixture.harness.centralProvisioning.replyWith('provisioned');
 		session = await signInFleetCli({
 			target: fixture.target,
-			store: createMemoryProofKeyStore(webSignInCrypto),
+			store: createMemoryProofKeyStore(webPersonProofCrypto),
 			io: fixture.io,
 		});
 	});
@@ -317,7 +317,7 @@ describe('TUI gateway person links', () => {
 		fixture.harness.centralProvisioning.replyWith('provisioned');
 		session = await signInFleetCli({
 			target: fixture.target,
-			store: createMemoryProofKeyStore(webSignInCrypto),
+			store: createMemoryProofKeyStore(webPersonProofCrypto),
 			io: fixture.io,
 		});
 	});
@@ -456,7 +456,7 @@ describe('TUI gateway person links', () => {
 it('refuses refresh and both mints when the organization still has the previous policy digest', async (): Promise<void> => {
 	const fixture = await setupFleetCli();
 	try {
-		const store = createMemoryProofKeyStore(webSignInCrypto);
+		const store = createMemoryProofKeyStore(webPersonProofCrypto);
 		const cli = await signInFleetCli({ target: fixture.target, store, io: fixture.io });
 		expect(await store.load()).not.toBeNull();
 		await fixture.harness.database
@@ -514,7 +514,7 @@ it('refuses a used CLI mint proof replayed in its last accepted second, after th
 	try {
 		const session = await signInFleetCli({
 			target: fixture.target,
-			store: createMemoryProofKeyStore(webSignInCrypto),
+			store: createMemoryProofKeyStore(webPersonProofCrypto),
 			io: fixture.io,
 		});
 		// Signed 10 s before now, so its last accepted second still falls inside the token's lifetime.
@@ -560,7 +560,7 @@ it('F1: a CLI credential mints neither CLI nor gateway tokens at another organiz
 	try {
 		const session = await signInFleetCli({
 			target: fixture.target,
-			store: createMemoryProofKeyStore(webSignInCrypto),
+			store: createMemoryProofKeyStore(webPersonProofCrypto),
 			io: fixture.io,
 		});
 		const secondOrganizationId = await createSecondOrganization(fixture);
@@ -679,7 +679,7 @@ describe.runIf(jointSelected)('person links direct to real central (B2e)', () =>
 		try {
 			const session = await signInFleetCli({
 				target: fixture.target,
-				store: createMemoryProofKeyStore(webSignInCrypto),
+				store: createMemoryProofKeyStore(webPersonProofCrypto),
 				io: fixture.io,
 			});
 			await run(fixture, session);

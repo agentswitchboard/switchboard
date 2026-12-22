@@ -4,6 +4,11 @@ import { epochMillisecondsSchema, uuid7Schema } from '#sign-in-core/contracts/si
 import { decideMcpPortalMint } from '#sign-in-core/mcp-portal-mint/mcp-portal-mint-route';
 import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 import type { PersonLinkMintPorts } from '#sign-in-core/person-link/person-link-mint-route';
+import { signPersonLinkTokenProof } from '#sign-in-core/person-link/person-link-token-proof';
+import {
+	bindPersonProofCrypto,
+	createPersonProofKey,
+} from '#sign-in-core/person-link/person-proof-key';
 import { organizationIdSchema, personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-000000000001');
@@ -14,7 +19,21 @@ const caller = {
 	sessionId: uuid7Schema.parse('019a3dce-2000-7000-8000-000000000004'),
 };
 const browser = { cookie: 'session=fixture', origin: issuer };
-const cli = { authorization: 'DPoP person-fleet', dpop: 'proof' };
+const proofCrypto = bindPersonProofCrypto(globalThis.crypto);
+const proof = await signPersonLinkTokenProof(proofCrypto, {
+	key: await createPersonProofKey(proofCrypto),
+	htu:
+		issuer +
+		'/api/fleet/organizations/' +
+		organizationId +
+		'/workspaces/' +
+		workspaceId +
+		'/mcp-token',
+	accessToken: 'person-fleet',
+	jti: '019a3dce-2000-7000-8000-0000000000d1',
+	issuedAtSeconds: 2_208_988_800,
+});
+const cli = { authorization: 'DPoP person-fleet', dpop: proof };
 
 function request(inactive = false): Parameters<typeof decideMcpPortalMint>[0] {
 	const ports: PersonLinkMintPorts = {

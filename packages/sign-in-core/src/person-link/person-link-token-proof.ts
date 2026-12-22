@@ -1,5 +1,5 @@
-import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
-import type { PersonProofKey } from '#sign-in-core/person-link/person-proof-key';
+import type { PersonProofCrypto, PersonProofKey } from '#sign-in-core/person-link/person-proof-key';
+import { encodeSigningBytes } from '#sign-in-core/signing-keys/pq-crypto-port';
 
 /**
  * The DPoP proof (RFC 9449) a command-line client sends with its person-fleet token to sign-in's
@@ -15,7 +15,7 @@ export interface PersonLinkTokenProofClaims {
 }
 
 export async function signPersonLinkTokenProof(
-	crypto: SignInCrypto,
+	crypto: PersonProofCrypto,
 	props: {
 		readonly key: PersonProofKey;
 		/** The exact CLI mint URL the proof is sent to. */
@@ -26,34 +26,26 @@ export async function signPersonLinkTokenProof(
 		readonly accessToken: string;
 	},
 ): Promise<string> {
-	const header = { typ: 'dpop+jwt', alg: 'ES256', jwk: props.key.publicJwk };
+	const header = { typ: 'dpop+jwt', alg: 'ML-DSA-65', jwk: props.key.publicJwk };
 	const claims = {
 		jti: props.jti,
 		htm: 'POST',
 		htu: props.htu,
 		iat: props.issuedAtSeconds,
-		ath: base64UrlBytes(
+		ath: encodeSigningBytes(
 			new Uint8Array(
 				await crypto.subtle.digest('SHA-256', new TextEncoder().encode(props.accessToken)),
 			),
 		),
 	} satisfies PersonLinkTokenProofClaims;
 	const signingInput = `${base64UrlJson(header)}.${base64UrlJson(claims)}`;
-	// WebCrypto ECDSA returns IEEE P1363 r||s, which is exactly the JWS ES256 encoding.
-	const signature = await crypto.subtle.sign(
-		{ name: 'ECDSA', hash: 'SHA-256' },
+	const signature = await crypto.signMlDsa65(
 		props.key.privateKey,
 		new TextEncoder().encode(signingInput),
 	);
-	return `${signingInput}.${base64UrlBytes(new Uint8Array(signature))}`;
+	return `${signingInput}.${encodeSigningBytes(signature)}`;
 }
 
 function base64UrlJson(value: unknown): string {
-	return base64UrlBytes(new TextEncoder().encode(JSON.stringify(value)));
-}
-
-function base64UrlBytes(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+	return encodeSigningBytes(new TextEncoder().encode(JSON.stringify(value)));
 }

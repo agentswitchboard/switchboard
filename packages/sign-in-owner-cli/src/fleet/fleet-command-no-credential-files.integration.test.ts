@@ -3,8 +3,9 @@ import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { personProofKeyThumbprint } from '@agent-collaboration/sign-in-core';
+import { bindPersonProofCrypto, personProofKeyThumbprint } from '@agent-collaboration/sign-in-core';
 import { afterEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import {
 	nodeFleetCliEnvironment,
@@ -85,7 +86,7 @@ function writeCalls(): readonly string[] {
 function fakeServices(): FleetCliIo {
 	let ids = 0;
 	return {
-		crypto: globalThis.crypto,
+		crypto: bindPersonProofCrypto(globalThis.crypto),
 		now: () => 2_208_988_800_000,
 		nextId: () => {
 			ids += 1;
@@ -105,13 +106,22 @@ function fakeServices(): FleetCliIo {
 			const url = new URL(String(input));
 			const headers = new Headers(init?.headers);
 			if (url.pathname === '/api/auth/oauth2/token') {
-				const header = JSON.parse(
-					Buffer.from((headers.get('dpop') ?? '').split('.')[0] ?? '', 'base64url').toString(
-						'utf8',
-					),
-				);
+				const header = z
+					.object({
+						jwk: z.strictObject({
+							alg: z.literal('ML-DSA-65'),
+							kty: z.literal('AKP'),
+							pub: z.string(),
+						}),
+					})
+					.parse(
+						JSON.parse(
+							Buffer.from((headers.get('dpop') ?? '').split('.')[0] ?? '', 'base64url').toString(
+								'utf8',
+							),
+						),
+					);
 				const thumbprint = await personProofKeyThumbprint(globalThis.crypto, {
-					privateKey: undefined as never,
 					publicJwk: header.jwk,
 				});
 				const part = (value: unknown): string =>
@@ -218,7 +228,7 @@ it.each([
 					platform: 'darwin',
 					memoryOnly: false,
 					runner: async () => ({ exitCode: 51, stdout: '' }),
-					crypto: globalThis.crypto,
+					crypto: bindPersonProofCrypto(globalThis.crypto),
 					issuer: storeIssuer,
 					clientId,
 					warn: () => undefined,

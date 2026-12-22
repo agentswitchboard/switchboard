@@ -1,9 +1,11 @@
 import {
+	bindPersonProofCrypto,
 	createPersonProofKey,
 	personProofKeyThumbprint,
 	type PersonLinkSocketEvent,
 } from '@agent-collaboration/sign-in-core';
 import { expect, it } from 'vitest';
+import { z } from 'zod';
 
 import type { AuthTarget, FleetTarget } from '#sign-in-owner-cli/auth-target';
 import {
@@ -98,15 +100,15 @@ async function scenario(
 		readonly key: Awaited<ReturnType<typeof createPersonProofKey>>;
 	};
 }> {
-	const key = await createPersonProofKey(globalThis.crypto);
-	const store = createMemoryProofKeyStore(globalThis.crypto);
+	const key = await createPersonProofKey(bindPersonProofCrypto(globalThis.crypto));
+	const store = createMemoryProofKeyStore(bindPersonProofCrypto(globalThis.crypto));
 	await store.save({ key, refreshToken: 'refresh-1' });
 	const opened: OpenedLink[] = [];
 	const mints: RecordedMint[] = [];
 	const refreshCalls: string[] = [];
 	let ids = 0;
 	const io: FleetCliIo = {
-		crypto: globalThis.crypto,
+		crypto: bindPersonProofCrypto(globalThis.crypto),
 		now: () => 2_208_988_800_000,
 		nextId: () => {
 			ids += 1;
@@ -131,8 +133,13 @@ async function scenario(
 				jwk === undefined
 					? ''
 					: await personProofKeyThumbprint(globalThis.crypto, {
-							privateKey: key.privateKey,
-							publicJwk: jwk as typeof key.publicJwk,
+							publicJwk: z
+								.strictObject({
+									alg: z.literal('ML-DSA-65'),
+									kty: z.literal('AKP'),
+									pub: z.string(),
+								})
+								.parse(jwk),
 						});
 			return Response.json({
 				access_token: unsignedToken({

@@ -32,7 +32,7 @@ import {
 	setupJointFleetCli,
 	sha256,
 } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 useControlledSignInClock();
 // A B2e case whose `finally` never runs leaves its central running; this file's teardown ends it.
@@ -43,7 +43,7 @@ it('fleet CLI: loopback sign-in binds the token and refresh credential to the CL
 	const fixture = await setupFleetCli();
 	const { harness, target, io } = fixture;
 	try {
-		const store = createMemoryProofKeyStore(webSignInCrypto);
+		const store = createMemoryProofKeyStore(webPersonProofCrypto);
 		// Act: sign in, then refresh.
 		const session = await signInFleetCli({ target, store, io });
 		const heldAfterSignIn = await store.load();
@@ -51,7 +51,7 @@ it('fleet CLI: loopback sign-in binds the token and refresh credential to the CL
 		const heldAfterRefresh = await store.load();
 		// Assert: the issuer signed both tokens, for the admin audience, bound to this key.
 		const thumbprint = await calculateJwkThumbprint(session.key.publicJwk, 'sha256');
-		expect(await personProofKeyThumbprint(webSignInCrypto, session.key)).toBe(thumbprint);
+		expect(await personProofKeyThumbprint(webPersonProofCrypto, session.key)).toBe(thumbprint);
 		const keys = await publicKeys(harness);
 		for (const token of [session.accessToken, refreshed?.accessToken ?? '']) {
 			const verified = await jwtVerify(token, keys, {
@@ -87,7 +87,7 @@ async function rawRefresh(props: {
 		method: 'POST',
 		headers: {
 			'content-type': 'application/x-www-form-urlencoded',
-			dpop: await signTokenEndpointProof(webSignInCrypto, {
+			dpop: await signTokenEndpointProof(webPersonProofCrypto, {
 				key: props.key,
 				htu: tokenEndpoint,
 				requestId: fixture.io.nextId(),
@@ -129,7 +129,7 @@ it("fleet CLI: with Keychain custody each fresh store instance (a later CLI run'
 				platform: 'darwin',
 				memoryOnly: false,
 				runner,
-				crypto: webSignInCrypto,
+				crypto: webPersonProofCrypto,
 				issuer: target.issuer,
 				clientId: target.ownerFleetCliClientId,
 				warn: (message) => warnings.push(message),
@@ -159,7 +159,7 @@ it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the c
 	const fixture = await setupFleetCli();
 	const { harness, target, io } = fixture;
 	try {
-		const store = createMemoryProofKeyStore(webSignInCrypto);
+		const store = createMemoryProofKeyStore(webPersonProofCrypto);
 		const session = await signInFleetCli({ target, store, io });
 		const held = await store.load();
 		if (held === null) throw new Error('No credential held');
@@ -168,7 +168,7 @@ it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the c
 		// Act: the latest unconsumed refresh credential, with a different key.
 		const wrongKey = await rawRefresh({
 			fixture,
-			key: await createMemoryProofKeyStore(webSignInCrypto).createKey(),
+			key: await createMemoryProofKeyStore(webPersonProofCrypto).createKey(),
 			refreshToken: held.refreshToken,
 		});
 		// The same credential with the right key still works: the refusal consumed nothing.
@@ -213,7 +213,7 @@ it('fleet CLI snapshot probe: once the session row is gone the refresh is invali
 	const fixture = await setupFleetCli();
 	const { harness, target, io } = fixture;
 	try {
-		const store = createMemoryProofKeyStore(webSignInCrypto);
+		const store = createMemoryProofKeyStore(webPersonProofCrypto);
 		const session = await signInFleetCli({ target, store, io });
 		const held = await store.load();
 		if (held === null) throw new Error('No credential held');
@@ -236,7 +236,7 @@ describe.runIf(jointSelected)('fleet CLI over the person link against real centr
 		const fixture = await setupJointFleetCli();
 		const { target, io, joint } = fixture;
 		try {
-			const store = createMemoryProofKeyStore(webSignInCrypto);
+			const store = createMemoryProofKeyStore(webPersonProofCrypto);
 			const session = await signInFleetCli({ target, store, io });
 			const operation = createRequest(fixture);
 			// Act
@@ -302,7 +302,7 @@ describe.runIf(jointSelected)('fleet CLI over the person link against real centr
 		const fixture = await setupJointFleetCli();
 		const { harness, target, io, joint } = fixture;
 		try {
-			const store = createMemoryProofKeyStore(webSignInCrypto);
+			const store = createMemoryProofKeyStore(webPersonProofCrypto);
 			await fixture.setTime(initialTime + 901_000);
 			const session = await signInFleetCli({ target, store, io });
 			const cancelledOperation = createRequest(fixture, 'cancelled');

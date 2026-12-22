@@ -1464,13 +1464,14 @@ const repositoryRootDirectory = path.resolve(path.dirname(new URL(import.meta.ur
 
 /**
  * The only runtime globals the sign-in core's server code may use (R30, S6): language and web
- * data types that do no I/O and read no clock or randomness. It is exactly what the core used
- * at f3b2b88b, measured with the type checker. Anything else, including `crypto`, `fetch`,
+ * data types that do no I/O and read no clock or randomness. The initial set at f3b2b88b now also
+ * admits TextDecoder and ArrayBuffer for DPoP proof bytes. Anything else, including `crypto`, `fetch`,
  * timers, `performance`, `console` and `globalThis`, fails. Widening it is a reviewed change.
  */
 const signInCoreAllowedGlobals: Readonly<Record<string, string>> = {
 	AbortController: 'a cancellation object; it does no I/O and starts no timer by itself',
 	Array: 'language data type',
+	ArrayBuffer: 'language byte storage for checking WebCrypto results',
 	Boolean: 'language data type',
 	Date: 'only as new Date(value): converts a time the host supplied; never reads the clock',
 	Error: 'language error type',
@@ -1487,6 +1488,7 @@ const signInCoreAllowedGlobals: Readonly<Record<string, string>> = {
 	Set: 'language data type',
 	String: 'language data type',
 	SyntaxError: 'language error type',
+	TextDecoder: 'web data type for strict UTF-8 decoding of bytes already in hand',
 	TextEncoder: 'web data type for UTF-8 encoding',
 	TypeError: 'language error type',
 	URL: 'web data type for URL parsing',

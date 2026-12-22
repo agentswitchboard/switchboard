@@ -5,7 +5,7 @@ import {
 	personFleetTokenBindingSchema,
 	signTokenEndpointProof,
 	type PersonProofKey,
-	type SignInCrypto,
+	type PersonProofCrypto,
 } from '@agent-collaboration/sign-in-core';
 import { z } from 'zod';
 
@@ -24,7 +24,7 @@ export interface FleetCliIo {
 	readonly openPersonLink: OpenPersonLink;
 	readonly now: () => number;
 	readonly nextId: () => string;
-	readonly crypto: SignInCrypto;
+	readonly crypto: PersonProofCrypto;
 	readonly browser: (url: string) => Promise<void>;
 }
 

@@ -35,61 +35,10 @@ export interface SignInDeadlines {
 	readonly start: (milliseconds: number) => SignInDeadline;
 }
 
-/** The one key algorithm the core uses: ES256's ECDSA on P-256. */
-export interface SignInEcdsaKeyAlgorithm {
-	readonly name: 'ECDSA';
-	readonly namedCurve: 'P-256';
-}
-/** ES256 signing: ECDSA with SHA-256. */
-export interface SignInEcdsaSignatureAlgorithm {
-	readonly name: 'ECDSA';
-	readonly hash: 'SHA-256';
-}
-export type SignInKeyUsage = 'sign' | 'verify';
-/** A JWK as a runtime exports it; the core checks each member before use. */
-export interface SignInExportedJwk {
-	readonly kty?: string | undefined;
-	readonly crv?: string | undefined;
-	readonly x?: string | undefined;
-	readonly y?: string | undefined;
-	readonly d?: string | undefined;
-}
-/** An ES256 private key as JWK, the only shape the core imports. */
-export interface SignInEcPrivateJwk {
-	readonly kty: 'EC';
-	readonly crv: 'P-256';
-	readonly x: string;
-	readonly y: string;
-	readonly d: string;
-}
-
-/**
- * Web Crypto supplies SHA-256 for PKCE and DPoP, SHA-512 for Switchboard wire digests,
- * and ES256 key creation, export, import and signing. No DOM-only names are needed, so both
- * runtimes' own `crypto.subtle` satisfy it and a test can wrap it to record calls. Key usages
- * are a mutable array because Node's `subtle` declares them so.
- */
+/** SHA-256 for PKCE and DPoP, SHA-512 for Switchboard wire digests. */
 export interface SignInSubtleCrypto {
 	readonly digest: (
 		algorithm: 'SHA-256' | 'SHA-512',
-		data: Uint8Array<ArrayBuffer>,
-	) => Promise<ArrayBuffer>;
-	readonly generateKey: (
-		algorithm: SignInEcdsaKeyAlgorithm,
-		extractable: boolean,
-		keyUsages: SignInKeyUsage[],
-	) => Promise<{ readonly privateKey: CryptoKey; readonly publicKey: CryptoKey }>;
-	readonly exportKey: (format: 'jwk', key: CryptoKey) => Promise<SignInExportedJwk>;
-	readonly importKey: (
-		format: 'jwk',
-		keyData: SignInEcPrivateJwk,
-		algorithm: SignInEcdsaKeyAlgorithm,
-		extractable: boolean,
-		keyUsages: SignInKeyUsage[],
-	) => Promise<CryptoKey>;
-	readonly sign: (
-		algorithm: SignInEcdsaSignatureAlgorithm,
-		key: CryptoKey,
 		data: Uint8Array<ArrayBuffer>,
 	) => Promise<ArrayBuffer>;
 }

@@ -30,7 +30,7 @@ import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/contr
 import { fleetCliIoFor } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import { signInConfirmedPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 useControlledSignInClock();
 // A case whose `finally` never runs leaves its central process running; this file's teardown ends it.
@@ -67,7 +67,7 @@ describe.runIf(jointSelected)(
 				await harness.settleDeferredWork();
 				const io = fleetCliIoFor({ harness, cookie: harness.cookie(), now: () => now, sent: [] });
 				const target = requireFleetTarget({ ...harness.target, organizationId });
-				const store = createMemoryProofKeyStore(webSignInCrypto);
+				const store = createMemoryProofKeyStore(webPersonProofCrypto);
 				const session = await signInFleetCli({ target, store, io });
 				// Each command mints one CLI token; both mints share one bucket of 30 per minute per
 				// address (H3), so the seeding spreads its commands over addresses, 25 at a time.

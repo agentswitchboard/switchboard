@@ -1,4 +1,5 @@
 import {
+	createDpopProofError,
 	createDpopReplayStore,
 	isDpopProofError,
 	verifyDpopProof,
@@ -25,6 +26,7 @@ import {
 	type SignInTracer,
 } from '#sign-in-core/contracts/sign-in-tracing';
 import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
+import { assertStrictAkpDpopProofEnvelope } from '#sign-in-core/person-link/akp-dpop-proof';
 import { mintGuardedPersonLink } from '#sign-in-core/person-link/person-link-guarded-mint';
 import { readPersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
 import {
@@ -42,10 +44,10 @@ import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/s
 const personLinkMintHeaders = privateResponseHeaders;
 
 /**
- * The one algorithm a CLI mint proof may use: the CLI's proof key is ES256 (person-proof-key.ts),
+ * The one algorithm a CLI mint proof may use: the CLI's proof key is ML-DSA-65 (person-proof-key.ts),
  * so a proof under any other algorithm is not the CLI's.
  */
-const personLinkMintProofAlgorithms = ['ES256'] as const;
+const personLinkMintProofAlgorithms = ['ML-DSA-65'] as const;
 
 /** Both mint families authenticate against the same live session and proof stores. */
 export interface PersonMintEdge {
@@ -211,7 +213,7 @@ export async function respondToPersonLinkMint(
 /**
  * A CLI mint's proof, by Better Auth's own DPoP check as the token endpoint runs it: this POST and
  * this route's exact URL, the token's hash and key, a stored one-time `jti`, and only the CLI's
- * own algorithm (ES256). Rejects with a DPoP proof error when the proof is refused.
+ * own algorithm (ML-DSA-65). Rejects with a DPoP proof error when the proof is refused.
  */
 export async function verifyPersonLinkMintProof(props: {
 	readonly proof: string;
@@ -221,6 +223,11 @@ export async function verifyPersonLinkMintProof(props: {
 	readonly nowSeconds: number;
 	readonly replayStore: DpopReplayStore;
 }): Promise<VerifiedDpopProof> {
+	try {
+		assertStrictAkpDpopProofEnvelope(props.proof, { mode: 'mint' });
+	} catch {
+		throw createDpopProofError('invalid_dpop_proof', 'Invalid ML-DSA-65 DPoP proof envelope.');
+	}
 	return verifyDpopProof({
 		proofJwt: props.proof,
 		method: 'POST',

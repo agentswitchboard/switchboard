@@ -52,7 +52,7 @@ import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
 } from '#sign-in-test-support/test-fixtures/people-browser-login';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 useControlledSignInClock();
 // A case whose `finally` never runs (still awaiting when Vitest times it out) leaves its
@@ -919,7 +919,7 @@ describe.runIf(artifactsDirectory !== null)(
 					...owned.joint.harness.target,
 					organizationId: owned.organizationId,
 				});
-				const store = createMemoryProofKeyStore(webSignInCrypto);
+				const store = createMemoryProofKeyStore(webPersonProofCrypto);
 				const operationId = controlledSignInIds.nextId();
 				const command = <Name extends PersonLinkCallName>(
 					session: FleetCliSession,
@@ -1148,7 +1148,7 @@ describe.runIf(artifactsDirectory !== null)(
 			// client dials central directly), so the CLI's no-answer words are not proven here.
 			const owned = await ownerReady();
 			try {
-				const cli = { store: createMemoryProofKeyStore(webSignInCrypto), sent: [] };
+				const cli = { store: createMemoryProofKeyStore(webPersonProofCrypto), sent: [] };
 				const operationId = controlledSignInIds.nextId();
 				const earlier = await ownerCliCreate(owned, cli, { operationId, name: 'late-cli' });
 				const afterEarlier = await observe(owned);
@@ -1335,7 +1335,7 @@ describe.runIf(artifactsDirectory !== null)(
 					...owned.joint.harness.target,
 					organizationId: owned.organizationId,
 				});
-				const store = createMemoryProofKeyStore(webSignInCrypto);
+				const store = createMemoryProofKeyStore(webPersonProofCrypto);
 				const session = await signInFleetCli({ target, store, io });
 				const readRecords = (): ReturnType<typeof runFleetAdminCommand> =>
 					runFleetAdminCommand({
