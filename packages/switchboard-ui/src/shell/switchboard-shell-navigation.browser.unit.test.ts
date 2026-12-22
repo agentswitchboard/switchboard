@@ -414,7 +414,7 @@ describe('SwitchboardShell extra destinations', (): void => {
 	);
 });
 
-it.each([640, 768, 844, 1024, 1280, 1360, 1440, 1680])(
+it.each([640, 768, 844, 1024, 1280, 1360, 1440, 1680, 1760])(
 	'keeps both Security tabs clear of approvals, a draft, the command trigger and Refresh at %ipx',
 	async (width) => {
 		await page.viewport(width, 900);
@@ -449,7 +449,7 @@ it.each([640, 768, 844, 1024, 1280, 1360, 1440, 1680])(
 		await expect
 			.element(bar.getByRole('button', { name: 'Draft · New workspace', exact: true }))
 			.toBeVisible();
-		const compactChips = width < 1024 || (width >= 1360 && width < 1680);
+		const compactChips = width <= 1024 || (width >= 1360 && width < 1760);
 		const words = desktop.querySelectorAll('[data-sb-topbar-chip] [data-sb-compact-label]');
 		expect(words).toHaveLength(2);
 		for (const word of words) expect(getComputedStyle(word).clipPath !== 'none').toBe(compactChips);

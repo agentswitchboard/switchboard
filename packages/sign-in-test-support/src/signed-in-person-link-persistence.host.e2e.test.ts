@@ -221,6 +221,7 @@ async function navigate(page: Page, path: string): Promise<void> {
 }
 
 async function settledApprovals(page: Page): Promise<void> {
+	await page.locator('[data-sb-view="m2-approvals-inbox"]').waitFor();
 	await page
 		.getByRole('button', { name: 'Refresh', exact: true })
 		.and(page.locator(':enabled'))

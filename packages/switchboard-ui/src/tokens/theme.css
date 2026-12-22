@@ -552,7 +552,7 @@
 }
 
 /* The 22vw trigger and the centred 420px trigger both leave a narrow track for paired signals. */
-@media (min-width: 640px) and (max-width: 1023px), (min-width: 1360px) and (max-width: 1679px) {
+@media (min-width: 640px) and (max-width: 1024px), (min-width: 1360px) and (max-width: 1759px) {
 	[data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot])
 		[data-sb-topbar-signals]:has([data-sb-topbar-chip] + [data-sb-topbar-chip]) {
 		@apply gap-1.5;
