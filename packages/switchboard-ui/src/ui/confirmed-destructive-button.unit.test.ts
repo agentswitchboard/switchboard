@@ -339,6 +339,37 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 		expect(onConfirm).not.toHaveBeenCalled();
 	});
 
+	it('keeps the phone label visually hidden while arming and once armed', () => {
+		vi.useFakeTimers();
+		const { onConfirm } = renderConfirmButton({ phoneIconOnly: true });
+		const trigger = screen.getByRole('button', { name: 'Remove' });
+		function expectPhoneLabel(label: string): void {
+			const span = within(trigger).getByText(label, { selector: 'span' });
+			expect(span.classList).toContain('sr-only');
+			expect(span.classList).toContain('sm:not-sr-only');
+			expect(trigger.title).toBe(label);
+		}
+
+		expectPhoneLabel('Remove');
+		fireEvent.click(trigger);
+		expect(trigger.dataset.sbConfirmPhase).toBe('arming');
+		expectPhoneLabel('Confirm remove');
+		expect(trigger.getAttribute('aria-label')).toBe('Remove');
+		expect(screen.getByRole('button', { name: 'Remove' })).toBe(trigger);
+
+		act(() => {
+			vi.advanceTimersByTime(180);
+		});
+		expect(trigger.dataset.sbConfirmPhase).toBe('armed');
+		expectPhoneLabel('Confirm remove');
+		expect(trigger.hasAttribute('aria-label')).toBe(false);
+		expect(screen.getByRole('button', { name: 'Confirm remove' })).toBe(trigger);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		fireEvent.click(trigger);
+		expect(screen.getByRole('alertdialog')).toBeTruthy();
+		expect(onConfirm).not.toHaveBeenCalled();
+	});
+
 	it('renders icon-only at rest with the label as accessible name and stays compact when armed', () => {
 		renderConfirmButton({ iconOnly: true });
 

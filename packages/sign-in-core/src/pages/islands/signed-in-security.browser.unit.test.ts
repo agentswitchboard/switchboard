@@ -37,6 +37,66 @@ afterEach(async () => {
 	await page.viewport(1280, 800);
 });
 
+it('keeps Remove and Rename in place when arming passkey removal at 360px', async () => {
+	await page.viewport(360, 800);
+	const store = createPersonLinkStore({ organizationId, ports: signingCentral().ports });
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	const removePasskey = vi.fn(async () => false);
+	try {
+		root.render(
+			createElement(
+				PersonLinkStoreProvider,
+				{ value: store },
+				createElement(SignedInSecurity, {
+					navigation: {
+						...navigation,
+						destinations: ['/me'],
+						choices: [organization],
+						hasEnrolledPasskey: true,
+					},
+					passkeyPorts: {
+						list: async () => [
+							{ id: 'synthetic-key', name: 'Laptop', created: 'Added Dec 20, 2026', lastUsed: '' },
+						],
+						add: async () => false,
+						rename: async () => false,
+						remove: removePasskey,
+					},
+					linkedAccountsPorts: {
+						fetch: async (input) => securityResponse(input),
+						assign: vi.fn(),
+					},
+				}),
+			),
+		);
+		const row = page.getByRole('region', { name: 'Passkey list' }).getByRole('listitem');
+		const remove = row.getByRole('button', { name: 'Remove', exact: true });
+		const rename = row.getByRole('button', { name: 'Rename', exact: true });
+		await expect.element(remove).toBeVisible();
+		await expect.element(rename).toBeVisible();
+		await document.fonts.ready;
+		const restingWidth = remove.element().getBoundingClientRect().width;
+		const restingRenameLeft = rename.element().getBoundingClientRect().left;
+
+		await userEvent.click(remove);
+		const armed = row.getByRole('button', { name: 'Confirm remove', exact: true });
+		await expect.element(armed).toHaveAttribute('data-sb-confirm-phase', 'armed');
+		const armedWidth = armed.element().getBoundingClientRect().width;
+		const armedRenameLeft = rename.element().getBoundingClientRect().left;
+		expect(Math.abs(armedWidth - restingWidth)).toBeLessThanOrEqual(1);
+		expect(Math.abs(armedRenameLeft - restingRenameLeft)).toBeLessThanOrEqual(1);
+		expect(armed.element().querySelector('svg.lucide-triangle-alert')).not.toBeNull();
+		await expect.element(armed).toHaveAttribute('title', 'Confirm remove');
+		await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
+		await userEvent.click(armed);
+		await expect.element(page.getByRole('alertdialog')).toBeVisible();
+		expect(removePasskey).not.toHaveBeenCalled();
+	} finally {
+		root.unmount();
+		store.close();
+	}
+});
+
 it.each([false, true])(
 	'enables key creation after Personal passkey setup without a document reload (step up %s)',
 	async (stepUp) => {

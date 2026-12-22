@@ -97,7 +97,7 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 			? props.armedLabel
 			: props.label;
 	const compact = props.iconOnly === true;
-	const phoneIconOnlyResting = props.phoneIconOnly === true && !showArmed && !compact;
+	const phoneIconOnly = props.phoneIconOnly === true && !compact;
 
 	return (
 		<>
@@ -111,7 +111,7 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 				size={resolveRestingSize(compact, props.size)}
 				disabled={disabled}
 				aria-busy={pending ? true : undefined}
-				title={compact ? triggerLabel : undefined}
+				title={compact || phoneIconOnly ? triggerLabel : undefined}
 				aria-label={phase === 'arming' ? props.label : compact ? triggerLabel : undefined}
 				phoneHitbox={props.phoneHitbox === true}
 				className={cn(
@@ -133,7 +133,7 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 			>
 				{pending ? <Spinner aria-hidden="true" /> : showArmed ? armedIcon : icon}
 				{compact ? null : (
-					<span className={phoneIconOnlyResting ? 'sr-only sm:not-sr-only' : undefined}>
+					<span className={phoneIconOnly ? 'sr-only sm:not-sr-only' : undefined}>
 						{triggerLabel}
 					</span>
 				)}
