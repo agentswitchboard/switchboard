@@ -210,6 +210,7 @@ export async function armedDispatchFor(
 		readonly orgId: string;
 		readonly operationId: string;
 		readonly dispatchLeaseId: string;
+		readonly armedDeadline?: string;
 		readonly allowedHosts: readonly string[];
 	},
 ): Promise<CentralArmedReply> {
@@ -220,7 +221,7 @@ export async function armedDispatchFor(
 			workspaceId: intent.workspaceId,
 			operationId: props.operationId,
 			dispatchLeaseId: props.dispatchLeaseId,
-			armedDeadline: '2027-01-15T08:01:00Z',
+			armedDeadline: props.armedDeadline ?? '2027-01-15T08:01:00Z',
 			attachmentId: intent.attachmentId,
 			accountId: intent.accountId,
 			accountGeneration: intent.accountGeneration,

@@ -50,9 +50,9 @@ import { normalizeAllowedHosts } from '#tool-vault-core/vault-store-port';
  *   Without a verifier, or with a poll capability, the request stops before Central.
  * - **Continuation polls** (`pollDecision`) authenticate the sealed `poll_capability` and take
  *   `(org_id, op_id, central_poll_token)` from it alone. On Central's `armed` answer the canonical
- *   invocation is checked (workspace, intent digest, account generation, pinned hosts) before the
- *   org's credential is unlocked; the request then leaves only through the outbound guard, and
- *   the outcome is settled with Central (`completed`, or `ambiguous` when it cannot be known).
+ *   invocation is checked for workspace, armed deadline, intent digest, account generation and
+ *   pinned hosts. Vault checks the deadline again after any credential unlock, immediately before
+ *   calling the outbound guard, then settles the outcome with Central.
  */
 export const callerAuthenticationUnavailableMessage =
 	'MCP Portal caller authentication is not available.';
@@ -80,10 +80,16 @@ export interface VaultPortalDispatchProps {
 type DispatchScope = Pick<PollCapabilityPayloadV2, 'orgId' | 'workspaceId' | 'operationId'>;
 type ArmedCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
-/** Central armed the operation for the authenticated scope, and the digest is its own. */
+function isArmedDeadlineExpired(armedDeadline: string, nowMs: number): boolean {
+	const deadlineMs = Date.parse(armedDeadline);
+	return !Number.isFinite(deadlineMs) || !Number.isFinite(nowMs) || nowMs >= deadlineMs;
+}
+
+/** Check the authenticated scope and deadline before computing the invocation digest. */
 async function checkArmedDispatch(
 	capability: DispatchScope,
 	armed: CentralArmedDispatch,
+	nowMs: number,
 ): Promise<ArmedCheck> {
 	if (!constantTimeTextEqual(armed.orgId, capability.orgId)) {
 		return { ok: false, reason: 'org_mismatch' };
@@ -93,6 +99,9 @@ async function checkArmedDispatch(
 	}
 	if (!constantTimeTextEqual(armed.workspaceId, capability.workspaceId)) {
 		return { ok: false, reason: 'workspace_mismatch' };
+	}
+	if (isArmedDeadlineExpired(armed.armedDeadline, nowMs)) {
+		return { ok: false, reason: 'armed_deadline_expired' };
 	}
 	const digest = await computeCanonicalIntentDigest(canonicalIntentOfArmedDispatch(armed));
 	if (!constantTimeTextEqual(digest, armed.intentDigest)) {
@@ -257,7 +266,7 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 		capability: DispatchScope,
 		armed: CentralArmedDispatch,
 	): Promise<ApprovalFinalDecision> {
-		const checked = await checkArmedDispatch(capability, armed);
+		const checked = await checkArmedDispatch(capability, armed, props.nowMs());
 		if (!checked.ok) {
 			return await refuseArmed(capability, armed, checked.reason);
 		}
@@ -276,6 +285,9 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 			authorization = `${unlocked.credential.tokenType} ${unlocked.credential.accessToken}`;
 		}
 		const requestId = capability.operationId;
+		if (isArmedDeadlineExpired(armed.armedDeadline, props.nowMs())) {
+			return await refuseArmed(capability, armed, 'armed_deadline_expired');
+		}
 		const result = await props.outbound.dispatchMcpToolCall({
 			intent,
 			expectedIntentDigest: armed.intentDigest,
