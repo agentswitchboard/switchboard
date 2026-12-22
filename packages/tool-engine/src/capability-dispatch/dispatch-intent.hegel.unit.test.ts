@@ -29,11 +29,11 @@ function invocation(value: number): DispatchInvocation {
 		approvalReceiptRef: null,
 		surface: 'mcp',
 		correlation: {},
-		intentDigest: '0'.repeat(64),
+		intentDigest: '0'.repeat(128),
 	};
 }
 
-it('retains independently frozen intent bytes and SHA-256 digest', async () => {
+it('retains independently frozen intent bytes and SHA-512 digest', async () => {
 	const bytes =
 		'{"arguments":{"a":1,"z":"雪"},"authority":"authority","backendKind":"mcp_provider","bindingRevision":{"owner":"owner","revision":"r1"},"capability":{"namespace":"fixture","tool":"read"},"surface":"mcp","version":"tool-intent-v1"}';
 	expect(
@@ -48,7 +48,7 @@ it('retains independently frozen intent bytes and SHA-256 digest', async () => {
 		}),
 	).toBe(bytes);
 	expect(await dispatchIntentDigest(invocation(1))).toBe(
-		'd1c163079dbcd33d65351d75ee39489b81aa387dc8d38a9d89d108083dcf5a8f',
+		'408004bf4d32881de51657ee50dc72853d90ce292e7efcfabd1dfe8750bd9bdb52acede9b7085690f01eb8a49d74646efc8620fb541ff7fe7564ea2dcbc3c75e',
 	);
 });
 

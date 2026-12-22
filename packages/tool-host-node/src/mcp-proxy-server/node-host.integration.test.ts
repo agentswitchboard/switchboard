@@ -77,9 +77,9 @@ for (const mode of ['indirect', 'direct'] as const) {
 				mode === 'indirect'
 					? searchNames
 					: [
-							'alpha__ask__645775a667',
-							'alpha__fail__f7bc995a6f',
-							'alpha__read__151160dc30',
+							'alpha__ask__7a721f4f0c',
+							'alpha__fail__7b41dab207',
+							'alpha__read__ef19ad5ec4',
 							...searchNames,
 						],
 			);
@@ -87,9 +87,9 @@ for (const mode of ['indirect', 'direct'] as const) {
 				mode === 'indirect'
 					? searchNames
 					: [
-							'beta__ask__7e2e2be604',
-							'beta__fail__25055e8f23',
-							'beta__read__08da93d672',
+							'beta__ask__6d141f545b',
+							'beta__fail__0759018690',
+							'beta__read__12f291e034',
 							...searchNames,
 						],
 			);
@@ -128,11 +128,11 @@ for (const mode of ['indirect', 'direct'] as const) {
 					: {
 							name:
 								{
-									read: 'alpha__read__151160dc30',
-									ask: 'alpha__ask__645775a667',
-									fail: 'alpha__fail__f7bc995a6f',
-									hidden: 'alpha__hidden__ba2f2074fe',
-									blocked: 'alpha__blocked__72eb8870ea',
+									read: 'alpha__read__ef19ad5ec4',
+									ask: 'alpha__ask__7a721f4f0c',
+									fail: 'alpha__fail__7b41dab207',
+									hidden: 'alpha__hidden__e60b33155e',
+									blocked: 'alpha__blocked__4a63f8eada',
 								}[tool] ?? 'guessed-secret-tool',
 							arguments: { value },
 						};

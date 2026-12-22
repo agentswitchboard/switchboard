@@ -459,7 +459,7 @@ function explain(
 				call: {
 					arguments: { argv: command.path, reason: 'Explain command path' },
 					account: null,
-					digest: '0'.repeat(64),
+					digest: '0'.repeat(128),
 				},
 			};
 			entries.push({

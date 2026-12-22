@@ -10,8 +10,10 @@ export async function createCatalogToolPresentationName(
 	toolName: string,
 ): Promise<string> {
 	const digest = await globalThis.crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(JSON.stringify([namespace, toolName])),
+		'SHA-512',
+		new TextEncoder().encode(
+			'switchboard/catalog-tool-presentation-name/v1\0' + JSON.stringify([namespace, toolName]),
+		),
 	);
 	const suffix = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0'))
 		.join('')

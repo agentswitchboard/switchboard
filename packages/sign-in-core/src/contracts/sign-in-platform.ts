@@ -64,13 +64,16 @@ export interface SignInEcPrivateJwk {
 }
 
 /**
- * The subset of standard Web Crypto the core uses: SHA-256, and ES256 key creation, export,
- * import and signing. One signature per operation, written without DOM-only names, so both
+ * Web Crypto supplies SHA-256 for PKCE and DPoP, SHA-512 for Switchboard wire digests,
+ * and ES256 key creation, export, import and signing. No DOM-only names are needed, so both
  * runtimes' own `crypto.subtle` satisfy it and a test can wrap it to record calls. Key usages
  * are a mutable array because Node's `subtle` declares them so.
  */
 export interface SignInSubtleCrypto {
-	readonly digest: (algorithm: 'SHA-256', data: Uint8Array<ArrayBuffer>) => Promise<ArrayBuffer>;
+	readonly digest: (
+		algorithm: 'SHA-256' | 'SHA-512',
+		data: Uint8Array<ArrayBuffer>,
+	) => Promise<ArrayBuffer>;
 	readonly generateKey: (
 		algorithm: SignInEcdsaKeyAlgorithm,
 		extractable: boolean,

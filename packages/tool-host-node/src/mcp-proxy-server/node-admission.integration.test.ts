@@ -52,7 +52,7 @@ describe('Node host real admission and preparation races', () => {
 				exposure === 'compact'
 					? permittedCall
 					: {
-							name: 'alpha__read__151160dc30',
+							name: 'alpha__read__ef19ad5ec4',
 							arguments: { value: 42 },
 							_meta: { 'tool-portal/operation-item': 'overlap' },
 						};

@@ -1,6 +1,10 @@
 import { once } from 'node:events';
 
 import * as dispatch from '@agent-collaboration/tool-engine/capability-dispatch';
+import {
+	hashCallArguments as currentHash,
+	signApprovalToken as signCurrentApproval,
+} from '@agent-collaboration/tool-engine/mcp-gateway';
 import { serve } from '@hono/node-server';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -68,7 +72,7 @@ const cases = [
 ] satisfies readonly { readonly name: string; readonly arguments: Record<string, unknown> }[];
 
 for (const mode of ['indirect', 'direct'] as const) {
-	it(`${mode}: keeps real Node list/search/describe/call text bytes identical to the 08f9e426 proxy`, async ({
+	it(`${mode}: preserves 08f9e426 proxy response bytes apart from the tagged helper identifier`, async ({
 		onTestFinished,
 	}) => {
 		// Pin only the diagnostics clock; real HTTP, connector timers and effects remain real.
@@ -188,7 +192,11 @@ for (const mode of ['indirect', 'direct'] as const) {
 					process.stdout.write(
 						JSON.stringify({ mode, case: 'isError:true', old: expected, current: surface }) + '\n',
 					);
-				expect.soft(surface, JSON.stringify(request)).toEqual(expected);
+				const expectedBytes = JSON.stringify(expected).replaceAll(
+					'alphaRead4188d526Tool',
+					'alphaRead5e5f91abTool',
+				);
+				expect.soft(surface, JSON.stringify(request)).toEqual(JSON.parse(expectedBytes));
 				expect(JSON.stringify(surface)).not.toContain(secretCanary);
 				expect(JSON.stringify(surface)).not.toContain(headerCanary);
 			};
@@ -220,7 +228,10 @@ for (const mode of ['indirect', 'direct'] as const) {
 					if (!isTransport(candidate)) throw new Error('Missing legacy native transport');
 					await directClient.connect(candidate);
 					const request = { name: 'alpha__read__151160dc30', arguments: { value: 42 } };
-					const { ['_meta']: metadata, ...surface } = await current.client.callTool(request);
+					const { ['_meta']: metadata, ...surface } = await current.client.callTool({
+						...request,
+						name: 'alpha__read__ef19ad5ec4',
+					});
 					expect(metadata).toMatchObject({
 						'io.modelcontextprotocol/serverInfo': { name: 'tool-host-node', version: '0.0.153' },
 					});
@@ -393,7 +404,10 @@ for (const mode of ['indirect', 'direct'] as const) {
 			new URL(`http://127.0.0.1:${address.port}/agents/agent-a/mcp`),
 			{ requestInit: { headers: { authorization: `Bearer ${bearer}` } } },
 		);
-		function request(token?: string): {
+		function request(
+			target: 'legacy' | 'current',
+			token?: string,
+		): {
 			readonly name: string;
 			readonly arguments: Record<string, unknown>;
 			readonly _meta?: Record<string, string>;
@@ -407,7 +421,7 @@ for (const mode of ['indirect', 'direct'] as const) {
 						},
 					}
 				: {
-						name: 'alpha__ask__645775a667',
+						name: target === 'legacy' ? 'alpha__ask__645775a667' : 'alpha__ask__7a721f4f0c',
 						arguments: { value: 42 },
 						...(token === undefined
 							? {}
@@ -424,11 +438,12 @@ for (const mode of ['indirect', 'direct'] as const) {
 		}
 		async function compareRefusal(
 			token: string | undefined,
+			currentToken: string | undefined,
 			expectedError: Record<string, string>,
 		): Promise<void> {
 			const effectsBefore = alpha.effects.length;
-			const expected = await oldClient.callTool(request(token));
-			const actual = await current.client.callTool(request(token));
+			const expected = await oldClient.callTool(request('legacy', token));
+			const actual = await current.client.callTool(request('current', currentToken));
 			const expectedItem = [
 				{
 					error: expectedError,
@@ -447,7 +462,7 @@ for (const mode of ['indirect', 'direct'] as const) {
 		try {
 			if (!isTransport(legacyTransport)) throw new Error('Missing legacy approval transport');
 			await oldClient.connect(legacyTransport);
-			await compareRefusal(undefined, {
+			await compareRefusal(undefined, undefined, {
 				code: 'approval_token_missing',
 				message: 'An MCP Portal approval token is required before this MCP Portal call can run.',
 				namespace: 'alpha',
@@ -464,14 +479,24 @@ for (const mode of ['indirect', 'direct'] as const) {
 				jti: 'legacy-refused-token-parity',
 			};
 			const approved = signApprovalToken({ ...signingInput, key: approvalKey });
-			expect(items(await oldClient.callTool(request(approved)))).toMatchObject([
+			expect(items(await oldClient.callTool(request('legacy', approved)))).toMatchObject([
 				{ status: 'success' },
 			]);
-			expect(items(await current.client.callTool(request(approved)))).toMatchObject([
-				{ status: 'success' },
+			const currentInput = {
+				...signingInput,
+				calls: [
+					{ namespace: 'alpha', toolName: 'ask', argumentsHash: await currentHash({ value: 42 }) },
+				],
+			};
+			const currentApproved = await signCurrentApproval({ ...currentInput, key: approvalKey });
+			expect(items(await current.client.callTool(request('current', approved)))).toMatchObject([
+				{ status: 'failed', error: { code: 'approval_token_invalid' } },
 			]);
+			expect(
+				items(await current.client.callTool(request('current', currentApproved))),
+			).toMatchObject([{ status: 'success' }]);
 			expect(alpha.effects).toHaveLength(2);
-			await compareRefusal(approved, {
+			await compareRefusal(approved, currentApproved, {
 				code: 'approval_token_invalid',
 				message: 'MCP Portal approval token is invalid: replayed.',
 				namespace: 'alpha',
@@ -482,12 +507,20 @@ for (const mode of ['indirect', 'direct'] as const) {
 				key: Buffer.alloc(32, 47),
 				jti: 'forged-token-parity',
 			});
-			await compareRefusal(forged, {
-				code: 'approval_token_invalid',
-				message: 'MCP Portal approval token is invalid: signature-mismatch.',
-				namespace: 'alpha',
-				toolName: 'ask',
-			});
+			await compareRefusal(
+				forged,
+				await signCurrentApproval({
+					...currentInput,
+					key: Buffer.alloc(32, 47),
+					jti: 'forged-token-parity',
+				}),
+				{
+					code: 'approval_token_invalid',
+					message: 'MCP Portal approval token is invalid: signature-mismatch.',
+					namespace: 'alpha',
+					toolName: 'ask',
+				},
+			);
 			expect(alpha.effects).toHaveLength(2);
 		} finally {
 			await Promise.all([current.client.close(), oldClient.close()]);

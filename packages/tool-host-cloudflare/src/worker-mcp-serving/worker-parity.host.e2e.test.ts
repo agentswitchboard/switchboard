@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -8,8 +10,35 @@ import {
 	portalRead,
 } from '#worker-host/test-fixtures/local-worker-harness';
 
+function expectedNativeName(toolName: 'ask' | 'read'): string {
+	const suffix = createHash('sha512')
+		.update('switchboard/catalog-tool-presentation-name/v1\0')
+		.update(JSON.stringify(['same-server', toolName]))
+		.digest('hex')
+		.slice(0, 10);
+	return `same-server__${toolName}__${suffix}`;
+}
+
+function expectedReadDescription(legacy: unknown): unknown {
+	const toolRef = [
+		'mcp',
+		Buffer.from('same-server').toString('base64url'),
+		Buffer.from('read').toString('base64url'),
+	].join(':');
+	const oldSuffix = createHash('sha256').update(toolRef).digest('hex').slice(0, 8);
+	const suffix = createHash('sha512')
+		.update('switchboard/ts-catalog-tool-ref/v1\0')
+		.update(toolRef)
+		.digest('hex')
+		.slice(0, 8);
+	const oldIdentifier = `sameServerRead${oldSuffix}Tool`;
+	const bytes = JSON.stringify(legacy);
+	expect(bytes).toContain(oldIdentifier);
+	return JSON.parse(bytes.replaceAll(oldIdentifier, `sameServerRead${suffix}Tool`));
+}
+
 for (const mode of ['direct', 'indirect'] as const) {
-	it(`${mode}: matches08f9e426 lists, results, refusals and helper bytes including provider/connect/broken-stream failures`, async () => {
+	it(`${mode}: matches 08f9e426 lists, results, refusals and helper bytes with SHA-512 identifiers`, async () => {
 		const fixedClock = Date.now();
 		const clock = vi.spyOn(Date, 'now').mockReturnValue(fixedClock);
 		const harness = await startLocalWorkerHarness({ fixedClock });
@@ -19,40 +48,50 @@ for (const mode of ['direct', 'indirect'] as const) {
 				mode === 'direct'
 					? '/workspaces/11111111-1111-4111-8111-111111111111/mcp?tools=direct'
 					: '/workspaces/11111111-1111-4111-8111-111111111111/mcp';
-			const directReference =
-				mode === 'direct'
-					? await startLegacyProxyReference(harness.fixture.url, 'direct')
-					: undefined;
-			const oldTools = (await (directReference ?? reference).client.listTools()).tools;
-			if (directReference !== undefined) {
-				const directName = oldTools.find((tool) =>
-					tool.name.startsWith('same-server__read__'),
-				)?.name;
-				if (directName === undefined) throw new Error('Missing independent reference read tool.');
-				const nativeInput = { name: directName, arguments: { value: 'native-parity' } };
-				const expectedNative = await directReference.client.callTool(nativeInput);
-				const actualNative = await rpcResult(
-					await harness.rpc('tools/call', nativeInput, { path }),
-				);
-				const { _meta, resultType, ...nativeSurface } = actualNative;
-				expect(resultType).toBe('complete');
-				expect(nativeSurface).toEqual(expectedNative);
-				await directReference.close();
-			}
 			const current = await rpcResult(await harness.rpc('tools/list', {}, { path }));
 			expect(current.cacheScope).toBe('private');
 			expect(current.ttlMs).toBe(60000);
 			const tools = z
 				.object({ tools: z.array(z.object({ name: z.string() }).passthrough()) })
 				.parse(current).tools;
-			if (mode === 'direct')
-				expect(tools.filter((tool) => !tool.name.startsWith('mcp_portal_'))).toEqual(oldTools);
-			else expect(tools).toEqual(oldTools);
+			if (mode === 'direct') {
+				const directReference = await startLegacyProxyReference(harness.fixture.url, 'direct');
+				try {
+					const oldTools = (await directReference.client.listTools()).tools;
+					const oldRead = oldTools.find((tool) => tool.name.startsWith('same-server__read__'));
+					const oldAsk = oldTools.find((tool) => tool.name.startsWith('same-server__ask__'));
+					if (!oldRead || !oldAsk) throw new Error('Missing reference read or ask tool.');
+					const directName = expectedNativeName('read');
+					const expectedTools = oldTools.map((tool) => {
+						if (tool === oldRead) return { ...tool, name: directName };
+						if (tool === oldAsk) return { ...tool, name: expectedNativeName('ask') };
+						return tool;
+					});
+					expect(tools.filter((tool) => !tool.name.startsWith('mcp_portal_'))).toEqual(
+						expectedTools,
+					);
+					const nativeInput = { name: directName, arguments: { value: 'native-parity' } };
+					const expectedNative = await directReference.client.callTool({
+						...nativeInput,
+						name: oldRead.name,
+					});
+					const actualNative = await rpcResult(
+						await harness.rpc('tools/call', nativeInput, { path }),
+					);
+					const { _meta, resultType, ...nativeSurface } = actualNative;
+					expect(resultType).toBe('complete');
+					expect(nativeSurface).toEqual(expectedNative);
+				} finally {
+					await directReference.close();
+				}
+			} else expect(tools).toEqual((await reference.client.listTools()).tools);
 			const compare = async (input: {
 				readonly name: string;
 				readonly arguments: Record<string, unknown>;
 			}): Promise<Record<string, unknown>> => {
-				const expected = await reference.client.callTool(input);
+				const legacy = await reference.client.callTool(input);
+				const expected =
+					input.name === 'mcp_portal_describe' ? expectedReadDescription(legacy) : legacy;
 				const actual = await rpcResult(await harness.rpc('tools/call', input, { path }));
 				const { _meta: metadata, resultType, ...surface } = actual;
 				expect(resultType).toBe('complete');

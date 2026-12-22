@@ -29,7 +29,7 @@ describe('dispatch public names and opaque references', () => {
 			);
 	});
 
-	it('keeps verified contexts and receipt references bounded and digests exactly 64 hexadecimal digits', async () => {
+	it('keeps verified contexts and receipt references bounded and digests exactly 128 hexadecimal digits', async () => {
 		const fixture = createStandaloneCoreFixture();
 		await fixture.core.call(
 			{ calls: [{ id: 'read', namespace: 'example', name: 'read', arguments: {} }] },
@@ -48,7 +48,7 @@ describe('dispatch public names and opaque references', () => {
 			expect(
 				dispatchInvocationSchema.safeParse({ ...invocation, [field]: 'x'.repeat(1025) }).success,
 			).toBe(false);
-		for (const digest of ['a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64)])
+		for (const digest of ['a'.repeat(64), 'a'.repeat(127), 'a'.repeat(129), 'g'.repeat(128)])
 			expect(
 				dispatchInvocationSchema.safeParse({ ...invocation, intentDigest: digest }).success,
 			).toBe(false);

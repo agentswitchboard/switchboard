@@ -1,9 +1,25 @@
+import { createHash } from 'node:crypto';
+
 import { generateTypescriptCatalogArtifact as legacyArtifact } from 'legacy-mcp-portal/portal-config';
 import { describe, it, vi, expect } from 'vitest';
 import { z } from 'zod';
 
 import { generateTypescriptCatalogArtifact } from '#mcp-gateway/portal-tools/typescript-catalog-artifact';
 import { inputSchema, createHarness, output } from '#mcp-gateway/test-fixtures/mcp-gateway-harness';
+
+function expectedArtifact(source: string): string {
+	return source.replaceAll(
+		/[a-f0-9]{8}Tool = requireCatalogTool\("(mcp:[\w:-]+)"\)/gu,
+		(match: string, toolRef: string): string => {
+			const suffix = createHash('sha512')
+				.update('switchboard/ts-catalog-tool-ref/v1\0')
+				.update(toolRef)
+				.digest('hex')
+				.slice(0, 8);
+			return suffix + match.slice(8);
+		},
+	);
+}
 
 const tool = {
 	namespace: 'alpha',
@@ -15,7 +31,7 @@ const tool = {
 
 describe('live per-tool TypeScript helpers', () => {
 	it.each(['complete', 'incomplete', 'duplicate'] as const)(
-		'describe uses the legacy bytes from the live tool with %s discovery',
+		'describe uses the tagged SHA-512 suffix from the live tool with %s discovery',
 		async (discovery) => {
 			const harness = createHarness(undefined, discovery);
 			const publisher = vi.fn(() => {
@@ -35,7 +51,9 @@ describe('live per-tool TypeScript helpers', () => {
 			const described = z
 				.object({ tools: z.array(z.object({ typescriptHelper: z.string() })) })
 				.parse(output(result, 'helper'));
-			expect(described.tools[0]?.typescriptHelper).toBe(legacyArtifact({ tools: [tool] }));
+			expect(described.tools[0]?.typescriptHelper).toBe(
+				expectedArtifact(legacyArtifact({ tools: [tool] })),
+			);
 			expect(JSON.stringify(output(result, 'plain'))).not.toContain('typescriptHelper');
 			expect(publisher).not.toHaveBeenCalled();
 		},
@@ -61,7 +79,7 @@ describe('live per-tool TypeScript helpers', () => {
 		await Promise.all(
 			[tools, tools.toReversed()].map(async (ordered) =>
 				expect(await generateTypescriptCatalogArtifact({ tools: ordered })).toBe(
-					legacyArtifact({ tools: ordered }),
+					expectedArtifact(legacyArtifact({ tools: ordered })),
 				),
 			),
 		);

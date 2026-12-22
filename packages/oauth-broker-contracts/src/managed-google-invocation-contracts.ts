@@ -20,7 +20,7 @@ export const managedGoogleInvocationBindingSchema = z
 		configRevision: z.string().min(1).max(256),
 		clientBindingRevision: z.string().min(1).max(256),
 		catalogVersion: z.string().min(1).max(256),
-		commandTableRevision: z.string().regex(/^[a-f0-9]{64}$/u),
+		commandTableRevision: z.string().regex(/^[a-f0-9]{128}$/u),
 		operationId: z.string().min(1).max(128),
 		gmailWriteAllowed: z.boolean(),
 	})
@@ -53,7 +53,7 @@ export const managedGooglePreflightResultSchema = z.discriminatedUnion('kind', [
 	z
 		.object({
 			kind: z.literal('no-oauth'),
-			commandTableRevision: z.string().regex(/^[a-f0-9]{64}$/u),
+			commandTableRevision: z.string().regex(/^[a-f0-9]{128}$/u),
 		})
 		.strict(),
 	z.object({ kind: z.literal('denied') }).strict(),

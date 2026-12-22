@@ -25,6 +25,6 @@ export async function dispatchIntentDigest(
 			surface: invocation.surface,
 		}),
 	);
-	const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+	const digest = await globalThis.crypto.subtle.digest('SHA-512', bytes);
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

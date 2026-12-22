@@ -205,7 +205,7 @@ function compileCommandSet(props: {
 	};
 	return compiledGoogleCommandSetSchema.parse({
 		...commandSet,
-		revision: createHash('sha256')
+		revision: createHash('sha512')
 			.update(JSON.stringify([catalog.catalogVersion, catalog.gogBuildIdentity, commandSet]))
 			.digest('hex'),
 	});
@@ -506,7 +506,7 @@ export function compileOAuthPolicy(input: {
 			defaultsByAgentApplication,
 			sourcesByAgent: defaultsSourceByAgent,
 		}),
-		defaultsRevision: createHash('sha256')
+		defaultsRevision: createHash('sha512')
 			.update(
 				JSON.stringify({
 					zoneId: oauthConfig.zoneId,

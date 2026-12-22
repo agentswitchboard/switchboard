@@ -37,4 +37,4 @@ export const googlePolicyDefaultsSnapshotSchema = z
 	);
 export type GooglePolicyDefaultsSnapshot = z.infer<typeof googlePolicyDefaultsSnapshotSchema>;
 
-export const googlePolicyDefaultsRevisionSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+export const googlePolicyDefaultsRevisionSchema = z.string().regex(/^[a-f0-9]{128}$/u);

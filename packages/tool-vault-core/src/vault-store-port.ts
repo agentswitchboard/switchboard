@@ -8,7 +8,8 @@ import type { OrgKeyResolver, OrgKeyResolveResult } from '#tool-vault-core/org-k
 import type { RootKekRing } from '#tool-vault-core/root-kek-ring';
 import {
 	openVaultEnvelopeV2,
-	unpackVaultEnvelopeV2,
+	parseVaultEnvelopeV2,
+	type UnsupportedEnvelopeVersion,
 	type VaultEnvelopeBindingV2,
 } from '#tool-vault-core/vault-envelope-v2-crypto';
 import type { RootKeyWrapperPort } from '#tool-vault-core/vault-root-wrapper-port';
@@ -33,6 +34,7 @@ export type OrgKeyUnavailableFailure = {
 	readonly reason: 'org_key_unavailable';
 	readonly keyFailure: OrgKeyFailureReason;
 };
+export type VaultEnvelopeReadFailure = OrgKeyUnavailableFailure | UnsupportedEnvelopeVersion;
 export type VaultWriterFailure =
 	| { readonly ok: false; readonly reason: 'stale_writer' | 'org_mismatch' | 'invalid_identifier' }
 	| OrgKeyUnavailableFailure;
@@ -60,6 +62,15 @@ export async function resolveActiveOrgKeyForWrite(
 	return { ok: false, reason: 'org_key_unavailable', keyFailure: reason };
 }
 
+export function isVaultEnvelopeReadFailure(
+	result: Awaited<ReturnType<typeof openStoredEnvelopeV2>>,
+): result is VaultEnvelopeReadFailure {
+	return (
+		!result.ok &&
+		(result.reason === 'org_key_unavailable' || result.reason === 'unsupported_version')
+	);
+}
+
 export async function openStoredEnvelopeV2(
 	context: VaultStoreContext,
 	props: {
@@ -69,11 +80,11 @@ export async function openStoredEnvelopeV2(
 	},
 ): Promise<Awaited<ReturnType<typeof openVaultEnvelopeV2>> | OrgKeyUnavailableFailure> {
 	// A damaged header must never select the key or masquerade as an unavailable key.
-	const header = unpackVaultEnvelopeV2(props.envelopeBytes);
+	const header = parseVaultEnvelopeV2(props.envelopeBytes);
+	if (!header.ok) return header;
 	if (
-		header === null ||
 		props.expectedOrgKeyGeneration === null ||
-		header.orgKeyGeneration !== props.expectedOrgKeyGeneration
+		header.fields.orgKeyGeneration !== props.expectedOrgKeyGeneration
 	)
 		return { ok: false, reason: 'malformed' };
 	const resolved = await resolveStoredOrgKey(

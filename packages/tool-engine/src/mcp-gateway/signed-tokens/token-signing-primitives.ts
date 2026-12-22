@@ -17,7 +17,7 @@ export async function tokenHmacKey(key: Uint8Array): Promise<CryptoKey> {
 	return globalThis.crypto.subtle.importKey(
 		'raw',
 		new Uint8Array(key),
-		{ name: 'HMAC', hash: 'SHA-256' },
+		{ name: 'HMAC', hash: 'SHA-512' },
 		false,
 		['sign', 'verify'],
 	);

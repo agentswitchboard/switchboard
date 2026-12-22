@@ -122,7 +122,7 @@ export function createStandaloneCoreFixture(identity?: {
 				assessAccessInput.parse({
 					capability: { namespace: call.namespace, tool: call.name },
 					surface: 'mcp',
-					call: { arguments: call.arguments, digest: 'a'.repeat(64), account: null },
+					call: { arguments: call.arguments, digest: 'a'.repeat(128), account: null },
 					facts: {
 						workspace: { kind: 'not-configured' },
 						assignment: {

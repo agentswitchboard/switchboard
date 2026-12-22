@@ -1,3 +1,4 @@
+import { PortalCatalogDefinitionFingerprintSchema } from '@agent-collaboration/agent-portal-sdk';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
@@ -94,6 +95,7 @@ describe('compileCatalogTypescriptModules', () => {
 			'google/mail',
 		]);
 		const googleModule = first.files.find((file) => file.namespace === 'google/mail');
+		expect(googleModule?.path).toBe('google-mail-8da8706c.ts');
 		expect(googleModule?.source).toMatch(/export interface SearchMessages[0-9a-f]{8}Input/iu);
 		expect(googleModule?.source).toContain('query: (string | null)');
 		expect(googleModule?.source).toContain('"name": "search-messages"');
@@ -103,6 +105,9 @@ describe('compileCatalogTypescriptModules', () => {
 			2,
 		);
 		expect(first.definitionFingerprint).toMatch(/^[0-9a-f]{64}$/u);
+		expect(
+			PortalCatalogDefinitionFingerprintSchema.parse(first.manifest.definitionFingerprint),
+		).toBe(first.definitionFingerprint);
 	});
 
 	it('widens malicious source extensions and external refs without embedding or resolving them', async () => {

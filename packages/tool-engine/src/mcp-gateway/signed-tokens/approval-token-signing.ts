@@ -32,13 +32,13 @@ export async function signAudienceScopedApprovalToken(
 	props: SignAudienceScopedApprovalTokenProps,
 ): Promise<string> {
 	assertApprovalTokenAudience(props.audience);
-	const payload = {
+	const payload = approvalTokenPayloadSchema.parse({
 		agentId: props.agentId,
 		calls: [...props.calls],
 		exp: props.expiresAtMs,
 		iat: props.issuedAtMs ?? Date.now(),
 		jti: props.jti ?? globalThis.crypto.randomUUID(),
-	} satisfies ApprovalTokenPayload;
+	});
 	const payloadEncoded = encodeTokenBytes(
 		new TextEncoder().encode(canonicalCallArguments(payload)),
 	);

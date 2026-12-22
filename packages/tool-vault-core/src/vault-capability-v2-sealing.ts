@@ -13,7 +13,7 @@ import {
 	encodeBase64Url,
 	encodeUtf8,
 	randomBytes,
-	sha256Hex,
+	sha512Hex,
 } from '#tool-vault-core/vault-byte-encoding';
 import {
 	encodeOAuthStateCapabilityAad,
@@ -30,7 +30,7 @@ export const MAX_OAUTH_STATE_LIFETIME_MS = 900_000;
 export const MAX_POLL_CAPABILITY_LIFETIME_MS = 86_400_000;
 export const pollDecisionMethod = 'pollDecision' as const;
 export async function computeOAuthStateDigest(sealedState: string): Promise<string> {
-	return await sha256Hex(encodeUtf8(sealedState));
+	return await sha512Hex(encodeUtf8(sealedState));
 }
 const timestamp = z.number().int().nonnegative();
 export const oauthStatePayloadV2Schema = z

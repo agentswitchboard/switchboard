@@ -291,7 +291,7 @@ export function createGoogleAuthorizationCommitter(props: {
 				grantedScopes: candidate.grantedScopes,
 				requestedScopes: scopes,
 				selectedGroupIds,
-				materialRevision: `sha256:${randomBytes(32).toString('base64url')}`,
+				materialRevision: `sha512:${randomBytes(64).toString('base64url')}`,
 			});
 			// No await between current-authority checks and the synchronous SQLite CAS.
 			const commit = ():

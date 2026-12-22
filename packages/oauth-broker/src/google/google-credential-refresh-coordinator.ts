@@ -55,7 +55,7 @@ export interface GoogleCredentialRefreshCoordinator {
 }
 
 function createMaterialRevision(): OAuthMaterialRevision {
-	return oauthMaterialRevisionSchema.parse(`sha256:${randomBytes(32).toString('base64url')}`);
+	return oauthMaterialRevisionSchema.parse(`sha512:${randomBytes(64).toString('base64url')}`);
 }
 
 function sameScopeSet(left: readonly string[], right: readonly string[]): boolean {
@@ -273,7 +273,7 @@ export function createGoogleCredentialRefreshCoordinator(props: {
 			const credentialId = resolutionProps.grant.credentialId;
 			// Sharing is per exact authenticated candidate, not merely a credential
 			// ID copied into a different owner's/agent's or corrupted metadata row.
-			const snapshotDigest = createHash('sha256')
+			const snapshotDigest = createHash('sha512')
 				.update(JSON.stringify(oauthStoredGrantSchema.parse(resolutionProps.grant)))
 				.digest('hex');
 			const existing = inFlightByCredentialId.get(credentialId);

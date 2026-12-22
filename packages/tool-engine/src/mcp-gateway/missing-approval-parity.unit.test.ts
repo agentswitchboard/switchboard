@@ -21,7 +21,7 @@ it.each(['direct', 'indirect'] as const)(
 			mode === 'indirect'
 				? await harness.gateway.call(input)
 				: await harness.gateway.callDirect({
-						name: 'alpha__ask__645775a667',
+						name: 'alpha__ask__7a721f4f0c',
 						item: 'ask',
 						arguments: { value: 42 },
 						catalog: await harness.gateway.prepareCatalog(),

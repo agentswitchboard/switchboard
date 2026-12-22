@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { compileCatalogTypescriptModules } from 'legacy-mcp-portal/catalog-typescript';
 import { generateTypescriptCatalogArtifact } from 'legacy-mcp-portal/portal-config';
 import { describe, it, expect } from 'vitest';
@@ -40,7 +42,7 @@ describe('frozen compiler v2 baseline', () => {
 			await compileCatalogTypescriptModules({ tools: [...baselineInput.tools].toReversed() }),
 		).toEqual(expected);
 	});
-	it('portable native presentation names equal each frozen baseline name', async () => {
+	it('binds each presentation suffix to its domain and the original namespace and name', async () => {
 		const frozen = z
 			.object({
 				nativeTools: z.array(
@@ -53,6 +55,15 @@ describe('frozen compiler v2 baseline', () => {
 				createCatalogToolPresentationName(tool.namespace, tool.toolName),
 			),
 		);
-		expect(actual).toEqual(frozen.nativeTools.map((tool) => tool.registeredName));
+		expect(actual).toEqual(
+			frozen.nativeTools.map((tool) => {
+				const suffix = createHash('sha512')
+					.update('switchboard/catalog-tool-presentation-name/v1\0')
+					.update(JSON.stringify([tool.namespace, tool.toolName]))
+					.digest('hex')
+					.slice(0, 10);
+				return tool.registeredName.slice(0, -10) + suffix;
+			}),
+		);
 	});
 });

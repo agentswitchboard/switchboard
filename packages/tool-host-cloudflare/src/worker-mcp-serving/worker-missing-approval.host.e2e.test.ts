@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -50,8 +51,14 @@ for (const mode of ['direct', 'indirect'] as const)
 						),
 					),
 				)
-				.tools.find((tool) => tool.name.includes('__ask__'))?.name;
+				.tools.find((tool) => tool.name.startsWith('same-server__ask__'))?.name;
 			if (directName === undefined) throw new Error('Missing native tool.');
+			const askSuffix = createHash('sha512')
+				.update('switchboard/catalog-tool-presentation-name/v1\0')
+				.update(JSON.stringify(['same-server', 'ask']))
+				.digest('hex')
+				.slice(0, 10);
+			expect(directName).toBe(`same-server__ask__${askSuffix}`);
 			const request =
 				mode === 'direct'
 					? { name: directName, arguments: {} }
@@ -61,7 +68,14 @@ for (const mode of ['direct', 'indirect'] as const)
 								calls: [{ id: 'ask', namespace: 'same-server', toolName: 'ask', arguments: {} }],
 							},
 						};
-			const expected = await reference.client.callTool(request);
+			const referenceName =
+				mode === 'direct'
+					? (await reference.client.listTools()).tools.find((tool) =>
+							tool.name.startsWith('same-server__ask__'),
+						)?.name
+					: request.name;
+			if (referenceName === undefined) throw new Error('Missing reference ask tool.');
+			const expected = await reference.client.callTool({ ...request, name: referenceName });
 			const worker = await rpcResult(
 				await harness.rpc('tools/call', request, {
 					path:

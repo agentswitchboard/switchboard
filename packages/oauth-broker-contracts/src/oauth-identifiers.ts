@@ -45,7 +45,7 @@ export type OAuthCompletionSessionId = z.infer<typeof oauthCompletionSessionIdSc
 
 export const oauthMaterialRevisionSchema = z
 	.string()
-	.regex(/^sha256:[A-Za-z0-9_-]{43}$/u)
+	.regex(/^sha512:[A-Za-z0-9_-]{86}$/u)
 	.brand<'OAuthMaterialRevision'>();
 export type OAuthMaterialRevision = z.infer<typeof oauthMaterialRevisionSchema>;
 

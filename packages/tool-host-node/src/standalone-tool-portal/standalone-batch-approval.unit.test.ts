@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 
 import { PortalCallResultSchema } from '@agent-collaboration/tool-access/contracts';
 import { createStandaloneToolPortalApprovalToken as createOldApprovalToken } from 'legacy-tool-portal';
@@ -121,7 +121,7 @@ function createToken(props: CreateTokenProps): string {
 }
 
 describe('standalone Tool Portal ordered-batch HMAC approval', () => {
-	it('fixes only the latent public challenge UUID and retains exact old signed-token bytes', () => {
+	it('issues a UUID challenge and accepts only SHA-512 fingerprints and HMACs', () => {
 		const coordinator = createCoordinator();
 		const admission = coordinator.reserveDispatch(intent);
 		if (admission.kind !== 'approval-required') throw new Error('Expected challenge.');
@@ -172,9 +172,23 @@ describe('standalone Tool Portal ordered-batch HMAC approval', () => {
 			keyVersion: 1,
 			tokenId: '10000000-0000-4000-8000-000000000061',
 		};
-		expect(createStandaloneToolPortalApprovalToken(tokenProps)).toBe(
+		const token = createStandaloneToolPortalApprovalToken(tokenProps);
+		const [encoded, signature] = token.split('.');
+		if (!encoded) throw new Error('Missing approval payload');
+		const payload = Buffer.from(encoded, 'base64url').toString('utf8');
+		expect(signature).toBe(createHmac('sha512', hmacKey).update(payload).digest('base64url'));
+		expect(admission.challenge.fingerprint).toMatch(/^sha512:[a-f0-9]{128}$/u);
+		const oldPayload = payload.replace(admission.challenge.fingerprint, 'sha256:' + 'a'.repeat(64));
+		const oldSignature = createHmac('sha512', hmacKey).update(oldPayload).digest('base64url');
+		for (const invalid of [
 			createOldApprovalToken(tokenProps),
-		);
+			Buffer.from(oldPayload).toString('base64url') + '.' + oldSignature,
+		]) {
+			expect(coordinator.reserveDispatch(intent, invalid)).toEqual({
+				kind: 'not-dispatched',
+				reason: 'invalid-proof',
+			});
+		}
 		expect(admission.challenge.fingerprint).toBe(
 			deriveStandaloneToolPortalApprovalBatchFingerprint(intent),
 		);
@@ -482,7 +496,7 @@ describe('standalone Tool Portal ordered-batch HMAC approval', () => {
 		} satisfies StandaloneToolPortalApprovalBatchIntent;
 		const canonicalIntentJson =
 			'{"authenticatedEnvelope":{"audience":"tool-portal:mcp","principal":{"agentId":"agent-a","credentialVersion":1,"profileAssignmentRevision":"profile-assignment:1","toolPortalProfileId":"builder"},"serviceGeneration":"standalone-service:1"},"protectedCalls":[{"call":{"arguments":{"z":"ascii-first","ä":"utf8-second"},"id":"call-a","name":"create_issue","namespace":"github"},"operationId":"operation-a"}],"semanticRevisions":{"activeRevision":"active:1","bindingRevision":"binding:1","catalogRevision":"catalog:1","profilePolicyRevision":"policy:1","providerRevision":"provider:1","schemaRevision":"schema:1"},"surfaceClass":"mcp"}';
-		const expectedFingerprint = `sha256:${createHash('sha256')
+		const expectedFingerprint = `sha512:${createHash('sha512')
 			.update('standalone-tool-portal-protected-batch-v1', 'utf8')
 			.update('\0')
 			.update(canonicalIntentJson, 'utf8')

@@ -156,10 +156,10 @@ describe('serialized tools/list pages', () => {
 		await visitPage();
 		expect(pages).toBeGreaterThan(1);
 		expect(all).toEqual([
-			'alpha__ask__645775a667',
-			'alpha__read__151160dc30',
-			'beta__ask__7e2e2be604',
-			'beta__read__08da93d672',
+			'alpha__ask__7a721f4f0c',
+			'alpha__read__ef19ad5ec4',
+			'beta__ask__6d141f545b',
+			'beta__read__12f291e034',
 			'mcp_portal_list',
 			'mcp_portal_search',
 			'mcp_portal_describe',

@@ -55,7 +55,7 @@ for (const mode of ['indirect', 'direct'] as const) {
 					mode === 'indirect'
 						? harness.gateway.call({ calls: [request], portalApprovalToken: token })
 						: harness.gateway.callDirect({
-								name: 'alpha__ask__645775a667',
+								name: 'alpha__ask__7a721f4f0c',
 								arguments: { value: 42 },
 								item: 'protected',
 								catalog,

@@ -23,7 +23,8 @@ import {
 	normalizeAllowedHosts,
 	resolveActiveOrgKeyForWrite,
 	openStoredEnvelopeV2,
-	type OrgKeyUnavailableFailure,
+	type VaultEnvelopeReadFailure,
+	isVaultEnvelopeReadFailure,
 	vaultTimestamp,
 	type VaultStoreContext,
 	type VaultWriterFailure,
@@ -162,6 +163,7 @@ export interface RefreshedTokens {
 }
 
 export type WriteRefreshedCredentialResult =
+	| VaultEnvelopeReadFailure
 	| { readonly ok: true; readonly credentialVersion: number }
 	| VaultWriterFailure
 	| { readonly ok: false; readonly reason: 'lease_lost' | 'credential_unreadable' };
@@ -207,7 +209,7 @@ export async function writeRefreshedCredential(
 		envelopeBytes: row.sealedCredentialEnv,
 		expectedOrgKeyGeneration: row.kekGeneration,
 	});
-	if (!opened.ok && opened.reason === 'org_key_unavailable') return opened;
+	if (isVaultEnvelopeReadFailure(opened)) return opened;
 	const current = opened.ok ? decodeVaultCredentialPayload(opened.plaintext) : null;
 	if (current === null) {
 		return { ok: false, reason: 'credential_unreadable' };
@@ -388,7 +390,7 @@ export type ReleasedCredential = Pick<
 
 export type ReleaseCredentialResult =
 	| { readonly ok: true; readonly credential: ReleasedCredential }
-	| OrgKeyUnavailableFailure
+	| VaultEnvelopeReadFailure
 	| InvalidEntityIdentifier
 	| {
 			readonly ok: false;
@@ -464,7 +466,7 @@ export async function releaseCredentialForDispatch(
 		envelopeBytes: row.sealedCredentialEnv,
 		expectedOrgKeyGeneration: row.kekGeneration,
 	});
-	if (!opened.ok && opened.reason === 'org_key_unavailable') return opened;
+	if (isVaultEnvelopeReadFailure(opened)) return opened;
 	const payload = opened.ok ? decodeVaultCredentialPayload(opened.plaintext) : null;
 	if (payload === null) {
 		return { ok: false, reason: 'credential_unreadable' };

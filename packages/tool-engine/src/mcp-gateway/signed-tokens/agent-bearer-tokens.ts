@@ -68,8 +68,8 @@ export async function deriveAudienceScopedAgentBearerToken(
 }
 
 export async function formatMasterKeyFingerprint(masterKey: Uint8Array): Promise<string> {
-	const digest = await globalThis.crypto.subtle.digest('SHA-256', new Uint8Array(masterKey));
-	return `sha256:${encodeTokenBytes(new Uint8Array(digest))}`;
+	const digest = await globalThis.crypto.subtle.digest('SHA-512', new Uint8Array(masterKey));
+	return `sha512:${encodeTokenBytes(new Uint8Array(digest))}`;
 }
 
 export async function verifyAgentBearerAuthorization(

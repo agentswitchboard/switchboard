@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	oauthAuthorizationActionRequestSchema,
+	googlePolicyDefaultsRevisionSchema,
+	managedGoogleInvocationBindingSchema,
+	managedGooglePreflightResultSchema,
+	oauthMaterialRevisionSchema,
 	oauthAuthorizationActionResultSchema,
 	oauthCredentialLifecycleStateSchema,
 	oauthPermissionSelectionsSchema,
@@ -192,5 +196,33 @@ describe('OAuth broker portable contracts', () => {
 				'gmail-app': { 'gmail/write': 'write' },
 			}).success,
 		).toBe(false);
+	});
+
+	it('refuses old policy and material revisions, including a short revision under the new tag', (): void => {
+		expect(googlePolicyDefaultsRevisionSchema.safeParse('a'.repeat(128)).success).toBe(true);
+		expect(googlePolicyDefaultsRevisionSchema.safeParse('a'.repeat(64)).success).toBe(false);
+		expect(oauthMaterialRevisionSchema.safeParse('sha512:' + 'A'.repeat(86)).success).toBe(true);
+		for (const revision of [
+			'sha256:' + 'A'.repeat(43),
+			'sha512:' + 'A'.repeat(43),
+			'sha256:' + 'A'.repeat(86),
+		]) {
+			expect(oauthMaterialRevisionSchema.safeParse(revision).success).toBe(false);
+		}
+	});
+
+	it('rejects short command-table revisions with and without OAuth', (): void => {
+		for (const length of [64, 128]) {
+			const commandTableRevision = 'e'.repeat(length);
+			expect(
+				managedGoogleInvocationBindingSchema.shape.commandTableRevision.safeParse(
+					commandTableRevision,
+				).success,
+			).toBe(length === 128);
+			expect(
+				managedGooglePreflightResultSchema.safeParse({ kind: 'no-oauth', commandTableRevision })
+					.success,
+			).toBe(length === 128);
+		}
 	});
 });

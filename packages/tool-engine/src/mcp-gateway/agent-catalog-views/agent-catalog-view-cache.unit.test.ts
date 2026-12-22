@@ -98,6 +98,7 @@ describe('portal sessions', () => {
 
 		const retained = await manager.getView(identity);
 
+		expect(initial.catalog.sourceHash).toMatch(/^[a-f0-9]{128}$/u);
 		expect(retained.catalog.sourceHash).toBe(initial.catalog.sourceHash);
 		expect(retained.catalog.generatedAt).toBe(initial.catalog.generatedAt);
 		expect(retained.catalog.tools.map((tool) => tool.toolName)).toEqual(['create_issue']);

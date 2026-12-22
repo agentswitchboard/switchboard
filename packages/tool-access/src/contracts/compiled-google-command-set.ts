@@ -24,7 +24,7 @@ export const compiledGoogleCommandSetSchema = z
 		applicationIdsByFamily: z
 			.record(googleCatalogFamilyIdSchema, googleOAuthApplicationIdSchema)
 			.readonly(),
-		revision: z.string().regex(/^[a-f0-9]{64}$/u),
+		revision: z.string().regex(/^[a-f0-9]{128}$/u),
 	})
 	.strict();
 export type CompiledGoogleCommandSet = z.infer<typeof compiledGoogleCommandSetSchema>;

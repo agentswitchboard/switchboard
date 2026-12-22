@@ -38,7 +38,7 @@ const options: StandaloneToolPortalInvocationOptions = {
 const access = assessAccessInput.parse({
 	capability: { namespace: 'alpha', tool: 'read' },
 	surface: 'mcp',
-	call: { arguments: {}, digest: 'a'.repeat(64), account: null },
+	call: { arguments: {}, digest: 'a'.repeat(128), account: null },
 	facts: {
 		workspace: { kind: 'not-configured' },
 		assignment: {
@@ -83,7 +83,7 @@ function makeInvocation(item: string): DispatchInvocation {
 		approvalReceiptRef: null,
 		surface: 'mcp',
 		correlation: {},
-		intentDigest: 'a'.repeat(64),
+		intentDigest: 'a'.repeat(128),
 	});
 }
 interface OperationModel {

@@ -47,7 +47,7 @@ export function stagingVerificationOffering(props: {
 		kind: 'offered',
 		issuerOrigin: configuration.issuer,
 		expectedSecretDigest: (): Promise<Uint8Array> => {
-			digest ??= sha256(props.crypto, secret.secret);
+			digest ??= sha512(props.crypto, secret.secret);
 			return digest;
 		},
 	};
@@ -133,7 +133,7 @@ export async function decideStagingVerificationRequest(props: {
 	)?.[1];
 	if (
 		presented === undefined ||
-		!digestsMatch(await sha256(props.crypto, presented), await props.expectedSecretDigest())
+		!digestsMatch(await sha512(props.crypto, presented), await props.expectedSecretDigest())
 	)
 		return refuse({ kind: 'credential-refused' });
 	if (request.headers.get('content-type') !== 'application/json')
@@ -145,17 +145,17 @@ export async function decideStagingVerificationRequest(props: {
 	return { kind: 'admitted' };
 }
 
-async function sha256(crypto: Pick<SignInCrypto, 'subtle'>, value: string): Promise<Uint8Array> {
-	return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+async function sha512(crypto: Pick<SignInCrypto, 'subtle'>, value: string): Promise<Uint8Array> {
+	return new Uint8Array(await crypto.subtle.digest('SHA-512', new TextEncoder().encode(value)));
 }
 
 /**
- * Compares two SHA-256 digests without revealing where they differ: always 32 bytes, every byte,
+ * Compares two SHA-512 digests without revealing where they differ: always 64 bytes, every byte,
  * no early exit. The core uses only the host's Web Crypto (R30), which has no timing-safe equal.
  */
 function digestsMatch(presented: Uint8Array, expected: Uint8Array): boolean {
-	let difference = presented.byteLength ^ expected.byteLength;
-	for (let index = 0; index < expected.byteLength; index += 1)
+	let difference = (presented.byteLength ^ 64) | (expected.byteLength ^ 64);
+	for (let index = 0; index < 64; index += 1)
 		difference |= (presented[index] ?? 0) ^ (expected[index] ?? 0);
 	return difference === 0;
 }

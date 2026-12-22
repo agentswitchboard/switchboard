@@ -87,9 +87,7 @@ export function createGrant(props: {
 		lastRefreshAttemptAtMs: null,
 		lastRefreshSucceededAtMs: null,
 		lifecycleKind: props.lifecycleKind ?? 'active',
-		materialRevision: oauthMaterialRevisionSchema.parse(
-			'sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-		),
+		materialRevision: oauthMaterialRevisionSchema.parse('sha512:' + 'A'.repeat(86)),
 		nextRefreshEligibleAtMs: props.nextRefreshEligibleAtMs ?? null,
 		providerCredentialVersion: 1,
 		reauthorizationReason: null,

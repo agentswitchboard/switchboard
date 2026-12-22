@@ -6,7 +6,7 @@ import {
 	deriveStandaloneOperationId,
 } from '#node-host/standalone-tool-portal/standalone-dispatch-identity';
 
-it('keeps the old canonical direct fingerprint with exactly the six semantic revisions', () => {
+it('binds the SHA-512 direct fingerprint to exactly the six semantic revisions', () => {
 	const snapshot = {
 		activeRevision: 'active:1',
 		bindingRevision: 'binding:1',
@@ -34,14 +34,16 @@ it('keeps the old canonical direct fingerprint with exactly the six semantic rev
 		semanticSnapshot: snapshot,
 		surfaceClass: 'mcp',
 	});
-	expect(
-		deriveStandaloneDirectFingerprint({
-			call,
-			principal,
-			semanticSnapshot: snapshot,
-			surfaceClass: 'mcp',
-		}),
-	).toBe(expected);
+	const fingerprint = deriveStandaloneDirectFingerprint({
+		call,
+		principal,
+		semanticSnapshot: snapshot,
+		surfaceClass: 'mcp',
+	});
+	expect(fingerprint).not.toBe(expected);
+	expect(fingerprint).toBe(
+		'sha512:0735433e3534ca1c24e4099a066732af039c2113afa851743ed9a4fac9d38989fe3e73f8f2f00b19cccbb51b7687e2d44bae48a8374bae01f2eb95abda56cb2d',
+	);
 	const id = deriveStandaloneOperationId({
 		callId: call.id,
 		semanticRevision: snapshot.activeRevision,

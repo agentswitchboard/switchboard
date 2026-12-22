@@ -241,7 +241,7 @@ describe('compiled Google command set and wrapper', () => {
 			communications: 'gmail-app',
 			youtube: 'youtube-app',
 		},
-		revision: 'a'.repeat(64),
+		revision: 'a'.repeat(128),
 	});
 	it('returns the admitted descriptor requirements unchanged', () => {
 		expect(resolveCompiledGoogleCommand(set, ['drive', 'list'])).toEqual({

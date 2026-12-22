@@ -12,7 +12,7 @@ const defaultMaximumConsumedApprovalTokens = 4_096;
 const defaultMaximumTokenLifetimeMilliseconds = 5 * 60 * 1_000;
 const defaultChallengeLifetimeMilliseconds = 5 * 60 * 1_000;
 
-const StandaloneToolPortalApprovalFingerprintSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/u);
+const StandaloneToolPortalApprovalFingerprintSchema = z.string().regex(/^sha512:[a-f0-9]{128}$/u);
 
 const StandaloneToolPortalProtectedCallSchema = z
 	.object({
@@ -73,7 +73,7 @@ export interface StandaloneToolPortalApprovalCredential {
 }
 
 export interface StandaloneToolPortalApprovalReservation {
-	readonly batchFingerprint: `sha256:${string}`;
+	readonly batchFingerprint: `sha512:${string}`;
 	readonly expiresAt: string;
 	readonly operationIds: readonly string[];
 	readonly reservationId: string;
@@ -87,7 +87,7 @@ export type StandaloneToolPortalApprovalAdmission =
 				readonly challengeId: string;
 				readonly createdAt: string;
 				readonly expiresAt: string;
-				readonly fingerprint: `sha256:${string}`;
+				readonly fingerprint: `sha512:${string}`;
 			};
 			readonly kind: 'approval-required';
 	  }
@@ -111,7 +111,7 @@ export type StandaloneToolPortalApprovalAdmission =
 export type StandaloneToolPortalApprovalArmResult =
 	| {
 			readonly authority: {
-				readonly batchFingerprint: `sha256:${string}`;
+				readonly batchFingerprint: `sha512:${string}`;
 				readonly kind: 'standalone-hmac-batch';
 				readonly operationIds: readonly string[];
 				readonly serviceGeneration: string;
@@ -166,8 +166,8 @@ function compareUtf8(left: string, right: string): number {
 	return Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'));
 }
 
-function challengeIdFromFingerprint(fingerprint: `sha256:${string}`): string {
-	const hexadecimal = fingerprint.slice('sha256:'.length, 'sha256:'.length + 32).split('');
+function challengeIdFromFingerprint(fingerprint: `sha512:${string}`): string {
+	const hexadecimal = fingerprint.slice('sha512:'.length, 'sha512:'.length + 32).split('');
 	hexadecimal[12] = '5';
 	hexadecimal[16] = ((Number.parseInt(hexadecimal[16] ?? '0', 16) & 0x3) | 0x8).toString(16);
 	const uuid = hexadecimal.join('');
@@ -195,9 +195,9 @@ function canonicalJson(value: unknown): string {
 
 export function deriveStandaloneToolPortalApprovalBatchFingerprint(
 	intent: StandaloneToolPortalApprovalBatchIntent,
-): `sha256:${string}` {
+): `sha512:${string}` {
 	const parsedIntent = StandaloneToolPortalApprovalBatchIntentSchema.parse(intent);
-	return `sha256:${createHash('sha256')
+	return `sha512:${createHash('sha512')
 		.update('standalone-tool-portal-protected-batch-v1', 'utf8')
 		.update('\0')
 		.update(canonicalJson(parsedIntent), 'utf8')
@@ -205,7 +205,7 @@ export function deriveStandaloneToolPortalApprovalBatchFingerprint(
 }
 
 function signPayload(payloadJson: string, hmacKey: string): Buffer {
-	return createHmac('sha256', hmacKey).update(payloadJson, 'utf8').digest();
+	return createHmac('sha512', hmacKey).update(payloadJson, 'utf8').digest();
 }
 
 /** Create a proof only inside a protected operator approval integration that owns the HMAC key. */
@@ -240,7 +240,7 @@ function parseToken(token: string): {
 		if (
 			payloadBytes.toString('base64url') !== payloadPart ||
 			signature.toString('base64url') !== signaturePart ||
-			signature.length !== 32
+			signature.length !== 64
 		) {
 			return null;
 		}
@@ -443,7 +443,7 @@ export function createStandaloneToolPortalApprovalCoordinator(
 				batchFingerprint: fingerprint,
 				expiresAt: parsedToken.payload.expiresAt,
 				operationIds: Object.freeze(intent.protectedCalls.map(({ operationId }) => operationId)),
-				reservationId: createHash('sha256')
+				reservationId: createHash('sha512')
 					.update(`standalone-reservation:${parsedToken.payload.tokenId}`, 'utf8')
 					.digest('hex'),
 				serviceGeneration: props.serviceGeneration,

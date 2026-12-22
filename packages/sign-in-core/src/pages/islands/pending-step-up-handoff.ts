@@ -8,7 +8,7 @@ export const pendingStepUpSchema = z
 		freshStepUpRequested: z.boolean().optional(),
 		call: z.string().refine((call) => Object.hasOwn(personLinkCalls, call)),
 		operationId: z.uuidv7(),
-		payloadDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+		payloadDigest: z.string().regex(/^[a-f0-9]{128}$/u),
 		actionLabel: z.string(),
 		returnTo: z
 			.string()
@@ -35,7 +35,7 @@ export async function digestStepUpPayload(
 	subtle: Pick<SubtleCrypto, 'digest'>,
 ): Promise<string> {
 	return Array.from(
-		new Uint8Array(await subtle.digest('SHA-256', new TextEncoder().encode(payload))),
+		new Uint8Array(await subtle.digest('SHA-512', new TextEncoder().encode(payload))),
 		(byte) => byte.toString(16).padStart(2, '0'),
 	).join('');
 }

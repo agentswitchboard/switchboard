@@ -81,7 +81,6 @@ it('pins the Tier-3 wrap and packed bytes and rejects every binding change', asy
 	);
 	await Promise.all(
 		[
-			envelopeBytes.with(0, 1),
 			envelopeBytes.with(0, 3),
 			envelopeBytes.with(4, 0),
 			envelopeBytes.with(5, 0),
@@ -116,4 +115,25 @@ it('zeroes the unwrapped DEK even when packing the replacement fails', async () 
 	const unwrapped = decrypt.mock.settledResults[0];
 	if (unwrapped?.type !== 'fulfilled') throw new Error('Expected the DEK to be unwrapped');
 	expect(new Uint8Array(unwrapped.value)).toEqual(new Uint8Array(32));
+});
+
+it('opens v2 and refuses the v1 envelope by version before decryption or rewrap', async (): Promise<void> => {
+	const orgKey = {
+		orgKeyId: 'key-1',
+		orgKeyGeneration: 1,
+		hkdfBaseKey: await importNonExtractableOrgHkdfKey(new Uint8Array(32).fill(2)),
+	};
+	const plaintext = encoding.encodeUtf8('payload');
+	const packed = await sealVaultEnvelopeV2({ orgKey, binding, plaintext });
+	expect(packed[0]).toBe(2);
+	expect(await openVaultEnvelopeV2({ orgKey, binding, envelopeBytes: packed })).toMatchObject({
+		ok: true,
+		plaintext,
+	});
+	const envelopeBytes = packed.with(0, 1);
+	const refused = { ok: false, reason: 'unsupported_version' };
+	expect(await openVaultEnvelopeV2({ orgKey, binding, envelopeBytes })).toEqual(refused);
+	expect(
+		await rewrapVaultEnvelopeV2({ sourceKey: orgKey, targetKey: orgKey, binding, envelopeBytes }),
+	).toEqual(refused);
 });

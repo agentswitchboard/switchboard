@@ -33,7 +33,8 @@ import {
 	normalizeAllowedHosts,
 	resolveActiveOrgKeyForWrite,
 	openStoredEnvelopeV2,
-	type OrgKeyUnavailableFailure,
+	type VaultEnvelopeReadFailure,
+	isVaultEnvelopeReadFailure,
 	vaultTimestamp,
 	type VaultStoreContext,
 	type VaultWriterFailure,
@@ -208,7 +209,7 @@ export interface ConsumedOAuthCeremony {
 
 export type ConsumeOAuthCeremonyResult =
 	| { readonly ok: true; readonly ceremony: ConsumedOAuthCeremony }
-	| OrgKeyUnavailableFailure
+	| VaultEnvelopeReadFailure
 	| Extract<OpenOAuthStateV2Result, { ok: false }>
 	| {
 			readonly ok: false;
@@ -277,7 +278,7 @@ export async function consumeOAuthCeremony(
 		envelopeBytes: consumed.sealedPkceVerifierEnv,
 		expectedOrgKeyGeneration: consumed.pkceKekGeneration,
 	});
-	if (!verifier.ok && verifier.reason === 'org_key_unavailable') return verifier;
+	if (isVaultEnvelopeReadFailure(verifier)) return verifier;
 	const pkceVerifier = verifier.ok ? decodeUtf8(verifier.plaintext) : null;
 	if (pkceVerifier === null) {
 		return { ok: false, reason: 'verifier_unreadable' };
@@ -370,7 +371,7 @@ export async function stageOAuthCeremonyResult(
 export type PromoteOAuthCeremonyResult =
 	| { readonly ok: true; readonly outcome: 'promoted' | 'already_promoted' | 'superseded_no_op' }
 	| InvalidEntityIdentifier
-	| OrgKeyUnavailableFailure
+	| VaultEnvelopeReadFailure
 	| { readonly ok: false; readonly reason: 'not_pending' | 'staged_result_unreadable' };
 
 /**
@@ -560,7 +561,7 @@ async function openStagedCredential(
 	staged: Uint8Array,
 ): Promise<
 	| { ok: true; payload: VaultCredentialPayload }
-	| OrgKeyUnavailableFailure
+	| VaultEnvelopeReadFailure
 	| { ok: false; reason: 'staged_result_unreadable' }
 > {
 	const opened = await openStoredEnvelopeV2(context, {
@@ -572,7 +573,7 @@ async function openStagedCredential(
 		envelopeBytes: staged,
 		expectedOrgKeyGeneration: ceremony.resultKekGeneration,
 	});
-	if (!opened.ok && opened.reason === 'org_key_unavailable') return opened;
+	if (isVaultEnvelopeReadFailure(opened)) return opened;
 	const payload = opened.ok ? decodeVaultCredentialPayload(opened.plaintext) : null;
 
 	if (
@@ -599,7 +600,7 @@ export interface PendingCeremonyActivation {
 	readonly pinnedHosts: readonly string[];
 }
 export type ReadPendingCeremonyActivationResult =
-	| OrgKeyUnavailableFailure
+	| VaultEnvelopeReadFailure
 	| { readonly ok: true; readonly activation: PendingCeremonyActivation }
 	| InvalidEntityIdentifier
 	| { readonly ok: false; readonly reason: 'not_pending' | 'staged_result_unreadable' };
