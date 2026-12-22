@@ -21,6 +21,8 @@ import type {
 } from '#tool-vault-core/vault-ceremony-store';
 import type { VaultCredentialMaterial } from '#tool-vault-core/vault-credential-payload';
 import {
+	DEFAULT_REFRESH_LEASE_DURATION_MS,
+	MIN_REFRESH_LEASE_DURATION_MS,
 	MAX_REFRESH_LEASE_DURATION_MS,
 	type ReadCredentialForRefreshProps,
 	type WriteRefreshedCredentialResult,
@@ -318,9 +320,13 @@ const refreshRequest = z.strictObject({
 	accountId: canonicalUuidV7Schema,
 	accountGeneration: z.int().positive(),
 	refreshLeaseId: canonicalUuidV7Schema,
-	leaseDurationMs: z.int().positive().max(MAX_REFRESH_LEASE_DURATION_MS),
+	leaseDurationMs: z
+		.int()
+		.min(MIN_REFRESH_LEASE_DURATION_MS)
+		.max(MAX_REFRESH_LEASE_DURATION_MS)
+		.default(DEFAULT_REFRESH_LEASE_DURATION_MS),
 });
-export type SingleFlightRefreshRequest = z.infer<typeof refreshRequest>;
+export type SingleFlightRefreshRequest = z.input<typeof refreshRequest>;
 type HeldRefreshLease = {
 	readonly lease: Omit<ReadCredentialForRefreshProps, 'nowMs'>;
 	readonly expiresAt: number;
@@ -330,7 +336,10 @@ type RefreshExchange = OAuthRefreshRequest & { readonly expiresAt: number };
 type RefreshOutcome = OAuthTokenResult | { readonly ok: false; readonly reason: 'lease_lost' };
 type RefreshReadFailure =
 	| Failure<ReadCredentialForRefreshResult | ReadOAuthClientResult>
-	| { readonly ok: false; readonly reason: 'busy' | 'unavailable' | 'invalid_request' };
+	| {
+			readonly ok: false;
+			readonly reason: 'busy' | 'lease_id_reused' | 'unavailable' | 'invalid_request';
+	  };
 export type SingleFlightRefreshResult =
 	| RefreshReadFailure
 	| Failure<OAuthTokenResult>
@@ -344,9 +353,8 @@ export async function refreshCredentialSingleFlight(
 	const acquired = await acquireAndReadCredentialForRefresh({ session, request, nowMs });
 	if (!acquired.ok) return acquired;
 	const { lease, expiresAt, credentialVersion: expectedCredentialVersion } = acquired;
-	const context = { session, nowMs, lease, expiresAt };
-	const revalidateLeaseBeforeSend = (): Promise<boolean> =>
-		verifyRefreshLeaseOwnership({ ...context, expectedCredentialVersion });
+	const context = { session, nowMs, lease, expiresAt, expectedCredentialVersion };
+	const revalidateLeaseBeforeSend = (): Promise<boolean> => verifyRefreshLeaseOwnership(context);
 	const outcome = await executeOAuthRefreshExchange(
 		{ ...options, revalidateLeaseBeforeSend },
 		acquired,
@@ -374,13 +382,13 @@ export async function acquireAndReadCredentialForRefresh({
 	if (acquired !== 'acquired') return { ok: false, reason: acquired };
 	const current = await session.readForRefresh({ ...lease, nowMs: nowMs() });
 	if (!current.ok) {
-		session.store.releaseRefreshLease(lease);
+		session.store.releaseRefreshLease({ ...lease, expectedLeaseExpiresAt: expiresAt });
 		return current;
 	}
 	const { connectorId, credentialVersion, refreshToken } = current.credential;
 	const config = await session.store.readOAuthClient({ connectorId });
 	if (!config.ok) {
-		session.store.releaseRefreshLease(lease);
+		session.store.releaseRefreshLease({ ...lease, expectedLeaseExpiresAt: expiresAt });
 		return config;
 	}
 	return { ok: true, lease, expiresAt, credentialVersion, client: config.client, refreshToken };
@@ -425,29 +433,43 @@ export async function executeOAuthRefreshExchange(
 		},
 		request,
 	);
-	if (leaseLost || options.nowMs() >= request.expiresAt) return { ok: false, reason: 'lease_lost' };
+	if (leaseLost) return { ok: false, reason: 'lease_lost' };
 	return response;
 }
 
 export async function commitOAuthRefreshOutcome(
-	context: HealthContext & HeldRefreshLease & { readonly outcome: RefreshOutcome },
+	context: HealthContext &
+		HeldRefreshLease & {
+			readonly outcome: RefreshOutcome;
+			readonly expectedCredentialVersion?: number;
+		},
 ): Promise<SingleFlightRefreshResult> {
 	const { session, nowMs, lease, expiresAt, outcome } = context;
 	if (!outcome.ok && outcome.reason === 'lease_lost') return outcome;
-	// The store's clock can be ahead of the caller that completed the exchange.
-	if (!Number.isSafeInteger(expiresAt) || nowMs() >= expiresAt)
-		return { ok: false, reason: 'lease_lost' };
+	if (!Number.isSafeInteger(expiresAt)) return { ok: false, reason: 'lease_lost' };
+	// A rotated token can arrive after expiry. Match the acquisition at storage time.
+	const acquisition = {
+		...lease,
+		expectedLeaseExpiresAt: expiresAt,
+		...(context.expectedCredentialVersion === undefined
+			? {}
+			: { expectedCredentialVersion: context.expectedCredentialVersion }),
+	};
 	if (!outcome.ok) {
 		const failure =
 			outcome.reason === 'invalid_grant' ? 'invalid_grant' : 'transient_upstream_error';
-		const recorded = session.store.recordRefreshFailure({ ...lease, failure, nowMs: nowMs() });
+		const recorded = session.store.recordRefreshFailure({
+			...acquisition,
+			failure,
+			nowMs: nowMs(),
+		});
 		if (recorded !== 'recorded') return { ok: false, reason: recorded };
 		await flushPendingHealthProjections(context);
 		return outcome;
 	}
 	const { accessToken, refreshToken, accessExpiresAtMs } = outcome.tokenResponse;
 	const written = await session.store.writeRefreshedCredential({
-		...lease,
+		...acquisition,
 		refreshed: { accessToken, refreshToken, accessExpiresAtMs },
 		liveNowMs: nowMs,
 		nowMs: nowMs(),

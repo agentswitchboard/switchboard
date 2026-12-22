@@ -68,7 +68,7 @@ beforeEach(async () => {
 });
 afterEach(() => db.close());
 
-it.each([0, -1, 1.5, 120_001, Number.NaN, Number.POSITIVE_INFINITY])(
+it.each([0, -1, 1, 14_999, 15_000.5, 1.5, 120_001, Number.NaN, Number.POSITIVE_INFINITY])(
 	'rejects lease duration %s without locking the credential',
 	async (duration) => {
 		expect(
@@ -99,7 +99,7 @@ it('rejects overflowing expiry and releases only the matching account, generatio
 	expect(store.acquireRefreshLease(nextLease)).toBe('busy');
 	expect(store.releaseRefreshLease(lease)).toBe('released');
 	expect(credentialRow()).toMatchObject({ refreshLeaseId: null, refreshLeaseExpiresAt: null });
-	expect(store.acquireRefreshLease({ ...nextLease, leaseDurationMs: 1 })).toBe('acquired');
+	expect(store.acquireRefreshLease({ ...nextLease, leaseDurationMs: 15_000 })).toBe('acquired');
 });
 it.each(['not_found', 'payload_hint_mismatch'] as const)(
 	'releases the acquired lease after %s',
@@ -116,17 +116,30 @@ it.each(['not_found', 'payload_hint_mismatch'] as const)(
 	},
 );
 it.each(['invalid_grant', 'transient_upstream_error'] as const)(
-	'prevents %s at exact expiry even before takeover',
+	'records %s at exact expiry when nobody took over',
 	(failure) => {
 		const { store } = session;
 		expect(store.acquireRefreshLease(firstRefreshLease)).toBe('acquired');
-		const before = credentialRow();
-		expect(store.recordRefreshFailure({ ...lease, nowMs: expiry, failure })).toBe('lease_lost');
-		expect(credentialRow()).toEqual(before);
-		expect(store.listPendingHealthProjections()).toEqual([]);
+		expect(
+			store.recordRefreshFailure({
+				...lease,
+				nowMs: expiry,
+				failure,
+				expectedCredentialVersion: 1,
+				expectedLeaseExpiresAt: expiry,
+			}),
+		).toBe('recorded');
+		expect(credentialRow().refreshLeaseId).toBeNull();
+		expect(store.listPendingHealthProjections()).toEqual([
+			{
+				accountId,
+				accountGeneration,
+				projection: failure === 'invalid_grant' ? 'reauth_required' : 'degraded',
+			},
+		]);
 	},
 );
-it('refuses an already expired lease before opening the credential', async () => {
+it('refuses a different acquisition before opening the credential', async () => {
 	const { store } = session;
 	expect(store.acquireRefreshLease(firstRefreshLease)).toBe('acquired');
 	db.database
@@ -134,7 +147,12 @@ it('refuses an already expired lease before opening the credential', async () =>
 		.set({ sealedCredentialEnv: new Uint8Array([1]) })
 		.run();
 	expect(
-		await store.writeRefreshedCredential({ ...lease, nowMs, liveNowMs: () => expiry, refreshed }),
+		await store.writeRefreshedCredential({
+			...lease,
+			nowMs,
+			expectedLeaseExpiresAt: expiry - 1,
+			refreshed,
+		}),
 	).toEqual({ ok: false, reason: 'lease_lost' });
 });
 it.each([expiry - 1, expiry, expiry + 1])(
@@ -146,7 +164,6 @@ it.each([expiry - 1, expiry, expiry + 1])(
 		});
 		const { store } = createOrgVaultSession({ ...options, transactions });
 		expect(session.store.acquireRefreshLease(firstRefreshLease)).toBe('acquired');
-		const before = credentialRow();
 		const result = await store.writeRefreshedCredential({
 			...lease,
 			nowMs,
@@ -154,13 +171,8 @@ it.each([expiry - 1, expiry, expiry + 1])(
 			refreshed,
 		});
 		expect(clock).toBe(commitTime);
-		if (commitTime < expiry) {
-			expect(result).toEqual({ ok: true, credentialVersion: 2 });
-			expect(credentialRow().updatedAt).toBe(new Date(commitTime).toISOString());
-		} else {
-			expect(result).toEqual({ ok: false, reason: 'lease_lost' });
-			expect(credentialRow()).toEqual(before);
-		}
+		expect(result).toEqual({ ok: true, credentialVersion: 2 });
+		expect(credentialRow().updatedAt).toBe(new Date(commitTime).toISOString());
 	},
 );
 it.each([Number.NaN, Infinity, expiry + 0.5, expiry + 1])(
@@ -196,7 +208,7 @@ it.each([Number.NaN, Infinity, expiry + 0.5, expiry + 1])(
 		expect(credentialRow()).toEqual(before);
 	},
 );
-it('forwards the coordinator clock through sealing to the persisted expiry fence', async () => {
+it('rejects a mismatched acquisition before sealing or projecting health', async () => {
 	let clock: number = nowMs;
 	const transactions = interceptTransactions(db.transactions, (step) => {
 		if (step === 2) clock = expiry;
@@ -216,7 +228,7 @@ it('forwards the coordinator clock through sealing to the persisted expiry fence
 			},
 		},
 	});
-	expect(clock).toBe(expiry);
+	expect(clock).toBe(nowMs);
 	expect(result).toEqual({ ok: false, reason: 'lease_lost' });
 	expect(credentialRow()).toEqual(before);
 });
@@ -270,3 +282,48 @@ it('clears every hint and pending retry on disconnect', () => {
 		updatedAt: new Date(nowMs + 1).toISOString(),
 	});
 });
+
+it('rejects reuse of the current lease ID even at expiry', () => {
+	const { store } = session;
+	expect(store.acquireRefreshLease(firstRefreshLease)).toBe('acquired');
+	const before = credentialRow();
+	expect(store.acquireRefreshLease({ ...firstRefreshLease, nowMs: expiry })).toBe(
+		'lease_id_reused',
+	);
+	expect(credentialRow()).toEqual(before);
+});
+
+it.each(['version', 'reacquisition'] as const)(
+	'fences stale success and invalid_grant after %s',
+	async (scenario) => {
+		const { store } = session;
+		expect(store.acquireRefreshLease(firstRefreshLease)).toBe('acquired');
+		if (scenario === 'reacquisition') {
+			expect(store.acquireRefreshLease({ ...nextLease, nowMs: expiry })).toBe('acquired');
+			expect(
+				store.recordRefreshFailure({
+					...nextLease,
+					nowMs: expiry,
+					failure: 'transient_upstream_error',
+				}),
+			).toBe('recorded');
+			expect(store.acquireRefreshLease({ ...firstRefreshLease, nowMs: expiry + 1000 })).toBe(
+				'acquired',
+			);
+			expect(credentialRow().refreshLeaseExpiresAt).toBe(expiry + 1000 + leaseDurationMs);
+		}
+		const before = credentialRow();
+		const stale = {
+			...lease,
+			nowMs: scenario === 'version' ? nowMs : expiry + 1000,
+			expectedCredentialVersion: scenario === 'version' ? 2 : 1,
+			expectedLeaseExpiresAt: expiry,
+		};
+		expect(await store.writeRefreshedCredential({ ...stale, refreshed })).toEqual({
+			ok: false,
+			reason: 'lease_lost',
+		});
+		expect(store.recordRefreshFailure({ ...stale, failure: 'invalid_grant' })).toBe('lease_lost');
+		expect(credentialRow()).toEqual(before);
+	},
+);

@@ -205,6 +205,7 @@ async function refreshInPhases(): ReturnType<typeof refreshCredentialSingleFligh
 		session,
 		nowMs: options.nowMs,
 		lease: acquired.lease,
+		expectedCredentialVersion: acquired.credentialVersion,
 		expiresAt: acquired.expiresAt,
 	};
 	const outcome = await executeOAuthRefreshExchange(
@@ -706,53 +707,50 @@ describe('single-flight refresh and health projection', () => {
 		});
 	});
 
-	it.each(['exchange', 'commit'])(
-		'refuses expiry on the %s clock without touching either write path',
-		async (phase) => {
-			const acquired = await acquireRefresh();
-			const write = vi.spyOn(session.store, 'writeRefreshedCredential');
-			const record = vi.spyOn(session.store, 'recordRefreshFailure');
-			let workerTime = nowMs;
-			const outcome = await executeOAuthRefreshExchange(
-				{
-					...options,
-					nowMs: () => workerTime,
-					revalidateLeaseBeforeSend: async () => true,
-					fetch: async (url, init) => {
-						const response = await options.fetch(url, init);
-						if (phase === 'exchange') workerTime = acquired.expiresAt;
-						return response;
-					},
-				},
-				acquired,
-			);
-			const lost = { ok: false, reason: 'lease_lost' };
-			expect(exchanges).toHaveLength(1);
-			if (phase === 'exchange') expect(outcome).toEqual(lost);
-			else
-				expect(outcome).toMatchObject({ ok: true, tokenResponse: { accessToken: 'next-token' } });
-			const context = {
+	it('defaults the lease to 60 seconds', async () => {
+		const { accountGeneration, refreshLeaseId } = lease;
+		expect(
+			await acquireAndReadCredentialForRefresh({
 				session,
-				central,
-				lease: acquired.lease,
-				expiresAt: acquired.expiresAt,
-				nowMs: () => (phase === 'commit' ? acquired.expiresAt : nowMs),
+				request: { accountId, accountGeneration, refreshLeaseId },
+				nowMs: options.nowMs,
+			}),
+		).toMatchObject({ ok: true, expiresAt: nowMs + 60_000 });
+	});
+
+	it.each([30_000, 45_000])(
+		'persists a rotation returned after %i ms without takeover',
+		async (elapsed) => {
+			let clock = nowMs;
+			const respond = postTokens;
+			postTokens = async () => {
+				clock += elapsed;
+				return respond();
 			};
-			expect(await commitOAuthRefreshOutcome({ ...context, outcome })).toEqual(lost);
-			if (phase === 'commit') {
-				expect(
-					await commitOAuthRefreshOutcome({
-						...context,
-						outcome: { ok: false, reason: 'invalid_grant' },
-					}),
-				).toEqual(lost);
-			}
-			expect(write).not.toHaveBeenCalled();
-			expect(record).not.toHaveBeenCalled();
+			options = { ...options, nowMs: () => clock };
+			expect(await refresh()).toEqual({ ok: true, credentialVersion: 2 });
+			expect(exchanges).toHaveLength(1);
+			reopen();
+			expect(await acquireRefresh()).toMatchObject({
+				credentialVersion: 2,
+				refreshToken: 'next-refresh',
+			});
 			expect(centralCalls).toEqual([]);
-			expect(await release()).toMatchObject(priorCredential);
 		},
 	);
+
+	it('records a late invalid grant and projects the failure', async () => {
+		let clock = nowMs;
+		options = { ...options, nowMs: () => clock };
+		postTokens = async () => {
+			clock += 45_000;
+			return Response.json({ error: 'invalid_grant' }, { status: 400 });
+		};
+		expect(await refresh()).toEqual({ ok: false, reason: 'invalid_grant' });
+		expect(centralCalls).toMatchObject([{ call: { credentialState: 'reauthRequired' } }]);
+		reopen();
+		expect(await release()).toEqual({ ok: false, reason: 'purged' });
+	});
 
 	it.each([
 		['unauthorized_client', 'oauth_error', 'transient_upstream_error', 'degraded'],
@@ -767,6 +765,8 @@ describe('single-flight refresh and health projection', () => {
 				accountId,
 				accountGeneration: 1,
 				refreshLeaseId: lease.refreshLeaseId,
+				expectedCredentialVersion: 1,
+				expectedLeaseExpiresAt: nowMs + lease.leaseDurationMs,
 				failure,
 				nowMs,
 			});
