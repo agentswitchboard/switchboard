@@ -13,7 +13,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import type { FleetCliSession } from '@agent-collaboration/sign-in-owner-cli';
 
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 /**
  * Test drivers for the mint-then-dial model: sign-in answers a POST to a surface's mint route
@@ -169,7 +169,7 @@ async function mintWithDpop(
 	);
 	const proof =
 		props.proof ??
-		(await signPersonLinkTokenProof(webSignInCrypto, {
+		(await signPersonLinkTokenProof(webPersonProofCrypto, {
 			key: props.session.key,
 			htu: props.htu ?? url.toString(),
 			jti: props.nextId(),

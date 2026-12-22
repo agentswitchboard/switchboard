@@ -17,7 +17,7 @@ import {
 	setupJointFleetCli,
 	type JointFleetFixture,
 } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 import {
 	personLinkNumberFieldVariants,
@@ -92,7 +92,7 @@ describe.runIf(jointSelected)('person-link call bodies against real central (B2e
 		try {
 			const session = await signInFleetCli({
 				target: fixture.target,
-				store: createMemoryProofKeyStore(webSignInCrypto),
+				store: createMemoryProofKeyStore(webPersonProofCrypto),
 				io: fixture.io,
 			});
 			const variants = personLinkNumberFieldVariants(() => fixture.io.nextId());

@@ -892,6 +892,12 @@ describe('sign-in core runtime globals (S6, R30)', () => {
 
 	it.each([
 		{
+			name: 'UTF-8 decoding and checking host-supplied binary results',
+			filePath: plantedCorePath,
+			sourceText:
+				"export const decode = (value:unknown) => value instanceof ArrayBuffer ? new TextDecoder('utf-8',{fatal:true}).decode(value) : null;\n",
+		},
+		{
 			name: "the host's capability, platform.crypto.getRandomValues",
 			filePath: plantedCorePath,
 			sourceText:

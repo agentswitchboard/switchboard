@@ -66,8 +66,9 @@ interface ProofKey {
 	readonly thumbprint: string;
 }
 async function proofKey(): Promise<ProofKey> {
-	const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
-	const jwk = await exportJWK(publicKey);
+	const { privateKey, publicKey } = await generateKeyPair('ML-DSA-65', { extractable: true });
+	const { pub } = z.object({ pub: z.string() }).parse(await exportJWK(publicKey));
+	const jwk = { alg: 'ML-DSA-65', kty: 'AKP', pub };
 	// Derived from the key independently of anything the issuer returns.
 	return { privateKey, jwk, thumbprint: await calculateJwkThumbprint(jwk, 'sha256') };
 }
@@ -78,7 +79,7 @@ async function dpopProof(harness: Harness, key: ProofKey): Promise<string> {
 		jti: controlledSignInIds.nextId(),
 		iat: Math.floor(controlledSignInClock.now() / 1000),
 	})
-		.setProtectedHeader({ alg: 'ES256', typ: 'dpop+jwt', jwk: key.jwk })
+		.setProtectedHeader({ alg: 'ML-DSA-65', typ: 'dpop+jwt', jwk: key.jwk })
 		.sign(key.privateKey);
 }
 

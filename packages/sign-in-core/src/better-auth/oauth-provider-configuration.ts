@@ -8,6 +8,7 @@ import {
 	webAuthorizationFactorSatisfied,
 	webAuthorizationQuerySchema,
 } from '#sign-in-core/better-auth/first-party-web-authorization';
+import { mlDsa65DpopSigningAlgorithms } from '#sign-in-core/better-auth/ml-dsa-65-dpop-algorithms';
 import { personAccessTokenClaims } from '#sign-in-core/better-auth/person-access-token-claims';
 import type { SignInProviderProps } from '#sign-in-core/better-auth/provider-configuration';
 import {
@@ -38,6 +39,7 @@ export function createOAuthProvider(props: SignInProviderProps): ReturnType<type
 		return (await persons.readOwnerSession(userId, sessionId)) !== null;
 	}
 	return oauthProvider({
+		dpop: { signingAlgorithms: mlDsa65DpopSigningAlgorithms() },
 		extensions: [
 			{
 				claims: {

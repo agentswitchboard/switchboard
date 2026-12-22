@@ -41,7 +41,7 @@ import { fleetCliIoFor } from '#sign-in-test-support/test-fixtures/fleet-cli-fix
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import { assertMachineDeviceReplayResponse } from '#sign-in-test-support/test-fixtures/machine-device-replay-response';
 import { signInConfirmedPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 useControlledSignInClock();
 // A case whose `finally` never runs leaves its central process running; this file's teardown ends it.
@@ -197,7 +197,7 @@ describe.runIf(jointSelected)(
 				await harness.settleDeferredWork();
 				const io = fleetCliIoFor({ harness, cookie: harness.cookie(), now: () => now, sent: [] });
 				const target = requireFleetTarget({ ...harness.target, organizationId });
-				const store = createMemoryProofKeyStore(webSignInCrypto);
+				const store = createMemoryProofKeyStore(webPersonProofCrypto);
 				let session: FleetCliSession = await signInFleetCli({ target, store, io });
 				const revoke = async (
 					enrollmentId: string,

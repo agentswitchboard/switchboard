@@ -39,7 +39,7 @@ import {
 import { fleetCliIoFor } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import { signInConfirmedPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 import {
 	armRenewalDeadline,
 	releaseDeadlineBarrier,
@@ -100,7 +100,7 @@ async function credentialFor(owned: Owned, kind: 'cli' | 'web'): Promise<PersonL
 	const { harness } = owned.joint;
 	const session = await signInFleetCli({
 		target: requireFleetTarget({ ...harness.target, organizationId: owned.organizationId }),
-		store: createMemoryProofKeyStore(webSignInCrypto),
+		store: createMemoryProofKeyStore(webPersonProofCrypto),
 		io: fleetCliIoFor({ harness, cookie: owned.ownerCookie, now: owned.now, sent: [] }),
 	});
 	return { kind, session };

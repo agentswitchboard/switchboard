@@ -29,7 +29,7 @@ import {
 	mintConnectGrant,
 } from '#sign-in-test-support/test-fixtures/mcp-portal-mint';
 import { peoplePost } from '#sign-in-test-support/test-fixtures/people-browser-login';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 useControlledSignInClock();
 let fixture: FleetFixture;
@@ -77,12 +77,12 @@ it('binds CLI DPoP to the route and refuses cross-org mint even for a member of 
 	const { issuer, organizationId } = fixture.target;
 	const session = await signInFleetCli({
 		target: fixture.target,
-		store: createMemoryProofKeyStore(webSignInCrypto),
+		store: createMemoryProofKeyStore(webPersonProofCrypto),
 		io: fixture.io,
 	});
 	const send = async (path: string): Promise<MintAnswer> => {
 		const url = new URL(path, issuer);
-		const proof = await signPersonLinkTokenProof(webSignInCrypto, {
+		const proof = await signPersonLinkTokenProof(webPersonProofCrypto, {
 			key: session.key,
 			htu: url.toString(),
 			jti: fixture.io.nextId(),

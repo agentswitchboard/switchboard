@@ -81,13 +81,17 @@ import { respondToConnectorOAuthCallback } from '#sign-in-core/mcp-portal-callba
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
 import { renderAuthErrorPage, renderConsentPage } from '#sign-in-core/pages/auth-error-page';
 import { pageAssetResponse } from '#sign-in-core/pages/page-document';
+import { assertStrictAkpDpopProofEnvelope } from '#sign-in-core/person-link/akp-dpop-proof';
 import {
 	admitSignInRequest,
 	providerLimitedResponse,
 } from '#sign-in-core/request-limits/sign-in-request-admission';
 import { temporarilyUnavailableMachineTokenResponse } from '#sign-in-core/response-release/machine-device-response';
 import { organizationReadResponse } from '#sign-in-core/response-release/organization-request-errors';
-import { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
+import {
+	privateResponseHeaders,
+	signInUnavailableResponse,
+} from '#sign-in-core/response-release/private-response';
 import { isPublicSignInRoute } from '#sign-in-core/response-release/sign-in-request-handler';
 import {
 	isStagingVerificationRequest,
@@ -476,10 +480,24 @@ export function createSignInHttpHandler(
 					deviceUserCode,
 					approvalRequestId,
 				});
-			const body =
-				url.pathname === '/api/auth/oauth2/token'
-					? new URLSearchParams(await request.clone().text())
-					: undefined;
+			let body: URLSearchParams | undefined;
+			if (url.pathname === '/api/auth/oauth2/token' && request.method === 'POST') {
+				const proof = request.headers.get('dpop');
+				if (proof !== null) {
+					try {
+						assertStrictAkpDpopProofEnvelope(proof, { mode: 'token' });
+					} catch {
+						return Response.json(
+							{
+								error: 'invalid_dpop_proof',
+								error_description: 'Invalid ML-DSA-65 DPoP proof envelope.',
+							},
+							{ status: 400, headers: privateResponseHeaders },
+						);
+					}
+				}
+				body = new URLSearchParams(await request.clone().text());
+			}
 			const tokenClientId =
 				body?.get('client_id') ?? basicClientId(request.headers.get('authorization'));
 			const grant = body?.get('grant_type');

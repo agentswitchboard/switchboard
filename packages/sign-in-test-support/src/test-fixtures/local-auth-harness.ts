@@ -398,7 +398,8 @@ export async function startLocalAuthHarness(
 	let hostClockMs: number | null = null;
 	let lastForwardedClientAddress: string | null = null;
 	let lastDeferredWorkRejectedCount = 0;
-	const server = createServer((request, response) => {
+	// Forward full-size ML-DSA-65 proofs and bearer tokens to the selected host.
+	const server = createServer({ maxHeaderSize: 32_768 }, (request, response) => {
 		void forwarderLifecycle.trackRequest(async (): Promise<void> => {
 			const transportRequestId = controlledSignInIds.nextId();
 			const pathnameOnly = new URL(request.url ?? '/', 'http://proof.invalid').pathname;

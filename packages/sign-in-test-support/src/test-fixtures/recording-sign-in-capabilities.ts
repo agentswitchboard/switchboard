@@ -1,11 +1,9 @@
+import { bindPersonProofCrypto } from '@agent-collaboration/sign-in-core';
 import type {
 	CentralLinkClient,
 	SignInClock,
 	SignInCrypto,
-	SignInEcdsaKeyAlgorithm,
-	SignInEcdsaSignatureAlgorithm,
 	SignInIdSource,
-	SignInKeyUsage,
 } from '@agent-collaboration/sign-in-core';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 
@@ -17,6 +15,7 @@ import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/contr
  */
 export const webSignInCrypto: SignInCrypto =
 	createWebSignInCapabilities(controlledSignInClock).crypto;
+export const webPersonProofCrypto = bindPersonProofCrypto(webSignInCrypto);
 
 /** Each input is kept only as its SHA-256 (lowercase hex); key material is never recorded. */
 export type SignInCapabilityRecord =
@@ -24,31 +23,6 @@ export type SignInCapabilityRecord =
 	| {
 			readonly kind: 'digest';
 			readonly algorithm: Parameters<SignInCrypto['subtle']['digest']>[0];
-			readonly inputSha256: string;
-	  }
-	| {
-			readonly kind: 'generate-key';
-			readonly algorithm: SignInEcdsaKeyAlgorithm;
-			readonly extractable: boolean;
-			readonly keyUsages: readonly SignInKeyUsage[];
-	  }
-	| {
-			readonly kind: 'export-key';
-			readonly format: 'jwk';
-			readonly keyType: CryptoKey['type'];
-	  }
-	| {
-			readonly kind: 'import-key';
-			readonly format: 'jwk';
-			readonly algorithm: SignInEcdsaKeyAlgorithm;
-			readonly extractable: boolean;
-			readonly keyUsages: readonly SignInKeyUsage[];
-			/** SHA-256 of the JWK's public members only: `{crv,kty,x,y}` as JSON. */
-			readonly publicJwkSha256: string;
-	  }
-	| {
-			readonly kind: 'sign';
-			readonly algorithm: SignInEcdsaSignatureAlgorithm;
 			readonly inputSha256: string;
 	  }
 	| { readonly kind: 'clock-read'; readonly now: number }
@@ -96,47 +70,6 @@ export function createRecordingSignInCapabilities(props: {
 			digest: async (algorithm, data) => {
 				recorded.push({ kind: 'digest', algorithm, inputSha256: await sha256Hex(data) });
 				return props.crypto.subtle.digest(algorithm, data);
-			},
-			generateKey: async (algorithm, extractable, keyUsages) => {
-				recorded.push({
-					kind: 'generate-key',
-					algorithm: { ...algorithm },
-					extractable,
-					keyUsages: [...keyUsages],
-				});
-				return props.crypto.subtle.generateKey(algorithm, extractable, keyUsages);
-			},
-			exportKey: async (format, key) => {
-				recorded.push({ kind: 'export-key', format, keyType: key.type });
-				return props.crypto.subtle.exportKey(format, key);
-			},
-			importKey: async (format, keyData, algorithm, extractable, keyUsages) => {
-				recorded.push({
-					kind: 'import-key',
-					format,
-					algorithm: { ...algorithm },
-					extractable,
-					keyUsages: [...keyUsages],
-					publicJwkSha256: await sha256Hex(
-						new TextEncoder().encode(
-							JSON.stringify({
-								crv: keyData.crv,
-								kty: keyData.kty,
-								x: keyData.x,
-								y: keyData.y,
-							}),
-						),
-					),
-				});
-				return props.crypto.subtle.importKey(format, keyData, algorithm, extractable, keyUsages);
-			},
-			sign: async (algorithm, key, data) => {
-				recorded.push({
-					kind: 'sign',
-					algorithm: { ...algorithm },
-					inputSha256: await sha256Hex(data),
-				});
-				return props.crypto.subtle.sign(algorithm, key, data);
 			},
 		},
 	};

@@ -80,6 +80,10 @@
 	},
 	"overrides": [
 		{
+			"files": ["packages/sign-in-core/src/better-auth/ml-dsa-65-dpop-algorithms.ts"],
+			"rules": { "typescript/no-unsafe-type-assertion": "off" }
+		},
+		{
 			"files": [
 				"packages/oauth-approval-ui/src/**/*.tsx",
 				"packages/tool-access-ui/src/**/*.tsx",

@@ -59,6 +59,25 @@ export interface GeneratedMintRefusal {
 	readonly error: string;
 }
 
+// These variants must reach content-type and body validation before authentication.
+// A correctly shaped envelope with a synthetic signature cannot authorize a mint.
+const envelope = [
+	{
+		typ: 'dpop+jwt',
+		alg: 'ML-DSA-65',
+		jwk: { alg: 'ML-DSA-65', kty: 'AKP', pub: 'A'.repeat(2603) },
+	},
+	{
+		jti: '019a3dce-2000-7000-8000-000000000001',
+		htm: 'POST',
+		htu: 'https://issuer.invalid/mint',
+		iat: 1,
+		ath: 'fixture',
+	},
+]
+	.map((value) => Buffer.from(JSON.stringify(value)).toString('base64url'))
+	.concat('A'.repeat(4412))
+	.join('.');
 const cookie = 'better-auth.session_token=fixture-only-session';
 const dpop = 'DPoP fixture-only-person-fleet-token';
 
@@ -140,7 +159,7 @@ export const personLinkCliMintFamily = {
 	generate(organizationId: string, issuer: string, variant: CliMintVariant): GeneratedMintRefusal {
 		const headers = new Headers({
 			authorization: dpop,
-			dpop: 'fixture-only-proof',
+			dpop: envelope,
 			'content-type': 'application/json',
 		});
 		const shaped = (
@@ -201,7 +220,7 @@ export const personLinkTuiGatewayMintFamily = {
 				organizationId,
 				headers: new Headers({
 					authorization: dpop,
-					dpop: 'fixture-only-proof',
+					dpop: envelope,
 					'content-type': 'application/json',
 				}),
 				status: 400,

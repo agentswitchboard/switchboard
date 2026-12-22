@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
+import { bindPersonProofCrypto, epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
 import {
 	openNodePersonLink,
 	postJsonWithNodeHttp,
@@ -79,7 +79,7 @@ export function fleetCliIoFor(props: {
 	return {
 		now: props.now,
 		nextId: () => capabilities.ids.nextId(),
-		crypto: capabilities.crypto,
+		crypto: bindPersonProofCrypto(capabilities.crypto),
 		async postJson(url, init) {
 			const headers = new Headers(init.headers);
 			props.sent.push({ url: new URL(url), headers, body: init.body });

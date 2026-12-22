@@ -37,6 +37,7 @@ import { unreachedDeadline } from '#sign-in-test-support/test-fixtures/manual-de
 import {
 	createRecordingSignInCapabilities,
 	webSignInCrypto,
+	webPersonProofCrypto,
 	type RecordingSignInCapabilities,
 	type SignInCapabilityRecord,
 } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
@@ -291,38 +292,28 @@ it('rejects an unexpired restored organization row with a 64-hex stamp digest', 
 	});
 });
 
-it("private key export and import: the CLI's Keychain store exports and imports through the host", async () => {
-	// Arrange
+it('the Keychain uses the injected random source and imports the same seed twice without exporting a private key', async () => {
 	const capabilities = recording();
+	const imported = vi.fn(webPersonProofCrypto.importMlDsa65Seed);
+	const derived = vi.fn(webPersonProofCrypto.deriveMlDsa65PublicKey);
 	const store = createMacosKeychainProofKeyStore({
 		runner: fakeSecurityRunner(),
-		crypto: capabilities.crypto,
+		crypto: {
+			...webPersonProofCrypto,
+			randomBytes: (length) => capabilities.crypto.getRandomValues(new Uint8Array(length)),
+			importMlDsa65Seed: imported,
+			deriveMlDsa65PublicKey: derived,
+		},
 		issuer,
 		clientId: 'owner-fleet-cli-local',
 	});
-	// Act
 	const key = await store.createKey();
 	await store.save({ key, refreshToken: 'refresh-credential' });
 	const loaded = await store.load();
-	// Assert
 	expect(loaded?.key.publicJwk).toEqual(key.publicJwk);
-	const { crv, kty, x, y } = key.publicJwk;
-	expect(capabilities.records().filter((record) => record.kind !== 'clock-read')).toEqual([
-		{
-			kind: 'generate-key',
-			algorithm: { name: 'ECDSA', namedCurve: 'P-256' },
-			extractable: true,
-			keyUsages: ['sign', 'verify'],
-		},
-		{ kind: 'export-key', format: 'jwk', keyType: 'public' },
-		{ kind: 'export-key', format: 'jwk', keyType: 'private' },
-		{
-			kind: 'import-key',
-			format: 'jwk',
-			algorithm: { name: 'ECDSA', namedCurve: 'P-256' },
-			extractable: true,
-			keyUsages: ['sign'],
-			publicJwkSha256: sha256Hex(JSON.stringify({ crv, kty, x, y })),
-		},
-	]);
+	expect(loaded?.key.privateKey.extractable).toBe(false);
+	expect(recordsOf(capabilities, 'random')).toEqual([{ kind: 'random', byteLength: 32 }]);
+	expect(imported).toHaveBeenCalledTimes(2);
+	expect(derived).toHaveBeenCalledTimes(2);
+	await store.remove();
 });

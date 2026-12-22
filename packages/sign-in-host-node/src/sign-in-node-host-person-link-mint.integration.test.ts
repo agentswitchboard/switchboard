@@ -301,3 +301,52 @@ describe('the real Node host serves no WebSocket and mints only through the guar
 		});
 	});
 });
+
+it('forwards the full header budget to the mint and refuses repeated or oversized DPoP lines before reading the body', async () => {
+	await withHost(async (host) => {
+		const part = (value: string): string => Buffer.from(value).toString('base64url');
+		const jwk = { alg: 'ML-DSA-65', kty: 'AKP', pub: Buffer.alloc(1952).toString('base64url') };
+		const header = JSON.stringify({ typ: 'dpop+jwt', alg: 'ML-DSA-65', jwk });
+		const pathName = '/api/fleet/organizations/' + organizationId + '/ws/tui-gateway-token';
+		const claims = JSON.stringify({
+			htm: 'POST',
+			htu: issuer + pathName,
+			iat: 2_208_988_800,
+			jti: organizationId,
+			ath: 'binding',
+		});
+		// JSON whitespace pads a structurally valid proof to the exact limit. An invalid body
+		// distinguishes reaching the body parser from an early proof refusal.
+		const protectedPart = part(header.padEnd(Math.ceil(header.length / 3) * 3));
+		const signature = Buffer.alloc(3309).toString('base64url');
+		const remaining = 12288 - protectedPart.length - signature.length - 2;
+		const proof = [
+			protectedPart,
+			part(claims.padEnd(Math.floor((remaining * 3) / 4))),
+			signature,
+		].join('.');
+		expect(proof.length).toBe(12288);
+		const exchange = async (lines: string[]): Promise<string> =>
+			rawExchange(host.address, [
+				[
+					'POST ' + pathName + ' HTTP/1.1',
+					'Host: localhost:9000',
+					'Content-Type: application/json',
+					'Authorization: DPoP ' + 'a'.repeat(5995),
+					...lines.map((value) => 'DPoP: ' + value),
+					'Content-Length: 1',
+					'Connection: close',
+					'',
+					'{',
+				].join('\r\n'),
+			]);
+		const admitted = await exchange([proof]);
+		expect(admitted).toMatch(/^HTTP\/1\.1 400 /u);
+		expect(admitted).toContain('{"error":"invalid-request"}');
+		for (const lines of [[proof + 'A'], [proof, 'extra'], ['extra', proof]]) {
+			const refused = await exchange(lines);
+			expect(refused).toMatch(/^HTTP\/1\.1 401 /u);
+			expect(refused).toContain('{"error":"proof-refused"}');
+		}
+	});
+});

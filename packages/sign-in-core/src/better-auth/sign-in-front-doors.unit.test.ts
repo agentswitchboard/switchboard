@@ -106,6 +106,27 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
+it.each(['malformed', 'A'.repeat(12_289)])(
+	'refuses an invalid token POST proof before cloning or reading the form (case %#)',
+	async (dpop) => {
+		const handler = createTestHandler();
+		const request = new Request(`${issuer}/api/auth/oauth2/token`, {
+			method: 'POST',
+			headers: { dpop, 'content-type': 'application/x-www-form-urlencoded' },
+			body: 'grant_type=refresh_token',
+		});
+		const clone = vi.spyOn(Request.prototype, 'clone');
+		const read = vi.spyOn(Request.prototype, 'text');
+
+		const response = await handler(request);
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({ error: 'invalid_dpop_proof' });
+		expect(clone).not.toHaveBeenCalled();
+		expect(read).not.toHaveBeenCalled();
+	},
+);
+
 it('redirects signed-out GET / to /sign-in instead of returning 404 JSON', async () => {
 	const handler = createTestHandler();
 	const response = await handler(new Request(`${issuer}/`, { method: 'GET' }));

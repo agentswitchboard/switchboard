@@ -22,7 +22,7 @@ import {
 	type OrganizationReadKind,
 	type OrganizationReadScenario,
 } from '#sign-in-test-support/test-fixtures/organization-read-scenario';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 /** All three credentials are issued on the current production path; only browser navigation is driven. */
 export async function expectOrganizationReadBearerRefusals(
@@ -62,7 +62,7 @@ export async function expectOrganizationReadBearerRefusals(
 		.parse(await issued.json()).access_token;
 	const fleetSession = await signInFleetCli({
 		target: requireFleetTarget({ ...harness.target, organizationId: scenario.organizationId }),
-		store: createMemoryProofKeyStore(webSignInCrypto),
+		store: createMemoryProofKeyStore(webPersonProofCrypto),
 		io: fleetCliIoFor({
 			harness,
 			cookie: scenario.ownerCookie,

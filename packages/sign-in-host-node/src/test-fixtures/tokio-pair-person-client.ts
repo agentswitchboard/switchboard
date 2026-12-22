@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { request } from 'node:http';
 
 import {
+	bindPersonProofCrypto,
 	createPersonProofKey,
 	decodePersonLinkReply,
 	encodePersonLinkCall,
@@ -163,13 +164,14 @@ export async function mintCliPersonLink(
 	expect(redirect.searchParams.get('iss')).toBe(issuer);
 	expect(redirect.searchParams.get('state')).toBe(state);
 	const code = z.string().min(1).parse(redirect.searchParams.get('code'));
-	const key = await createPersonProofKey(capabilities.crypto);
+	const proofCrypto = bindPersonProofCrypto(capabilities.crypto);
+	const key = await createPersonProofKey(proofCrypto);
 	const tokenUrl = new URL('/api/auth/oauth2/token', issuer);
 	const tokens = await pairHttp(tokenUrl, {
 		method: 'POST',
 		headers: {
 			'content-type': 'application/x-www-form-urlencoded',
-			dpop: await signTokenEndpointProof(capabilities.crypto, {
+			dpop: await signTokenEndpointProof(proofCrypto, {
 				key,
 				htu: tokenUrl.href,
 				requestId: nextPairId(),
@@ -197,7 +199,7 @@ export async function mintCliPersonLink(
 			headers: {
 				authorization: `DPoP ${accessToken}`,
 				'content-type': 'application/json',
-				dpop: await signPersonLinkTokenProof(capabilities.crypto, {
+				dpop: await signPersonLinkTokenProof(proofCrypto, {
 					key,
 					htu: mintUrl.href,
 					jti: nextPairId(),

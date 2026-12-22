@@ -22,7 +22,7 @@ import {
 	setupJointFleetCli,
 	type JointFleetFixture,
 } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
-import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
+import { webPersonProofCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 // R30 / U23 (V2) on the person-link mint. A person's call reaches central over a link the client
 // dials itself, with the 60-second token sign-in minted after authenticating the caller and
@@ -134,7 +134,7 @@ describe.runIf(jointSelected)('person link against real central (B2e)', () => {
 		try {
 			const session = await signInFleetCli({
 				target: fixture.target,
-				store: createMemoryProofKeyStore(webSignInCrypto),
+				store: createMemoryProofKeyStore(webPersonProofCrypto),
 				io: fixture.io,
 			});
 			const route = new URL(
@@ -142,7 +142,7 @@ describe.runIf(jointSelected)('person link against real central (B2e)', () => {
 				fixture.target.issuer,
 			);
 			const proof = async (): Promise<string> =>
-				signPersonLinkTokenProof(webSignInCrypto, {
+				signPersonLinkTokenProof(webPersonProofCrypto, {
 					key: session.key,
 					htu: route.toString(),
 					jti: fixture.io.nextId(),
