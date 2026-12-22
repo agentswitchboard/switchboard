@@ -5,51 +5,53 @@ import { cn } from 'cn';
 import type { ReactElement } from 'react';
 
 const buttonVariants = cva(
-	'inline-flex shrink-0 items-center gap-2 rounded-md border border-transparent text-sm font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4',
+	'inline-flex shrink-0 items-center gap-2 rounded-md border border-transparent text-sm font-medium whitespace-nowrap transition duration-100 active:scale-98 motion-reduce:active:scale-100 disabled:active:scale-100 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4',
 	{
 		variants: {
 			variant: {
 				/** Solid primary call to action: white text on the solid blue token (WCAG AA). */
 				default:
-					'bg-primary-solid text-primary-solid-foreground font-semibold hover:bg-primary-solid/90',
+					'bg-primary-solid text-primary-solid-foreground font-semibold hover:bg-primary-solid/90 active:bg-primary-solid/80',
 				secondary:
-					'bg-elevated text-foreground border-border hover:bg-accent hover:border-border-strong',
+					'bg-elevated text-foreground border-border hover:bg-accent hover:border-border-strong active:bg-control-active active:border-border-strong',
 				outline:
-					'bg-transparent text-foreground border-border hover:bg-accent hover:border-border-strong',
-				ghost: 'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+					'bg-transparent text-foreground border-border hover:bg-accent hover:border-border-strong active:bg-control-active active:border-border-strong',
+				ghost:
+					'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
 				'topbar-control':
-					'border-border-strong bg-input text-faint-foreground hover:bg-accent hover:text-foreground',
+					'border-border-strong bg-input text-faint-foreground hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
 				/** Ghost control whose resting text sits one step quieter (faint) than `ghost`. */
-				'ghost-faint': 'bg-transparent text-faint-foreground hover:bg-accent hover:text-foreground',
+				'ghost-faint':
+					'bg-transparent text-faint-foreground hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
 				/** Low-emphasis destructive action (for example "Abort turn") beside tinted buttons. */
 				'ghost-destructive':
-					'bg-transparent text-destructive hover:bg-destructive-tint hover:text-destructive',
+					'bg-transparent text-destructive hover:bg-destructive-tint hover:text-destructive active:bg-destructive/25',
 				/** Suggestion chip on the Request Bar: card-tinted surface with a subtle border. */
-				chip: 'bg-card/60 text-muted-foreground border-border-subtle hover:bg-accent hover:text-foreground',
+				chip: 'bg-card/60 text-muted-foreground border-border-subtle hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
 				/** Tinted red stop (for example "Abort turn"), as heavy as `positive` and `warning`. */
 				destructive:
-					'bg-destructive-tint text-destructive border-destructive-border font-semibold hover:bg-destructive/20',
+					'bg-destructive-tint text-destructive border-destructive-border font-semibold hover:bg-destructive/20 active:bg-destructive/30',
 				/** Red outline for a refusal (for example "Decline" or "Deny"): lighter than the red stop. */
 				'destructive-outline':
-					'bg-transparent text-destructive border-destructive-border hover:bg-destructive-tint',
+					'bg-transparent text-destructive border-destructive-border hover:bg-destructive-tint active:bg-destructive/20',
 				'destructive-solid':
-					'bg-destructive-solid text-destructive-foreground font-semibold hover:bg-destructive-solid/90',
+					'bg-destructive-solid text-destructive-foreground font-semibold hover:bg-destructive-solid/90 active:bg-destructive-solid/80',
 				positive:
-					'bg-positive-tint text-positive border-positive-border font-semibold hover:bg-positive/20',
+					'bg-positive-tint text-positive border-positive-border font-semibold hover:bg-positive/20 active:bg-positive/30',
 				'positive-solid':
-					'bg-positive-solid text-positive-foreground font-semibold hover:bg-positive-solid/90',
+					'bg-positive-solid text-positive-foreground font-semibold hover:bg-positive-solid/90 active:bg-positive-solid/80',
 				/** Green outline for a secondary approval (for example "Allow for 10 min"). */
 				'positive-outline':
-					'bg-transparent text-positive border-positive-border hover:bg-positive-tint',
+					'bg-transparent text-positive border-positive-border hover:bg-positive-tint active:bg-positive/20',
 				/** High-risk elevated approval (for example "Approve full access"): amber tint. */
 				warning:
-					'bg-warning-tint text-warning border-warning-border font-semibold hover:bg-warning/20',
+					'bg-warning-tint text-warning border-warning-border font-semibold hover:bg-warning/20 active:bg-warning/30',
 				/** Solid high-risk confirmation (for example armed full-access passkey press): WCAG AA amber. */
 				'warning-solid':
-					'bg-warning-solid text-warning-foreground font-semibold hover:bg-warning-solid/90',
+					'bg-warning-solid text-warning-foreground font-semibold hover:bg-warning-solid/90 active:bg-warning-solid/80',
 				/** Composer-tinted Cancel shown in the Request Bar while a view streams. */
 				'composer-cancel':
-					'bg-composer-tint text-composer border-composer-border hover:bg-composer-tint hover:border-composer hover:text-foreground',
+					'bg-composer-tint text-composer border-composer-border hover:bg-composer-tint hover:border-composer hover:text-foreground active:bg-composer/25',
 			},
 			size: {
 				default: 'h-9 px-3.5 text-sm',

@@ -1,14 +1,123 @@
 import { Placeholder } from '@tiptap/extension-placeholder';
 import { Markdown } from '@tiptap/markdown';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import { StarterKit } from '@tiptap/starter-kit';
 import { cn } from 'cn';
-import { useEffect, useRef, type ReactElement } from 'react';
+import {
+	BoldIcon,
+	CodeIcon,
+	FileCode2Icon,
+	Heading2Icon,
+	ItalicIcon,
+	ListIcon,
+	ListOrderedIcon,
+	QuoteIcon,
+	StrikethroughIcon,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, type ReactElement } from 'react';
 
+import { Button } from '../ui/button';
+import { IconTooltip } from '../ui/tooltip';
 import type { MarkdownComposerProps } from './markdown-composer-props';
 
-const EDITOR_CONTENT_CLASS =
-	'markdown-composer-editor min-h-20 px-3 py-2 text-sm text-foreground outline-none [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_ul]:list-disc [&_ul]:pl-5';
+const formattingTools = [
+	{
+		label: 'Bold',
+		icon: BoldIcon,
+		mark: 'bold',
+		toggle: (editor: Editor) => editor.chain().focus().toggleBold().run(),
+	},
+	{
+		label: 'Italic',
+		icon: ItalicIcon,
+		mark: 'italic',
+		toggle: (editor: Editor) => editor.chain().focus().toggleItalic().run(),
+	},
+	{
+		label: 'Strikethrough',
+		icon: StrikethroughIcon,
+		mark: 'strike',
+		toggle: (editor: Editor) => editor.chain().focus().toggleStrike().run(),
+	},
+	{
+		label: 'Inline code',
+		icon: CodeIcon,
+		mark: 'code',
+		toggle: (editor: Editor) => editor.chain().focus().toggleCode().run(),
+	},
+	{
+		label: 'Code block',
+		icon: FileCode2Icon,
+		mark: 'codeBlock',
+		toggle: (editor: Editor) => editor.chain().focus().toggleCodeBlock().run(),
+	},
+	{
+		label: 'Heading',
+		icon: Heading2Icon,
+		mark: 'heading',
+		toggle: (editor: Editor) => editor.chain().focus().toggleHeading({ level: 2 }).run(),
+	},
+	{
+		label: 'Bullet list',
+		icon: ListIcon,
+		mark: 'bulletList',
+		toggle: (editor: Editor) => editor.chain().focus().toggleBulletList().run(),
+	},
+	{
+		label: 'Ordered list',
+		icon: ListOrderedIcon,
+		mark: 'orderedList',
+		toggle: (editor: Editor) => editor.chain().focus().toggleOrderedList().run(),
+	},
+	{
+		label: 'Blockquote',
+		icon: QuoteIcon,
+		mark: 'blockquote',
+		toggle: (editor: Editor) => editor.chain().focus().toggleBlockquote().run(),
+	},
+] as const;
+
+function MarkdownToolbar({
+	editor,
+	disabled,
+}: {
+	readonly editor: Editor;
+	readonly disabled: boolean;
+}): ReactElement {
+	const active = useEditorState({
+		editor,
+		selector: ({ editor: current }) =>
+			formattingTools.map(({ mark }) =>
+				mark === 'heading' ? current.isActive('heading', { level: 2 }) : current.isActive(mark),
+			),
+	});
+	return (
+		<div
+			role="toolbar"
+			aria-label="Markdown formatting"
+			className="flex flex-wrap items-center gap-0.5 border-b border-border-subtle bg-elevated/40 px-1.5 py-1 [&>[aria-pressed=true]]:bg-control-active [&>[aria-pressed=true]]:text-foreground"
+		>
+			{formattingTools.map(({ label, icon: Icon, toggle }, index) => (
+				<IconTooltip key={label} label={label}>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-xs"
+						aria-label={label}
+						aria-pressed={active[index] ?? false}
+						disabled={disabled}
+						onMouseDown={(event) => event.preventDefault()}
+						onClick={(): void => {
+							toggle(editor);
+						}}
+					>
+						<Icon aria-hidden="true" />
+					</Button>
+				</IconTooltip>
+			))}
+		</div>
+	);
+}
 
 /** The serializer ends block content with blank lines; the draft string carries none. */
 function trimTrailingBlankLines(markdown: string): string {
@@ -19,10 +128,7 @@ function isSubmitShortcut(event: KeyboardEvent): boolean {
 	return event.key === 'Enter' && (event.metaKey || event.ctrlKey);
 }
 
-/**
- * The TipTap v3 editor behind `MarkdownComposer`. Loaded only through `React.lazy`, so TipTap and
- * ProseMirror stay out of any bundle until a composer mounts. Markdown strings in, Markdown out.
- */
+/** TipTap owns the document and selection. Only Markdown crosses the draft boundary. */
 export function TipTapEditorInner({
 	value,
 	onChange,
@@ -32,7 +138,8 @@ export function TipTapEditorInner({
 	autoFocus = false,
 	ariaLabel,
 	className,
-}: MarkdownComposerProps): ReactElement {
+	loadingFallback,
+}: MarkdownComposerProps & { readonly loadingFallback?: ReactElement }): ReactElement | null {
 	// The editor's callbacks are created once; refs keep them pointing at the latest props.
 	const onChangeRef = useRef(onChange);
 	const onSubmitRef = useRef(onSubmit);
@@ -45,9 +152,12 @@ export function TipTapEditorInner({
 		disabledRef.current = disabled;
 	});
 
-	const editor = useEditor({
+	// A suspended render can outlive TipTap's unmounted-editor cleanup. Only the
+	// prefetched path needs an editor before commit, to focus within the opening tap.
+	const editor: Editor | null = useEditor({
+		immediatelyRender: loadingFallback === undefined,
 		extensions: [
-			StarterKit,
+			StarterKit.configure({ link: { openOnClick: false } }),
 			Markdown,
 			Placeholder.configure({ placeholder: placeholder ?? 'Write in Markdown…' }),
 		],
@@ -56,13 +166,13 @@ export function TipTapEditorInner({
 		// The page CSP refuses runtime <style> tags; theme.css carries the editor rules instead.
 		injectCSS: false,
 		editable: !disabled,
-		autofocus: autoFocus ? 'end' : false,
+		autofocus: false,
 		editorProps: {
 			attributes: {
 				role: 'textbox',
 				'aria-multiline': 'true',
 				'aria-label': ariaLabel ?? 'Message',
-				class: EDITOR_CONTENT_CLASS,
+				class: 'markdown-composer-editor min-h-20 px-3 py-2 text-sm text-foreground outline-none',
 			},
 			handleKeyDown: (view, event): boolean => {
 				if (!isSubmitShortcut(event)) return false;
@@ -92,24 +202,41 @@ export function TipTapEditorInner({
 
 	// Loads a value that changed outside the editor (a restored or cleared draft) without echoing it.
 	useEffect(() => {
-		if (value === lastSyncedMarkdownRef.current) return;
+		if (!editor || editor.isDestroyed || value === lastSyncedMarkdownRef.current) return;
 		lastSyncedMarkdownRef.current = value;
 		editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
 	}, [editor, value]);
 
 	useEffect(() => {
-		editor.setEditable(!disabled, false);
+		if (editor && !editor.isDestroyed) editor.setEditable(!disabled, false);
 	}, [editor, disabled]);
 
+	// TipTap's autofocus runs on a timer. Focus the attached view during the opening gesture.
+	const focusOnMount = useCallback(
+		(frame: HTMLDivElement | null): void => {
+			if (!frame || !autoFocus || !editor || editor.isDestroyed || !editor.isEditable) return;
+			editor.commands.setTextSelection(editor.state.doc.content.size);
+			editor.view.focus();
+		},
+		[autoFocus, editor],
+	);
+
+	if (!editor || editor.isDestroyed) return loadingFallback ?? null;
 	return (
-		<EditorContent
-			editor={editor}
-			data-slot="markdown-composer-editor"
+		<div
+			ref={focusOnMount}
 			className={cn(
-				'max-h-48 min-h-20 overflow-y-auto rounded-md border border-border bg-input transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25',
-				disabled ? 'cursor-not-allowed opacity-50' : '',
+				'flex min-w-0 shrink-0 flex-col overflow-hidden rounded-md border border-border bg-input transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25',
+				disabled && 'cursor-not-allowed opacity-50',
 				className,
 			)}
-		/>
+		>
+			<MarkdownToolbar editor={editor} disabled={disabled} />
+			<EditorContent
+				editor={editor}
+				data-slot="markdown-composer-editor"
+				className="max-h-48 min-h-20 overflow-y-auto"
+			/>
+		</div>
 	);
 }

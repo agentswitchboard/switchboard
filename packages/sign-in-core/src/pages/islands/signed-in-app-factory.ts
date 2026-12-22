@@ -1,9 +1,10 @@
+// Initialize the browser schema policy before any runtime UI import.
+import '#sign-in-core/pages/islands/zod-without-jit';
+import { prefetchMarkdownText } from '@agent-collaboration/switchboard-auth-ui';
 import type {
 	ExtraNavDescriptor as ShellExtraNavDescriptor,
 	ExtraNavIcon,
 } from '@agent-collaboration/switchboard-ui';
-
-import '#sign-in-core/pages/islands/zod-without-jit';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import {
 	createRootRoute,
@@ -40,6 +41,7 @@ import {
 
 import { documentBootstrapAnchorMs } from './approval-step-up-freshness';
 import { hasPrebootTokenForOrganization } from './browser-person-link-ports';
+import { prefetchFloatingComposer } from './live-compose-nudge';
 import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
 import {
 	createSignedInQueryClient,
@@ -69,11 +71,12 @@ function ActiveSession({
 	const { status } = usePersonLinkSnapshot(store);
 	return status === 'closed' || status === 'signed-out' ? null : (children ?? null);
 }
-type RouteView = ComponentType<{
+interface RouteProps {
 	readonly state: SignedInAppState;
 	readonly documentEntry?: boolean;
 	readonly initialStepUpAnchorMs?: number;
-}>;
+}
+type RouteView = ComponentType<RouteProps>;
 interface ExtraNavDescriptor {
 	readonly icon?: ExtraNavIcon;
 	readonly label: string;
@@ -107,62 +110,89 @@ interface SignedInApp {
 	readonly navItems: readonly NavItem[];
 }
 
-function lazyRoute(
-	load: () => Promise<
-		(
-			state: SignedInAppState,
-			documentEntry?: boolean,
-			initialStepUpAnchorMs?: number,
-		) => ReactElement | null
-	>,
-): RouteView {
-	return lazy(async () => {
-		const render = await load();
-		return {
-			default: ({
-				state,
-				documentEntry,
-				initialStepUpAnchorMs,
-			}: {
-				readonly state: SignedInAppState;
-				readonly documentEntry?: boolean;
-				readonly initialStepUpAnchorMs?: number;
-			}): ReactElement | null => render(state, documentEntry, initialStepUpAnchorMs),
-		};
-	});
+type RenderRoute = (
+	state: SignedInAppState,
+	documentEntry?: boolean,
+	initialStepUpAnchorMs?: number,
+) => ReactElement | null;
+
+function lazyRoute(load: () => Promise<RenderRoute>): {
+	readonly preload: () => Promise<{ default: RouteView }>;
+	readonly view: RouteView;
+} {
+	let resolved: RouteView | null = null;
+	let pending: Promise<{ default: RouteView }> | undefined;
+	function preload(): Promise<{ default: RouteView }> {
+		pending ??= load()
+			.then((render) => {
+				const View = ({
+					state,
+					documentEntry,
+					initialStepUpAnchorMs,
+				}: RouteProps): ReactElement | null => render(state, documentEntry, initialStepUpAnchorMs);
+				resolved = View;
+				return { default: View };
+			})
+			.catch((error: unknown): never => {
+				pending = undefined;
+				throw error;
+			});
+		return pending;
+	}
+	const LazyView = lazy(preload);
+	function Route(props: RouteProps): ReactElement {
+		const [View] = useState(() => resolved ?? LazyView);
+		return createElement(View, props);
+	}
+	return { preload, view: Route };
 }
 
 const coreRoutePreloaders = {
-	'/approvals': async () => (await import('./approvals-island')).renderApprovalsIsland,
-	'/me': async () => (await import('./me-island')).renderMeIsland,
-	'/machines': async () => (await import('./machines-island')).renderMachinesIsland,
-	'/people': async () => (await import('./people-island')).renderPeopleIsland,
-	'/organization-admin': async () =>
-		(await import('./organization-admin-island')).renderOrganizationAdminIsland,
+	'/approvals': lazyRoute(async () => (await import('./approvals-island')).renderApprovalsIsland),
+	'/me': lazyRoute(async () => (await import('./me-island')).renderMeIsland),
+	'/machines': lazyRoute(async () => (await import('./machines-island')).renderMachinesIsland),
+	'/people': lazyRoute(async () => (await import('./people-island')).renderPeopleIsland),
+	'/organization-admin': lazyRoute(
+		async () => (await import('./organization-admin-island')).renderOrganizationAdminIsland,
+	),
 };
-const approvals = lazyRoute(coreRoutePreloaders['/approvals']);
+
+// Only warm code. Admission and every piece of session data still belong to the loader.
+function preloadRouteChunks(path: string): void {
+	if (!isSignedInNavigationPath(path) && path !== '/organization-admin') return;
+	void coreRoutePreloaders[path].preload().catch(() => undefined);
+	if (path === '/organization-admin') {
+		void import('./organization-workspaces-tabs')
+			.then((tabs) => tabs.prefetchWorkspaceBoards())
+			.catch(() => undefined);
+		prefetchFloatingComposer();
+	}
+	if (path === '/organization-admin' || path === '/approvals') prefetchMarkdownText();
+}
+
+const approvals = coreRoutePreloaders['/approvals'].view;
 const coreRoutes = [
 	{
 		path: '/me',
 		title: 'Security',
-		route: lazyRoute(coreRoutePreloaders['/me']),
+		route: coreRoutePreloaders['/me'].view,
 	},
 	{
 		path: '/machines',
 		title: 'Machines',
-		route: lazyRoute(coreRoutePreloaders['/machines']),
+		route: coreRoutePreloaders['/machines'].view,
 	},
 	{
 		path: '/people',
 		title: 'People',
-		route: lazyRoute(coreRoutePreloaders['/people']),
+		route: coreRoutePreloaders['/people'].view,
 	},
 	{ path: '/approvals', title: 'Approvals', route: approvals },
 	{ path: '/approvals/$requestId', title: 'Approvals', route: approvals },
 	{
 		path: '/organization-admin',
 		title: 'Workspaces',
-		route: lazyRoute(coreRoutePreloaders['/organization-admin']),
+		route: coreRoutePreloaders['/organization-admin'].view,
 	},
 ] as const;
 
@@ -281,13 +311,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	const stepUpAnchors = new WeakMap<object, number>();
 	if (initialState) {
 		stepUpAnchors.set(initialState, documentBootstrapAnchorMs(Date.now));
-		const page = initialState.navigation.page;
-		if (
-			initialState.initialRouteContext?.kind !== 'contribution' &&
-			(isSignedInNavigationPath(page) || page === '/organization-admin')
-		) {
-			void coreRoutePreloaders[page]().catch(() => undefined);
-		}
+		if (initialState.initialRouteContext?.kind !== 'contribution')
+			preloadRouteChunks(initialState.navigation.page);
 	}
 	const routes: { path: string; title: string; route: RouteView; id?: string }[] =
 		coreRoutes.filter((route) => authOrigin === undefined || route.path !== '/me');
@@ -423,6 +448,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				...(authOrigin === undefined ? {} : { authOrigin }),
 				...(appOrigin === undefined ? {} : { appOrigin }),
 				personLink: signedInPersonLink,
+				onPreloadRoute: preloadRouteChunks,
 				onNavigate,
 				...(extraNavItems.length > 0 ? { extraNavItems } : {}),
 			},
@@ -471,6 +497,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			shouldReload: entry.path === '/me' ? ({ cause }) => cause !== 'stay' : true,
 			loader: async ({ location: destination, abortController }): Promise<SignedInRouteAnswer> => {
 				if (disposed || session?.store.isActive() === false) return { kind: 'refused' };
+				if (entry.id === undefined)
+					preloadRouteChunks(entry.path === '/approvals/$requestId' ? '/approvals' : entry.path);
 				const first = bootstrap;
 				bootstrap = undefined;
 				if (first && correspondsTo(first, destination.pathname, entry.id)) return first;

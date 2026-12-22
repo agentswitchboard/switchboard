@@ -17,15 +17,10 @@ import {
 
 import { pageAssetResponse } from './page-document';
 
-/**
- * The floating composer and its TipTap editor load only once a compose draft exists. These read
- * the embedded browser bundle itself: what a route's entry imports statically is fetched on first
- * paint, while a dynamic `import()` is fetched only when the shell mounts the composer.
- */
+// Follow the embedded import graph, including assets reached by prefetch and lazy rendering.
 
 const sourcesByPath = new Map(signInPageJsAssets);
 
-/** Code only the floating composer carries (its `data-sb-compose-state` attribute). */
 const detailDrawerMarker = 'data-agent-detail-drawer';
 const composerMarker = 'data-sb-compose-state';
 /** Code only the TipTap/ProseMirror editor carries (ProseMirror's own editor class name). */
@@ -81,7 +76,7 @@ describe('lazy Markdown composer chunks', () => {
 	});
 
 	it.each(['signed-in-app'] as const)(
-		'keeps the composer and TipTap out of the %s entry’s first load but reachable on demand',
+		'keeps the composer and TipTap reachable on demand outside the %s static closure',
 		(entry) => {
 			// Arrange
 			const entryPath = signInRouteEntryPaths[entry];
@@ -95,7 +90,12 @@ describe('lazy Markdown composer chunks', () => {
 			expect(assetsContaining(onDemand, detailDrawerMarker)).toHaveLength(1);
 			expect(assetsContaining(firstLoad, composerMarker)).toEqual([]);
 			expect(assetsContaining(firstLoad, tiptapMarker)).toEqual([]);
-			expect(assetsContaining(onDemand, composerMarker).length).toBeGreaterThan(0);
+			const composerAssets = assetsContaining(onDemand, composerMarker);
+			expect(composerAssets.length).toBeGreaterThan(0);
+			for (const asset of composerAssets) {
+				expect(assetsContaining(closure(asset, 'static'), 'markdown-table-scroll')).toEqual([]);
+				expect(assetsContaining(closure(asset, 'static'), tiptapMarker)).toEqual([]);
+			}
 			expect(assetsContaining(onDemand, tiptapMarker).length).toBeGreaterThan(0);
 		},
 	);
@@ -174,6 +174,9 @@ it.each(['me', 'people', 'approvals', 'organization-admin', 'machines'] as const
 		expect(new Set(signedInPageModulePreloads[`/${route}`])).toEqual(paths);
 		for (const marker of [
 			detailDrawerMarker,
+			composerMarker,
+			tiptapMarker,
+			'markdown-table-scroll',
 			'react-flow__pane',
 			'data-sb-topology-canvas',
 			signInTopologyStylesheetPath,

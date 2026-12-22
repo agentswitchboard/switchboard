@@ -424,6 +424,79 @@ it('shows an expanded decision once and retains detail, expiry and pane outcomes
 	expect(screen.getByRole('status').textContent).toBe('Allowed');
 });
 
+it('renders safe Markdown for approval descriptions, question fields and full access notes', async () => {
+	const [approval, question] = buildFixtureRequests();
+	if (approval?.kind !== 'providerApproval' || question?.kind !== 'providerQuestion')
+		throw new Error('Missing request fixtures');
+	const markdown =
+		'**Review** `changes`\n\n- [Details](https://example.test/info)\n\n<script>alert(1)</script>';
+	const { container } = render(
+		createElement(M2ApprovalsInboxView, {
+			organizationId: 'org-test',
+			organizationName: 'Test',
+			nextOperationId: () => 'op-fixed',
+			onDecide: vi.fn(),
+			requests: [
+				{ ...approval, offer: { ...approval.offer, description: markdown } },
+				{
+					...question,
+					offer: {
+						...question.offer,
+						fields: question.offer.fields.map((field) => ({ ...field, description: markdown })),
+					},
+				},
+			],
+			sessionActions: {
+				requests: [
+					{
+						kind: 'sessionAction',
+						requestId: 'access',
+						workspace: 'staging',
+						workspaceId: 'ws-staging',
+						machineLabel: 'Build Mac',
+						status: 'waiting',
+						expiresLabel: 'Expires in 5m',
+						decidedAt: null,
+						consumedAt: null,
+						subject: {
+							kind: 'sessionFullAccess',
+							target: {
+								kind: 'createSession',
+								endpointId: 'fixture',
+								operationId: 'op-fixture',
+								mode: 'fullAccess',
+							},
+							requestedBySessionId: null,
+							note: markdown,
+						},
+					},
+				],
+				busyRequestIds: new Set<string>(),
+				onDecide: vi.fn(),
+			},
+		}),
+	);
+	expect(container.textContent).toContain('Review');
+	const views = await screen.findAllByRole('link', { name: 'Details' });
+	expect(views).toHaveLength(5);
+	for (const [id, count] of [
+		[approval.requestId, 1],
+		[question.requestId, 3],
+		['access', 1],
+	] as const) {
+		const card = requireCard(container, id);
+		const rendered = card.querySelectorAll('[data-slot="markdown-view"]');
+		expect(rendered).toHaveLength(count);
+		for (const view of rendered) {
+			expect(view.querySelector('strong')?.textContent).toBe('Review');
+			expect(view.querySelector('code')?.textContent).toBe('changes');
+			expect(view.querySelector('ul li a')?.getAttribute('href')).toBe('https://example.test/info');
+			expect(view.textContent).toContain('<script>alert(1)</script>');
+			expect(view.querySelector('script')).toBeNull();
+		}
+	}
+});
+
 describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal locking', () => {
 	it('renders both request kinds, numbered options/fields, descriptions, warning badges, and bot provenance without null text', () => {
 		const { container } = render(

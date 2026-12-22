@@ -113,7 +113,7 @@ function MinimizedComposePill(props: {
 				type="button"
 				aria-expanded={false}
 				aria-label={`Expand composer: ${props.title}`}
-				className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-full px-2.5 text-left text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+				className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-full px-2.5 text-left text-xs font-medium text-foreground outline-none transition duration-100 active:bg-control-active active:scale-99 motion-reduce:active:scale-100 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
 				onClick={props.onExpand}
 			>
 				<MessageSquareIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />

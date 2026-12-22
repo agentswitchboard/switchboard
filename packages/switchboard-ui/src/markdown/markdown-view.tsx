@@ -26,6 +26,12 @@ const markdownComponents: Components = {
 	h3: ({ node: _node, className, ...props }) => (
 		<h3 className={cn('mt-3 mb-1.5 text-sm font-semibold text-foreground', className)} {...props} />
 	),
+	h4: ({ node: _node, className, ...props }) => (
+		<h4 className={cn('mt-2.5 mb-1 text-xs font-semibold text-foreground', className)} {...props} />
+	),
+	del: ({ node: _node, className, ...props }) => (
+		<del className={cn('text-muted-foreground line-through', className)} {...props} />
+	),
 	p: ({ node: _node, className, ...props }) => (
 		<p className={cn('my-2 leading-relaxed', className)} {...props} />
 	),
@@ -122,7 +128,10 @@ export function MarkdownView({ markdown, className }: MarkdownViewProps): ReactE
 	return (
 		<div
 			data-slot="markdown-view"
-			className={cn('min-w-0 text-sm break-words text-foreground', className)}
+			className={cn(
+				'min-w-0 text-sm break-words text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
+				className,
+			)}
 		>
 			<Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
 				{markdown}

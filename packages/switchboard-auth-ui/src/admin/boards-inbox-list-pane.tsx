@@ -82,7 +82,7 @@ function BoardsSegmentBar(props: {
 					<button
 						type="button"
 						onClick={onResetAgentFilter}
-						className="shrink-0 cursor-pointer rounded-sm text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+						className="shrink-0 cursor-pointer rounded-sm text-primary-text outline-none hover:underline transition-opacity duration-100 active:opacity-75 focus-visible:ring-2 focus-visible:ring-ring"
 					>
 						set by agent · Reset
 					</button>
@@ -120,6 +120,7 @@ function BoardsSegmentBar(props: {
 
 function MentionCard(props: {
 	readonly item: BoardInboxItemView;
+	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
@@ -156,6 +157,9 @@ function MentionCard(props: {
 							type="button"
 							variant="outline"
 							size="xs"
+							onPointerEnter={props.onPrefetchComposer}
+							onFocus={props.onPrefetchComposer}
+							onTouchStart={props.onPrefetchComposer}
 							onClick={(): void => {
 								onReplyOnBoard({
 									workspaceId: item.workspaceId,
@@ -175,6 +179,9 @@ function MentionCard(props: {
 							variant="outline"
 							size="xs"
 							aria-label={`Nudge ${author.label}`}
+							onPointerEnter={props.onPrefetchComposer}
+							onFocus={props.onPrefetchComposer}
+							onTouchStart={props.onPrefetchComposer}
 							onClick={(): void => {
 								onNudge(nudgeTargetOfAuthor(author, item));
 							}}
@@ -211,6 +218,7 @@ function MentionsList(props: {
 	readonly visibleInboxFailures: readonly BoardWorkspaceFailure[];
 	readonly filteredToWorkspace: boolean;
 	readonly visibleItems: readonly BoardInboxItemView[];
+	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
@@ -244,6 +252,7 @@ function MentionsList(props: {
 		<ul data-sb-first-content="" aria-label="Mentions" className="flex min-w-0 flex-col gap-2">
 			{props.visibleItems.map((item) => (
 				<MentionCard
+					onPrefetchComposer={props.onPrefetchComposer}
 					key={item.postId}
 					item={item}
 					{...(onReplyOnBoard === undefined ? {} : { onReplyOnBoard })}
@@ -282,7 +291,7 @@ function ThreadCard(props: {
 			data-selected={selected ? 'true' : undefined}
 			onClick={props.onToggle}
 			className={cn(
-				'relative mb-2 flex w-full min-w-0 cursor-pointer flex-col rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+				'relative mb-2 flex w-full min-w-0 cursor-pointer flex-col rounded-lg border px-3 py-2.5 text-left transition-colors duration-100 active:bg-wb-raised outline-none focus-visible:ring-2 focus-visible:ring-ring',
 				selected
 					? 'border-wb-border-selected bg-wb-raised'
 					: props.needsAttention
@@ -422,6 +431,7 @@ export function BoardsInboxListPane(props: {
 	/** What the agent set the list to (for example `Needs you`); null when the person chose. */
 	readonly agentFilterLabel: string | null;
 	readonly onResetAgentFilter?: () => void;
+	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
@@ -489,6 +499,7 @@ export function BoardsInboxListPane(props: {
 			/>
 			{segment === 'mentions' ? (
 				<MentionsList
+					onPrefetchComposer={props.onPrefetchComposer}
 					inboxPagination={props.inboxPagination}
 					visibleInboxFailures={props.visibleInboxFailures}
 					filteredToWorkspace={filter.workspaceId !== null}

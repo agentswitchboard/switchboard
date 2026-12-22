@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
+import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
@@ -205,7 +206,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						</div>
 						{props.metaLine}
 						{request.offer.description !== undefined ? (
-							<p className="text-sm text-muted-foreground">{request.offer.description}</p>
+							<LazyMarkdownText markdown={request.offer.description} size="sm" tone="muted" />
 						) : null}
 					</div>
 

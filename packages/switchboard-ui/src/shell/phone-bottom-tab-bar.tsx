@@ -2,7 +2,7 @@ import { cn } from 'cn';
 import { useSyncExternalStore, type MouseEvent, type ReactElement } from 'react';
 
 import type { ResolvedShellNavItem } from './shell-navigation-items';
-import { handleShellNavClick } from './shell-navigation-parts';
+import { handleShellNavClick, routePreloadEvents } from './shell-navigation-parts';
 import type { SwitchboardShellProps } from './switchboard-shell';
 
 /** `<input>` types that never raise a software keyboard. */
@@ -181,6 +181,7 @@ export function PhoneBottomTabBar(props: {
 	readonly pendingCount: number;
 	readonly responsive: boolean;
 	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
+	readonly onPreloadRoute?: SwitchboardShellProps['onPreloadRoute'];
 }): ReactElement | null {
 	const keyboardOpen = useSoftwareKeyboardOpen();
 	if (props.tabItems.length === 0) return null;
@@ -227,6 +228,10 @@ export function PhoneBottomTabBar(props: {
 								aria-current={isActive ? 'page' : undefined}
 								tabIndex={keyboardOpen ? -1 : undefined}
 								className={itemClass}
+								{...routePreloadEvents(
+									props.onPreloadRoute,
+									item.kind === 'core' ? item.id : undefined,
+								)}
 							>
 								{content}
 							</a>
@@ -242,6 +247,10 @@ export function PhoneBottomTabBar(props: {
 								props.onSelectRoute?.(item.id);
 							}}
 							className={itemClass}
+							{...routePreloadEvents(
+								props.onPreloadRoute,
+								item.kind === 'core' ? item.id : undefined,
+							)}
 						>
 							{content}
 						</button>

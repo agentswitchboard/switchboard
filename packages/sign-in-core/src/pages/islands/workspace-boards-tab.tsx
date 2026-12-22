@@ -46,14 +46,13 @@ import {
 	mergeLoadedThreads,
 	mergeSeatedActors,
 	mergeInboxItems,
-	appendThreadPosts,
 	type WorkspaceThreadCursors,
 	type PersonInboxCursor,
-	type ThreadPostsCursorState,
 	type BoardWorkspace,
 } from '#sign-in-core/pages/islands/boards-inbox-calls';
 import {
 	browserLocalStorage,
+	prefetchFloatingComposer,
 	useComposeNudge,
 } from '#sign-in-core/pages/islands/live-compose-nudge';
 import {
@@ -67,6 +66,12 @@ import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store'
 import { noSnapshot, createIslandStore, usePublishedValue } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
 import { liveAgentsOf } from './workspace-board-live-agents';
+import {
+	lastPageRequest,
+	WorkspaceBoardsPostCache,
+	type CachedThreadPosts,
+} from './workspace-boards-post-cache';
+
 function ActiveBoardsPanel(props: BoardsInboxPanelProps): ReactElement {
 	const slots = useAgentSurfaceWorkbenchSlots();
 	return <BoardsInboxPanel {...props} {...slots} />;
@@ -76,17 +81,23 @@ const NO_THREADS: readonly BoardThreadView[] = [];
 const NO_INBOX: readonly BoardInboxItemView[] = [];
 const LOADING = { kind: 'loading' } as const;
 
+interface WorkspaceBoardsTabProps {
+	readonly organizationId: OrganizationId;
+	/** The workspaces the Manage listing showed; null until that listing loaded. */
+	readonly workspaces: readonly BoardWorkspace[] | null;
+	readonly ports: PersonLinkCallPorts;
+}
+
 /**
  * The Workspaces Boards & Inbox tab: reads the person's inbox and every listed workspace's threads
  * over the organization's link, and opens the shell's composer for Reply on Board and Nudge. It never
  * writes: a post or nudge leaves only when the person presses Send in the composer.
  */
-export function WorkspaceBoardsTab(props: {
-	readonly organizationId: OrganizationId;
-	/** The workspaces the Manage listing showed; null until that listing loaded. */
-	readonly workspaces: readonly BoardWorkspace[] | null;
-	readonly ports: PersonLinkCallPorts;
-}): ReactElement {
+export function WorkspaceBoardsTab(props: WorkspaceBoardsTabProps): ReactElement {
+	return <OrganizationBoards key={props.organizationId} {...props} />;
+}
+
+function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 	const { organizationId, workspaces, ports } = props;
 	const shared = usePersonLinkStore();
 	const [link] = useState<OrganizationAdminLink>(
@@ -128,11 +139,15 @@ export function WorkspaceBoardsTab(props: {
 	// Every posts read (a selection or a confirmed post's refresh) takes the next number; only the
 	// newest read may land, so an older answer finishing late never replaces a newer one.
 	const postsReadSeqRef = useRef(0);
-	const [threadPosts, setThreadPosts] = useState<BoardLoadable<readonly BoardPostView[]> | null>(
-		null,
-	);
-	const [threadPostsCursor, setThreadPostsCursor] = useState<ThreadPostsCursorState | null>(null);
-	const [lastLoadedPostsCursor, setLastLoadedPostsCursor] = useState<string | null>(null);
+	const [postCache] = useState(() => new WorkspaceBoardsPostCache());
+	const [postPage, setPostPage] = useState<
+		CachedThreadPosts | Exclude<BoardLoadable<readonly BoardPostView[]>, { kind: 'loaded' }> | null
+	>(null);
+	const loadedPage = postPage && 'posts' in postPage ? postPage : null;
+	const threadPosts =
+		postPage && 'posts' in postPage ? { kind: 'loaded' as const, value: postPage.posts } : postPage;
+	const threadPostsCursor = loadedPage?.nextCursor ?? null;
+	const lastLoadedPostsCursor = loadedPage?.lastFetchedCursor ?? null;
 	const [loadingMorePosts, setLoadingMorePosts] = useState(false);
 	const inFlightPostsLoadMoreSeqRef = useRef<number | null>(null);
 	const compose = useComposeNudge();
@@ -154,14 +169,16 @@ export function WorkspaceBoardsTab(props: {
 
 	const subscribeLink = useCallback(() => {
 		mountedRef.current = true;
+		prefetchFloatingComposer();
 		return (): void => {
 			mountedRef.current = false;
+			postCache.clear();
 			boardsGenRef.current += 1;
 			postsReadSeqRef.current += 1;
 			refreshedOperationIdRef.current = null;
 			if (!shared) link.close();
 		};
-	}, [link, shared]);
+	}, [link, shared, postCache]);
 
 	useSyncExternalStore(subscribeLink, noSnapshot, noSnapshot);
 	const subscribeBoards = useCallback(
@@ -363,20 +380,10 @@ export function WorkspaceBoardsTab(props: {
 					if (
 						isLatestRefresh() &&
 						postsReadSeqRef.current === postsReadSeq &&
-						selectedThreadRef.current === threadId
-					) {
-						if (posts.kind === 'loaded') {
-							setThreadPosts((previous) => ({
-								kind: 'loaded',
-								value: appendThreadPosts(
-									previous?.kind === 'loaded' ? previous.value : [],
-									posts.posts,
-								),
-							}));
-							setThreadPostsCursor(posts.nextCursor);
-							setLastLoadedPostsCursor(posts.lastFetchedCursor);
-						}
-					}
+						selectedThreadRef.current === threadId &&
+						posts.kind === 'loaded'
+					)
+						setPostPage(postCache.record(post, posts));
 				});
 			}
 			const postedWorkspace = workspaces.find((workspace) => workspace.workspaceId === workspaceId);
@@ -436,7 +443,7 @@ export function WorkspaceBoardsTab(props: {
 					});
 				});
 		},
-		[boards, link, workspaces, ports.nextId, threadPostsCursor, lastLoadedPostsCursor],
+		[boards, link, workspaces, ports.nextId, threadPostsCursor, lastLoadedPostsCursor, postCache],
 	);
 	usePublishedValue(lastConfirmedBoardPost, refreshAfterPost);
 
@@ -497,19 +504,20 @@ export function WorkspaceBoardsTab(props: {
 			// A new selection (or none) outdates any posts read still in flight.
 			postsReadSeqRef.current += 1;
 			const postsReadSeq = postsReadSeqRef.current;
-			setThreadPostsCursor(null);
-			setLastLoadedPostsCursor(null);
 			setLoadingMorePosts(false);
 			inFlightPostsLoadMoreSeqRef.current = null;
 			const thread =
 				loadedThreads.find((candidate) => candidate.threadId === threadId) ??
 				loadedInbox.find((candidate) => candidate.threadId === threadId);
 			if (thread === undefined) {
-				setThreadPosts(null);
+				setPostPage(null);
 				return;
 			}
-			setThreadPosts(LOADING);
+			const cached = postCache.read(thread);
+			setPostPage(cached ?? LOADING);
+			const request = lastPageRequest(cached);
 			void loadThreadPostsPage({
+				...request,
 				link,
 				workspaceId: thread.workspaceId,
 				threadId: thread.threadId,
@@ -520,12 +528,13 @@ export function WorkspaceBoardsTab(props: {
 					postsReadSeqRef.current === postsReadSeq &&
 					selectedThreadRef.current === thread.threadId
 				) {
-					setThreadPosts(posts.kind === 'loaded' ? { kind: 'loaded', value: posts.posts } : posts);
-					setThreadPostsCursor(posts.kind === 'loaded' ? posts.nextCursor : null);
+					if (posts.kind === 'loaded')
+						setPostPage(postCache.record(thread, { ...posts, lastFetchedCursor: request.cursor }));
+					else if (!cached) setPostPage(posts);
 				}
 			});
 		},
-		[loadedThreads, loadedInbox, link, ports.nextId],
+		[loadedThreads, loadedInbox, link, ports.nextId, postCache],
 	);
 
 	const replyOnBoard = useCallback(
@@ -681,6 +690,7 @@ export function WorkspaceBoardsTab(props: {
 			inFlightPostsLoadMoreSeqRef.current === postsReadSeqRef.current
 		)
 			return;
+		postsReadSeqRef.current += 1;
 		const sequence = postsReadSeqRef.current;
 		inFlightPostsLoadMoreSeqRef.current = sequence;
 		setLoadingMorePosts(true);
@@ -701,15 +711,20 @@ export function WorkspaceBoardsTab(props: {
 			inFlightPostsLoadMoreSeqRef.current = null;
 			setLoadingMorePosts(false);
 			if (result.kind === 'loaded') {
-				setThreadPosts((previous) => ({
-					kind: 'loaded',
-					value: appendThreadPosts(previous?.kind === 'loaded' ? previous.value : [], result.posts),
-				}));
-				setLastLoadedPostsCursor(threadPostsCursor.nextCursor);
-				setThreadPostsCursor(result.nextCursor);
+				setPostPage(
+					postCache.record(thread, { ...result, lastFetchedCursor: threadPostsCursor.nextCursor }),
+				);
 			}
 		});
-	}, [loadedThreads, loadedInbox, selectedThreadId, threadPostsCursor, link, ports.nextId]);
+	}, [
+		loadedThreads,
+		loadedInbox,
+		selectedThreadId,
+		threadPostsCursor,
+		link,
+		ports.nextId,
+		postCache,
+	]);
 	const targetCursors = useMemo(
 		() =>
 			[...threadCursors].filter(([id]) => filter.workspaceId === null || filter.workspaceId === id),
@@ -870,6 +885,7 @@ export function WorkspaceBoardsTab(props: {
 			onFilterChange={handleFilterChange}
 			selectedThreadId={selectedThreadId}
 			onSelectThread={selectThread}
+			onPrefetchComposer={prefetchFloatingComposer}
 			threadPosts={threadPosts}
 			paneSplit={paneSplit}
 			onPaneSplitChange={changePaneSplit}

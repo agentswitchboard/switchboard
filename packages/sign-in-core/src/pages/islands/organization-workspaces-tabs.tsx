@@ -56,11 +56,27 @@ export function urlWithWorkspacesSubTab(
 	return `${loc.pathname}${search.length > 0 ? `?${search}` : ''}${loc.hash}`;
 }
 
-/** The Boards view (and the Markdown it renders) loads the first time it is shown. */
-const LazyWorkspaceBoardsTab = lazy(async () => {
-	const boards = await import('#sign-in-core/pages/islands/workspace-boards-tab');
-	return { default: boards.WorkspaceBoardsTab };
-});
+type BoardsTab = typeof import('./workspace-boards-tab').WorkspaceBoardsTab;
+let loadedBoards: BoardsTab | null = null;
+async function loadBoards(): Promise<{ default: BoardsTab }> {
+	const boards = await import('./workspace-boards-tab');
+	loadedBoards = boards.WorkspaceBoardsTab;
+	return { default: loadedBoards };
+}
+const LazyWorkspaceBoardsTab = lazy(loadBoards);
+export async function prefetchWorkspaceBoards(): Promise<void> {
+	if (!loadedBoards) await loadBoards();
+}
+
+function BoardsContent(props: Parameters<BoardsTab>[0]): ReactElement {
+	const [LoadedBoards] = useState(() => loadedBoards);
+	if (LoadedBoards) return <LoadedBoards {...props} />;
+	return (
+		<Suspense fallback={<BoardsLoading />}>
+			<LazyWorkspaceBoardsTab {...props} />
+		</Suspense>
+	);
+}
 
 function BoardsLoading(): ReactElement {
 	return (
@@ -160,13 +176,11 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 			)}
 			<TabsContent value="boards" keepMounted data-workspaces-boards="">
 				{boardsOpened ? (
-					<Suspense fallback={<BoardsLoading />}>
-						<LazyWorkspaceBoardsTab
-							organizationId={props.organizationId}
-							workspaces={props.workspaces}
-							ports={props.ports}
-						/>
-					</Suspense>
+					<BoardsContent
+						organizationId={props.organizationId}
+						workspaces={props.workspaces}
+						ports={props.ports}
+					/>
 				) : null}
 			</TabsContent>
 			<TabsContent value="manage" keepMounted>

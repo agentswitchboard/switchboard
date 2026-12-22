@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import { MarkdownComposer } from './markdown-composer';
+import { MarkdownComposer, prefetchMarkdownComposer } from './markdown-composer';
 import { MarkdownView } from './markdown-view';
 
 interface MountedComponent {
@@ -74,7 +74,10 @@ describe('MarkdownComposer in a real browser', () => {
 		const { container } = mountInBrowser(
 			createElement(ControlledComposer, { initialValue: '', onSubmit, onValue }),
 		);
-		expect(container.querySelector('[data-slot="markdown-composer-loading"]')).not.toBeNull();
+		expect(
+			container.querySelectorAll('[data-slot="markdown-composer-loading"] [data-slot="skeleton"]')
+				.length,
+		).toBeGreaterThan(1);
 
 		const editor = page.getByRole('textbox', { name: 'Message body' });
 		await expect.element(editor).toBeVisible();
@@ -96,6 +99,86 @@ describe('MarkdownComposer in a real browser', () => {
 		expect(onValue).toHaveBeenLastCalledWith(expectedMarkdown);
 		// TipTap runs without injectCSS: the page CSP (style-src 'self') refuses runtime <style> tags.
 		expect(document.querySelectorAll('style').length).toBe(styleTagsBefore);
+	});
+
+	it('mounts a prefetched editor and focuses it in the opening commit', async () => {
+		await prefetchMarkdownComposer();
+		const { container } = mountInBrowser(
+			createElement(MarkdownComposer, { value: '**ready**', autoFocus: true, onChange: vi.fn() }),
+		);
+		expect(container.querySelector('[data-slot="markdown-composer-loading"]')).toBeNull();
+		const editor = container.querySelector('[role="textbox"]');
+		expect(editor?.querySelector('strong')?.textContent).toBe('ready');
+		expect(document.activeElement).toBe(editor);
+	});
+
+	it.each([
+		['Bold', 'strong', '**draft**'],
+		['Italic', 'em', '*draft*'],
+		['Strikethrough', 's', '~~draft~~'],
+		['Inline code', 'code', '`draft`'],
+		['Code block', 'pre code', '```\ndraft\n```'],
+		['Heading', 'h2', '## draft'],
+		['Bullet list', 'ul li', '- draft'],
+		['Ordered list', 'ol li', '1. draft'],
+		['Blockquote', 'blockquote', '> draft'],
+	])(
+		'applies %s to the selected text and serializes its Markdown',
+		async (label, selector, markdown) => {
+			const onValue = vi.fn<(value: string) => void>();
+			const onSubmit = vi.fn<(value: string) => void>();
+			const { container } = mountInBrowser(
+				createElement(ControlledComposer, { initialValue: 'draft', onValue, onSubmit }),
+			);
+			const editor = page.getByRole('textbox', { name: 'Message body' });
+			await userEvent.click(editor);
+			await userEvent.keyboard(
+				'{End}{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}',
+			);
+			expect(window.getSelection()?.toString()).toBe('draft');
+			const button = page.getByRole('button', { name: label, exact: true });
+			await expect.element(button).toHaveAttribute('aria-pressed', 'false');
+			await userEvent.click(button);
+			await expect.element(button).toHaveAttribute('aria-pressed', 'true');
+			expect(container.querySelector(`[role="textbox"] ${selector}`)?.textContent).toBe('draft');
+			expect(document.activeElement).toBe(editor.element());
+			expect(onValue).toHaveBeenLastCalledWith(markdown);
+			await userEvent.keyboard('{Control>}{Enter}{/Control}');
+			expect(onSubmit).toHaveBeenCalledExactlyOnceWith(markdown);
+		},
+	);
+
+	it.each([
+		[360, 800],
+		[393, 844],
+	])('preserves Markdown typography and wraps the toolbar at %i × %i', async (width, height) => {
+		await page.viewport(width, height);
+		try {
+			const { container } = mountInBrowser(
+				createElement(MarkdownComposer, {
+					value: '## Heading\n\nParagraph\n\n> Quoted\n\n```\n' + 'long'.repeat(200) + '\n```',
+					onChange: vi.fn(),
+				}),
+			);
+			const editor = page.getByRole('textbox', { name: 'Message' });
+			await expect.element(editor).toBeVisible();
+			const heading = container.querySelector('h2');
+			const body = container.querySelector('p');
+			const quote = container.querySelector('blockquote');
+			if (!heading || !body || !quote) throw new Error('Missing Markdown structure');
+			expect(Number.parseFloat(getComputedStyle(heading).fontWeight)).toBeGreaterThanOrEqual(600);
+			expect(Number.parseFloat(getComputedStyle(heading).fontSize)).toBeGreaterThan(
+				Number.parseFloat(getComputedStyle(body).fontSize),
+			);
+			expect(Number.parseFloat(getComputedStyle(quote).borderLeftWidth)).toBeGreaterThan(0);
+			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+			const buttons = container.querySelectorAll('[role="toolbar"] button');
+			expect(buttons).toHaveLength(9);
+			for (const button of buttons)
+				expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+		} finally {
+			await page.viewport(1280, 800);
+		}
 	});
 
 	it('loads a restored value, clears on an external reset without echoing it, and never submits empty text', async () => {
@@ -135,6 +218,7 @@ describe('MarkdownComposer in a real browser', () => {
 		const editor = page.getByRole('textbox', { name: 'Locked body' });
 
 		await expect.element(editor).toHaveAttribute('contenteditable', 'false');
+		expect(document.querySelectorAll('[role="toolbar"] button:disabled')).toHaveLength(9);
 		await userEvent.click(editor, { force: true });
 		await userEvent.keyboard('more{Meta>}{Enter}{/Meta}');
 

@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { ChevronDownIcon, LogOutIcon, ShieldIcon } from 'lucide-react';
-import type { MouseEvent, ReactElement } from 'react';
+import type { DOMAttributes, MouseEvent, ReactElement } from 'react';
 
 import { Badge } from '../ui/badge';
 import {
@@ -31,7 +31,17 @@ export type ShellRouteHrefs = Partial<Readonly<Record<SwitchboardDestination, st
 
 interface ShellNavActions {
 	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
+	readonly onPreloadRoute?: SwitchboardShellProps['onPreloadRoute'];
 	readonly onAfterSelect?: () => void;
+}
+
+export function routePreloadEvents(
+	onPreload: SwitchboardShellProps['onPreloadRoute'],
+	route: SwitchboardDestination | undefined,
+): Pick<DOMAttributes<HTMLElement>, 'onPointerEnter' | 'onFocus' | 'onTouchStart'> {
+	if (!onPreload || !route) return {};
+	const prepare = (): void => onPreload(route);
+	return { onPointerEnter: prepare, onFocus: prepare, onTouchStart: prepare };
 }
 
 /** Document links keep browser navigation even when the drawer closes. */
@@ -252,12 +262,16 @@ function renderAccountSecurityItem(shell: SwitchboardShellProps): ReactElement |
 		case 'route': {
 			const href = shell.routeHrefs?.security;
 			return href === undefined ? (
-				<DropdownMenuItem onClick={(): void => shell.onSelectRoute?.('security')}>
+				<DropdownMenuItem
+					{...routePreloadEvents(shell.onPreloadRoute, 'security')}
+					onClick={(): void => shell.onSelectRoute?.('security')}
+				>
 					{content}
 				</DropdownMenuItem>
 			) : (
 				<DropdownMenuItem
 					render={<a href={href} />}
+					{...routePreloadEvents(shell.onPreloadRoute, 'security')}
 					onClick={(event: MouseEvent<HTMLElement>): void => {
 						if (shell.onSelectRoute === undefined || !isUnmodifiedPrimaryClick(event)) return;
 						event.preventDefault();
@@ -299,6 +313,7 @@ function ShellRailItem(props: {
 	readonly item: ResolvedShellNavItem;
 	readonly showsPendingDot: boolean;
 	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
+	readonly onPreloadRoute?: SwitchboardShellProps['onPreloadRoute'];
 }): ReactElement {
 	const { item } = props;
 	const { isActive } = item;
@@ -336,6 +351,7 @@ function ShellRailItem(props: {
 					aria-current={isActive ? 'page' : undefined}
 					data-sb-rail-item={item.id}
 					className={itemClass}
+					{...routePreloadEvents(props.onPreloadRoute, item.kind === 'core' ? item.id : undefined)}
 				>
 					{content}
 				</a>
@@ -346,6 +362,7 @@ function ShellRailItem(props: {
 					aria-current={isActive ? 'page' : undefined}
 					data-sb-rail-item={item.id}
 					className={itemClass}
+					{...routePreloadEvents(props.onPreloadRoute, item.kind === 'core' ? item.id : undefined)}
 					onClick={(): void => {
 						props.onSelectRoute?.(item.id);
 					}}
@@ -391,6 +408,7 @@ export function ShellIconRail(props: {
 							item.kind === 'core' && item.id === 'approvals' && props.pendingCount > 0
 						}
 						onSelectRoute={shell.onSelectRoute}
+						onPreloadRoute={shell.onPreloadRoute}
 					/>
 				))}
 			</nav>
@@ -481,6 +499,10 @@ export function ShellNavList(
 							data-sb-nav-overflow={index >= MAX_PHONE_TAB_COLUMNS ? 'true' : undefined}
 							aria-current={isActive ? 'page' : undefined}
 							className={itemClass}
+							{...routePreloadEvents(
+								props.onPreloadRoute,
+								item.kind === 'core' ? item.id : undefined,
+							)}
 							onClick={(event: MouseEvent<HTMLAnchorElement>): void =>
 								handleShellNavClick(event, item, props)
 							}
@@ -499,6 +521,10 @@ export function ShellNavList(
 							props.onAfterSelect?.();
 						}}
 						className={itemClass}
+						{...routePreloadEvents(
+							props.onPreloadRoute,
+							item.kind === 'core' ? item.id : undefined,
+						)}
 					>
 						{content}
 					</button>

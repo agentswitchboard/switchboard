@@ -39,6 +39,7 @@ import {
 } from './shell-navigation-items';
 import {
 	AccountAvatar,
+	routePreloadEvents,
 	OrganizationHeader,
 	OrganizationMark,
 	ShellIconRail,
@@ -109,6 +110,8 @@ export interface SwitchboardShellProps {
 	readonly switchingOrganization?: boolean;
 	readonly onSelectOrganization?: (organizationId: string) => void;
 	readonly onSelectRoute?: ((route: SwitchboardDestination) => void) | undefined;
+	/** Signals intent to load a destination's code without navigating. */
+	readonly onPreloadRoute?: ((route: SwitchboardDestination) => void) | undefined;
 	/** Opens a custom drawer that must render `extraNavItems` beyond the first five phone tabs. */
 	readonly onOpenMobileNav?: () => void;
 	/** Opens (or folds) the agent surface from the top bar (`⌘` on phone, `⌘K` on desktop). */
@@ -161,6 +164,7 @@ function PendingApprovalsChip(props: {
 	readonly pendingCount: number;
 	readonly href?: string;
 	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
+	readonly onPreloadRoute?: SwitchboardShellProps['onPreloadRoute'];
 }): ReactElement | null {
 	if (props.href === undefined && props.onSelectRoute === undefined) return null;
 	const className = cn(
@@ -182,6 +186,7 @@ function PendingApprovalsChip(props: {
 				<a
 					href={props.href}
 					data-sb-topbar-chip="approvals"
+					{...routePreloadEvents(props.onPreloadRoute, 'approvals')}
 					className={className}
 					onClick={(event: MouseEvent<HTMLAnchorElement>): void => {
 						if (props.onSelectRoute === undefined || !isUnmodifiedPrimaryClick(event)) return;
@@ -195,6 +200,7 @@ function PendingApprovalsChip(props: {
 				<button
 					type="button"
 					data-sb-topbar-chip="approvals"
+					{...routePreloadEvents(props.onPreloadRoute, 'approvals')}
 					className={className}
 					onClick={(): void => {
 						props.onSelectRoute?.('approvals');
@@ -315,6 +321,7 @@ function DesktopTopBar(props: {
 								pendingCount={pendingCount}
 								{...(approvalsHref === undefined ? {} : { href: approvalsHref })}
 								onSelectRoute={shell.onSelectRoute}
+								onPreloadRoute={shell.onPreloadRoute}
 							/>
 						) : null}
 						{showsDraftChip && reopenDraft !== undefined ? (
@@ -358,6 +365,7 @@ function PhoneTopBar(props: {
 	readonly pendingCount: number;
 	readonly approvalsHref?: string;
 	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
+	readonly onPreloadRoute?: SwitchboardShellProps['onPreloadRoute'];
 	readonly onOpenMenu: () => void;
 	readonly onOpenCommandBar?: () => void;
 	readonly onPrepareCommandBar?: (() => void) | undefined;
@@ -408,6 +416,7 @@ function PhoneTopBar(props: {
 							pendingCount={props.pendingCount}
 							{...(props.approvalsHref === undefined ? {} : { href: props.approvalsHref })}
 							onSelectRoute={props.onSelectRoute}
+							onPreloadRoute={props.onPreloadRoute}
 						/>
 					) : null}
 					{props.phoneTopbarRightSlot}
@@ -467,12 +476,20 @@ function renderDrawerSecurityItem(
 				shell.onSelectRoute?.('security');
 			};
 			return href === undefined ? (
-				<Button type="button" variant="ghost" size="sm" align="start" onClick={selectSecurity}>
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					align="start"
+					{...routePreloadEvents(shell.onPreloadRoute, 'security')}
+					onClick={selectSecurity}
+				>
 					{content}
 				</Button>
 			) : (
 				<a
 					href={href}
+					{...routePreloadEvents(shell.onPreloadRoute, 'security')}
 					className={className}
 					onClick={(event: MouseEvent<HTMLAnchorElement>): void => {
 						if (shell.onSelectRoute === undefined || !isUnmodifiedPrimaryClick(event)) return;
@@ -527,6 +544,7 @@ function PhoneNavDrawer(props: {
 						items={props.items}
 						pendingCount={props.pendingCount}
 						onSelectRoute={shell.onSelectRoute}
+						onPreloadRoute={shell.onPreloadRoute}
 						onAfterSelect={closeDrawer}
 					/>
 					<div
@@ -642,6 +660,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 						? {}
 						: { approvalsHref: props.routeHrefs.approvals })}
 					onSelectRoute={props.onSelectRoute}
+					onPreloadRoute={props.onPreloadRoute}
 					onOpenMenu={openMobileNav}
 					onPrepareCommandBar={props.onPrepareCommandBar}
 					agentOpen={agentOpen}
@@ -727,6 +746,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 					pendingCount={pendingCount}
 					responsive={isResponsive}
 					onSelectRoute={props.onSelectRoute}
+					onPreloadRoute={props.onPreloadRoute}
 				/>
 			) : null}
 

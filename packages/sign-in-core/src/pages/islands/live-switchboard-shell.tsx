@@ -127,6 +127,7 @@ interface ShellProps {
 	readonly appOrigin?: string;
 	readonly extraNavItems?: readonly ExtraNavDescriptor[];
 	readonly onNavigate?: (href: string) => void;
+	readonly onPreloadRoute?: (href: string) => void;
 	readonly navigation: SignedInNavigationState;
 	readonly children?: ReactNode;
 	readonly topbarTitleSlot?: ReactNode;
@@ -178,6 +179,7 @@ const slotFields: readonly (keyof RouteShellSlots)[] = [
 	'createOperationId',
 	'extraNavItems',
 	'onNavigate',
+	'onPreloadRoute',
 ];
 
 function createRouteShellStore(): RouteShellStore {
@@ -346,6 +348,16 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						}))}
 						activeOrganizationId={navigation.activeOrganization.organizationId}
 						onSelectOrganization={handleSelectOrganization}
+						onPreloadRoute={(route): void => {
+							if (
+								route === 'security'
+									? props.authOrigin !== undefined
+									: documentAppOrigin !== undefined
+							)
+								return;
+							const href = LIVE_ROUTE_HREFS[route];
+							if (href) props.onPreloadRoute?.(href);
+						}}
 						onSelectRoute={(route): void => {
 							const href = LIVE_ROUTE_HREFS[route];
 							if (href === undefined) return;

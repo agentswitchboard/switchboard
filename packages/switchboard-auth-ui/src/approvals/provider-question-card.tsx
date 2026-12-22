@@ -4,6 +4,7 @@ import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { CheckIcon, HelpCircleIcon, LayersIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
+import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
@@ -153,7 +154,7 @@ function QuestionFieldHeading(props: {
 				) : null}
 			</div>
 			{props.description !== undefined ? (
-				<p className="text-xs text-faint-foreground">{props.description}</p>
+				<LazyMarkdownText markdown={props.description} size="xs" tone="faint" />
 			) : null}
 		</div>
 	);
@@ -178,7 +179,9 @@ function QuestionChoiceRow(props: {
 				'flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm transition-colors',
 				'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
 				props.selected ? 'bg-primary/15 text-foreground' : 'text-foreground hover:bg-muted/60',
-				props.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+				props.disabled
+					? 'cursor-not-allowed opacity-60'
+					: 'cursor-pointer active:bg-control-active/70',
 			].join(' ')}
 		>
 			<span

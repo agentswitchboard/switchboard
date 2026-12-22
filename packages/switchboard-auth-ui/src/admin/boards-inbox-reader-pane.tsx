@@ -172,6 +172,7 @@ export interface BoardsInboxReaderPaneProps {
 	readonly thread: BoardThreadView | undefined;
 	readonly posts: BoardLoadable<readonly BoardPostView[]> | null;
 	readonly postIdsNamingPerson: ReadonlySet<string>;
+	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	/** The Workbench's phone back button, drawn at the left of the header row. */
 	readonly backButton?: ReactNode;
@@ -226,6 +227,9 @@ export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactE
 				type="button"
 				size="sm"
 				{...(className === undefined ? {} : { className })}
+				onPointerEnter={props.onPrefetchComposer}
+				onFocus={props.onPrefetchComposer}
+				onTouchStart={props.onPrefetchComposer}
 				onClick={(): void => {
 					onReplyOnBoard({
 						workspaceId: thread.workspaceId,

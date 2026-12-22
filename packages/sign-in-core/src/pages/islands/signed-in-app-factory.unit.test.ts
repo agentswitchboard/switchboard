@@ -1,18 +1,62 @@
 // @vitest-environment jsdom
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { act, createElement } from 'react';
+import { act, createElement, type ReactElement } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { useComposeNudge } from './live-compose-nudge';
 import { signedInAppStateSchema } from './sign-in-island-state';
 import { createSignedInApp } from './signed-in-app-factory';
 
-const routeProbe = vi.hoisted(() => ({ loaded: vi.fn(), render: vi.fn(() => null) }));
+const routeProbe = vi.hoisted(() => ({
+	loaded: vi.fn(),
+	boards: vi.fn(),
+	editor: vi.fn<(ready: Promise<void>) => void>(),
+	render: vi.fn(() => null),
+}));
+vi.mock(import('./workspace-boards-tab'), async (importOriginal) => {
+	const boards = await importOriginal();
+	routeProbe.boards();
+	return boards;
+});
+vi.mock(import('@agent-collaboration/switchboard-ui/composer'), async (importOriginal) => {
+	const composer = await importOriginal();
+	return {
+		...composer,
+		prefetchMarkdownComposer: () => {
+			const ready = composer.prefetchMarkdownComposer();
+			routeProbe.editor(ready);
+			return ready;
+		},
+	};
+});
 vi.mock('./approvals-island', () => {
 	routeProbe.loaded();
 	return { renderApprovalsIsland: routeProbe.render };
 });
-vi.mock('./people-island', () => ({ renderPeopleIsland: () => null }));
+function ReplyButton(): ReactElement {
+	const composer = useComposeNudge();
+	return createElement(
+		'button',
+		{
+			id: 'open-board-draft',
+			onClick: () =>
+				composer?.openComposer({
+					target: {
+						kind: 'boardThread',
+						workspaceId: 'workspace',
+						workspaceLabel: 'Research',
+						threadId: 'thread',
+						threadLabel: 'Release',
+					},
+					markdown: '**Warm**',
+				}),
+		},
+		'Reply',
+	);
+}
+vi.mock('./people-island', () => ({ renderPeopleIsland: () => createElement(ReplyButton) }));
 
 const organization = {
 	organizationId: '019f0000-0000-7000-8000-0000000000a1',
@@ -152,6 +196,58 @@ it('keeps the first request anchor when two SPA loaders share an in-flight appro
 			false,
 			30_000,
 		]);
+	} finally {
+		await act(async () => root.unmount());
+		app.dispose();
+		history.destroy();
+	}
+});
+
+it('warms Boards and the editor on navigation intent without preauthorizing a refused visit', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	vi.stubGlobal('scrollTo', vi.fn());
+	const admission = vi.fn(async () => Response.json({ kind: 'refused' }, { status: 403 }));
+	vi.stubGlobal('fetch', admission);
+	const history = createMemoryHistory({ initialEntries: ['/people'] });
+	const app = createSignedInApp({
+		initialState: { ...initialState, navigation: { ...initialState.navigation, page: '/people' } },
+		history,
+	});
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		await act(async () => root.render(createElement(RouterProvider, { router: app.router })));
+		await vi.dynamicImportSettled();
+		const link = document.querySelector<HTMLAnchorElement>('[data-sb-rail-item="workspaces"]');
+		if (!link) throw new Error('Missing Workspaces navigation');
+		expect(routeProbe.boards).not.toHaveBeenCalled();
+		expect(routeProbe.editor).not.toHaveBeenCalled();
+		await act(async () => {
+			link.dispatchEvent(new Event('pointerover', { bubbles: true }));
+			await vi.dynamicImportSettled();
+		});
+		expect(routeProbe.boards).toHaveBeenCalledOnce();
+		expect(routeProbe.editor).toHaveBeenCalledOnce();
+		await routeProbe.editor.mock.calls[0]?.[0];
+		const reply = document.querySelector<HTMLButtonElement>('#open-board-draft');
+		if (!reply) throw new Error('Missing draft trigger');
+		await act(async () => {
+			flushSync(() => reply.click());
+			const editor = document.querySelector(
+				'[data-slot="markdown-composer-editor"] [role="textbox"]',
+			);
+			expect(editor?.querySelector('strong')?.textContent).toBe('Warm');
+			expect(document.activeElement).toBe(editor);
+			expect(
+				document.querySelector('[data-sb-compose-loading],[data-slot="markdown-composer-loading"]'),
+			).toBeNull();
+			document.querySelector<HTMLButtonElement>('[aria-label="Discard draft"]')?.click();
+		});
+		expect(history.location.pathname).toBe('/people');
+		expect(admission).not.toHaveBeenCalled();
+		await act(async () => app.router.navigate({ to: '/organization-admin' }));
+		expect(admission).toHaveBeenCalledOnce();
+		expect(app.router.state.matches.at(-1)?.loaderData).toEqual({ kind: 'refused' });
+		expect(document.querySelector('[data-sb-view="boards-inbox"]')).toBeNull();
 	} finally {
 		await act(async () => root.unmount());
 		app.dispose();

@@ -51,6 +51,8 @@ export interface BoardsInboxPanelProps {
 	 * brief stays at index zero and onLoadMore appends newer replies at the end.
 	 */
 	readonly threadPostsPagination?: LoadMorePaginationProps | undefined;
+	/** Warms the composer on intent, without opening or altering a draft. */
+	readonly onPrefetchComposer?: (() => void) | undefined;
 	/** Opens the shell composer on a thread; absent, no Reply on Board button is shown. */
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	/** Opens the shell composer on one agent session; absent, no Nudge button is shown. */
@@ -122,6 +124,7 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 			<WorkbenchShell
 				list={
 					<BoardsInboxListPane
+						onPrefetchComposer={props.onPrefetchComposer}
 						inbox={props.inbox}
 						inboxPagination={props.inboxPagination}
 						visibleInboxItems={visibleInboxItems}
@@ -143,6 +146,7 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 				}
 				renderReader={({ inspectorToggle, backButton }): ReactNode => (
 					<BoardsInboxReaderPane
+						onPrefetchComposer={props.onPrefetchComposer}
 						thread={selectedThread}
 						posts={props.threadPosts}
 						postsPagination={props.threadPostsPagination}
@@ -156,6 +160,7 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 				)}
 				inspector={
 					<BoardsInboxInspectorPane
+						onPrefetchComposer={props.onPrefetchComposer}
 						thread={selectedThread}
 						linkedApprovals={props.linkedApprovals ?? []}
 						macs={props.onlineMacs ?? boardMacsFromSeatedAgents(threads)}

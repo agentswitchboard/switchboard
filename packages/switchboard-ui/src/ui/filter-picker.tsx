@@ -119,7 +119,7 @@ export function FilterPicker({ ref, ...props }: FilterPickerProps): ReactElement
 										}
 										aria-pressed={selected}
 										className={cn(
-											'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+											'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors duration-100 active:bg-control-active text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
 											selected
 												? 'bg-primary/15 text-foreground'
 												: 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -173,7 +173,7 @@ export function FilterChip({ label, value, onClear }: FilterChipProps): ReactEle
 			<button
 				type="button"
 				aria-label={`Clear ${label} filter`}
-				className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground outline-none hover:bg-primary/15 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+				className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground outline-none transition duration-100 active:bg-primary/25 active:scale-95 motion-reduce:active:scale-100 hover:bg-primary/15 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 				onClick={onClear}
 			>
 				<XIcon aria-hidden="true" className="size-3.5" />
