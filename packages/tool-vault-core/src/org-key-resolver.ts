@@ -41,6 +41,7 @@ interface ResolverScope {
 /** One resolver per organization and root-ring snapshot. Eviction never mutates a caller's key. */
 export class OrgKeyResolver {
 	readonly #resolved = new Map<number, ResolvedOrgKey>();
+	readonly #failed = new Map<number, Extract<OrgKeyResolveResult, { ok: false }>>();
 	readonly #inFlight = new Map<number, Promise<OrgKeyResolveResult>>();
 	#bootstrapInFlight: Promise<OrgKeyResolveResult> | null = null;
 	#epoch = 0;
@@ -61,12 +62,15 @@ export class OrgKeyResolver {
 	invalidateAll(): void {
 		this.#epoch += 1;
 		this.#resolved.clear();
+		this.#failed.clear();
 		this.#inFlight.clear();
 		this.#bootstrapInFlight = null;
 	}
 	async resolveGeneration(generation: number, loader: Loader): Promise<OrgKeyResolveResult> {
 		const cached = this.#resolved.get(generation);
 		if (cached) return { ok: true, key: cached };
+		const cachedFailure = this.#failed.get(generation);
+		if (cachedFailure) return cachedFailure;
 		const existing = this.#inFlight.get(generation);
 		if (existing) return await existing;
 		const promise = this.#load(loader, generation, () => {
@@ -104,6 +108,15 @@ export class OrgKeyResolver {
 				)
 					return { ok: false, reason: 'malformed' };
 				if (epoch === this.#epoch) this.#resolved.set(orgKeyGeneration, result.key);
+			} else if (
+				epoch === this.#epoch &&
+				generation !== null &&
+				(result.reason === 'root_key_missing' ||
+					result.reason === 'unsupported_provider' ||
+					result.reason === 'authentication_failed' ||
+					result.reason === 'malformed')
+			) {
+				this.#failed.set(generation, result);
 			}
 			return result;
 		} finally {

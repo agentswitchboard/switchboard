@@ -38,6 +38,7 @@ import {
 	type VaultStoreContext,
 	type VaultWriterFailure,
 } from '#tool-vault-core/vault-store-port';
+import { writeExchangedTokens } from '#tool-vault-core/vault-token-write';
 
 /**
  * The Vault half of the ceremony-fenced connect/reconnect saga (program design §6).
@@ -324,12 +325,14 @@ export async function stageOAuthCeremonyResult(
 		ceremony.consumedAt === null ||
 		ceremony.centralSyncState !== 'none'
 	) {
+		if (context.requireExplicitOrgKeyInit === true) {
+			const active = await resolveActiveOrgKeyForWrite(context, props.nowMs);
+			if (!active.ok) return active;
+		}
 		return { ok: false, reason: 'not_stageable' };
 	}
-	const active = await resolveActiveOrgKeyForWrite(context, props.nowMs);
-	if (!active.ok) return active;
-	const sealedResult = await sealVaultEnvelopeV2({
-		orgKey: active.key,
+	return writeExchangedTokens(context, {
+		nowMs: props.nowMs,
 		binding: credentialBinding(context, {
 			accountId: ceremony.accountId,
 			accountGeneration: ceremony.targetGeneration,
@@ -343,27 +346,25 @@ export async function stageOAuthCeremonyResult(
 			accountId: ceremony.accountId,
 			accountGeneration: ceremony.targetGeneration,
 		}),
-	});
-
-	return context.transactions.runInTransaction((database): StageOAuthCeremonyResultResult => {
-		if (!isActiveOrgKey(database, active.key)) return { ok: false, reason: 'stale_writer' };
-		const staged = database
-			.update(vaultOAuthCeremoniesV2)
-			.set({
-				sealedResultEnv: sealedResult,
-				centralSyncState: 'pending',
-				resultKekGeneration: active.key.orgKeyGeneration,
-			})
-			.where(
-				and(
-					eq(vaultOAuthCeremoniesV2.ceremonyId, props.ceremonyId),
-					isNotNull(vaultOAuthCeremoniesV2.consumedAt),
-					eq(vaultOAuthCeremoniesV2.centralSyncState, 'none'),
-				),
-			)
-			.returning({ ceremonyId: vaultOAuthCeremoniesV2.ceremonyId })
-			.all();
-		return staged.length === 1 ? { ok: true } : { ok: false, reason: 'not_stageable' };
+		commit(database, sealedResult, generation): StageOAuthCeremonyResultResult {
+			const staged = database
+				.update(vaultOAuthCeremoniesV2)
+				.set({
+					sealedResultEnv: sealedResult,
+					centralSyncState: 'pending',
+					resultKekGeneration: generation,
+				})
+				.where(
+					and(
+						eq(vaultOAuthCeremoniesV2.ceremonyId, props.ceremonyId),
+						isNotNull(vaultOAuthCeremoniesV2.consumedAt),
+						eq(vaultOAuthCeremoniesV2.centralSyncState, 'none'),
+					),
+				)
+				.returning({ ceremonyId: vaultOAuthCeremoniesV2.ceremonyId })
+				.all();
+			return staged.length === 1 ? { ok: true } : { ok: false, reason: 'not_stageable' };
+		},
 	});
 }
 

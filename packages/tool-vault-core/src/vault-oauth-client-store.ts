@@ -14,6 +14,7 @@ import {
 	type VaultEnvelopeBindingV2,
 } from '#tool-vault-core/vault-envelope-v2-crypto';
 import {
+	orgEncryptionKeys,
 	vaultOAuthClientsV2,
 	type VaultOAuthClientModeV2,
 } from '#tool-vault-core/vault-sqlite-v2-schema';
@@ -96,6 +97,16 @@ export async function saveOAuthClient(
 			const owner = readVaultOwnerOrgId(database);
 			if (owner !== undefined && owner !== context.orgId)
 				return { ok: false, reason: 'org_mismatch' };
+			if (
+				context.requireExplicitOrgKeyInit === true &&
+				(owner === undefined ||
+					!database
+						.select({ id: orgEncryptionKeys.orgKeyId })
+						.from(orgEncryptionKeys)
+						.where(eq(orgEncryptionKeys.keyState, 'active'))
+						.get())
+			)
+				return { ok: false, reason: 'uninitialized' };
 		} else if (!isActiveOrgKey(database, active.key)) return { ok: false, reason: 'stale_writer' };
 
 		database

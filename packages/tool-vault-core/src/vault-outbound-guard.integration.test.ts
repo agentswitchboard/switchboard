@@ -182,6 +182,42 @@ beforeEach(() => {
 	recorded.length = 0;
 });
 
+it.each(['before', 'during'])(
+	'cancels a signal-ignoring body when aborted %s reading',
+	async (phase) => {
+		const deadline = new AbortController();
+		const reading = Promise.withResolvers<void>();
+		let cancelled = false;
+		const stream = new ReadableStream<Uint8Array>(
+			{
+				pull() {
+					reading.resolve();
+				},
+				cancel() {
+					cancelled = true;
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		const guard = guardWith({
+			createDeadlineSignal: () => deadline.signal,
+			fetch: async () => {
+				if (phase === 'before') deadline.abort();
+				return new Response(stream);
+			},
+		});
+
+		const pending = guard.dispatchMcpToolCall(await armedDispatch(`${pinnedOrigin}/mcp`));
+		if (phase === 'during') {
+			await reading.promise;
+			deadline.abort();
+		}
+		expect(await pending).toEqual({ outcome: 'timeout', targetHost: pinnedHost });
+		expect(cancelled).toBe(true);
+		expect(stream.locked).toBe(false);
+	},
+);
+
 describe('vault outbound guard over real HTTP', () => {
 	it('dispatches the exact canonical tools/call with the credential to a pinned HTTPS host', async () => {
 		// Arrange
