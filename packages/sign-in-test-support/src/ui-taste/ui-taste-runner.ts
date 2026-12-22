@@ -262,10 +262,48 @@ export async function withUiTasteBrowser<Result>(
 	}
 }
 
+const turnstileStylesheetPath = '/__ui-taste-turnstile-stub.css';
+const turnstileStubScript = `
+window.turnstile = {
+	render(container, options) {
+		if (!document.querySelector('link[data-ui-taste-turnstile-css]')) {
+			const link = document.createElement('link');
+			link.rel = 'stylesheet';
+			link.href = '${turnstileStylesheetPath}';
+			link.setAttribute('data-ui-taste-turnstile-css', '');
+			document.head.append(link);
+		}
+		const widget = document.createElement('div');
+		widget.setAttribute('data-ui-taste-turnstile-stub', '');
+		widget.dataset.size = options?.size ?? 'normal';
+		widget.className = 'sb-ui-taste-turnstile-stub';
+		for (const label of ['Verification ready', 'Turnstile']) {
+			const span = document.createElement('span');
+			span.textContent = label;
+			widget.append(span);
+		}
+		container.replaceChildren(widget);
+		return 'fixture-widget';
+	},
+	reset() {},
+	execute() {},
+};
+window.onSignInTurnstileReady();`;
+
 async function waitForRoute(page: Page, journey: JourneyName): Promise<void> {
 	switch (journey) {
 		case 'sign-in-landing':
 			await page.locator('[data-sign-in-island-mounted] [data-sb-view="sign-in-card"]').waitFor();
+			await page.waitForFunction((): boolean => {
+				const stub = document.querySelector(
+					'[data-sign-in-island-mounted] [data-ui-taste-turnstile-stub]',
+				);
+				return (
+					stub !== null &&
+					stub.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) &&
+					getComputedStyle(stub).minWidth === '300px'
+				);
+			});
 			break;
 		case 'approvals':
 			await page.locator('[data-approval-row]').nth(7).waitFor();
@@ -375,10 +413,16 @@ export async function withStoryboardPage<Result>(
 			await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
 		}
 		await installPageObservers(page, engine);
+		await page.route(new URL(turnstileStylesheetPath, issuer).href, (route) =>
+			route.fulfill({
+				contentType: 'text/css; charset=utf-8',
+				body: '.sb-ui-taste-turnstile-stub{box-sizing:border-box;min-width:300px;width:100%;height:65px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#8b949e;font-size:12px;}',
+			}),
+		);
 		await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', (route) =>
 			route.fulfill({
 				contentType: 'application/javascript',
-				body: 'window.turnstile={render:()=>"fixture-widget",reset:()=>{},execute:()=>{}};window.onSignInTurnstileReady();',
+				body: turnstileStubScript,
 			}),
 		);
 		const url = new URL(journeyRoutes[journey], issuer);

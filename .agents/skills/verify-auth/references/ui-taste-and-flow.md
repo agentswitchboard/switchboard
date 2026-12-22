@@ -93,6 +93,7 @@ Every failure key below turns the journey and overall report verdict to `FAIL`:
 11. **`screenshots`:** All 4 beats (`01-before`, `02-mid-transition`, `03-settled`, `04-return`) written in order with distinct filenames and `byteLength > 0`.
 
 12. **`webFontLoaded.interLoaded === true`** requires an Inter face with status `loaded`. A settled font set can include failed downloads. `loadedFamilies` lists normalized loaded names and `jetbrainsMonoLoaded` records the optional monospace face.
+13. **`turnstileOverhangPx === null || turnstileOverhangPx <= 1`:** Active on `sign-in-landing` where the storyboard routes a same-origin CSP-safe `300px`-min-width flexible Turnstile stub (`/__ui-taste-turnstile-stub.css`, `[data-ui-taste-turnstile-stub]`) into `#sign-in-captcha`. Measures overhang past `[data-sb-view="sign-in-card"]` or the inner border of `[data-slot="card"]` so narrow-card regressions fail even when `horizontalOverflowPx` remains `0`.
 
 ### Advisory signals (surfaced in JSON and `storyboard-index.html`)
 

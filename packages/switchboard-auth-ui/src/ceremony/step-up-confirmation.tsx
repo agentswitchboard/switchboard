@@ -165,8 +165,8 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 				embedded
 					? 'flex w-full flex-col gap-4'
 					: props.surface === 'recessed'
-						? 'mx-auto flex w-full max-w-md flex-col gap-4 rounded-xl border border-border-strong bg-input p-5'
-						: 'mx-auto flex w-full max-w-md flex-col gap-4 rounded-xl border border-border-strong bg-card p-6 shadow-sm'
+						? 'mx-auto flex w-full max-w-md flex-col gap-4 rounded-xl border border-border-strong bg-input px-2.5 py-5 sm:p-5'
+						: 'mx-auto flex w-full max-w-md flex-col gap-4 rounded-xl border border-border-strong bg-card px-2.5 py-5 shadow-sm sm:p-6'
 			}
 		>
 			{embedded ? null : (

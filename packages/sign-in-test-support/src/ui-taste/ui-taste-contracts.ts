@@ -91,6 +91,7 @@ const framePacingSchema = z.strictObject({
 export type FramePacing = z.infer<typeof framePacingSchema>;
 export const layoutSchema = z.strictObject({
 	horizontalOverflowPx: count,
+	turnstileOverhangPx: count.nullable(),
 	appViewportZoomLocked: z.boolean(),
 	undersizedPhoneInputs: z.array(z.strictObject({ tag: z.string(), fontSize: measurement })),
 	fixedInsideMainCount: count,
@@ -183,6 +184,8 @@ export function evaluateUiTasteJourney(observation: JourneyObservation): Journey
 	const failures: string[] = [];
 	if (!row.webFontLoaded.interLoaded) failures.push('webFontLoaded');
 	if (row.horizontalOverflowPx > 1) failures.push('horizontalOverflowPx');
+	if (row.turnstileOverhangPx !== null && row.turnstileOverhangPx > 1)
+		failures.push('turnstileOverhangPx');
 	if (!row.appViewportZoomLocked) failures.push('appViewportZoomLocked');
 	if (row.undersizedPhoneInputs.length > 0) failures.push('undersizedPhoneInputs');
 	if (row.fixedInsideMainCount > 0) failures.push('fixedInsideMainCount');
