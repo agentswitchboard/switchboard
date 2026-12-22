@@ -26,11 +26,13 @@ export function createOutcomeWords(outcome: CreateWorkspaceOutcome): string {
 		case 'name-in-use':
 			return fleetAdminCreateWords.nameInUse;
 		case 'name-in-use-unconfirmed':
-			return 'Central could not confirm whether this request already created the workspace. Try again; it will not create two.';
+			return 'Switchboard could not confirm whether the workspace was created. Try again. You will not create a duplicate.';
 		case 'conflict':
 			return fleetAdminCreateWords.conflict;
 		case 'refused':
-			return `Central refused: ${outcome.reason}`;
+			return outcome.reason === 'secondFactorRequired'
+				? 'Confirm your identity in Switchboard and try again.'
+				: 'Switchboard could not complete this request. Check your organization and try again.';
 		case 'not-confirmed':
 			return 'Not confirmed; nothing was sent.';
 		case 'unavailable':
@@ -49,11 +51,13 @@ export function revokeOutcomeWords(outcome: RevokeMachineEnrollmentOutcome): str
 		case 'already-ended':
 			return 'That machine enrollment was already ended.';
 		case 'refused':
-			return `Central refused: ${outcome.reason}`;
+			return outcome.reason === 'secondFactorRequired'
+				? 'Confirm your identity in Switchboard and try again.'
+				: 'Switchboard could not complete this request. Check your organization and try again.';
 		case 'not-confirmed':
 			return 'Not confirmed; nothing was sent.';
 		case 'unavailable':
-			return 'Central is unavailable. Try again.';
+			return 'Switchboard is unavailable. Try again.';
 		default:
 			return outcome satisfies never;
 	}

@@ -3,7 +3,9 @@ import {
 	PeoplePanel,
 	type MemberRemovalState,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
+import { TopbarRefreshButton } from '@agent-collaboration/switchboard-ui/shell';
 import { useRef, useState, useCallback, useSyncExternalStore, type ReactElement } from 'react';
+import { createPortal } from 'react-dom';
 import { z } from 'zod';
 
 import {
@@ -123,6 +125,8 @@ function OrganizationPeopleContent(props: {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
 	readonly transport: OrganizationPeopleTransport;
+	readonly refreshSlot?: HTMLDivElement | null;
+	readonly phoneRefreshSlot?: HTMLDivElement | null;
 }): ReactElement {
 	const [people] = useState(() => {
 		const result = listLifecycle.transition(
@@ -364,85 +368,105 @@ function OrganizationPeopleContent(props: {
 			: null);
 	const membersErrorMessage =
 		list.kind === 'refused'
-			? 'People list refused.'
+			? 'Switchboard could not show this list. Check your organization access.'
 			: list.kind === 'unavailable'
 				? 'People list unavailable. Try again.'
 				: null;
 
 	return (
-		<PeoplePanel
-			organizationName={props.organizationName}
-			membersLoading={list.kind === 'pending'}
-			membersErrorMessage={membersErrorMessage}
-			members={(page?.members ?? []).map((member) => ({
-				id: member.email,
-				name: member.name,
-				email: member.email,
-				roleLabel: member.role === 'owner' ? 'Owner' : 'Member',
-				removable: management !== undefined && member.role === 'member',
-			}))}
-			memberTotal={page?.memberTotal ?? null}
-			invitations={(page?.invitations ?? []).map((invitation) => ({
-				email: invitation.email,
-				roleLabel: invitation.role === 'owner' ? 'Owner' : 'Member',
-			}))}
-			invitationsUnavailable={list.kind !== 'pending' && page === null}
-			pagination={{
-				pageNumber: Math.floor(offset / PEOPLE_PAGE_SIZE) + 1,
-				canPrevious: offset > 0,
-				canNext: nextOffset !== null,
-				onPrevious: (): void => {
-					navigate(Math.max(0, offset - PEOPLE_PAGE_SIZE), knownTotal);
-				},
-				onNext: (): void => {
-					if (nextOffset !== null) navigate(nextOffset, knownTotal);
-				},
-			}}
-			lookup={{
-				email,
-				invalid: lookup.kind === 'invalid',
-				pending: lookup.kind === 'pending',
-				resultMessage: lookupMessage(lookup),
-				onEmailChange: (next): void => {
-					setEmail(next);
-					applyLookup({ kind: 'edited' });
-				},
-				onSubmit: (): void => {
-					submitLookup(email);
-				},
-			}}
-			onLookupEmail={pickEmail}
-			removal={removal}
-			removeStatus={
-				removed === null
-					? null
+		<>
+			{props.refreshSlot
+				? createPortal(
+						<TopbarRefreshButton refreshing={list.kind === 'pending'} onRefresh={rereadPage} />,
+						props.refreshSlot,
+					)
+				: null}
+			{props.phoneRefreshSlot
+				? createPortal(
+						<TopbarRefreshButton
+							iconOnly
+							refreshing={list.kind === 'pending'}
+							onRefresh={rereadPage}
+						/>,
+						props.phoneRefreshSlot,
+					)
+				: null}
+			<PeoplePanel
+				onRetryMembers={rereadPage}
+				onRetryInvitations={rereadPage}
+				organizationName={props.organizationName}
+				membersLoading={list.kind === 'pending'}
+				membersErrorMessage={membersErrorMessage}
+				members={(page?.members ?? []).map((member) => ({
+					id: member.email,
+					name: member.name,
+					email: member.email,
+					roleLabel: member.role === 'owner' ? 'Owner' : 'Member',
+					removable: management !== undefined && member.role === 'member',
+				}))}
+				memberTotal={page?.memberTotal ?? null}
+				invitations={(page?.invitations ?? []).map((invitation) => ({
+					email: invitation.email,
+					roleLabel: invitation.role === 'owner' ? 'Owner' : 'Member',
+				}))}
+				invitationsUnavailable={list.kind !== 'pending' && page === null}
+				pagination={{
+					pageNumber: Math.floor(offset / PEOPLE_PAGE_SIZE) + 1,
+					canPrevious: offset > 0,
+					canNext: nextOffset !== null,
+					onPrevious: (): void => {
+						navigate(Math.max(0, offset - PEOPLE_PAGE_SIZE), knownTotal);
+					},
+					onNext: (): void => {
+						if (nextOffset !== null) navigate(nextOffset, knownTotal);
+					},
+				}}
+				lookup={{
+					email,
+					invalid: lookup.kind === 'invalid',
+					pending: lookup.kind === 'pending',
+					resultMessage: lookupMessage(lookup),
+					onEmailChange: (next): void => {
+						setEmail(next);
+						applyLookup({ kind: 'edited' });
+					},
+					onSubmit: (): void => {
+						submitLookup(email);
+					},
+				}}
+				onLookupEmail={pickEmail}
+				removal={removal}
+				removeStatus={
+					removed === null
+						? null
+						: {
+								tone: removed.ending.kind === 'done' ? 'positive' : 'destructive',
+								message: removed.words,
+							}
+				}
+				onConfirmRemoveMember={(memberEmail): void => {
+					void handleRemoveMember(memberEmail);
+				}}
+				stepUpSlot={stepUp}
+				{...(management === undefined
+					? {}
 					: {
-							tone: removed.ending.kind === 'done' ? 'positive' : 'destructive',
-							message: removed.words,
-						}
-			}
-			onConfirmRemoveMember={(memberEmail): void => {
-				void handleRemoveMember(memberEmail);
-			}}
-			stepUpSlot={stepUp}
-			{...(management === undefined
-				? {}
-				: {
-						invite: {
-							email: inviteEmail,
-							sending: inviteSending,
-							invalid: inviteInvalid,
-							status: inviteResult,
-							onEmailChange: (next): void => {
-								setInviteEmail(next);
-								setInviteInvalid(false);
+							invite: {
+								email: inviteEmail,
+								sending: inviteSending,
+								invalid: inviteInvalid,
+								status: inviteResult,
+								onEmailChange: (next): void => {
+									setInviteEmail(next);
+									setInviteInvalid(false);
+								},
+								onSubmit: (): void => {
+									void handleInviteSubmit();
+								},
 							},
-							onSubmit: (): void => {
-								void handleInviteSubmit();
-							},
-						},
-					})}
-		/>
+						})}
+			/>
+		</>
 	);
 }
 
@@ -451,6 +475,8 @@ export function OrganizationPeople(props: {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
 	readonly transport: OrganizationPeopleTransport;
+	readonly refreshSlot?: HTMLDivElement | null;
+	readonly phoneRefreshSlot?: HTMLDivElement | null;
 }): ReactElement {
 	return <OrganizationPeopleContent key={props.organizationId} {...props} />;
 }

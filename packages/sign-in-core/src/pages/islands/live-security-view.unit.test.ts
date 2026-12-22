@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,6 +9,8 @@ import {
 	LiveSecurityView,
 	type PasskeyManagementPorts,
 } from '#sign-in-core/pages/islands/live-security-view';
+
+import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -51,7 +54,7 @@ async function armDestructiveButton(name: string): Promise<void> {
 			buttonByName(name)?.click();
 		});
 		await React.act(async () => {
-			vi.advanceTimersByTime(500);
+			vi.advanceTimersByTime(180);
 		});
 	} finally {
 		vi.useRealTimers();
@@ -73,8 +76,8 @@ async function confirmTwoStage(input: {
 	expect(buttonByName(input.armedName)).toBeDefined();
 	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 	expect(input.requestCount()).toBe(before);
-	await React.act(async () => {
-		buttonByName(input.armedName)?.click();
+	await openDialogAndAdvanceGuard(async () => {
+		await React.act(async () => buttonByName(input.armedName)?.click());
 	});
 	await vi.waitFor(() => {
 		expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
@@ -82,7 +85,8 @@ async function confirmTwoStage(input: {
 	});
 	expect(input.requestCount()).toBe(before);
 	await React.act(async () => {
-		buttonByText(input.dialogConfirm)?.click();
+		const target = buttonByText(input.dialogConfirm);
+		target?.click();
 	});
 }
 
@@ -282,15 +286,16 @@ it.each([
 			expect(buttonByName(button)).toBeDefined();
 		});
 		if (armedButton === undefined) {
-			await React.act(async () => {
-				buttonByName(button)?.click();
+			await openDialogAndAdvanceGuard(async () => {
+				await React.act(async () => buttonByName(button)?.click());
 			});
 			expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
 				'Replace authenticator app?',
 			);
 			expect(calls).toBe(0);
 			await React.act(async () => {
-				buttonByText(confirmButton)?.click();
+				const target = buttonByText(confirmButton);
+				target?.click();
 			});
 		} else {
 			await confirmTwoStage({

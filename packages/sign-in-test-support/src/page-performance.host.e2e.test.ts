@@ -44,9 +44,14 @@ const routeReadiness = {
 		await page.locator('[data-sb-view="boards-inbox"]').waitFor();
 		await page
 			.locator('#status')
-			.getByText('Central refused: unknownCall', { exact: true })
+			.getByText('Switchboard could not load this information. Refresh to try again.', {
+				exact: true,
+			})
 			.waitFor({ state: 'attached' });
 	},
+	// This fixture refuses the machines call. Wait for that settled response, not the shell.
+	'/machines': (page: Page): Promise<void> =>
+		page.getByText('Machines could not be loaded right now. Try again.', { exact: true }).waitFor(),
 	'/people': (page: Page): Promise<void> =>
 		page
 			.getByRole('table', { name: 'Members' })
@@ -62,6 +67,7 @@ const routes = [
 	'/me',
 	'/organization-admin',
 	'/people',
+	'/machines',
 	'/approvals',
 	'/device',
 ] as const satisfies readonly (keyof typeof routeReadiness)[];
@@ -159,7 +165,8 @@ function expectStructuralPerformance({ route, sample }: LocalRoutePerformance): 
 	expect.soft(metrics.duplicateJsRequestCount, `${route} duplicate JS requests`).toBe(0);
 	expect.soft(metrics.firstContentfulPaintMs, `${route} first paint`).not.toBeNull();
 	expect.soft(metrics.timeToUsefulInteractionMs, `${route} useful interaction`).not.toBeNull();
-	if (route === '/approvals') expect.soft(metrics.jsRequestCount).toBeLessThanOrEqual(55);
+	if (route === '/approvals' || route === '/machines')
+		expect.soft(metrics.jsRequestCount).toBeLessThanOrEqual(55);
 	expect.soft(metrics.jsDecodedBytes, `${route} decoded JS bytes`).toBeGreaterThan(0);
 	const getSessionCount = expect.soft(metrics.getSessionCount, `${route} get-session requests`);
 	if (route === '/organization-admin') getSessionCount.toBe(0);

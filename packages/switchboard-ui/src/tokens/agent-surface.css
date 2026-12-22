@@ -59,7 +59,7 @@
 	width: 2px;
 	height: 1.5rem;
 	border-radius: 1px;
-	background: linear-gradient(var(--sb-wb-border-selected), rgba(64, 156, 255, 0.15));
+	background: linear-gradient(var(--sb-wb-border-selected), var(--sb-primary-tint));
 	pointer-events: none;
 	transform-origin: top;
 	animation: agent-surface-drip-line 180ms ease-out;
@@ -75,9 +75,111 @@
 	background-color: var(--sb-wb-list);
 }
 
-@media (prefers-reduced-motion: no-preference) {
+[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
+	--sb-phone-cmd-inset: 1rem;
+	--sb-phone-cmd-anchor-right: calc(
+		0.75rem + var(--spacing-phone-control) / 2 - var(--sb-phone-cmd-inset)
+	);
+	--sb-phone-cmd-gap: 1.25rem;
+	border-top-right-radius: var(--radius-sm);
+}
+
+[data-sb-shell-mode='phone']
 	[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
-		animation-name: agent-surface-phone-appear;
+	--sb-phone-cmd-inset: 0.875rem;
+	--sb-phone-cmd-gap: 0.875rem;
+}
+
+:is([data-sb-agent-pane='full-bleed'], [data-wb-pane-slot])
+	[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
+	--sb-phone-cmd-inset: var(--spacing-wb-gap);
+	/* The shell uses a 14px root. Keep the connector at least 12px high. */
+	--sb-phone-cmd-gap: max(0.75rem, 12px);
+}
+
+[data-sb-agent-pane='full-bleed']:has([data-agent-tier='phone'][data-agent-presentation='pane']) {
+	margin-top: max(0.75rem, 12px);
+}
+[data-wb-pane-slot] [data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
+	margin-top: calc(var(--sb-phone-cmd-gap) - var(--spacing-wb-gap));
+}
+[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane']::before {
+	left: auto;
+	right: calc(var(--sb-phone-cmd-anchor-right) - 5px);
+	width: 10px;
+	height: var(--sb-phone-cmd-gap);
+	border-radius: 0;
+	clip-path: polygon(40% 0%, 60% 0%, 100% 100%, 0% 100%);
+	background: linear-gradient(to bottom, var(--sb-primary-tint), var(--sb-wb-border-selected));
+}
+
+[data-sb-main-column]:has(> [data-sb-shell-banner]:not(:empty)):not(
+		:has(> [data-sb-shell-banner] > [data-sb-shell-banner]:empty)
+	)
+	[data-agent-surface][data-agent-presentation='pane']::before,
+[data-wb-pane-slot]
+	[data-agent-surface]:not([data-agent-tier='phone'])[data-agent-presentation='pane']::before {
+	display: none;
+}
+
+@media (min-width: 640px) and (width < 1360px) {
+	[data-sb-shell-mode]:has([data-sb-topbar-title-slot])
+		[data-agent-surface]:not([data-agent-tier='phone'])[data-agent-presentation='pane']::before {
+		display: none;
+	}
+}
+
+[data-agent-working] {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	color: var(--sb-primary);
+	background: linear-gradient(var(--sb-border-strong), var(--sb-border-strong)) center / 100% 1px
+		no-repeat;
+}
+[data-agent-working] > span {
+	width: 4px;
+	height: 4px;
+	border-radius: 50%;
+	background: currentColor;
+}
+[data-agent-ask-row] [data-slot='button']:has([data-agent-working]) {
+	opacity: 1;
+}
+[data-agent-ask-row] [data-slot='button'] [data-agent-working] {
+	color: var(--sb-primary-foreground);
+	background-image: linear-gradient(
+		color-mix(in srgb, var(--sb-primary-foreground) 40%, transparent),
+		color-mix(in srgb, var(--sb-primary-foreground) 40%, transparent)
+	);
+}
+[data-agent-thinking] {
+	color: var(--sb-text-primary);
+}
+@keyframes agent-working-pulse {
+	0%,
+	60%,
+	100% {
+		opacity: 0.65;
+	}
+	30% {
+		opacity: 1;
+		transform: scale(1.15);
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	[data-agent-working] > span {
+		animation: agent-working-pulse 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+	}
+	[data-agent-working] > span:nth-child(2) {
+		animation-delay: 175ms;
+	}
+	[data-agent-working] > span:nth-child(3) {
+		animation-delay: 350ms;
+	}
+	[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
+		transform-origin: top right;
+		animation: agent-surface-phone-appear 180ms ease-out;
 	}
 }
 
@@ -323,8 +425,14 @@
 [data-agent-ask-row] [data-slot='button'] {
 	width: 28px;
 	height: 28px;
-	background-color: var(--sb-primary);
-	color: var(--sb-primary-foreground);
+}
+
+/* Keep the 44px phone target inside the row around its 28px button. */
+@media (max-width: 639px) {
+	[data-agent-ask-row] {
+		padding-inline-end: 8px;
+		column-gap: 8px;
+	}
 }
 
 /* The shell uses a 14px root. Keep the prototype's frame and insets in pixels. */

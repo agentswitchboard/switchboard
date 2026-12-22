@@ -56,7 +56,10 @@ async function runPasskeySignIn(
 		location.assign(continueLocation);
 		return null;
 	} catch (error: unknown) {
-		const detail = error instanceof Error ? error.message : 'Passkey sign-in unavailable.';
+		const detail =
+			error instanceof Error
+				? error.message
+				: 'Switchboard could not sign you in. Try your passkey again.';
 		toast.error(detail);
 		return {
 			title: 'Passkey sign-in failed',

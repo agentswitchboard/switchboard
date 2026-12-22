@@ -541,7 +541,9 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 							) : props.members.length === 0 ? (
 								<TableRow>
 									<TableCell colSpan={columnCount} tone="muted" density="compact">
-										{failedEmpty ? 'Members unavailable.' : 'No members to show.'}
+										{failedEmpty
+											? 'Members unavailable. Refresh to try again.'
+											: 'No members to show.'}
 									</TableCell>
 								</TableRow>
 							) : (

@@ -1,8 +1,16 @@
+import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
-import { Trash2Icon, RefreshCwIcon } from 'lucide-react';
+import {
+	type LucideIcon,
+	CheckCircle2Icon,
+	ArchiveIcon,
+	ClockIcon,
+	Trash2Icon,
+	RefreshCwIcon,
+} from 'lucide-react';
 import type { ReactElement } from 'react';
 
 import {
@@ -27,27 +35,22 @@ export interface KeyGenerationRowProps {
 	readonly onRetire?: ((generationId: string) => void) | undefined;
 }
 
+export const KEY_GENERATION_STATUS_PRESENTATION = {
+	active: { label: 'Active', variant: 'positive', Icon: CheckCircle2Icon },
+	draining: { label: 'Re-wrapping', variant: 'warning', Icon: RefreshCwIcon },
+	ready_to_retire: { label: 'Ready to retire', variant: 'warning', Icon: ClockIcon },
+	retired: { label: 'Retired', variant: 'neutral', Icon: ArchiveIcon },
+} satisfies Readonly<
+	Record<KeyGenerationStatus, { label: string; variant: SemanticTone; Icon: LucideIcon }>
+>;
 function GenerationBadge({ status }: { readonly status: KeyGenerationStatus }): ReactElement {
-	switch (status) {
-		case 'active':
-			return (
-				<Badge variant="positive" dot>
-					Active
-				</Badge>
-			);
-		case 'draining':
-			return (
-				<Badge variant="warning" dot>
-					Re-wrapping
-				</Badge>
-			);
-		case 'ready_to_retire':
-			return <Badge variant="warning">Ready to retire</Badge>;
-		case 'retired':
-			return <Badge variant="neutral">Retired</Badge>;
-		default:
-			return assertNever(status);
-	}
+	const { variant, label, Icon } = KEY_GENERATION_STATUS_PRESENTATION[status];
+	return (
+		<Badge variant={variant}>
+			<Icon className="size-3" aria-hidden="true" />
+			{label}
+		</Badge>
+	);
 }
 
 export function RetireGenerationButton({
@@ -57,7 +60,7 @@ export function RetireGenerationButton({
 	onRetire,
 }: {
 	readonly generation: KeyGenerationSummary;
-	readonly armDelayMs: number;
+	readonly armDelayMs?: number;
 	readonly label: string;
 	readonly onRetire: (generationId: string) => void;
 }): ReactElement {
@@ -82,7 +85,7 @@ export function RetireGenerationButton({
 			dialogReversibility="Retired generations cannot be reactivated."
 			dialogConfirmIcon={<Trash2Icon className="size-3.5" aria-hidden="true" />}
 			dialogConfirmLabel="Retire permanently"
-			armDelayMs={armDelayMs}
+			{...(armDelayMs === undefined ? {} : { armDelayMs })}
 			onConfirm={(): void => onRetire(generation.generationId)}
 		/>
 	);
@@ -119,7 +122,7 @@ function GenerationActivity({
 	activeGenerationId,
 	authority,
 	operation = idleKeyOperation,
-	armDelayMs = 500,
+	armDelayMs,
 	onRewrap,
 	onRetire,
 }: KeyGenerationRowProps): ReactElement {
@@ -194,7 +197,7 @@ function GenerationActivity({
 					{onRetire ? (
 						<RetireGenerationButton
 							generation={generation}
-							armDelayMs={armDelayMs}
+							{...(armDelayMs === undefined ? {} : { armDelayMs })}
 							label={`Retire v${generation.generationNumber}`}
 							onRetire={onRetire}
 						/>

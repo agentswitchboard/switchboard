@@ -171,11 +171,11 @@ it.each([undefined, 120_000])(
 		await click(cardButton(approvalId, 'Approve admission'));
 
 		// Assert: arming first, then the armed passkey label; no decision is sent and no dialog opens.
-		expect(cardButton(approvalId, 'Approve admission')?.getAttribute('data-sb-confirm-phase')).toBe(
-			'arming',
-		);
+		expect(
+			cardButton(approvalId, 'Confirm with passkey')?.getAttribute('data-sb-confirm-phase'),
+		).toBe('arming');
 		await React.act(async () => {
-			vi.advanceTimersByTime(500);
+			vi.advanceTimersByTime(180);
 		});
 		expect(
 			cardButton(approvalId, 'Confirm with passkey')?.getAttribute('data-sb-confirm-phase'),
@@ -262,7 +262,7 @@ it('uses fresh confirmation copy and refreshes it immediately when a suspended t
 	});
 	await click(cardButton(admissionApproval.approvalId, 'Approve admission'));
 	await React.act(async () => {
-		vi.advanceTimersByTime(500);
+		vi.advanceTimersByTime(180);
 	});
 	expect(cardButton(admissionApproval.approvalId, 'Confirm')).toBeDefined();
 	now += 120_000;

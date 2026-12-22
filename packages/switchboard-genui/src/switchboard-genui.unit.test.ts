@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement, useState, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,6 +13,7 @@ import {
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 });
 
 describe('packages/switchboard-genui', () => {
@@ -128,6 +129,7 @@ describe('packages/switchboard-genui', () => {
 
 		const onConfirm = vi.fn();
 		const onCancel = vi.fn();
+		vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
 		const { rerender } = render(
 			createElement(TrustedDestructiveConfirmDialog, {
 				open: true,
@@ -145,10 +147,22 @@ describe('packages/switchboard-genui', () => {
 		expect(screen.getByText('pk-real-01')).toBeTruthy();
 		const confirmButton = screen.getByRole('button', { name: 'Remove passkey' });
 		expect(confirmButton instanceof HTMLButtonElement).toBe(true);
-		expect(confirmButton instanceof HTMLButtonElement && confirmButton.disabled).toBe(false);
+		expect(confirmButton instanceof HTMLButtonElement && confirmButton.disabled).toBe(true);
 		expect(confirmButton.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
 		fireEvent.click(confirmButton);
-		expect(onConfirm).toHaveBeenCalledWith(trustedPasskeys[0]);
+		expect(onConfirm).not.toHaveBeenCalled();
+		act(() => {
+			vi.advanceTimersByTime(149);
+		});
+		expect(confirmButton.hasAttribute('disabled')).toBe(true);
+		fireEvent.click(confirmButton);
+		expect(onConfirm).not.toHaveBeenCalled();
+		act(() => {
+			vi.advanceTimersByTime(1);
+		});
+		expect(confirmButton.hasAttribute('disabled')).toBe(false);
+		fireEvent.click(confirmButton);
+		expect(onConfirm).toHaveBeenCalledExactlyOnceWith(trustedPasskeys[0]);
 		expect(onCancel).not.toHaveBeenCalled();
 
 		rerender(

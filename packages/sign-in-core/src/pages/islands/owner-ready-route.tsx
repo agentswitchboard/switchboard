@@ -171,7 +171,7 @@ export function OwnerReadyRouteView(props: {
 			}
 			const parsed = factorEnableResponseSchema.safeParse(await response.json());
 			if (!parsed.success) {
-				setFactorError('Authenticator setup is unavailable.');
+				setFactorError('Authenticator setup is unavailable. Reload the page and try again.');
 				return;
 			}
 			const secret = new URL(parsed.data.totpURI).searchParams.get('secret') ?? '';
@@ -182,7 +182,7 @@ export function OwnerReadyRouteView(props: {
 			});
 			setFactorTab('totp');
 		} catch {
-			setFactorError('Authenticator setup is unavailable.');
+			setFactorError('Authenticator setup is unavailable. Reload the page and try again.');
 		} finally {
 			setFactorBusy(false);
 		}
@@ -225,7 +225,7 @@ export function OwnerReadyRouteView(props: {
 			}
 			location.assign(targetOwnerReady);
 		} catch {
-			setFactorError('Passkey setup unavailable.');
+			setFactorError('Passkey setup unavailable. Reload the page and try again.');
 		} finally {
 			setFactorBusy(false);
 		}

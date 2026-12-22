@@ -5,6 +5,8 @@ import { act, createElement, Profiler, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
+import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
 import { AgentSurfaceHost } from './agent-surface-host';
 import {
 	AgentSurfaceHostHarness,
@@ -12,7 +14,7 @@ import {
 } from './agent-surface-host-test-harness';
 
 const organization = {
-	organizationId: '019f0000-0000-7000-8000-0000000000a1',
+	organizationId: organizationIdSchema.parse('019f0000-0000-7000-8000-0000000000a1'),
 	organizationName: 'Research',
 	role: 'owner',
 } as const;
@@ -139,6 +141,12 @@ it.each(['transfer', 'submit', 'fold', 'pill'])(
 					);
 				});
 			}
+			if (method === 'submit')
+				expect(
+					container.querySelectorAll(
+						'button[aria-label="Agent is thinking"] [data-agent-working] > span',
+					),
+				).toHaveLength(3);
 			const transfers: EventTarget[] = [];
 			boot.addEventListener('blur', (event) => {
 				// jsdom omits the native change a browser sends when leaving an edited field.

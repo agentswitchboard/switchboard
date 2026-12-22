@@ -4,6 +4,7 @@ import {
 	useWorkbenchTier,
 	type WorkbenchShellProps,
 } from '@agent-collaboration/switchboard-ui/shell';
+import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { cn } from 'cn';
 import { ArrowRightIcon, CpuIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
@@ -505,9 +506,11 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 								<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
 									{phone ? null : topBanner}
 									{!phone && loading && selected === undefined ? (
-										<p role="status" className="py-6 text-center text-sm text-muted-foreground">
-											Loading approvals…
-										</p>
+										<div role="status" className="flex flex-col gap-3 py-6">
+											<span className="sr-only">Loading approvals…</span>
+											<Skeleton size="md" />
+											<Skeleton size="block" />
+										</div>
 									) : null}
 									{items.length === 0 && !loading && !unavailable ? (
 										<p className="text-sm text-muted-foreground">

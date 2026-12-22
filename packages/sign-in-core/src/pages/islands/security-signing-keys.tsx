@@ -5,35 +5,37 @@ import {
 	type SigningKeyOperationState,
 	type SigningKeyAction,
 } from '@agent-collaboration/switchboard-auth-ui/key-lifecycle';
+import { TopbarRefreshButton } from '@agent-collaboration/switchboard-ui/shell';
 import { useSyncExternalStore, useMemo, type ReactElement } from 'react';
+import { createPortal } from 'react-dom';
 
 import { mintBrowserUuidV7 } from './browser-person-link';
 import { createIslandStore, type IslandStore } from './island-subscriptions';
-import {
-	signingKeySummary,
-	formatSigningKeyRefusal,
-	formatPasskeyOutcomeForSigningKeys,
-	type ListedSigningKeys,
-} from './organization-admin-signing-keys-adapter';
 import {
 	confirmWithPasskey,
 	browserPasskeyStepUpPorts,
 	type PasskeyStepUpOutcome,
 } from './passkey-step-up';
 import type { PersonLinkStore } from './person-link-store';
+import {
+	addPasskeyMessage,
+	signingKeySummary,
+	formatSigningKeyRefusal,
+	formatPasskeyOutcomeForSigningKeys,
+	type ListedSigningKeys,
+} from './security-signing-keys-adapter';
 
 const call = 'organizationTicketSigningKeys';
-const unavailable = 'Signing keys are unavailable. Refresh to try again.';
-const returnTo = '/organization-admin?tab=signing-keys';
+const unavailable =
+	'Signing keys are temporarily unavailable. Check your connection and try again.';
 interface SigningKeySnapshot {
 	readonly view: SigningKeyViewState;
 	readonly operation: SigningKeyOperationState;
-	readonly notice: string | null;
+	readonly refreshing: boolean;
 }
 interface SigningKeyPorts {
 	readonly store: PersonLinkStore;
 	readonly organizationName: string;
-	readonly splitOrigin: boolean;
 	readonly clockNow: () => number;
 	readonly nextId: () => string;
 	readonly confirm: () => Promise<PasskeyStepUpOutcome>;
@@ -58,7 +60,7 @@ export function createSigningKeyController(ports: SigningKeyPorts): Controller {
 	const initial: SigningKeySnapshot = {
 		view: { kind: 'loading' },
 		operation: { kind: 'idle' },
-		notice: null,
+		refreshing: true,
 	};
 	let connected: Pick<Controller, 'refresh' | 'act'> | undefined;
 	const state = createIslandStore<SigningKeySnapshot>(initial, (publish) => {
@@ -71,14 +73,18 @@ export function createSigningKeyController(ports: SigningKeyPorts): Controller {
 		const crossed = new Set<string>();
 		let reading: Promise<void> | undefined;
 		function emit(): void {
-			publish({
-				view,
-				operation,
-				notice:
-					ports.splitOrigin && store.hasFreshStepUpRequest()
-						? 'Returning from passkey confirmation — confirm the action below to complete it.'
-						: null,
-			});
+			publish({ view, operation, refreshing: reading !== undefined });
+		}
+		function clearList(): void {
+			stop?.();
+			stop = undefined;
+			sample = undefined;
+		}
+		function denyAccess(): void {
+			clearList();
+			operation = { kind: 'idle' };
+			view = { kind: 'forbidden', message: formatSigningKeyRefusal({ kind: 'notPermitted' }) };
+			emit();
 		}
 		function updateTime(): void {
 			if (!sample || !live()) return;
@@ -115,14 +121,19 @@ export function createSigningKeyController(ports: SigningKeyPorts): Controller {
 		async function load(): Promise<void> {
 			const result = await store.link.sendOnce({ call, body: { operation: 'list' } });
 			if (!live()) return;
+			if (view.kind === 'forbidden') return;
 			if (result.kind === 'answered' && result.answer.result === 'listed') {
 				sample = { list: result.answer, fetchedAtMs: ports.clockNow() };
 				updateTime();
 				return;
 			}
-			stop?.();
-			stop = undefined;
-			sample = undefined;
+			clearList();
+			if (
+				result.kind === 'answered' &&
+				result.answer.result === 'refused' &&
+				result.answer.reason.kind === 'notPermitted'
+			)
+				return denyAccess();
 			view = {
 				kind: 'unavailable',
 				message:
@@ -133,17 +144,23 @@ export function createSigningKeyController(ports: SigningKeyPorts): Controller {
 			emit();
 		}
 		function read(): Promise<void> {
-			reading ??= load().finally(() => {
+			if (reading) return reading;
+			if (view.kind === 'forbidden' || !live()) return Promise.resolve();
+			reading = load().finally(() => {
 				reading = undefined;
+				if (live()) emit();
 			});
+			emit();
 			return reading;
 		}
-		function fail(message: string): void {
-			operation = { kind: 'failed', message };
+		function fail(message: string, needsPasskey = false): void {
+			operation = needsPasskey
+				? { kind: 'failed', message, remedy: 'add-passkey' }
+				: { kind: 'failed', message };
 			emit();
 		}
 		async function perform(action: SigningKeyAction): Promise<void> {
-			if (!live() || isSigningKeyBusy(operation)) return;
+			if (!live() || view.kind === 'forbidden' || isSigningKeyBusy(operation)) return;
 			operation =
 				action.operation === 'stage'
 					? { kind: 'staging' }
@@ -151,62 +168,56 @@ export function createSigningKeyController(ports: SigningKeyPorts): Controller {
 			emit();
 			try {
 				const request = { call, body: { ...action, operationId: ports.nextId() } } as const;
-				let operationId = request.body.operationId;
-				if (ports.splitOrigin) {
-					const retained = await store.takeFreshStepUpRequest(request);
-					if (!live()) return;
-					if (retained === undefined) {
-						if (store.link.connectionGeneration() < 1) await read();
-						const generation = store.link.connectionGeneration();
-						if (!live()) return;
-						if (generation < 1) return fail(unavailable);
-						let redirected = false;
-						await store.requestStepUp({
-							onRedirect: (): void => {
-								redirected = true;
-							},
-							generation,
-							request,
-							returnTo,
-							stepUpQuery: { acrValues: 'urn:switchboard:2fa:passkey', fresh: true },
-							actionLabel: action.operation,
-							confirm: async () => false,
-						});
-						if (live() && !redirected) fail('Passkey confirmation could not start. Try again.');
-						return;
-					}
-					operationId = retained;
-				} else {
-					const error = formatPasskeyOutcomeForSigningKeys(await ports.confirm());
-					if (!live()) return;
-					if (error !== null) return fail(error);
-					await store.link.renewLink();
-				}
-				if (!live()) return;
-				const response = await store.link.sendOnce(
-					{ call, body: { ...request.body, operationId } },
-					live,
-				);
+				const outcome = await ports.confirm();
+				if (!live() || state.getSnapshot().view.kind === 'forbidden') return;
+				const error = formatPasskeyOutcomeForSigningKeys(outcome);
+				if (error !== null) return fail(error, outcome.kind === 'no-passkey');
+				await store.link.renewLink();
+				if (!live() || state.getSnapshot().view.kind === 'forbidden') return;
+				const response = await store.link.sendOnce(request, live);
 				if (!live()) return;
 				if (response.kind !== 'answered')
 					return fail('The change could not be confirmed. Try the same action again.');
+				if (response.answer.result === 'refused' && response.answer.reason.kind === 'notPermitted')
+					return denyAccess();
 				if (response.answer.result === 'refused')
 					return fail(formatSigningKeyRefusal(response.answer.reason));
 				if (response.answer.result !== results[action.operation]) return fail(unavailable);
 				await reading;
 				if (!live()) return;
 				await read();
-				operation = { kind: 'succeeded', summary: 'Signing key ' + response.answer.result + '.' };
+				if (!live() || state.getSnapshot().view.kind === 'forbidden') return;
+				operation = {
+					kind: 'succeeded',
+					summary:
+						action.operation === 'retire' &&
+						response.answer.result === 'retired' &&
+						response.answer.key.activatedAtMs === null
+							? 'Staged key cancelled.'
+							: 'Signing key ' + response.answer.result + '.',
+				};
 				emit();
 			} catch {
 				if (live()) fail(unavailable);
 			}
 		}
+		const unsubscribe = store.subscribe(() => {
+			if (
+				store.getSnapshot().status !== 'reconnecting' ||
+				isSigningKeyBusy(operation) ||
+				reading ||
+				view.kind === 'forbidden'
+			)
+				return;
+			clearList();
+			view = { kind: 'unavailable', message: unavailable };
+			emit();
+		});
 		connected = { act: perform, refresh: read };
-		emit();
 		void read();
 		return () => {
 			mounted = false;
+			unsubscribe();
 			connected = undefined;
 			stop?.();
 		};
@@ -219,19 +230,20 @@ export function createSigningKeyController(ports: SigningKeyPorts): Controller {
 	};
 }
 
-export default function OrganizationAdminSigningKeys(props: {
+export default function SecuritySigningKeys(props: {
 	readonly store: PersonLinkStore;
 	readonly organizationName: string;
-	readonly authOrigin: string | undefined;
+	readonly onOpenPasskeySetup: () => void;
+	readonly refreshSlot: HTMLElement | null;
+	readonly phoneRefreshSlot: HTMLElement | null;
 	readonly enrolled: boolean;
 }): ReactElement {
-	const { store, organizationName, authOrigin, enrolled } = props;
+	const { store, organizationName, enrolled } = props;
 	const controller = useMemo(
 		() =>
 			createSigningKeyController({
 				store,
 				organizationName,
-				splitOrigin: authOrigin !== undefined,
 				clockNow: Date.now,
 				nextId: mintBrowserUuidV7,
 				confirm: () => confirmWithPasskey(browserPasskeyStepUpPorts()),
@@ -240,34 +252,55 @@ export default function OrganizationAdminSigningKeys(props: {
 					return (): void => window.clearInterval(timer);
 				},
 			}),
-		[store, organizationName, authOrigin],
+		[store, organizationName],
 	);
 	const snapshot = useSyncExternalStore(
 		controller.subscribe,
 		controller.getSnapshot,
 		controller.getSnapshot,
 	);
+	const handleRefresh = (): void => {
+		void controller.refresh();
+	};
+	const refreshProps = {
+		refreshing: snapshot.refreshing,
+		disabled: snapshot.refreshing || isSigningKeyBusy(snapshot.operation),
+		onRefresh: handleRefresh,
+	};
+	const forbidden = snapshot.view.kind === 'forbidden';
+	const needsPasskey =
+		!enrolled ||
+		(snapshot.operation.kind === 'failed' && snapshot.operation.remedy === 'add-passkey');
+
 	return (
-		<KeyLifecyclePanel
-			mode="signing"
-			{...snapshot}
-			authority={
-				enrolled
-					? { kind: 'can_manage' }
-					: {
-							kind: 'read_only',
-							reason:
-								'Enroll a passkey in Security after setting up an authenticator app to manage signing keys.',
-						}
-			}
-			securityHref={(authOrigin ?? '') + '/me'}
-			securityLinkLabel="Open Security"
-			onRefresh={(): void => {
-				void controller.refresh();
-			}}
-			onAction={(action): void => {
-				if (enrolled) void controller.act(action);
-			}}
-		/>
+		<>
+			{!forbidden && props.refreshSlot
+				? createPortal(<TopbarRefreshButton {...refreshProps} />, props.refreshSlot)
+				: null}
+			{!forbidden && props.phoneRefreshSlot
+				? createPortal(<TopbarRefreshButton {...refreshProps} iconOnly />, props.phoneRefreshSlot)
+				: null}
+			<KeyLifecyclePanel
+				mode="signing"
+				syncExplanation="Connected machines and services fetch this public key before switchover so workspace access does not fail."
+				onCopyId={async (id) => navigator.clipboard.writeText(id)}
+				view={snapshot.view}
+				operation={snapshot.operation}
+				authority={
+					enrolled && !forbidden
+						? { kind: 'can_manage' }
+						: {
+								kind: 'read_only',
+								reason:
+									snapshot.view.kind === 'forbidden' ? snapshot.view.message : addPasskeyMessage,
+							}
+				}
+				{...(!forbidden && needsPasskey ? { onOpenPasskeySetup: props.onOpenPasskeySetup } : {})}
+				onRefresh={handleRefresh}
+				onAction={(action): void => {
+					if (enrolled && !forbidden) void controller.act(action);
+				}}
+			/>
+		</>
 	);
 }

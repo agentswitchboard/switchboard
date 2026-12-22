@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { AlertTriangleIcon } from 'lucide-react';
-import { useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import { Alert, AlertTitle, AlertDescription } from './alert';
 import {
@@ -32,6 +32,7 @@ export type DestructiveConfirmDialogBlockedNotice =
 
 export interface DestructiveConfirmDialogProps {
 	readonly open: boolean;
+	readonly openGuardMs?: number | undefined;
 	readonly onOpenChange: (open: boolean) => void;
 	readonly severity?: 'destructive' | 'warning' | undefined;
 	readonly title: string;
@@ -50,12 +51,27 @@ export interface DestructiveConfirmDialogProps {
 	readonly onConfirm: () => void;
 }
 
-function DestructiveConfirmActionButton(props: DestructiveConfirmDialogProps): ReactElement {
+function DestructiveConfirmActionButton(
+	props: DestructiveConfirmDialogProps & { readonly openedAt: number },
+): ReactElement {
 	const consumedRef = useRef(false);
-	const disabled = props.disabled === true;
+	const { open, openedAt, openGuardMs = 150 } = props;
+	const [openGuardReady, setOpenGuardReady] = useState(openGuardMs === 0);
+	const guardRef = useCallback(
+		(button: HTMLButtonElement | null): (() => void) | undefined => {
+			if (!button || !open || openGuardReady) return undefined;
+			// Ref cleanup can run during a single opening. Keep the original deadline.
+			const remaining = Math.max(0, Math.ceil(openedAt + openGuardMs - performance.now()));
+			const timer = window.setTimeout(() => setOpenGuardReady(true), remaining);
+			return (): void => window.clearTimeout(timer);
+		},
+		[open, openedAt, openGuardMs, openGuardReady],
+	);
+	const disabled = props.disabled === true || !openGuardReady;
 	const blocked = props.blockedNotice !== undefined;
 	return (
 		<AlertDialogAction
+			ref={guardRef}
 			type="button"
 			variant={props.severity === 'warning' ? 'warning-solid' : 'destructive-solid'}
 			disabled={disabled || blocked || !props.open}
@@ -73,13 +89,19 @@ function DestructiveConfirmActionButton(props: DestructiveConfirmDialogProps): R
 }
 
 export function DestructiveConfirmDialog(props: DestructiveConfirmDialogProps): ReactElement {
-	const [openState, setOpenState] = useState({ open: props.open, generation: props.open ? 1 : 0 });
+	const cancelButtonRef = useRef<HTMLButtonElement>(null);
+	const [openState, setOpenState] = useState(() => ({
+		open: props.open,
+		openedAt: props.open ? performance.now() : 0,
+		generation: props.open ? 1 : 0,
+	}));
 	// A rejected close must not rearm an action. Only a new opening gets a fresh button.
 	if (props.open !== openState.open) {
-		setOpenState({
+		setOpenState((previous) => ({
 			open: props.open,
-			generation: props.open ? openState.generation + 1 : openState.generation,
-		});
+			openedAt: props.open ? performance.now() : 0,
+			generation: props.open ? previous.generation + 1 : previous.generation,
+		}));
 	}
 	const { target } = props;
 	return (
@@ -90,7 +112,7 @@ export function DestructiveConfirmDialog(props: DestructiveConfirmDialogProps): 
 				props.onOpenChange(nextOpen);
 			}}
 		>
-			<AlertDialogContent>
+			<AlertDialogContent initialFocus={cancelButtonRef}>
 				<div className="flex max-h-96 min-w-0 flex-col gap-3 overflow-y-auto text-sm wrap-anywhere">
 					<AlertDialogHeader>
 						<AlertDialogTitle tone={props.severity ?? 'destructive'}>
@@ -151,8 +173,14 @@ export function DestructiveConfirmDialog(props: DestructiveConfirmDialogProps): 
 					)}
 				</div>
 				<AlertDialogFooter>
-					<AlertDialogCancel>{props.cancelLabel ?? 'Cancel'}</AlertDialogCancel>
-					<DestructiveConfirmActionButton key={openState.generation} {...props} />
+					<AlertDialogCancel ref={cancelButtonRef}>
+						{props.cancelLabel ?? 'Cancel'}
+					</AlertDialogCancel>
+					<DestructiveConfirmActionButton
+						key={openState.generation}
+						openedAt={openState.openedAt}
+						{...props}
+					/>
 				</AlertDialogFooter>
 			</AlertDialogContent>
 		</AlertDialog>

@@ -26,6 +26,7 @@ import {
 	PlusIcon,
 } from 'lucide-react';
 import {
+	useCallback,
 	useRef,
 	type RefObject,
 	type ReactElement,
@@ -41,7 +42,31 @@ import type { AgentLocalMatch } from '#sign-in-core/pages/islands/agent-surface/
 
 import type { AgentPreview } from './agent-ask-transport';
 import { MAX_AGENT_ASK_LENGTH } from './agent-surface-lifecycle';
+import { AgentWorkingGlyph } from './agent-working-glyph';
 import type { PublishedAgentLocation } from './use-agent-location';
+
+const readyInput = {
+	placeholder: 'Ask, or tell me what to fill…',
+	submitAriaLabel: 'Send message',
+	inputDisabled: false,
+} as const;
+export const AGENT_TASK_PHASE_PRESENTATION = {
+	ready: readyInput,
+	interrupted: readyInput,
+	working: { placeholder: 'Waiting for the agent…', submitAriaLabel: 'Stop', inputDisabled: true },
+	committing: { ...readyInput, placeholder: 'Saving…', inputDisabled: true },
+	unconfirmed: { ...readyInput, placeholder: 'Check the result below', inputDisabled: true },
+	'no-longer-available': {
+		...readyInput,
+		placeholder: 'Cancel the draft below',
+		inputDisabled: true,
+	},
+} satisfies Readonly<
+	Record<
+		AgentTask['state']['kind'],
+		{ placeholder: string; submitAriaLabel: string; inputDisabled: boolean }
+	>
+>;
 
 const MATCH_LIST_ID = 'agent-surface-instant-matches';
 
@@ -66,39 +91,44 @@ export function AgentSurfaceAskInput(props: {
 	readonly onSelectMatchIndex: (index: number | null) => void;
 	readonly onChooseMatch: (match: AgentLocalMatch) => void;
 	readonly onSubmitAsk: () => void;
+	readonly onStop: () => void;
 }): ReactElement {
 	const { phase, selectedMatchIndex } = props;
-	const disabled =
-		phase === 'working' ||
-		phase === 'committing' ||
-		phase === 'unconfirmed' ||
-		phase === 'no-longer-available';
-	const matches = disabled ? [] : props.matches;
+	const presentation = AGENT_TASK_PHASE_PRESENTATION[phase];
+	const working = phase === 'working';
+	const matches = presentation.inputDisabled ? [] : props.matches;
 	const selected = selectedMatchIndex === null ? undefined : matches[selectedMatchIndex];
-	const label = selected === undefined ? 'Send message' : `Open ${selected.label}`;
+	const label = selected === undefined ? presentation.submitAriaLabel : `Open ${selected.label}`;
 	const composing = useRef(false);
+	const inputRef = useRef<HTMLInputElement>(null);
+	const restoreFocus = useRef(false);
 	const empty = props.value.trim().length === 0;
+	const disabled = !working && (presentation.inputDisabled || empty);
+	// React detaches the previous ref before the disabled button loses native focus.
+	const actionRef = useCallback(
+		(node: HTMLButtonElement | null) => {
+			if (!node) return undefined;
+			if (disabled && restoreFocus.current) inputRef.current?.focus();
+			restoreFocus.current = false;
+			return (): void => {
+				restoreFocus.current = node === document.activeElement;
+			};
+		},
+		[disabled],
+	);
 	const placeholder =
-		phase === 'working'
-			? 'Waiting for the agent…'
-			: phase === 'unconfirmed'
-				? 'Check the result below'
-				: phase === 'committing'
-					? 'Saving…'
-					: phase === 'no-longer-available'
-						? 'Cancel the draft below'
-						: props.hasDraft
-							? 'Reply, or edit the card directly…'
-							: 'Ask, or tell me what to fill…';
+		!presentation.inputDisabled && props.hasDraft
+			? 'Reply, or edit the card directly…'
+			: presentation.placeholder;
 	const hasMatches = matches.length > 0;
 
 	function submit(): void {
-		if (disabled || empty || composing.current) return;
+		if (presentation.inputDisabled || empty || composing.current) return;
 		if (selected !== undefined) props.onChooseMatch(selected);
 		else props.onSubmitAsk();
 	}
 	function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
-		if (disabled || event.nativeEvent.isComposing || composing.current) return;
+		if (presentation.inputDisabled || event.nativeEvent.isComposing || composing.current) return;
 		if (event.key === 'ArrowDown' && hasMatches) {
 			event.preventDefault();
 			props.onSelectMatchIndex(
@@ -125,6 +155,7 @@ export function AgentSurfaceAskInput(props: {
 				className="flex min-w-0 items-center gap-2 rounded-lg border border-border-strong bg-input p-1 pl-3 focus-within:border-wb-border-selected"
 			>
 				<Input
+					ref={inputRef}
 					disabled={phase === 'unconfirmed' || phase === 'committing'}
 					readOnly={phase === 'working' || phase === 'no-longer-available'}
 					onCompositionStart={() => {
@@ -157,11 +188,25 @@ export function AgentSurfaceAskInput(props: {
 						shape="pill"
 						size="icon-xs"
 						aria-label={label}
-						disabled={disabled || empty}
+						ref={actionRef}
+						phoneHitbox
+						variant={working ? 'secondary' : 'default'}
+						disabled={disabled}
 						onMouseDown={(event) => event.preventDefault()}
-						onClick={submit}
+						onClick={
+							working
+								? (): void => {
+										inputRef.current?.focus();
+										props.onStop();
+									}
+								: submit
+						}
 					>
-						<ArrowUpIcon aria-hidden="true" />
+						{working ? (
+							<SquareIcon className="size-3 fill-current" aria-hidden="true" />
+						) : (
+							<ArrowUpIcon aria-hidden="true" />
+						)}
 					</Button>
 				</IconTooltip>
 			</div>
@@ -318,6 +363,7 @@ export function AgentSurfaceExchange(
 				)
 					return null;
 				const streaming = turn.turnId === props.streamingTurnId;
+				const isLatestTurn = turn.turnId === props.task.turns.at(-1)?.turnId;
 				const replyText = streaming ? props.streamingText : (turn.reply?.text ?? '');
 				return (
 					<MessageScrollerItem key={turn.turnId} messageId={turn.turnId}>
@@ -341,7 +387,22 @@ export function AgentSurfaceExchange(
 										{replyText}
 									</p>
 								) : null}
-								{turn.turnId === props.task.turns.at(-1)?.turnId ? (
+								{streaming &&
+								replyText.length === 0 &&
+								!props.preparingDetails &&
+								!(isLatestTurn && props.sections.length > 0) ? (
+									<p
+										data-agent-thinking=""
+										className="flex items-center gap-2 text-xs text-muted-foreground"
+									>
+										<span data-agent-who="" className="text-xs text-primary-text">
+											Agent
+										</span>
+										<AgentWorkingGlyph />
+										<span>Thinking…</span>
+									</p>
+								) : null}
+								{isLatestTurn ? (
 									<AgentAnswerSections sections={props.sections} callbacks={callbacks} />
 								) : null}
 								{streaming && props.preparingDetails ? (
@@ -376,7 +437,7 @@ export function AgentSurfaceExchange(
 export function AgentSurfaceTaskActions(props: {
 	readonly task: AgentTask;
 	readonly onRetry: () => void;
-	readonly onStop: () => void;
+
 	readonly onCancel: () => void;
 	readonly hasCard: boolean;
 	readonly notice: string | null;
@@ -384,14 +445,7 @@ export function AgentSurfaceTaskActions(props: {
 	readonly onNewTask: () => void;
 }): ReactElement | null {
 	const phase = props.task.state.kind;
-	if (
-		props.hasCard &&
-		!props.notice &&
-		!props.limitReached &&
-		phase !== 'working' &&
-		phase !== 'interrupted'
-	)
-		return null;
+	if (props.hasCard && !props.notice && !props.limitReached && phase !== 'interrupted') return null;
 	return (
 		<div data-agent-task-actions="" className="flex flex-col gap-2">
 			{props.notice ? (
@@ -408,12 +462,6 @@ export function AgentSurfaceTaskActions(props: {
 				</p>
 			) : null}
 			<div className="flex items-center gap-2">
-				{phase === 'working' ? (
-					<Button type="button" variant="secondary" size="sm" onClick={props.onStop}>
-						<SquareIcon className="size-3 fill-current" aria-hidden="true" />
-						<span>Stop</span>
-					</Button>
-				) : null}
 				{phase === 'interrupted' ? (
 					<Button type="button" variant="secondary" size="sm" onClick={props.onRetry}>
 						<RefreshCwIcon className="size-3.5" aria-hidden="true" />

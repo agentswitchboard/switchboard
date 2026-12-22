@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState, type FocusEvent } from 'react';
 
+export const DEFAULT_ARM_GUARD_MS = 180;
+
 export type ArmedTriggerPhase = 'idle' | 'arming' | 'armed';
 
 export interface UseArmedTriggerOptions {

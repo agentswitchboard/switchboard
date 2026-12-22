@@ -1,9 +1,19 @@
+import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
-import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
-import { AlertCircleIcon, CheckIcon, ChevronDownIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
+import {
+	type LucideIcon,
+	ClockIcon,
+	HistoryIcon,
+	AlertCircleIcon,
+	CheckIcon,
+	ChevronDownIcon,
+	ShieldCheckIcon,
+	XIcon,
+} from 'lucide-react';
 import { useId, type ReactElement } from 'react';
 
 import { formatShortId } from './format-short-id';
@@ -36,22 +46,40 @@ export interface WorkspaceJoinRequestsSectionProps {
 	readonly onDecide: (joinRequestId: string, decision: WorkspaceJoinRequestDecision) => void;
 }
 
-function stateBadgeVariant(state: WorkspaceJoinRequestState): NonNullable<BadgeProps['variant']> {
-	switch (state) {
-		case 'pending':
-			return 'warning';
-		case 'approved':
-			return 'positive';
-		case 'declined':
-			return 'destructive';
-		case 'withdrawn':
-		case 'expired':
-		case 'superseded':
-			return 'neutral';
-		default:
-			return state satisfies never;
-	}
-}
+export const WORKSPACE_JOIN_REQUEST_PRESENTATION = {
+	pending: {
+		label: formatWorkspaceJoinRequestState('pending'),
+		variant: 'warning',
+		Icon: ClockIcon,
+	},
+	approved: {
+		label: formatWorkspaceJoinRequestState('approved'),
+		variant: 'positive',
+		Icon: CheckIcon,
+	},
+	declined: {
+		label: formatWorkspaceJoinRequestState('declined'),
+		variant: 'destructive',
+		Icon: XIcon,
+	},
+	withdrawn: {
+		label: formatWorkspaceJoinRequestState('withdrawn'),
+		variant: 'neutral',
+		Icon: HistoryIcon,
+	},
+	expired: {
+		label: formatWorkspaceJoinRequestState('expired'),
+		variant: 'neutral',
+		Icon: ClockIcon,
+	},
+	superseded: {
+		label: formatWorkspaceJoinRequestState('superseded'),
+		variant: 'neutral',
+		Icon: HistoryIcon,
+	},
+} satisfies Readonly<
+	Record<WorkspaceJoinRequestState, { label: string; variant: SemanticTone; Icon: LucideIcon }>
+>;
 
 function JoinRequestItem(props: {
 	readonly request: WorkspaceJoinRequestRow;
@@ -59,6 +87,7 @@ function JoinRequestItem(props: {
 	readonly onDecide: (joinRequestId: string, decision: WorkspaceJoinRequestDecision) => void;
 }): ReactElement {
 	const { request } = props;
+	const { label, variant, Icon } = WORKSPACE_JOIN_REQUEST_PRESENTATION[request.state];
 	const requester = request.requesterLabel ?? formatShortId(request.requesterPersonId);
 	const resolution = describeWorkspaceJoinRequestResolution(request);
 	return (
@@ -78,8 +107,9 @@ function JoinRequestItem(props: {
 						)}
 						{formatWorkspaceRoleLabel(request.requestedRole)}
 					</Badge>
-					<Badge variant={stateBadgeVariant(request.state)}>
-						{formatWorkspaceJoinRequestState(request.state)}
+					<Badge variant={variant}>
+						<Icon className="size-3" aria-hidden="true" />
+						{label}
 					</Badge>
 				</div>
 			</div>

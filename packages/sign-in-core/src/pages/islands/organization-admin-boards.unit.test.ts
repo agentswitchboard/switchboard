@@ -210,7 +210,9 @@ it('keeps the phone Boards view through a failed directory connection without re
 	expect(slot).not.toBeNull();
 	opening.resolve({ kind: 'not-opened' });
 	await vi.waitFor(() =>
-		expect(document.querySelector('#status')?.textContent).toBe('Workspaces are unavailable.'),
+		expect(document.querySelector('#status')?.textContent).toBe(
+			'Workspaces are unavailable. Refresh to try again.',
+		),
 	);
 	expect(document.querySelector('[data-sb-view="boards-inbox"]')).toBe(boards);
 	expect(document.querySelector('[data-workspaces-switch]')).toBe(slot);
@@ -328,7 +330,9 @@ it('keeps a single status for a refused Boards read and hands it to Manage on fi
 	openWorkspaces(central);
 	await vi.waitFor(() => {
 		expect(document.querySelector('[data-sb-view="boards-inbox"]')).not.toBeNull();
-		expect(document.querySelector('#status')?.textContent).toBe('Central refused: unknownCall');
+		expect(document.querySelector('#status')?.textContent).toBe(
+			'Switchboard could not load this information. Refresh to try again.',
+		);
 	});
 	expect(document.querySelectorAll('#status')).toHaveLength(1);
 	expect(document.querySelector('[data-sb-view="workspaces"]')).toBeNull();
@@ -338,7 +342,9 @@ it('keeps a single status for a refused Boards read and hands it to Manage on fi
 	chooseTab('Manage');
 	const panel = await vi.waitFor(() => {
 		const node = document.querySelector('[data-sb-view="workspaces"]');
-		expect(node?.querySelector('#status')?.textContent).toBe('Central refused: unknownCall');
+		expect(node?.querySelector('#status')?.textContent).toBe(
+			'Switchboard could not load this information. Refresh to try again.',
+		);
 		return node;
 	});
 	expect(document.querySelectorAll('#status')).toHaveLength(1);

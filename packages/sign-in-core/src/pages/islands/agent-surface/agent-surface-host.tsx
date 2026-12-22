@@ -501,7 +501,7 @@ function AgentSurfaceHostScope(
 	const hasCard = activeCardKind !== null;
 	const surfaceTitle =
 		activeCardKind === null ? undefined : `Agent · ${cardTitleFor(activeCardKind)}`;
-	const controls = { onStop: exchange.stop, onRetry: exchange.retry, onCancel: cancelTask };
+	const controls = { onRetry: exchange.retry, onCancel: cancelTask };
 	const detailsButtonRef = useRef<HTMLButtonElement | null>(null);
 	const sectionContext = {
 		knownWorkspaces: props.knownWorkspaces ?? [],
@@ -558,6 +558,7 @@ function AgentSurfaceHostScope(
 			}
 			input={
 				<AgentSurfaceAskInput
+					onStop={exchange.stop}
 					value={inputText}
 					hasDraft={hasCard}
 					phase={task?.state.kind ?? 'ready'}

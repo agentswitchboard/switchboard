@@ -1,12 +1,25 @@
-import { expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
 
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 
+import { signedInPersonLink } from './live-switchboard-shell';
 import {
+	renderOrganizationAdminIsland,
 	mergeBoardWorkspaces,
 	mergeKnownWorkspaces,
 	mergePartialKnownWorkspaces,
 } from './organization-admin-island';
+import {
+	firstOperationId,
+	organizationId,
+	scriptedCentral,
+} from './organization-admin-test-harness';
+import { signInIslandStateSchema, signedInAppStateSchema } from './sign-in-island-state';
+import { createSignedInApp } from './signed-in-app-factory';
 
 const first: OrganizationWorkspace = {
 	workspaceId: '019a3dce-2000-7000-8000-0000000000a1',
@@ -73,3 +86,92 @@ it('G7: a 200-row partial publish keeps a complete 201-row directory, allowing o
 	if (!removedId) throw new Error('Missing first workspace');
 	expect(mergePartialKnownWorkspaces(complete, partial, new Set([removedId]))).toHaveLength(200);
 });
+
+it.each(['standalone', 'hosted', 'router'])(
+	'redirects the legacy signing tab from %s without loading Workspaces',
+	async (mode) => {
+		const url = '/organization-admin?tab=signing-keys';
+		const authOrigin = 'https://auth.example.invalid';
+		const organization = { organizationId, organizationName: 'Research', role: 'owner' } as const;
+		const navigation = {
+			activeOrganization: organization,
+			choices: [organization],
+			destinations: ['/me'],
+			showOrganizationAdmin: true,
+		};
+		const context = { kind: 'organization-admin', operationId: firstOperationId } as const;
+		const initialState = signedInAppStateSchema.parse({
+			kind: 'signed-in-app',
+			centralWebSocketOrigin: null,
+			navigation: { ...navigation, page: '/organization-admin' },
+			initialRouteContext: context,
+			...(mode === 'hosted' ? { authOrigin } : {}),
+		});
+		const central = scriptedCentral({
+			reply: () => ({
+				kind: 'answer',
+				body: { result: 'listed', keys: [], nowMs: 1000, stageIntervalMs: 600000, retireSkewMs: 0 },
+			}),
+		});
+		vi.spyOn(signedInPersonLink, 'openPersonLink').mockImplementation(central.ports.openPersonLink);
+		const assign = vi.fn();
+		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+		vi.stubGlobal('scrollTo', vi.fn());
+		window.history.replaceState(null, '', url);
+		if (mode !== 'router') vi.stubGlobal('location', { search: '?tab=signing-keys', assign });
+		const requests: string[] = [];
+		vi.stubGlobal('fetch', async (input: string) => {
+			requests.push(input);
+			return Response.json({
+				kind: 'signed-in-app',
+				centralWebSocketOrigin: null,
+				navigation: { ...navigation, page: '/me' },
+			});
+		});
+		const history = createMemoryHistory({ initialEntries: [url] });
+		const app = mode === 'router' ? createSignedInApp({ initialState, history }) : null;
+		const root = createRoot(document.body.appendChild(document.createElement('div')));
+		try {
+			await act(async () =>
+				root.render(
+					app
+						? createElement(RouterProvider, { router: app.router })
+						: renderOrganizationAdminIsland(
+								mode === 'standalone'
+									? signInIslandStateSchema.parse({
+											...context,
+											organizationId,
+											organizationName: 'Research',
+											showPeopleLink: false,
+										})
+									: initialState,
+							),
+				),
+			);
+			if (app) {
+				await vi.waitFor(() => expect(history.location.href).toBe('/me?tab=signing-keys'));
+				expect(requests.filter((input) => input.includes('signed-in-route-context'))).toHaveLength(
+					1,
+				);
+				await vi.waitFor(() =>
+					expect(central.sent.map((entry) => entry.call)).toEqual([
+						'organizationTicketSigningKeys',
+					]),
+				);
+			} else {
+				expect(assign).toHaveBeenCalledExactlyOnceWith(
+					(mode === 'hosted' ? authOrigin : '') + '/me?tab=signing-keys',
+				);
+				expect(central.sent).toEqual([]);
+			}
+		} finally {
+			await act(async () => root.unmount());
+			app?.dispose();
+			history.destroy();
+			vi.restoreAllMocks();
+			vi.unstubAllGlobals();
+			window.history.replaceState(null, '', '/');
+			document.body.replaceChildren();
+		}
+	},
+);

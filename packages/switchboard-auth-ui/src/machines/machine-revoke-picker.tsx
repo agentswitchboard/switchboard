@@ -320,7 +320,7 @@ export function MachineRevokePicker(props: MachineRevokePickerProps): ReactEleme
 						size="sm"
 						disabled={!target}
 						pending={operation.kind === 'revoking'}
-						armDelayMs={props.armDelayMs ?? 500}
+						{...(props.armDelayMs === undefined ? {} : { armDelayMs: props.armDelayMs })}
 						onConfirm={(): void => {
 							if (target) setConfirming(target);
 						}}

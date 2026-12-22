@@ -7,6 +7,7 @@ import {
 } from '@agent-collaboration/switchboard-auth-ui/boards';
 import { MachinesPanel } from '@agent-collaboration/switchboard-auth-ui/machines';
 import {
+	AgentSurfaceFrame,
 	CeremonyFrame,
 	FilterBar,
 	Input,
@@ -47,7 +48,7 @@ const phones = [
 	{ width: 360, height: 800 },
 ];
 const controlsViewports = [
-	{ width: 390, height: 844, phone: true },
+	...phones.map((viewport) => ({ ...viewport, phone: true })),
 	{ width: 1440, height: 900, phone: false },
 ];
 const shellProps = {
@@ -150,6 +151,7 @@ it.each(controlsViewports)(
 					onSelectMatchIndex: vi.fn(),
 					onChooseMatch: vi.fn(),
 					onSubmitAsk: vi.fn(),
+					onStop: vi.fn(),
 				}),
 				createElement(MachinesPanel, {
 					authority: { kind: 'can_manage' },
@@ -207,7 +209,16 @@ it.each(controlsViewports)(
 				cell.textContent?.trim(),
 			),
 		).toEqual(['Name', 'Email', 'Role']);
-		const rows = members.element().querySelectorAll('tbody tr');
+		const table = members.element();
+		expect(table.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+		if (phone) {
+			const send = requiredElement('[data-agent-ask-row] button');
+			const rect = send.getBoundingClientRect();
+			const targetWidth = Number.parseFloat(getComputedStyle(send, '::after').minWidth);
+			expect(targetWidth).toBeGreaterThanOrEqual(44);
+			expect(rect.left + rect.width / 2 + targetWidth / 2).toBeLessThanOrEqual(window.innerWidth);
+		}
+		const rows = table.querySelectorAll('tbody tr');
 		expect(
 			Array.from(rows, (row) =>
 				Array.from(row.querySelectorAll('td'), (cell) => cell.textContent?.trim()),
@@ -684,5 +695,75 @@ it.each(phones)(
 			expect(Math.abs(overlay.left - (width - overlay.right))).toBeLessThanOrEqual(1);
 		}
 		expectPageFits();
+	},
+);
+
+it.each(['responsive', 'phone', 'full-bleed', 'workbench'] as const)(
+	'centres the %s phone connector on the command trigger and hides it under a banner',
+	async (mode) => {
+		await page.viewport(390, 844);
+		const pane = createElement(AgentSurfaceFrame, {
+			location: 'pane',
+			openness: 'open',
+			forcedTier: 'phone',
+			floatingOrigin: null,
+			foldedLine: 'Ask Switchboard',
+			input: createElement('input', { 'aria-label': 'Ask the agent' }),
+			exchange: null,
+			card: null,
+			announcement: null,
+			onOpen: vi.fn(),
+			onFold: vi.fn(),
+			onMove: vi.fn(),
+			onFloatingOriginChange: vi.fn(),
+			skipOpenAnimation: true,
+		});
+		const workbench = mode === 'workbench';
+		const shell = (banner: string): ReactElement =>
+			createElement(
+				SwitchboardShell,
+				{
+					...shellProps,
+					...(mode === 'responsive' ? {} : { isPhone: true }),
+					fullBleed: workbench || mode === 'full-bleed',
+					agentOpen: true,
+					onOpenCommandBar: vi.fn(),
+					banner: createElement(
+						'div',
+						{ 'data-sb-shell-banner': '', role: 'status', className: 'empty:hidden' },
+						banner || null,
+					),
+					...(workbench ? {} : { agentPaneSlot: pane }),
+				},
+				workbench
+					? createElement(
+							'div',
+							{ 'data-wb-pane-slot': '', className: 'mx-wb-gap mt-wb-gap' },
+							pane,
+						)
+					: null,
+			);
+		mount(shell(''));
+		const trigger = requiredElement(
+			'[data-sb-top-bar="phone"] [data-sb-agent-trigger]',
+		).getBoundingClientRect();
+		const surface = requiredElement('[data-agent-surface]');
+		const bounds = surface.getBoundingClientRect();
+		const stem = getComputedStyle(surface, '::before');
+		expect(stem.display).not.toBe('none');
+		expect(stem.width).toBe('10px');
+		expect(getComputedStyle(surface).borderTopRightRadius).toBe('6px');
+		expect(getComputedStyle(surface).animationName).toBe('none');
+		expect(stem.animationName).toBe('none');
+		const center =
+			bounds.right -
+			Number.parseFloat(getComputedStyle(surface).borderRightWidth) -
+			Number.parseFloat(stem.right) -
+			Number.parseFloat(stem.width) / 2;
+		expect(Math.abs(center - (trigger.left + trigger.width / 2))).toBeLessThanOrEqual(3);
+		const top = requiredElement('[data-sb-top-bar="phone"]').getBoundingClientRect().bottom;
+		expect(Math.abs(bounds.top - top - Number.parseFloat(stem.height))).toBeLessThanOrEqual(2);
+		flushSync(() => root?.render(shell('Offline')));
+		expect(getComputedStyle(surface, '::before').display).toBe('none');
 	},
 );

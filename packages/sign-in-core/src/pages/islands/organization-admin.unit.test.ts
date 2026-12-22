@@ -193,12 +193,12 @@ it.each([
 	{
 		name: 'the link refuses the call',
 		reply: { kind: 'refuse', reason: { kind: 'wrongTarget' } },
-		words: 'Central refused: wrongTarget',
+		words: 'Switchboard could not load this information. Refresh to try again.',
 	},
 	{
 		name: 'central closes the link for a new token',
 		reply: { kind: 'close', code: personLinkReconnectCloseCode },
-		words: 'Change records are unavailable.',
+		words: 'Change records are unavailable. Refresh to try again.',
 	},
 ] satisfies readonly {
 	readonly name: string;
@@ -232,7 +232,7 @@ it('says central is unavailable when no person link opens, and sends nothing', a
 	await until('the create settled', () => status() !== '' && status() !== loadWords);
 
 	// Assert
-	expect(loadWords).toBe('Change records are unavailable.');
+	expect(loadWords).toBe('Change records are unavailable. Refresh to try again.');
 	expect(status()).toBe('Central is unavailable. Try again.');
 	expect(central.sent).toEqual([]);
 });
@@ -380,7 +380,7 @@ it.each([
 
 		// Assert: not reported as a name collision, and the same operation goes again.
 		expect(words).toBe(
-			'Central could not confirm whether this request already created the workspace. Try again; it will not create two.',
+			'Switchboard could not confirm whether the workspace was created. Try again. You will not create a duplicate.',
 		);
 		expect(central.reloads()).toBe(0);
 		expect(creates(central).map((sent) => sent.body['operationId'])).toEqual([
@@ -469,7 +469,7 @@ it('retries only once: a second secondFactorRequired is reported, not confirmed 
 	await until('the create settled', () => status() !== '');
 
 	// Assert
-	expect(status()).toBe('Central refused: secondFactorRequired');
+	expect(status()).toBe('Confirm your identity in Switchboard and try again.');
 	expect(creates(central)).toHaveLength(2);
 	expect(central.verified).toHaveLength(1);
 	expect(document.getElementById('step-up')).toBeNull();

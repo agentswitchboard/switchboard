@@ -140,7 +140,7 @@ export function ApprovalsWorkbenchContextPane(
 				{earlier.length === 0 ? (
 					<p className="text-faint-foreground">
 						{props.historyUnavailable === true
-							? 'History unavailable.'
+							? 'History unavailable. Refresh to try again.'
 							: 'No related decisions found.'}
 					</p>
 				) : (

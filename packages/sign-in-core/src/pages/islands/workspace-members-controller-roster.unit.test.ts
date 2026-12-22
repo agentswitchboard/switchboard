@@ -147,7 +147,7 @@ describe('workspace members controller: a failed roster read is never an empty r
 		{
 			failure: 'no answer',
 			outcome: { kind: 'unavailable' } as const,
-			words: 'Central is unavailable. Try again.',
+			words: 'Switchboard is unavailable. Try again.',
 		},
 		{
 			failure: 'a notPermitted refusal',

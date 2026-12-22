@@ -99,7 +99,7 @@ function RetryOperation({
 	view,
 	authority,
 	operation,
-	armDelayMs = 500,
+	armDelayMs,
 	onInitialize,
 	onRotate,
 	onRewrap,
@@ -117,7 +117,7 @@ function RetryOperation({
 					icon={<RefreshCwIcon className="size-3.5" aria-hidden="true" />}
 					armedLabel="Confirm initialize"
 					confirmedLabel="Initialized"
-					armDelayMs={armDelayMs}
+					{...(armDelayMs === undefined ? {} : { armDelayMs })}
 					onConfirm={onInitialize}
 				/>
 			);
@@ -134,7 +134,7 @@ function RetryOperation({
 					label="Retry"
 					operation={operation}
 					disabled={false}
-					armDelayMs={armDelayMs}
+					{...(armDelayMs === undefined ? {} : { armDelayMs })}
 					onRotate={onRotate}
 				/>
 			);
@@ -170,7 +170,7 @@ function RetryOperation({
 			return (
 				<RetireGenerationButton
 					generation={generation}
-					armDelayMs={armDelayMs}
+					{...(armDelayMs === undefined ? {} : { armDelayMs })}
 					label="Retry"
 					onRetire={onRetire}
 				/>
@@ -220,7 +220,7 @@ function KeyLifecycleContent(props: EncryptionKeyLifecyclePanelProps): ReactElem
 		view,
 		authority,
 		operation = idleKeyOperation,
-		armDelayMs = 500,
+		armDelayMs,
 		onInitialize,
 		onRotate,
 		onRefresh,
@@ -285,11 +285,12 @@ function KeyLifecycleContent(props: EncryptionKeyLifecyclePanelProps): ReactElem
 							<div>
 								<ArmedActionButton
 									label="Initialize key"
+									armedIcon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
 									icon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
 									armedLabel="Confirm initialize"
 									pendingLabel="Initializing…"
 									confirmedLabel="Initialized"
-									armDelayMs={armDelayMs}
+									{...(armDelayMs === undefined ? {} : { armDelayMs })}
 									disabled={
 										authority.kind !== 'can_manage' ||
 										isKeyLifecycleBusy(operation) ||
@@ -312,7 +313,7 @@ function KeyLifecycleContent(props: EncryptionKeyLifecyclePanelProps): ReactElem
 						summary={summary}
 						authority={authority}
 						operation={operation}
-						armDelayMs={armDelayMs}
+						{...(armDelayMs === undefined ? {} : { armDelayMs })}
 						onRefresh={onRefresh}
 						onRotate={onRotate}
 					/>
@@ -335,7 +336,7 @@ function KeyLifecycleContent(props: EncryptionKeyLifecyclePanelProps): ReactElem
 											activeGenerationId={summary.activeGenerationId}
 											authority={authority}
 											operation={operation}
-											armDelayMs={armDelayMs}
+											{...(armDelayMs === undefined ? {} : { armDelayMs })}
 											onRewrap={onRewrap}
 											onRetire={onRetire}
 										/>

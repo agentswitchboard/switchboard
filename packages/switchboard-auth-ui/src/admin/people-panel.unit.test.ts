@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { armWithRapidPresses, pressAfterDialogEntrance } from '../confirmation-test-harness';
 import { PeoplePanel } from './people-panel';
 
 afterEach(cleanup);
@@ -30,7 +32,9 @@ it('distinguishes failed loads from empty results and retries only the chosen li
 	expect(members.classList.contains('bg-destructive-tint')).toBe(true);
 	expect(invitations.classList.contains('bg-warning-tint')).toBe(true);
 	expect(within(members).getByText('Members failed.')).toBeTruthy();
-	expect(within(invitations).getByText('Invitations unavailable.')).toBeTruthy();
+	expect(
+		within(invitations).getByText('Invitations unavailable. Refresh to try again.'),
+	).toBeTruthy();
 	expect(container.textContent).not.toMatch(/No members|No pending invitations/u);
 	fireEvent.click(within(members).getByRole('button', { name: 'Retry' }));
 	expect(onRetryMembers).toHaveBeenCalledOnce();
@@ -63,14 +67,14 @@ it('keeps the exact member removal message on the matching alert or status', ():
 	expect(success.classList.contains('bg-positive-tint')).toBe(true);
 });
 
-it('requires arming and consent without triggering a lookup on the member row', (): void => {
+it('requires arming and consent without triggering a lookup on the member row', async (): Promise<void> => {
 	const onConfirmRemoveMember = vi.fn();
 	const onLookupEmail = vi.fn();
 	const email = 'member@example.invalid';
 	const props = {
 		members: [{ id: 'member', name: 'Robin', email, roleLabel: 'Member', removable: true }],
 		organizationName: 'Research',
-		armDelayMs: 0,
+
 		onConfirmRemoveMember,
 		onLookupEmail,
 	};
@@ -78,10 +82,11 @@ it('requires arming and consent without triggering a lookup on the member row', 
 	const trigger = screen.getByRole('button', { name: `Remove ${email}` });
 	expect(trigger.classList).not.toContain('h-auto');
 	const open = (): void => {
-		fireEvent.click(trigger);
+		armWithRapidPresses(trigger);
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		const armed = screen.getByRole('button', { name: 'Confirm remove' });
-		expect(armed.classList).toContain('whitespace-normal');
+		expect(armed.textContent).toBe('');
+		expect(armed.title).toBe('Confirm remove');
 		fireEvent.click(armed);
 		expect(
 			screen.getByRole('alertdialog', { name: 'Remove Robin from Research?' }).textContent,
@@ -91,7 +96,7 @@ it('requires arming and consent without triggering a lookup on the member row', 
 	fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 	open();
 	expect(onConfirmRemoveMember).not.toHaveBeenCalled();
-	fireEvent.click(screen.getByRole('button', { name: 'Remove member' }));
+	await pressAfterDialogEntrance(screen.getByRole('button', { name: 'Remove member' }));
 	expect(onConfirmRemoveMember).toHaveBeenCalledExactlyOnceWith(email);
 	expect(onLookupEmail).not.toHaveBeenCalled();
 	rerender(createElement(PeoplePanel, { ...props, removal: { kind: 'removing', email } }));

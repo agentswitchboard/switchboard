@@ -1,23 +1,12 @@
-import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
-import {
-	CheckCircle2Icon,
-	CheckIcon,
-	ClockIcon,
-	HelpCircleIcon,
-	LayersIcon,
-	SendIcon,
-	SquareIcon,
-	XCircleIcon,
-	XIcon,
-} from 'lucide-react';
+import { CheckIcon, HelpCircleIcon, LayersIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
-	approvalOutcomeLabel,
 	decidedWorkspaceLabelClass,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
@@ -28,9 +17,9 @@ import {
 	multiChoiceSelectionBounds,
 	readMultiChoiceAnswer,
 	type ApprovalRequestRecord,
-	type ApprovalRequestStatus,
 	type QuestionField,
 } from './approval-schema';
+import { requestPresentation } from './approval-status-presentation';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 
 type ProviderQuestionRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }>;
@@ -77,27 +66,6 @@ export function isQuestionNumberSpelling(value: string): boolean {
 
 function assertNever(value: never): never {
 	throw new Error(`Unhandled provider question variant: ${JSON.stringify(value)}`);
-}
-
-function formatQuestionStatusVariant(
-	status: ApprovalRequestStatus,
-): NonNullable<BadgeProps['variant']> {
-	switch (status) {
-		case 'waiting':
-			return 'warning';
-		case 'decided':
-			return 'positive';
-		case 'denied':
-		case 'declined':
-		case 'aborted':
-			return 'destructive';
-		case 'expired':
-		case 'timedOut':
-		case 'cancelled':
-			return 'neutral';
-		default:
-			return assertNever(status);
-	}
 }
 
 /** Whether a field's current answer is absent, usable, or present but not sendable. */
@@ -269,7 +237,8 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 	);
 	const pane = props.surface === 'pane';
 	const settled = isTerminal && confirmation.confirmedAction === undefined;
-	const outcomeLabel = approvalOutcomeLabel(request);
+	const appearance = requestPresentation(request);
+	const outcomeLabel = appearance.label;
 	const statusText = isTerminal ? outcomeLabel : 'Question';
 
 	const setAnswer = (fieldId: number, value: string): void => {
@@ -385,17 +354,8 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 		}
 	}
 
-	const statusVariant =
-		statusText === 'Declined' || statusText === 'Aborted'
-			? 'destructive'
-			: formatQuestionStatusVariant(request.status);
-	const StatusIcon = !isTerminal
-		? HelpCircleIcon
-		: statusVariant === 'positive'
-			? CheckCircle2Icon
-			: statusVariant === 'destructive'
-				? XCircleIcon
-				: ClockIcon;
+	const statusVariant = appearance.variant;
+	const StatusIcon = isTerminal ? appearance.Icon : HelpCircleIcon;
 	const statusBadge = (
 		<Badge variant={statusVariant}>
 			<StatusIcon className="size-3.5" aria-hidden="true" />
@@ -421,6 +381,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 				decided={
 					isTerminal
 						? {
+								appearance,
 								outcomeLabel,
 								status: statusBadge,
 								workspace:

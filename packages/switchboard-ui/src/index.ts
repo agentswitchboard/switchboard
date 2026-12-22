@@ -229,3 +229,4 @@ export {
 	type ToastOptions,
 	type ToastTone,
 } from './ui/toast';
+export { TopbarRefreshButton, type TopbarRefreshButtonProps } from './shell/topbar-refresh-button';

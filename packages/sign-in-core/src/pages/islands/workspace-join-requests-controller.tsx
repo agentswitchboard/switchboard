@@ -88,7 +88,7 @@ function withBusy(
 	else next.delete(joinRequestId);
 	return next;
 }
-const unavailableWords = 'Central is unavailable. Try again.';
+const unavailableWords = 'Switchboard is unavailable. Try again.';
 const notConfirmedWords = 'Not confirmed; nothing was changed.';
 
 /**

@@ -411,9 +411,10 @@ it('withholds empty copy while loading and shows zero counts after a successful 
 		'[data-wb-pane="list"] [aria-label="Loading approvals"][aria-busy="true"]',
 	);
 	expect(loading?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3);
-	expect(document.querySelector('[data-approvals-stack] p[role="status"]')?.textContent).toContain(
-		'Loading approvals…',
-	);
+	expect(
+		document.querySelector('[data-approvals-stack] [role="status"]:has([data-slot="skeleton"])')
+			?.textContent,
+	).toContain('Loading approvals…');
 	expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
 	expect(document.body.textContent).not.toContain('Agent tool requests and questions');
 	await React.act(async () => {

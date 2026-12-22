@@ -185,10 +185,10 @@ describe('WorkspaceJoinRequestsSection', () => {
 
 	it('shows a failed listing as an error, never as an empty list', () => {
 		const failed = renderSection(
-			sectionProps({ requests: [], loadError: 'Central is unavailable. Try again.' }),
+			sectionProps({ requests: [], loadError: 'Switchboard is unavailable. Try again.' }),
 		);
 		expect(failed.querySelector('[data-sb-join-requests-load-error]')?.textContent).toBe(
-			'Join requests could not be loaded. Central is unavailable. Try again.',
+			'Join requests could not be loaded. Switchboard is unavailable. Try again.',
 		);
 		expect(within(failed).queryByText('No join requests.')).toBeNull();
 		cleanup();

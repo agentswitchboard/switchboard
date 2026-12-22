@@ -29,6 +29,15 @@ interface DestinationEntry {
 	readonly terms: readonly string[];
 }
 
+const SECURITY_SUB_DESTINATIONS = [
+	{
+		matchId: 'security-signing-keys',
+		label: 'Organization signing keys',
+		href: '/me?tab=signing-keys',
+		terms: ['signing keys', 'organization keys', 'rotate key'],
+	},
+];
+
 const DESTINATION_ENTRIES: readonly DestinationEntry[] = [
 	{
 		destination: 'approvals',
@@ -80,7 +89,7 @@ function availableDestinations(navigation: SignedInNavigationState): readonly De
 	});
 }
 
-function destinationMatchesQuery(entry: DestinationEntry, query: string): boolean {
+function destinationMatchesQuery(entry: Pick<DestinationEntry, 'terms'>, query: string): boolean {
 	return entry.terms.some(
 		(term) => term.startsWith(query) || term.split(' ').some((word) => word.startsWith(query)),
 	);
@@ -126,6 +135,12 @@ export function matchAgentLocalHits(
 	}
 
 	if (context.navigation.showOrganizationAdmin && query.length >= MIN_PREFIX_LENGTH) {
+		if (context.navigation.destinations.includes('/me')) {
+			for (const entry of SECURITY_SUB_DESTINATIONS) {
+				if (destinationMatchesQuery(entry, query))
+					matches.push({ matchId: entry.matchId, label: entry.label, href: entry.href });
+			}
+		}
 		for (const workspace of context.knownWorkspaces) {
 			if (!workspace.name.toLowerCase().includes(query)) continue;
 			matches.push({

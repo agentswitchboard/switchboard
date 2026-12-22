@@ -23,7 +23,12 @@ import {
 } from '#sign-in-core/pages/islands/linked-accounts';
 
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
-import { useConfirmationQueue, useMountedRef, createIslandStore } from './island-subscriptions';
+import {
+	useConfirmationQueue,
+	useMountedRef,
+	createIslandStore,
+	usePublishedValue,
+} from './island-subscriptions';
 import { postSignOut, SessionContext } from './signed-in-session';
 
 const FactorSetupView = lazy(async () => ({
@@ -110,7 +115,11 @@ function createPasskeyListing(
 					onChanged?.(items);
 				} catch {
 					if (read === generation)
-						publish({ items, loading: false, error: 'Passkeys are unavailable.' });
+						publish({
+							items,
+							loading: false,
+							error: 'Passkeys are unavailable. Refresh to try again.',
+						});
 				}
 			};
 			void refresh();
@@ -128,6 +137,7 @@ export function LiveSecurityView(props: {
 	readonly linkedAccountsPorts: LinkedAccountsPorts;
 	readonly onPasskeysChanged?: (passkeys: readonly PasskeyListItem[]) => void;
 	readonly refreshVersion?: number;
+	readonly onRefreshingChange?: (loading: boolean) => void;
 }): ReactElement {
 	const [passkeyBusy, setPasskeyBusy] = useState(false);
 	const [passkeyError, setPasskeyError] = useState<string | null>(null);
@@ -194,6 +204,7 @@ export function LiveSecurityView(props: {
 		loading: passkeysLoading,
 		error: passkeyListError,
 	} = useSyncExternalStore(listing.subscribe, listing.getSnapshot, listing.getSnapshot);
+	usePublishedValue(passkeysLoading, props.onRefreshingChange);
 	const reloadPasskeys = listing.reload;
 
 	async function postFactorWithStepUp(path: string, body: unknown): Promise<Response | null> {
@@ -307,7 +318,7 @@ export function LiveSecurityView(props: {
 			}
 			const parsed = factorEnrollmentReplySchema.safeParse(await response.json());
 			if (!parsed.success) {
-				setFactorStatus('Authenticator setup is unavailable.');
+				setFactorStatus('Authenticator setup is unavailable. Reload the page and try again.');
 				return;
 			}
 			const secret = new URL(parsed.data.totpURI).searchParams.get('secret') ?? '';
@@ -320,7 +331,8 @@ export function LiveSecurityView(props: {
 				error: null,
 			});
 		} catch {
-			if (mounted.current) setFactorStatus('Authenticator setup is unavailable.');
+			if (mounted.current)
+				setFactorStatus('Authenticator setup is unavailable. Reload the page and try again.');
 		}
 	}
 
@@ -374,7 +386,8 @@ export function LiveSecurityView(props: {
 			setTotpStatus('unenrolled');
 			toast.success('Authenticator app removed');
 		} catch {
-			if (mounted.current) setFactorStatus('Authenticator removal is unavailable.');
+			if (mounted.current)
+				setFactorStatus('Authenticator removal is unavailable. Reload the page and try again.');
 		}
 	}
 
@@ -394,12 +407,13 @@ export function LiveSecurityView(props: {
 			}
 			const parsed = backupCodesReplySchema.safeParse(await response.json());
 			if (!parsed.success) {
-				setFactorStatus('Recovery codes unavailable.');
+				setFactorStatus('Recovery codes unavailable. Reload the page and try again.');
 				return;
 			}
 			setFactorModal({ kind: 'recovery-codes', codes: parsed.data.backupCodes });
 		} catch {
-			if (mounted.current) setFactorStatus('Recovery codes unavailable.');
+			if (mounted.current)
+				setFactorStatus('Recovery codes unavailable. Reload the page and try again.');
 		}
 	}
 

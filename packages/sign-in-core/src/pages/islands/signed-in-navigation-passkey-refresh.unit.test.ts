@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import type { PasskeyListItem } from '@agent-collaboration/switchboard-auth-ui';
 import {
 	ComposerTaskRequestSchema,
@@ -231,7 +232,7 @@ describe('SignedInNavigation /me passkey refresh after agent removal (F6)', () =
 			if (failsOnce) {
 				await vi.waitFor(() =>
 					expect(document.querySelector(passkeyList)?.textContent).toContain(
-						'Passkeys are unavailable.',
+						'Passkeys are unavailable. Refresh to try again.',
 					),
 				);
 			}

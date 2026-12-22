@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import { createAgentTaskMemory } from '@agent-collaboration/switchboard-genui';
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
@@ -11,6 +12,7 @@ import {
 	AgentSurfaceHostHarness,
 	createScriptedTransport,
 } from './agent-surface-host-test-harness';
+import { AGENT_TASK_PHASE_PRESENTATION, AgentSurfaceAskInput } from './agent-surface-panels';
 
 function mountDraftHost(): {
 	readonly root: ReturnType<typeof createRoot>;
@@ -138,8 +140,16 @@ it('keeps a full task on cancel and discards its conversation and draft only on 
 			},
 		});
 		expect(input.value).toBe('One more change');
-		click('New task');
-		click('Discard draft');
+		vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+		try {
+			click('New task');
+			flushSync(() => {
+				vi.advanceTimersByTime(150);
+			});
+			click('Discard draft');
+		} finally {
+			vi.useRealTimers();
+		}
 		expect(taskMemory.read(personId, organizationId)).toEqual({
 			kind: 'ended',
 			taskId: record.task.taskId,
@@ -154,3 +164,78 @@ it('keeps a full task on cancel and discards its conversation and draft only on 
 		container.remove();
 	}
 });
+
+it('offers Stop only while working and describes every unavailable input', () => {
+	const phases = AGENT_TASK_PHASE_PRESENTATION;
+	expect(
+		Object.entries(phases)
+			.filter(([, value]) => value.submitAriaLabel === 'Stop')
+			.map(([phase]) => phase),
+	).toEqual(['working']);
+	expect(phases.ready.inputDisabled).toBe(false);
+	expect(phases.interrupted.inputDisabled).toBe(false);
+	expect(phases.working).toMatchObject({
+		inputDisabled: true,
+		placeholder: 'Waiting for the agent…',
+	});
+	expect(phases.committing).toMatchObject({ inputDisabled: true, placeholder: 'Saving…' });
+	expect(phases.unconfirmed).toMatchObject({
+		inputDisabled: true,
+		placeholder: 'Check the result below',
+	});
+	expect(phases['no-longer-available']).toMatchObject({
+		inputDisabled: true,
+		placeholder: 'Cancel the draft below',
+	});
+});
+
+it.each(['stop', 'settle'])(
+	'returns focused Stop to the ask field on %s without sending again',
+	(ending) => {
+		const host = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(host);
+		const onStop = vi.fn();
+		const onSubmitAsk = vi.fn();
+		function render(phase: 'working' | 'ready'): void {
+			flushSync(() =>
+				root.render(
+					createElement(AgentSurfaceAskInput, {
+						phase,
+						hasDraft: false,
+						value: '',
+						matches: [],
+						selectedMatchIndex: null,
+						onValueChange: vi.fn(),
+						onSelectMatchIndex: vi.fn(),
+						onChooseMatch: vi.fn(),
+						onSubmitAsk,
+						onStop,
+					}),
+				),
+			);
+		}
+		try {
+			render('working');
+			const stop = host.querySelector('button');
+			const input = host.querySelector('input');
+			if (!stop || !input) throw new Error('Missing ask controls');
+			expect(stop.getAttribute('aria-label')).toBe('Stop');
+			expect(stop.disabled).toBe(false);
+			stop.focus();
+			expect(document.activeElement).toBe(stop);
+			if (ending === 'stop') {
+				flushSync(() => stop.click());
+				expect(document.activeElement).toBe(input);
+			}
+			render('ready');
+			expect(document.activeElement).toBe(input);
+			expect(stop.getAttribute('aria-label')).toBe('Send message');
+			expect(stop.disabled).toBe(true);
+			expect(onStop).toHaveBeenCalledTimes(ending === 'stop' ? 1 : 0);
+			expect(onSubmitAsk).not.toHaveBeenCalled();
+		} finally {
+			root.unmount();
+			host.remove();
+		}
+	},
+);

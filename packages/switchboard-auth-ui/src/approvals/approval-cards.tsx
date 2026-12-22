@@ -1,4 +1,4 @@
-import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import {
@@ -8,7 +8,6 @@ import {
 	DropdownMenuTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/dropdown-menu';
 import {
-	CheckCircle2Icon,
 	CheckIcon,
 	ChevronDownIcon,
 	ClockIcon,
@@ -16,7 +15,6 @@ import {
 	ShieldAlertIcon,
 	SquareIcon,
 	TerminalIcon,
-	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
@@ -24,7 +22,6 @@ import { useState, type ReactElement } from 'react';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
-	approvalOutcomeLabel,
 	decidedWorkspaceLabelClass,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
@@ -37,39 +34,14 @@ import {
 	formatOptionLifetime,
 	isTerminalApprovalStatus,
 	type ApprovalRequestRecord,
-	type ApprovalRequestStatus,
 	type OptionEffect,
 	type OptionLifetime,
 	type RetainedOptionStorage,
 } from './approval-schema';
+import { requestPresentation } from './approval-status-presentation';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 
 type ProviderApprovalRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }>;
-
-function assertNever(value: never): never {
-	throw new Error(`Unhandled approval status: ${JSON.stringify(value)}`);
-}
-
-function formatApprovalStatusVariant(
-	status: ApprovalRequestStatus,
-): NonNullable<BadgeProps['variant']> {
-	switch (status) {
-		case 'waiting':
-			return 'warning';
-		case 'decided':
-			return 'positive';
-		case 'denied':
-		case 'declined':
-		case 'aborted':
-			return 'destructive';
-		case 'expired':
-		case 'timedOut':
-		case 'cancelled':
-			return 'neutral';
-		default:
-			return assertNever(status);
-	}
-}
 
 export interface ProviderApprovalCardProps extends ApprovalDetailsInteraction {
 	readonly request: ProviderApprovalRecord;
@@ -97,7 +69,8 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 
 	const pane = props.surface === 'pane';
 	const settled = isTerminal && confirmation.confirmedAction === undefined;
-	const outcomeLabel = approvalOutcomeLabel(request);
+	const appearance = requestPresentation(request);
+	const outcomeLabel = appearance.label;
 	const statusText = isTerminal ? outcomeLabel : 'Tool Approval';
 
 	const allowOptions = request.offer.options.filter((option) => option.effect === 'allow');
@@ -156,17 +129,8 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 		submitOption(optionId, effect);
 	}
 
-	const statusVariant =
-		statusText === 'Declined' || statusText === 'Aborted'
-			? 'destructive'
-			: formatApprovalStatusVariant(request.status);
-	const StatusIcon = !isTerminal
-		? ShieldAlertIcon
-		: statusVariant === 'positive'
-			? CheckCircle2Icon
-			: statusVariant === 'destructive'
-				? XCircleIcon
-				: ClockIcon;
+	const statusVariant = appearance.variant;
+	const StatusIcon = isTerminal ? appearance.Icon : ShieldAlertIcon;
 	const statusBadge = (
 		<Badge variant={statusVariant}>
 			<StatusIcon className="size-3.5" aria-hidden="true" />
@@ -192,6 +156,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 				decided={
 					isTerminal
 						? {
+								appearance,
 								outcomeLabel,
 								status: statusBadge,
 								workspace:

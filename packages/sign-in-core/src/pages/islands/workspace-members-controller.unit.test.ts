@@ -162,7 +162,7 @@ describe('useWorkspaceMembersController', () => {
 		await leaveWorkspace();
 		await until(
 			'the lost reply is reported',
-			() => statusText() === 'Central is unavailable. Try again.',
+			() => statusText() === 'Switchboard is unavailable. Try again.',
 		);
 		await leaveWorkspace();
 		await until('left', () => statusText() === 'You left the workspace.');
