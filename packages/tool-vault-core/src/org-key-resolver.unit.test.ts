@@ -45,7 +45,7 @@ for (const kind of ['generation', 'bootstrap']) {
 		expect(await resolver.resolveGeneration(1, load)).toEqual(fresh);
 		expect(load).toHaveBeenCalledTimes(1);
 	});
-	it(`retries ${kind} after a synchronous throw, rejection and refusal`, async () => {
+	it(`retries ${kind} after errors and stale writers, and respects missing-key invalidation`, async () => {
 		const resolver = new OrgKeyResolver();
 		const resolve = (load: () => Promise<OrgKeyResolveResult>): Promise<OrgKeyResolveResult> =>
 			kind === 'bootstrap' ? resolver.resolveBootstrap(load) : resolver.resolveGeneration(1, load);
@@ -55,10 +55,21 @@ for (const kind of ['generation', 'bootstrap']) {
 			}),
 		).rejects.toThrow('sync');
 		await expect(resolve(() => Promise.reject(new Error('rejected')))).rejects.toThrow('rejected');
+		expect(await resolve(async () => ({ ok: false, reason: 'stale_writer' }))).toEqual({
+			ok: false,
+			reason: 'stale_writer',
+		});
 		expect(await resolve(async () => ({ ok: false, reason: 'root_key_missing' }))).toEqual({
 			ok: false,
 			reason: 'root_key_missing',
 		});
+		if (kind === 'generation') {
+			expect(await resolve(() => makeKey('premature'))).toEqual({
+				ok: false,
+				reason: 'root_key_missing',
+			});
+			resolver.invalidateAll();
+		}
 		expect(await resolve(() => makeKey('retried'))).toMatchObject({
 			ok: true,
 			key: { orgKeyId: 'retried' },

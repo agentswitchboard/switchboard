@@ -2,6 +2,7 @@ import { it, expect, vi, afterEach } from 'vitest';
 
 import * as encoding from '#tool-vault-core/vault-byte-encoding';
 import {
+	computeOAuthStateDigest,
 	sealOAuthStateV2,
 	openOAuthStateV2,
 	sealPollCapabilityV2,
@@ -47,6 +48,14 @@ const pollRequest = {
 afterEach(() => {
 	vi.restoreAllMocks();
 });
+it('binds the callback to the full lowercase SHA-512 digest of the sealed state', async () => {
+	const bytes = await crypto.subtle.digest('SHA-512', new TextEncoder().encode(sealedState));
+	const stateDigest = await computeOAuthStateDigest(sealedState);
+	expect(stateDigest).toMatch(/^[0-9a-f]{128}$/u);
+	expect(stateDigest).toBe(Buffer.from(bytes).toString('hex'));
+	expect(await openOAuthStateV2(oauthRequest)).toMatchObject({ ok: true, stateDigest });
+});
+
 it('pins osv2 at the 15-minute limit and requires the callback person', async () => {
 	vi.spyOn(encoding, 'randomBytes').mockReturnValueOnce(new Uint8Array(12).fill(6));
 	expect(await sealOAuthStateV2({ ...context, payload: state })).toEqual({

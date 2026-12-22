@@ -1,5 +1,6 @@
 import {
 	ensureActiveOrgKeyForWrite,
+	resolveActiveOrgKeyForStrictWrite,
 	resolveStoredOrgKey,
 	type OrgKeyStoreContext,
 	type VaultSqliteDatabaseV2,
@@ -25,6 +26,7 @@ export interface VaultStoreContext {
 	readonly rootKeyRing: RootKekRing;
 	readonly rootWrapper: RootKeyWrapperPort;
 	readonly resolver: OrgKeyResolver;
+	readonly requireExplicitOrgKeyInit?: boolean;
 	readonly transactions: VaultSqliteTransactionPort;
 }
 export type OrgKeyFailureReason = Extract<OrgKeyResolveResult, { ok: false }>['reason'];
@@ -34,7 +36,10 @@ export type OrgKeyUnavailableFailure = {
 	readonly keyFailure: OrgKeyFailureReason;
 };
 export type VaultWriterFailure =
-	| { readonly ok: false; readonly reason: 'stale_writer' | 'org_mismatch' | 'invalid_identifier' }
+	| {
+			readonly ok: false;
+			readonly reason: 'stale_writer' | 'org_mismatch' | 'invalid_identifier' | 'uninitialized';
+	  }
 	| OrgKeyUnavailableFailure;
 
 export function toOrgKeyStoreContext(context: VaultStoreContext): OrgKeyStoreContext {
@@ -52,10 +57,19 @@ export async function resolveActiveOrgKeyForWrite(
 	context: VaultStoreContext,
 	nowMs: number,
 ): Promise<Extract<OrgKeyResolveResult, { ok: true }> | VaultWriterFailure> {
-	const result = await ensureActiveOrgKeyForWrite({ ...toOrgKeyStoreContext(context), nowMs });
+	const keys = toOrgKeyStoreContext(context);
+	const result =
+		context.requireExplicitOrgKeyInit === true
+			? await resolveActiveOrgKeyForStrictWrite(keys)
+			: await ensureActiveOrgKeyForWrite({ ...keys, nowMs });
 	if (result.ok) return result;
 	const { reason } = result;
-	if (reason === 'stale_writer' || reason === 'org_mismatch' || reason === 'invalid_identifier')
+	if (
+		reason === 'uninitialized' ||
+		reason === 'stale_writer' ||
+		reason === 'org_mismatch' ||
+		reason === 'invalid_identifier'
+	)
 		return { ok: false, reason };
 	return { ok: false, reason: 'org_key_unavailable', keyFailure: reason };
 }

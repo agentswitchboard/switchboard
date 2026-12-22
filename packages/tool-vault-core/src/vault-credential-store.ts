@@ -1,6 +1,6 @@
-import { and, eq, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 
-import { isActiveOrgKey, readVaultOwnerOrgId } from '#tool-vault-core/org-key-lifecycle-store';
+import { readVaultOwnerOrgId } from '#tool-vault-core/org-key-lifecycle-store';
 import { credentialBinding } from '#tool-vault-core/vault-ceremony-store';
 import {
 	decodeVaultCredentialPayload,
@@ -12,7 +12,6 @@ import {
 	invalidEntityIdentifier,
 	type InvalidEntityIdentifier,
 } from '#tool-vault-core/vault-entity-identifiers';
-import { sealVaultEnvelopeV2 } from '#tool-vault-core/vault-envelope-v2-crypto';
 import {
 	vaultCredentialsV2,
 	vaultOutboundAuditV2,
@@ -21,13 +20,13 @@ import {
 } from '#tool-vault-core/vault-sqlite-v2-schema';
 import {
 	normalizeAllowedHosts,
-	resolveActiveOrgKeyForWrite,
 	openStoredEnvelopeV2,
 	type OrgKeyUnavailableFailure,
 	vaultTimestamp,
 	type VaultStoreContext,
 	type VaultWriterFailure,
 } from '#tool-vault-core/vault-store-port';
+import { writeExchangedTokens } from '#tool-vault-core/vault-token-write';
 
 /**
  * `vault_credentials` lifecycle after activation (program design §3b and §6):
@@ -37,7 +36,7 @@ import {
  *   generation is not newer; a held, older purge arriving after a reconnect is
  *   `superseded_no_op` and the newer credential is untouched (Sol N02).
  * - Refresh is single-flight through `refresh_lease_id`; every writeback is fenced by
- *   `account_id`, `account_generation`, `refresh_lease_id` (and `credential_version`), so a
+ *   `account_id`, `account_generation`, `refresh_lease_id`, live expiry and `credential_version`, so a
  *   stalled or superseded refresher never writes old tokens back.
  * - Transient upstream failures project `degraded` and keep the tokens; `invalid_grant` purges
  *   them and projects `reauth_required`. Both stay `health_sync_state = 'pending'` until Central
@@ -45,7 +44,11 @@ import {
  * - `releaseCredentialForDispatch` decrypts and checks the authenticated payload copy against
  *   the SQL hints and the caller's dispatch target before any token leaves the store.
  */
-export type PurgeCredentialResult = 'purged' | 'superseded_no_op' | 'invalid_identifier';
+export type PurgeCredentialResult =
+	| 'purged'
+	| 'superseded_no_op'
+	| 'invalid_identifier'
+	| 'org_mismatch';
 
 export function purgeCredential(
 	context: VaultStoreContext,
@@ -58,53 +61,89 @@ export function purgeCredential(
 	if (!areCanonicalUuidV7s([context.orgId, props.accountId])) {
 		return 'invalid_identifier';
 	}
-	const nowText = vaultTimestamp(props.nowMs);
-	const affected = context.transactions.runInTransaction((database) =>
-		database
+	const cleared = {
+		credentialVersion: 0,
+		healthAttemptCount: 0,
+		healthNextAttemptAt: null,
+		healthLastError: null,
+		healthSyncState: 'acked',
+		pendingHealthProjection: 'reauth_required',
+		connectorIdHint: null,
+		ownerPersonIdHint: null,
+		providerSubjectHint: null,
+		allowedHostsJson: null,
+		sealedCredentialEnv: null,
+		kekGeneration: null,
+		refreshLeaseId: null,
+		refreshLeaseExpiresAt: null,
+		accessExpiresAt: null,
+	} as const;
+	return context.transactions.runInTransaction((database): PurgeCredentialResult => {
+		const owner = readVaultOwnerOrgId(database);
+		if (owner !== undefined && owner !== context.orgId) return 'org_mismatch';
+		const affected = database
 			.insert(vaultCredentialsV2)
 			.values({
+				...cleared,
 				accountId: props.accountId,
 				accountGeneration: props.disconnectGeneration,
-				credentialVersion: 0,
-				healthSyncState: 'acked',
-				pendingHealthProjection: 'reauth_required',
-				connectorIdHint: null,
-				ownerPersonIdHint: null,
-				providerSubjectHint: null,
-				allowedHostsJson: null,
-				sealedCredentialEnv: null,
-				kekGeneration: null,
-				refreshLeaseId: null,
-				refreshLeaseExpiresAt: null,
-				accessExpiresAt: null,
-				updatedAt: nowText,
+				updatedAt: vaultTimestamp(props.nowMs),
 			})
 			.onConflictDoUpdate({
 				target: vaultCredentialsV2.accountId,
 				set: {
-					connectorIdHint: null,
-					sealedCredentialEnv: null,
-					accessExpiresAt: null,
-					refreshLeaseId: null,
-					refreshLeaseExpiresAt: null,
-					kekGeneration: null,
+					...cleared,
 					accountGeneration: sql`excluded.account_generation`,
 					updatedAt: sql`excluded.updated_at`,
 				},
 				setWhere: sql`${vaultCredentialsV2.accountGeneration} <= excluded.account_generation`,
 			})
 			.returning({ accountId: vaultCredentialsV2.accountId })
-			.all(),
-	);
-	return affected.length === 1 ? 'purged' : 'superseded_no_op';
+			.get();
+		return affected ? 'purged' : 'superseded_no_op';
+	});
 }
 
-export type AcquireRefreshLeaseResult = 'acquired' | 'busy' | 'unavailable' | 'invalid_identifier';
+export const MAX_REFRESH_LEASE_DURATION_MS = 120_000;
+export type AcquireRefreshLeaseResult =
+	| 'acquired'
+	| 'busy'
+	| 'unavailable'
+	| 'invalid_identifier'
+	| 'invalid_lease_duration';
 
-export interface AcquireRefreshLeaseProps {
+interface RefreshLeaseIdentity {
 	readonly accountId: string;
 	readonly accountGeneration: number;
 	readonly refreshLeaseId: string;
+}
+
+function matchingLease(props: RefreshLeaseIdentity): SQL | undefined {
+	return and(
+		eq(vaultCredentialsV2.accountId, props.accountId),
+		eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
+		eq(vaultCredentialsV2.refreshLeaseId, props.refreshLeaseId),
+	);
+}
+
+export function releaseRefreshLease(
+	context: VaultStoreContext,
+	props: RefreshLeaseIdentity,
+): 'released' | 'not_held' | 'invalid_identifier' {
+	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId]))
+		return 'invalid_identifier';
+	return context.transactions.runInTransaction((database) => {
+		const released = database
+			.update(vaultCredentialsV2)
+			.set({ refreshLeaseId: null, refreshLeaseExpiresAt: null })
+			.where(matchingLease(props))
+			.returning({ id: vaultCredentialsV2.accountId })
+			.get();
+		return released ? 'released' : 'not_held';
+	});
+}
+
+export interface AcquireRefreshLeaseProps extends RefreshLeaseIdentity {
 	readonly leaseDurationMs: number;
 	readonly nowMs: number;
 }
@@ -117,12 +156,20 @@ export function acquireRefreshLease(
 	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId])) {
 		return 'invalid_identifier';
 	}
+	const expiresAt = props.nowMs + props.leaseDurationMs;
+	if (
+		!Number.isInteger(props.leaseDurationMs) ||
+		props.leaseDurationMs < 1 ||
+		props.leaseDurationMs > MAX_REFRESH_LEASE_DURATION_MS ||
+		!Number.isSafeInteger(expiresAt)
+	)
+		return 'invalid_lease_duration';
 	return context.transactions.runInTransaction((database): AcquireRefreshLeaseResult => {
 		const acquired = database
 			.update(vaultCredentialsV2)
 			.set({
 				refreshLeaseId: props.refreshLeaseId,
-				refreshLeaseExpiresAt: props.nowMs + props.leaseDurationMs,
+				refreshLeaseExpiresAt: expiresAt,
 			})
 			.where(
 				and(
@@ -166,11 +213,9 @@ export type WriteRefreshedCredentialResult =
 	| VaultWriterFailure
 	| { readonly ok: false; readonly reason: 'lease_lost' | 'credential_unreadable' };
 
-export interface WriteRefreshedCredentialProps {
-	readonly accountId: string;
-	readonly accountGeneration: number;
-	readonly refreshLeaseId: string;
+export interface WriteRefreshedCredentialProps extends RefreshLeaseIdentity {
 	readonly refreshed: RefreshedTokens;
+	readonly liveNowMs?: () => number;
 	readonly nowMs: number;
 }
 
@@ -182,17 +227,12 @@ export async function writeRefreshedCredential(
 	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId])) {
 		return invalidEntityIdentifier;
 	}
+	const startNowMs = props.liveNowMs?.() ?? props.nowMs;
 	const row = context.transactions.runInTransaction((database) =>
 		database
 			.select()
 			.from(vaultCredentialsV2)
-			.where(
-				and(
-					eq(vaultCredentialsV2.accountId, props.accountId),
-					eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
-					eq(vaultCredentialsV2.refreshLeaseId, props.refreshLeaseId),
-				),
-			)
+			.where(and(matchingLease(props), gt(vaultCredentialsV2.refreshLeaseExpiresAt, startNowMs)))
 			.get(),
 	);
 	if (row === undefined || row.sealedCredentialEnv === null) {
@@ -207,16 +247,18 @@ export async function writeRefreshedCredential(
 		envelopeBytes: row.sealedCredentialEnv,
 		expectedOrgKeyGeneration: row.kekGeneration,
 	});
-	if (!opened.ok && opened.reason === 'org_key_unavailable') return opened;
+	if (!opened.ok && opened.reason === 'org_key_unavailable') {
+		releaseRefreshLease(context, props);
+		return opened;
+	}
 	const current = opened.ok ? decodeVaultCredentialPayload(opened.plaintext) : null;
 	if (current === null) {
 		return { ok: false, reason: 'credential_unreadable' };
 	}
 	const nextVersion = row.credentialVersion + 1;
-	const active = await resolveActiveOrgKeyForWrite(context, props.nowMs);
-	if (!active.ok) return active;
-	const sealed = await sealVaultEnvelopeV2({
-		orgKey: active.key,
+	const recovered = row.pendingHealthProjection !== 'active';
+	const result = await writeExchangedTokens(context, {
+		nowMs: props.nowMs,
 		binding: credentialBinding(context, {
 			accountId: row.accountId,
 			accountGeneration: row.accountGeneration,
@@ -228,41 +270,47 @@ export async function writeRefreshedCredential(
 			refreshToken: props.refreshed.refreshToken ?? current.refreshToken,
 			accessExpiresAtMs: props.refreshed.accessExpiresAtMs,
 		}),
+		commit(database, sealed, generation): WriteRefreshedCredentialResult {
+			const commitNowMs = props.liveNowMs?.() ?? props.nowMs;
+			const written = database
+				.update(vaultCredentialsV2)
+				.set({
+					sealedCredentialEnv: sealed,
+					credentialVersion: nextVersion,
+					kekGeneration: generation,
+					refreshLeaseId: null,
+					refreshLeaseExpiresAt: null,
+					accessExpiresAt:
+						props.refreshed.accessExpiresAtMs === null
+							? null
+							: vaultTimestamp(props.refreshed.accessExpiresAtMs),
+					...(recovered
+						? { pendingHealthProjection: 'active' as const, healthSyncState: 'pending' as const }
+						: {}),
+					updatedAt: vaultTimestamp(commitNowMs),
+				})
+				.where(
+					and(
+						matchingLease(props),
+						gt(vaultCredentialsV2.refreshLeaseExpiresAt, commitNowMs),
+						eq(vaultCredentialsV2.credentialVersion, row.credentialVersion),
+					),
+				)
+				.returning({ accountId: vaultCredentialsV2.accountId })
+				.all();
+			return written.length === 1
+				? { ok: true, credentialVersion: nextVersion }
+				: { ok: false, reason: 'lease_lost' };
+		},
 	});
-	const recovered = row.pendingHealthProjection !== 'active';
-	return context.transactions.runInTransaction((database): WriteRefreshedCredentialResult => {
-		if (!isActiveOrgKey(database, active.key)) return { ok: false, reason: 'stale_writer' };
-		const written = database
-			.update(vaultCredentialsV2)
-			.set({
-				sealedCredentialEnv: sealed,
-				credentialVersion: nextVersion,
-				kekGeneration: active.key.orgKeyGeneration,
-				refreshLeaseId: null,
-				refreshLeaseExpiresAt: null,
-				accessExpiresAt:
-					props.refreshed.accessExpiresAtMs === null
-						? null
-						: vaultTimestamp(props.refreshed.accessExpiresAtMs),
-				...(recovered
-					? { pendingHealthProjection: 'active' as const, healthSyncState: 'pending' as const }
-					: {}),
-				updatedAt: vaultTimestamp(props.nowMs),
-			})
-			.where(
-				and(
-					eq(vaultCredentialsV2.accountId, props.accountId),
-					eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
-					eq(vaultCredentialsV2.refreshLeaseId, props.refreshLeaseId),
-					eq(vaultCredentialsV2.credentialVersion, row.credentialVersion),
-				),
-			)
-			.returning({ accountId: vaultCredentialsV2.accountId })
-			.all();
-		return written.length === 1
-			? { ok: true, credentialVersion: nextVersion }
-			: { ok: false, reason: 'lease_lost' };
-	});
+	if (
+		!result.ok &&
+		(result.reason === 'stale_writer' ||
+			result.reason === 'org_key_unavailable' ||
+			result.reason === 'uninitialized')
+	)
+		releaseRefreshLease(context, props);
+	return result;
 }
 
 export type RefreshFailureKind = 'transient_upstream_error' | 'invalid_grant';
@@ -303,13 +351,7 @@ export function recordRefreshFailure(
 				refreshLeaseExpiresAt: null,
 				updatedAt: vaultTimestamp(props.nowMs),
 			})
-			.where(
-				and(
-					eq(vaultCredentialsV2.accountId, props.accountId),
-					eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
-					eq(vaultCredentialsV2.refreshLeaseId, props.refreshLeaseId),
-				),
-			)
+			.where(and(matchingLease(props), gt(vaultCredentialsV2.refreshLeaseExpiresAt, props.nowMs)))
 			.returning({ accountId: vaultCredentialsV2.accountId })
 			.all(),
 	);

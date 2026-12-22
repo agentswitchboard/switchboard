@@ -18,6 +18,7 @@ import {
 import {
 	acknowledgeHealthProjection,
 	acquireRefreshLease,
+	releaseRefreshLease,
 	listPendingHealthProjections,
 	purgeCredential,
 	recordOutboundAudit,
@@ -58,6 +59,7 @@ export interface VaultLifecycleStore {
 		typeof listCeremoniesPendingCentralSync
 	>;
 	readonly purgeCredential: WithoutContext<typeof purgeCredential>;
+	readonly releaseRefreshLease: WithoutContext<typeof releaseRefreshLease>;
 	readonly acquireRefreshLease: WithoutContext<typeof acquireRefreshLease>;
 	readonly writeRefreshedCredential: WithoutContext<typeof writeRefreshedCredential>;
 	readonly recordRefreshFailure: WithoutContext<typeof recordRefreshFailure>;
@@ -78,7 +80,8 @@ export function createVaultLifecycleStore(context: VaultStoreContext): VaultLife
 			rotateOrgKey({ ...keys, nowMs, expectedActiveGeneration }),
 		retireOrgKey: ({ nowMs, orgKeyGeneration }) =>
 			retireOrgKey({ ...keys, nowMs, orgKeyGeneration }),
-		sweepOrgKeyRewrap: ({ batchSize }) => sweepOrgKeyRewrap({ ...keys, batchSize }),
+		sweepOrgKeyRewrap: ({ batchSize, cursor }) =>
+			sweepOrgKeyRewrap({ ...keys, batchSize, ...(cursor ? { cursor } : {}) }),
 		saveOAuthClient: async (props) => await saveOAuthClient(context, props),
 		readOAuthClient: async (props) => await readOAuthClient(context, props),
 		createOAuthCeremony: async (props) => await createOAuthCeremony(context, props),
@@ -90,6 +93,7 @@ export function createVaultLifecycleStore(context: VaultStoreContext): VaultLife
 		cancelOAuthCeremony: (props) => cancelOAuthCeremony(context, props),
 		listCeremoniesPendingCentralSync: () => listCeremoniesPendingCentralSync(context),
 		purgeCredential: (props) => purgeCredential(context, props),
+		releaseRefreshLease: (props) => releaseRefreshLease(context, props),
 		acquireRefreshLease: (props) => acquireRefreshLease(context, props),
 		writeRefreshedCredential: async (props) => await writeRefreshedCredential(context, props),
 		recordRefreshFailure: (props) => recordRefreshFailure(context, props),

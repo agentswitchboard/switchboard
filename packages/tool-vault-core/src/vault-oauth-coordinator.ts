@@ -20,10 +20,11 @@ import type {
 	ReadPendingCeremonyActivationResult,
 } from '#tool-vault-core/vault-ceremony-store';
 import type { VaultCredentialMaterial } from '#tool-vault-core/vault-credential-payload';
-import type {
-	ReadCredentialForRefreshProps,
-	WriteRefreshedCredentialResult,
-	ReadCredentialForRefreshResult,
+import {
+	MAX_REFRESH_LEASE_DURATION_MS,
+	type ReadCredentialForRefreshProps,
+	type WriteRefreshedCredentialResult,
+	type ReadCredentialForRefreshResult,
 } from '#tool-vault-core/vault-credential-store';
 import {
 	canonicalUuidV7Schema,
@@ -317,7 +318,7 @@ const refreshRequest = z.strictObject({
 	accountId: canonicalUuidV7Schema,
 	accountGeneration: z.int().positive(),
 	refreshLeaseId: canonicalUuidV7Schema,
-	leaseDurationMs: z.int().positive(),
+	leaseDurationMs: z.int().positive().max(MAX_REFRESH_LEASE_DURATION_MS),
 });
 export type SingleFlightRefreshRequest = z.infer<typeof refreshRequest>;
 type HeldRefreshLease = {
@@ -369,12 +370,19 @@ export async function acquireAndReadCredentialForRefresh({
 	const expiresAt = acquiredAt + leaseDurationMs;
 	if (!Number.isSafeInteger(expiresAt)) return { ok: false, reason: 'invalid_request' };
 	const acquired = session.store.acquireRefreshLease({ ...parsed.data, nowMs: acquiredAt });
+	if (acquired === 'invalid_lease_duration') return { ok: false, reason: 'invalid_request' };
 	if (acquired !== 'acquired') return { ok: false, reason: acquired };
 	const current = await session.readForRefresh({ ...lease, nowMs: nowMs() });
-	if (!current.ok) return current;
+	if (!current.ok) {
+		session.store.releaseRefreshLease(lease);
+		return current;
+	}
 	const { connectorId, credentialVersion, refreshToken } = current.credential;
 	const config = await session.store.readOAuthClient({ connectorId });
-	if (!config.ok) return config;
+	if (!config.ok) {
+		session.store.releaseRefreshLease(lease);
+		return config;
+	}
 	return { ok: true, lease, expiresAt, credentialVersion, client: config.client, refreshToken };
 }
 
@@ -382,6 +390,7 @@ export async function verifyRefreshLeaseOwnership(
 	context: RefreshStore & HeldRefreshLease & { readonly expectedCredentialVersion: number },
 ): Promise<boolean> {
 	const { session, lease, nowMs, expiresAt, expectedCredentialVersion } = context;
+	if (!Number.isSafeInteger(expiresAt)) return false;
 	const latest = await session.readForRefresh({ ...lease, nowMs: nowMs() });
 	return (
 		latest.ok &&
@@ -426,7 +435,8 @@ export async function commitOAuthRefreshOutcome(
 	const { session, nowMs, lease, expiresAt, outcome } = context;
 	if (!outcome.ok && outcome.reason === 'lease_lost') return outcome;
 	// The store's clock can be ahead of the caller that completed the exchange.
-	if (nowMs() >= expiresAt) return { ok: false, reason: 'lease_lost' };
+	if (!Number.isSafeInteger(expiresAt) || nowMs() >= expiresAt)
+		return { ok: false, reason: 'lease_lost' };
 	if (!outcome.ok) {
 		const failure =
 			outcome.reason === 'invalid_grant' ? 'invalid_grant' : 'transient_upstream_error';
@@ -439,6 +449,7 @@ export async function commitOAuthRefreshOutcome(
 	const written = await session.store.writeRefreshedCredential({
 		...lease,
 		refreshed: { accessToken, refreshToken, accessExpiresAtMs },
+		liveNowMs: nowMs,
 		nowMs: nowMs(),
 	});
 	if (written.ok) await flushPendingHealthProjections(context);

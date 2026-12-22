@@ -198,6 +198,7 @@ it('distinguishes a wrong key from a corrupted credential across refresh and dis
 	expect(await wrong.readForRefresh(firstRefreshLease)).toEqual(unavailable);
 	expect(await wrong.store.writeRefreshedCredential(write)).toEqual(unavailable);
 	expect(await wrong.unlockForArmedDispatch(dispatch)).toEqual(unavailable);
+	expect(store.acquireRefreshLease(firstRefreshLease)).toBe('acquired');
 	const row = db.database.select().from(vaultCredentialsV2).get();
 	db.database
 		.update(vaultCredentialsV2)

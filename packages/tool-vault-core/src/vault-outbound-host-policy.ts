@@ -29,6 +29,7 @@ const blockedIpv4Ranges: readonly (readonly [string, number])[] = [
 	['172.16.0.0', 12],
 	['192.0.0.0', 24],
 	['192.0.2.0', 24],
+	['192.88.99.0', 24],
 	['192.168.0.0', 16],
 	['198.18.0.0', 15],
 	['198.51.100.0', 24],
@@ -108,13 +109,19 @@ export function parseIpv6(text: string): readonly number[] | null {
 }
 
 export function isBlockedIpv6(groups: readonly number[]): boolean {
-	const [first = 0, second = 0, , , , sixth = 0] = groups;
+	const [first = 0, second = 0, third, fourth, fifth, sixth = 0] = groups;
 	const firstFiveZero = groups.slice(0, 5).every((group) => group === 0);
 	if (firstFiveZero && (sixth === 0 || sixth === 0xffff)) {
 		// ::/96 (unspecified, loopback, IPv4-compatible) and ::ffff:0:0/96 (IPv4-mapped).
 		return true;
 	}
-	if (first === 0x0064 && second === 0xff9b) return true; // 64:ff9b::/96 NAT64
+	if (first === 0 && second === 0 && third === 0 && fourth === 0 && fifth === 0xffff && sixth === 0)
+		return true; // SIIT
+	if (first === 0x0100 && second === 0 && third === 0 && fourth === 0) return true; // discard-only
+	if (first === 0x2001 && (second & 0xfe00) === 0) return true; // IETF assignments, including Teredo
+	if (first === 0x2002) return true; // 6to4
+	if ((first & 0xffc0) === 0xfec0) return true; // site-local
+	if (first === 0x0064 && second === 0xff9b) return true; // 64:ff9b::/32 includes both NAT64 prefixes
 	if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
 	if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
 	if ((first & 0xff00) === 0xff00) return true; // ff00::/8 multicast

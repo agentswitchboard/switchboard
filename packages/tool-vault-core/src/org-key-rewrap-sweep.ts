@@ -1,4 +1,4 @@
-import { and, eq, isNull, isNotNull, lt, or } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, isNotNull, lt, or } from 'drizzle-orm';
 
 import {
 	resolveStoredOrgKey,
@@ -19,33 +19,83 @@ type SweepRow =
 	| { table: 'credentials'; row: typeof credentials.$inferSelect }
 	| { table: 'oauthClients'; row: typeof clients.$inferSelect }
 	| { table: 'ceremonies'; row: typeof ceremonies.$inferSelect };
-function selectBatch(database: VaultSqliteDatabaseV2, active: number, limit: number): SweepRow[] {
+export type OrgKeySweepTable = SweepRow['table'];
+export interface OrgKeySweepCursor {
+	readonly table: OrgKeySweepTable;
+	readonly afterRowId: string;
+}
+
+function cursorAfter(target: SweepRow): OrgKeySweepCursor {
+	switch (target.table) {
+		case 'credentials':
+			return { table: target.table, afterRowId: target.row.accountId };
+		case 'oauthClients':
+			return { table: target.table, afterRowId: target.row.clientConfigId };
+		case 'ceremonies':
+			return { table: target.table, afterRowId: target.row.ceremonyId };
+		default: {
+			target satisfies never;
+			throw new Error('Unknown envelope table');
+		}
+	}
+}
+
+function selectBatch(
+	database: VaultSqliteDatabaseV2,
+	active: number,
+	page: { readonly limit: number; readonly cursor?: OrgKeySweepCursor | undefined },
+): SweepRow[] {
+	const { cursor, limit } = page;
 	const batch: SweepRow[] = [];
-	for (const row of database
-		.select()
-		.from(credentials)
-		.where(and(isNotNull(credentials.sealedCredentialEnv), lt(credentials.kekGeneration, active)))
-		.limit(limit)
-		.all())
-		batch.push({ table: 'credentials', row });
-	if (batch.length === limit) return batch;
-	for (const row of database
-		.select()
-		.from(clients)
-		.where(and(isNotNull(clients.sealedClientSecretEnv), lt(clients.kekGeneration, active)))
-		.limit(limit - batch.length)
-		.all())
-		batch.push({ table: 'oauthClients', row });
-	if (batch.length === limit) return batch;
+	if (!cursor || cursor.table === 'credentials') {
+		for (const row of database
+			.select()
+			.from(credentials)
+			.where(
+				and(
+					isNotNull(credentials.sealedCredentialEnv),
+					lt(credentials.kekGeneration, active),
+					cursor ? gt(credentials.accountId, cursor.afterRowId) : undefined,
+				),
+			)
+			.orderBy(asc(credentials.accountId))
+			.limit(limit)
+			.all())
+			batch.push({ table: 'credentials', row });
+		if (batch.length === limit) return batch;
+	}
+	if (cursor?.table !== 'ceremonies') {
+		for (const row of database
+			.select()
+			.from(clients)
+			.where(
+				and(
+					isNotNull(clients.sealedClientSecretEnv),
+					lt(clients.kekGeneration, active),
+					cursor?.table === 'oauthClients'
+						? gt(clients.clientConfigId, cursor.afterRowId)
+						: undefined,
+				),
+			)
+			.orderBy(asc(clients.clientConfigId))
+			.limit(limit - batch.length)
+			.all())
+			batch.push({ table: 'oauthClients', row });
+		if (batch.length === limit) return batch;
+	}
 	for (const row of database
 		.select()
 		.from(ceremonies)
 		.where(
-			or(
-				lt(ceremonies.pkceKekGeneration, active),
-				and(isNotNull(ceremonies.sealedResultEnv), lt(ceremonies.resultKekGeneration, active)),
+			and(
+				or(
+					lt(ceremonies.pkceKekGeneration, active),
+					and(isNotNull(ceremonies.sealedResultEnv), lt(ceremonies.resultKekGeneration, active)),
+				),
+				cursor?.table === 'ceremonies' ? gt(ceremonies.ceremonyId, cursor.afterRowId) : undefined,
 			),
 		)
+		.orderBy(asc(ceremonies.ceremonyId))
 		.limit(limit - batch.length)
 		.all())
 		batch.push({ table: 'ceremonies', row });
@@ -191,13 +241,14 @@ export type OrgKeySweepResult =
 	| {
 			ok: true;
 			completed: boolean;
+			readonly nextCursor: OrgKeySweepCursor | null;
 			rewrapped: number;
 			unreadableRows: number;
 			changedRows: number;
 	  };
 
 export async function sweepOrgKeyRewrap(
-	context: OrgKeyStoreContext & { readonly batchSize: number },
+	context: OrgKeyStoreContext & { readonly batchSize: number; readonly cursor?: OrgKeySweepCursor },
 ): Promise<OrgKeySweepResult> {
 	const { database, batchSize } = context;
 	if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 500)
@@ -211,7 +262,7 @@ export async function sweepOrgKeyRewrap(
 	const { generation } = active;
 	const target = await resolveStoredOrgKey(context, generation);
 	if (!target.ok) return target;
-	const batch = selectBatch(database, generation, batchSize);
+	const batch = selectBatch(database, generation, { limit: batchSize, cursor: context.cursor });
 	const rewrap = batchRewrapper(context, target.key);
 	const writes = await Promise.all(
 		batch.map((row) => prepareRow(row, rewrap, { database, generation })),
@@ -226,12 +277,20 @@ export async function sweepOrgKeyRewrap(
 			else if (commit()) rewrapped += 1;
 			else changedRows += 1;
 		}
+		const last = batch.at(-1);
+		const cursor = last && batch.length === batchSize ? cursorAfter(last) : null;
+		// A page can end even while unreadable rows behind the cursor block retirement.
+		const completed = selectBatch(database, generation, { limit: 1 }).length === 0;
 		return {
 			ok: true,
 			rewrapped,
 			unreadableRows,
 			changedRows,
-			completed: selectBatch(database, generation, 1).length === 0,
+			completed,
+			nextCursor:
+				!completed && cursor && selectBatch(database, generation, { limit: 1, cursor }).length > 0
+					? cursor
+					: null,
 		};
 	});
 }

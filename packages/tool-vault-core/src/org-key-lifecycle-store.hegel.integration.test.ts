@@ -149,6 +149,7 @@ it('protects a staged gen-2 result beside gen-1 PKCE through a root swap and a 5
 			ok: true,
 			rewrapped: 53,
 			changedRows: 0,
+			nextCursor: null,
 			unreadableRows: 0,
 			completed: true,
 		});
@@ -236,6 +237,7 @@ it('rejects a sweep whose target drains while the prior generation is unwrapping
 			ok: true,
 			completed: true,
 			rewrapped: 3,
+			nextCursor: null,
 			unreadableRows: 0,
 			changedRows: 0,
 		});
@@ -270,6 +272,7 @@ it('a concurrent cancellation survives the sweep CAS and a later sweep finishes'
 			ok: true,
 			rewrapped: 0,
 			changedRows: 1,
+			nextCursor: null,
 			unreadableRows: 0,
 			completed: false,
 		});
@@ -413,11 +416,20 @@ const lifecycle: hegel.stateful.StateMachine<LifecycleModel> = {
 			const rows: Slot[][] = [['credential'], ['client'], ['pkce', 'result']];
 			const pending = rows.filter((slots) => slots.some(outdated));
 			const before = model.ctx.transactions();
+			const lastSlot = pending[batchSize - 1]?.[0];
+			const nextCursor =
+				pending.length > batchSize && lastSlot
+					? {
+							table: lastSlot === 'credential' ? 'credentials' : 'oauthClients',
+							afterRowId: binding(lastSlot).rowId,
+						}
+					: null;
 			const result = await sweepOrgKeyRewrap({ ...model.ctx, batchSize });
 			expect(result).toEqual({
 				ok: true,
 				rewrapped: Math.min(pending.length, batchSize),
 				completed: pending.length <= batchSize,
+				nextCursor,
 				unreadableRows: 0,
 				changedRows: 0,
 			});

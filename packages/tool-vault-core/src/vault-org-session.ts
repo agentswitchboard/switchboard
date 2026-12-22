@@ -28,6 +28,7 @@ export interface CreateOrgVaultSessionProps {
 	readonly rootKeyRing: RootKekRing;
 	readonly rootWrapper?: RootKeyWrapperPort;
 	readonly resolver?: OrgKeyResolver;
+	readonly requireExplicitOrgKeyInit?: boolean;
 	readonly transactions: VaultSqliteTransactionPort;
 }
 export interface OrgVaultSession {

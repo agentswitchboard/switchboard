@@ -5,6 +5,7 @@ import {
 	openNodeVaultSqliteDatabase,
 	type NodeVaultSqliteDatabase,
 } from '#tool-vault-core/node-sqlite/node-vault-sqlite-database';
+import * as envelopes from '#tool-vault-core/vault-envelope-v2-crypto';
 import { createOrgVaultSession, type OrgVaultSession } from '#tool-vault-core/vault-org-session';
 import {
 	orgEncryptionKeys,
@@ -19,6 +20,7 @@ import {
 	firstCeremony,
 	secretClient,
 	firstRefreshLease,
+	interceptTransactions,
 	credentialMaterial,
 	orgA,
 	orgB,
@@ -211,18 +213,17 @@ it('retries promotion against the new bytes when a sweep replaces the staged res
 	});
 	const pending = reader.store.promoteOAuthCeremonyResult({ ceremonyId, nowMs });
 	await paused.promise;
-	try {
-		expect(await store.sweepOrgKeyRewrap({ batchSize: 10 })).toEqual({
-			ok: true,
-			completed: true,
-			rewrapped: 1,
-			changedRows: 0,
-			unreadableRows: 0,
-		});
-	} finally {
-		release.resolve();
-	}
+	const swept = await store.sweepOrgKeyRewrap({ batchSize: 10 }).finally(() => release.resolve());
 	expect(await pending).toEqual({ ok: false, reason: 'not_pending' });
+	expect(swept).toEqual({
+		ok: true,
+		completed: true,
+		rewrapped: 1,
+		changedRows: 0,
+		nextCursor: null,
+		unreadableRows: 0,
+	});
+
 	expect(db.database.select().from(vaultCredentialsV2).all()).toEqual([]);
 	expect(reader.store.listCeremoniesPendingCentralSync()).toEqual([ceremonyId]);
 	expect(await reader.store.promoteOAuthCeremonyResult({ ceremonyId, nowMs })).toEqual({
@@ -250,7 +251,7 @@ it.each([
 	'createOAuthCeremony',
 	'stageOAuthCeremonyResult',
 	'writeRefreshedCredential',
-] as const)('refuses %s if rotation drains its key during DEK wrapping', async (writer) => {
+] as const)('fences %s if rotation drains its key during DEK wrapping', async (writer) => {
 	const { store } = session;
 	expect(await store.initializeOrgKey({ nowMs })).toEqual({ ok: true, orgKeyGeneration: 1 });
 	if (writer === 'stageOAuthCeremonyResult' || writer === 'writeRefreshedCredential')
@@ -307,6 +308,145 @@ it.each([
 	} finally {
 		release.resolve();
 	}
-	expect(await pending).toEqual({ ok: false, reason: 'stale_writer' });
-	expect(snapshotRows()).toEqual(before);
+	if (writer === 'stageOAuthCeremonyResult') {
+		expect(await pending).toEqual({ ok: true });
+		expect(snapshotRows().ceremonies[0]).toMatchObject({
+			pkceKekGeneration: 1,
+			resultKekGeneration: 3,
+			centralSyncState: 'pending',
+		});
+		expect(await store.promoteOAuthCeremonyResult({ ceremonyId, nowMs })).toEqual({
+			ok: true,
+			outcome: 'promoted',
+		});
+	} else if (writer === 'writeRefreshedCredential') {
+		expect(await pending).toEqual({ ok: true, credentialVersion: 2 });
+		expect(snapshotRows().ceremonies).toEqual(before.ceremonies);
+	} else {
+		expect(await pending).toEqual({ ok: false, reason: 'stale_writer' });
+		expect(snapshotRows()).toEqual(before);
+		return;
+	}
+	expect(snapshotRows().credentials[0]).toMatchObject({ kekGeneration: 3, refreshLeaseId: null });
+	expect(
+		await store.releaseCredentialForDispatch({
+			accountId: firstCeremony.accountId,
+			accountGeneration: 1,
+			allowedHosts: secretClient.allowedHosts,
+			targetHost: secretClient.allowedHosts[0],
+		}),
+	).toMatchObject({
+		ok: true,
+		credential: { accessToken: writer === 'stageOAuthCeremonyResult' ? 'initial' : 'fresh' },
+	});
 });
+
+it.each(['secret client', 'public client', 'create', 'stage'])(
+	'requires explicit initialization for %s before writing anything',
+	async (operation) => {
+		const { store } = createOrgVaultSession({
+			orgId: orgA,
+			vaultEnvironment,
+			rootKeyRing,
+			transactions: db.transactions,
+			requireExplicitOrgKeyInit: true,
+		});
+		const client =
+			operation === 'public client' ? { ...secretClient, clientSecret: null } : secretClient;
+		const write = (): ReturnType<
+			| typeof store.stageOAuthCeremonyResult
+			| typeof store.createOAuthCeremony
+			| typeof store.saveOAuthClient
+		> => {
+			if (operation === 'stage') return store.stageOAuthCeremonyResult(stage);
+			if (operation === 'create') return store.createOAuthCeremony(firstCeremony);
+			return store.saveOAuthClient({ client, nowMs });
+		};
+		expect(await write()).toEqual({ ok: false, reason: 'uninitialized' });
+		expect(db.database.select().from(orgEncryptionKeys).all()).toEqual([]);
+		expect(db.database.select().from(vaultOrgMetadata).all()).toEqual([]);
+		expect(snapshotRows()).toEqual({ clients: [], ceremonies: [], credentials: [] });
+		expect(await store.initializeOrgKey({ nowMs })).toEqual({ ok: true, orgKeyGeneration: 1 });
+		if (operation === 'stage') await consumeFirstCeremony(store);
+		expect(await write()).toMatchObject({ ok: true });
+		if (operation === 'stage')
+			expect(await store.readPendingCeremonyActivation({ ceremonyId })).toMatchObject({ ok: true });
+		else if (operation === 'create') expect(snapshotRows().ceremonies).toHaveLength(1);
+		else
+			expect(await store.readOAuthClient({ connectorId: client.connectorId })).toEqual({
+				ok: true,
+				client,
+			});
+	},
+);
+
+it.each([1, 2])(
+	'bounds refresh retries across %i rotations after sealing and before commit',
+	async (rotations) => {
+		const { store } = session;
+		await consumeFirstCeremony(store);
+		expect(await store.stageOAuthCeremonyResult(stage)).toEqual({ ok: true });
+		expect(await store.promoteOAuthCeremonyResult({ ceremonyId, nowMs })).toEqual({
+			ok: true,
+			outcome: 'promoted',
+		});
+		expect(store.acquireRefreshLease(firstRefreshLease)).toBe('acquired');
+		const before = snapshotRows().credentials[0];
+		const seal = envelopes.sealVaultEnvelopeV2;
+		const generations: number[] = [];
+		vi.spyOn(envelopes, 'sealVaultEnvelopeV2').mockImplementation(async (props) => {
+			const sealed = await seal(props);
+			const expectedActiveGeneration = props.orgKey.orgKeyGeneration;
+			generations.push(expectedActiveGeneration);
+			if (generations.length <= rotations)
+				expect(await store.rotateOrgKey({ expectedActiveGeneration, nowMs })).toEqual({
+					ok: true,
+					orgKeyGeneration: expectedActiveGeneration + 1,
+				});
+			return sealed;
+		});
+		const commits: number[] = [];
+		const transactions = interceptTransactions(db.transactions, (step) => {
+			if (step > 1 && step <= rotations + 1) {
+				const active = db.database
+					.select()
+					.from(orgEncryptionKeys)
+					.all()
+					.find((row) => row.keyState === 'active');
+				if (active) commits.push(active.orgKeyGeneration);
+			}
+		});
+		const writer = createOrgVaultSession({
+			orgId: orgA,
+			vaultEnvironment,
+			rootKeyRing,
+			transactions,
+		});
+		const result = await writer.store.writeRefreshedCredential({
+			...firstRefreshLease,
+			refreshed: { accessToken: 'renewed', refreshToken: 'next-refresh', accessExpiresAtMs: null },
+		});
+		expect(generations).toEqual([1, 2]);
+		expect(commits).toEqual(rotations === 1 ? [2] : [2, 3]);
+		if (rotations === 2) {
+			expect(result).toEqual({ ok: false, reason: 'stale_writer' });
+			expect(snapshotRows().credentials[0]).toEqual({
+				...before,
+				refreshLeaseId: null,
+				refreshLeaseExpiresAt: null,
+			});
+		} else {
+			expect(result).toEqual({ ok: true, credentialVersion: 2 });
+			expect(snapshotRows().credentials[0]).toMatchObject({
+				kekGeneration: 2,
+				refreshLeaseId: null,
+			});
+		}
+		const next = { ...firstRefreshLease, refreshLeaseId: syntheticUuidV7(889) };
+		expect(store.acquireRefreshLease(next)).toBe('acquired');
+		expect(await session.readForRefresh(next)).toMatchObject({
+			ok: true,
+			credential: { refreshToken: rotations === 1 ? 'next-refresh' : 'refresh-initial' },
+		});
+	},
+);

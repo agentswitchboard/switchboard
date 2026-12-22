@@ -94,6 +94,15 @@ describe('isBlockedIpAddress on resolver output', () => {
 		['RFC 1918 10/8', '10.0.0.5'],
 		['metadata link-local', '169.254.169.254'],
 		['CGNAT', '100.64.0.1'],
+		['relay anycast', '192.88.99.1'],
+		['discard-only', '100::1'],
+		['SIIT', '::ffff:0:127.0.0.1'],
+		['local NAT64', '64:ff9b:1::1'],
+		['Teredo', '2001::1'],
+		['benchmarking', '2001:2::1'],
+		['protocol assignments upper bound', '2001:1ff:ffff::1'],
+		['6to4', '2002:7f00:1::1'],
+		['site-local', 'fec0::1'],
 		['IPv6 loopback', '::1'],
 		['bracketed IPv6 loopback', '[::1]'],
 		['IPv4-mapped private', '::ffff:10.0.0.1'],
@@ -114,6 +123,9 @@ describe('isBlockedIpAddress on resolver output', () => {
 		['public IPv4', '93.184.216.34'],
 		['Cloudflare DNS', '1.1.1.1'],
 		['public IPv6', '2606:4700::1111'],
+		['Cloudflare IPv6', '2606:4700:4700::1111'],
+		['Google IPv6', '2001:4860:4860::8888'],
+		['outside protocol assignments', '2001:200::1'],
 	] as const)('allows %s', (_label, address) => {
 		// Act
 		const blocked = isBlockedIpAddress(address);
