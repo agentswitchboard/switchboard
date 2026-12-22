@@ -1,7 +1,7 @@
 import { createMcpPortalCallerTokenVerifier } from '@agent-collaboration/tool-access/contracts';
 import type { VaultDispatchPort } from '@agent-collaboration/tool-host-core';
 import Database from 'better-sqlite3';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CanonicalIntent } from '#tool-vault-core/canonical-intent-digest';
 import {
@@ -14,6 +14,8 @@ import type { RootKekRing } from '#tool-vault-core/root-kek-ring';
 import { sealPollCapabilityV2 } from '#tool-vault-core/vault-capability-v2-sealing';
 import {
 	createTestDispatch,
+	createObservedTestDispatch,
+	type ObservedDispatch,
 	seedTestDispatchVault,
 } from '#tool-vault-core/vault-dispatch-test-ports';
 import {
@@ -769,5 +771,117 @@ describe('Vault portal dispatch: armed dispatch', () => {
 		await expect(poll(dispatchWith(syntheticRootKeyRing(1)))).resolves.toMatchObject({
 			decision: 'completed',
 		});
+	});
+});
+
+function expectDropped(dispatch: ObservedDispatch, unlocks: number): void {
+	expect(dispatch.unlock).toHaveBeenCalledTimes(unlocks);
+	expect(dispatch.outboundCall).not.toHaveBeenCalled();
+	expect(upstream.requests).toHaveLength(0);
+	expect(settleRequests()).toEqual([ambiguousSettle('portalDropped')]);
+	expect(dispatch.recordAudit).toHaveBeenCalledExactlyOnceWith(
+		orgA,
+		expect.objectContaining({ outcome: 'error', httpStatus: null }),
+	);
+	expect(auditOutcomes()).toEqual(['error']);
+}
+
+describe('armed deadline', () => {
+	const deadlineMs = nowMs + 60_000;
+	const expired = { decision: 'refused', reason: 'dispatch_refused:armed_deadline_expired' };
+
+	async function armAtBoundary(
+		clock: () => number,
+		accountId: string | null = accountLinear,
+		afterUnlock?: () => void,
+	): Promise<ObservedDispatch> {
+		const armed = await armedFor(intentFor('/mcp', { accountId }));
+		expect(Date.parse(armed.dispatch.armedDeadline)).toBe(deadlineMs);
+		central.pollResponder = () => armed;
+		central.startResponder = () => armed;
+		return createObservedTestDispatch(
+			{
+				rootKeyRing: syntheticRootKeyRing(1),
+				central,
+				upstream,
+				vaultFile,
+				nowMs: clock,
+				resolve: () => resolvedAddresses,
+				deadline: () => deadline.signal,
+				callerTokenVerifier: {
+					verify: async () => ({
+						kind: 'verified',
+						proof: {
+							organizationId: orgA,
+							workspaceId,
+							caller: { kind: 'person', person_id: 'alice' },
+							expiresAt: issuedAt + 300,
+						},
+					}),
+				},
+			},
+			afterUnlock,
+		);
+	}
+
+	it('dispatches once one millisecond before expiry', async () => {
+		const dispatch = await armAtBoundary(() => deadlineMs - 1);
+		expect(await poll(dispatch)).toMatchObject({ decision: 'completed' });
+		expect(dispatch.unlock).toHaveBeenCalledTimes(1);
+		expect(dispatch.outboundCall).toHaveBeenCalledTimes(1);
+		expect(upstream.requests).toHaveLength(1);
+	});
+
+	it.each([0, 1])('refuses before unlock at expiry + %i ms', async (delta) => {
+		const dispatch = await armAtBoundary(() => deadlineMs + delta);
+		expect(await poll(dispatch)).toEqual(expired);
+		expectDropped(dispatch, 0);
+	});
+
+	it('refuses a non-finite clock after opening the poll capability', async () => {
+		const clock = vi
+			.fn(() => nowMs)
+			.mockReturnValueOnce(nowMs)
+			.mockReturnValueOnce(Number.NaN);
+		const dispatch = await armAtBoundary(clock);
+		expect(await poll(dispatch)).toEqual(expired);
+		expectDropped(dispatch, 0);
+	});
+
+	it.each([0, 1])('refuses after unlock finishes at expiry + %i ms', async (delta) => {
+		let currentMs = deadlineMs - 1;
+		const dispatch = await armAtBoundary(
+			() => currentMs,
+			accountLinear,
+			() => {
+				currentMs = deadlineMs + delta;
+			},
+		);
+		expect(await poll(dispatch)).toEqual(expired);
+		expectDropped(dispatch, 1);
+	});
+
+	it('rechecks before sending an invocation that needs no credential', async () => {
+		const clock = vi
+			.fn(() => deadlineMs)
+			.mockReturnValueOnce(nowMs)
+			.mockReturnValueOnce(deadlineMs - 1);
+		const dispatch = await armAtBoundary(clock, null);
+		expect(await poll(dispatch)).toEqual(expired);
+		expectDropped(dispatch, 0);
+	});
+
+	it('refuses an immediate arm at expiry through evaluateAndStart', async () => {
+		const dispatch = await armAtBoundary(() => deadlineMs);
+		expect(
+			await dispatch.evaluateAndStart({
+				workspaceId,
+				callerToken: 'synthetic.caller.jwt',
+				toolName: 'linear__create_issue',
+				arguments: { title: 'Bug' },
+				operationKey: null,
+			}),
+		).toEqual({ kind: 'refused', code: 'invalid_request', message: 'MCP Portal request refused.' });
+		expectDropped(dispatch, 0);
 	});
 });
