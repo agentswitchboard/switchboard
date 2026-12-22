@@ -56,7 +56,7 @@ export interface OrganizationPolicyDigestAuditDependencies {
 
 export function createOrganizationPolicyDigestOperations(props: {
 	readonly openDatabase: SignInDatabaseFactory;
-	readonly platform: Pick<SignInPlatform, 'clock'>;
+	readonly platform: Pick<SignInPlatform, 'clock' | 'runAtomically'>;
 	readonly store: Pick<SignInStore, 'organizations'>;
 	readonly native: () => {
 		readonly prepareOrganizationFleetCall: (request: {
@@ -214,7 +214,7 @@ export async function runOrganizationPolicyDigestAdvancement(
 	const inventory = await readPolicyInventory(deps, options);
 	const advanced = await deps.policyDigests.advanceActiveOrganizationFences({
 		targetPolicyDigest: deps.loadedPolicyDigest,
-		organizationIds: inventory.ids,
+		organizationIds: options?.organizationIds,
 	});
 	if (advanced.kind === 'store-unavailable')
 		throw new Error(`Organization policy update unavailable: ${advanced.reason}`);

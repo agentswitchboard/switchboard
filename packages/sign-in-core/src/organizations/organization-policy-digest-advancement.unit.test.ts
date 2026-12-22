@@ -95,7 +95,8 @@ function fixture(
 		OrganizationPolicyDigestStore['advanceActiveOrganizationFences']
 	>(async ({ organizationIds, targetPolicyDigest }) => {
 		const changed: OrganizationId[] = [];
-		for (const id of organizationIds) {
+		for (const { id } of inventory) {
+			if (organizationIds !== undefined && !organizationIds.includes(id)) continue;
 			const row = fences.get(id);
 			if (
 				row?.state !== 'active' ||
@@ -110,7 +111,7 @@ function fixture(
 			});
 			changed.push(id);
 		}
-		return availableStoreValue(changed);
+		return availableStoreValue(changed.toSorted());
 	});
 	const acknowledge = (id: OrganizationId): void => {
 		const row = fences.get(id);
@@ -159,6 +160,10 @@ it('advances and drains once, then performs no more delivery or revision changes
 		drainedOrganizationIds: [org(1)],
 	});
 	expect(await advance(deps)).toEqual(clean);
+	expect(deps.policyDigests.advanceActiveOrganizationFences).toHaveBeenCalledWith({
+		targetPolicyDigest: target,
+		organizationIds: undefined,
+	});
 	expect(fences.get(org(1))).toEqual(
 		fence(1, { revision: 2, acknowledgedRevision: 2, permissionPolicyDigest: target }),
 	);
@@ -241,6 +246,10 @@ it('scopes both inventory and orphan detection to the selected IDs', async () =>
 		advancedOrganizationIds: [org(2)],
 		drainedOrganizationIds: [org(2)],
 		orphanActiveFenceOrganizationIds: [org(4)],
+	});
+	expect(deps.policyDigests.advanceActiveOrganizationFences).toHaveBeenCalledWith({
+		targetPolicyDigest: target,
+		organizationIds: selection.organizationIds,
 	});
 	expect(await audit(deps, selection)).toMatchObject({
 		totalActiveOrganizations: 1,

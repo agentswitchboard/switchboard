@@ -251,3 +251,82 @@ it('restores authenticated web issuance only after advancing the active policy a
 		await harness.close();
 	}
 });
+
+it('advances 105 setting-up organizations in one operator call and leaves the next call idle', async () => {
+	const harness = await startLocalAuthHarness();
+	try {
+		const now = controlledSignInClock.now();
+		// Keep fixture inserts below D1's parameter limit too.
+		const groups = Array.from({ length: 15 }, () =>
+			Array.from({ length: 7 }, () => controlledSignInIds.nextId()),
+		);
+		const organizationIds = groups.flat().toSorted();
+		await Promise.all(
+			groups.map(async (group) => {
+				await harness.database.insert(organization).values(
+					group.map((id) => ({
+						id,
+						name: id,
+						slug: id,
+						createdAt: new Date(now),
+						fleetState: 'settingUp',
+					})),
+				);
+				await harness.database.insert(fence).values(
+					group.map((id): typeof fence.$inferInsert => ({
+						id,
+						state: 'active',
+						revision: 1,
+						acknowledgedRevision: 1,
+						permissionPolicyDigest: 'a'.repeat(64),
+						nextAttemptAt: now,
+						createdAt: now,
+						updatedAt: now,
+					})),
+				);
+			}),
+		);
+		const operations = await hostOperations(harness);
+		const idle = {
+			targetPolicyDigest: fleetPermissionPolicyDigest,
+			advancedOrganizationIds: [],
+			drainedOrganizationIds: [],
+			settingUpOrganizationIds: organizationIds,
+			missingFenceOrganizationIds: [],
+			orphanActiveFenceOrganizationIds: [],
+			stillPendingOrganizationIds: [],
+			failed: [],
+		};
+		expect(advancement.parse(await operations.advanceOrganizationPolicyDigest())).toEqual({
+			...idle,
+			advancedOrganizationIds: organizationIds,
+		});
+		expect(
+			completeness.parse(await operations.verifyOrganizationPolicyDigestCompleteness()),
+		).toEqual({
+			targetPolicyDigest: fleetPermissionPolicyDigest,
+			totalActiveOrganizations: 105,
+			totalReadyOrganizations: 0,
+			matchingAndAcknowledged: 0,
+			settingUpOrganizationIds: organizationIds,
+			missingFenceOrganizationIds: [],
+			orphanActiveFenceOrganizationIds: [],
+			mismatchedDigestOrganizationIds: [],
+			unacknowledgedReadyOrganizationIds: [],
+		});
+		expect(advancement.parse(await operations.advanceOrganizationPolicyDigest())).toEqual(idle);
+		expect(
+			await harness.database
+				.select({
+					id: fence.id,
+					revision: fence.revision,
+					acknowledgedRevision: fence.acknowledgedRevision,
+				})
+				.from(fence)
+				.orderBy(fence.id),
+		).toEqual(organizationIds.map((id) => ({ id, revision: 2, acknowledgedRevision: 1 })));
+		expect(harness.centralProvisioning.pushes).toEqual([]);
+	} finally {
+		await harness.close();
+	}
+});

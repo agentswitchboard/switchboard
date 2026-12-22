@@ -7,8 +7,12 @@ import { eq, sql } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { expect, it } from 'vitest';
+import { z } from 'zod';
 
-import { epochMillisecondsSchema } from '../../../sign-in-core/src/contracts/sign-in-platform';
+import {
+	epochMillisecondsSchema,
+	type AtomicRunner,
+} from '../../../sign-in-core/src/contracts/sign-in-platform';
 import { fleetPermissionPolicyDigest as target } from '../../../sign-in-core/src/organizations/fleet-permission-policy-digest';
 import {
 	runOrganizationPolicyDigestAdvancement as advance,
@@ -61,20 +65,44 @@ function storedFence(
 	};
 }
 
-function migratedDatabase(connection: Database.Database): {
+function storedOrganization(id: OrganizationId): typeof organization.$inferInsert {
+	return { id, name: id, slug: id, createdAt: new Date(now), fleetState: 'settingUp' };
+}
+
+function migratedDatabase(
+	connection: Database.Database,
+	parameterCounts?: number[],
+): {
 	readonly db: BetterSQLite3Database<typeof signInSchema>;
 	readonly policyDigests: ReturnType<typeof createOrganizationPolicyDigestStore>;
 	readonly organizations: ReturnType<typeof createOrganizationMembershipStore>;
 	readonly snapshot: () => (typeof fence.$inferSelect)[];
 } {
-	const db = drizzle(connection, { schema: signInSchema });
+	const db = drizzle(connection, {
+		schema: signInSchema,
+		logger: {
+			logQuery(_query: string, parameters: unknown[]): void {
+				parameterCounts?.push(parameters.length);
+			},
+		},
+	});
 	migrate(db, {
 		migrationsFolder: fileURLToPath(new URL('../../../sign-in-core/drizzle/', import.meta.url)),
 	});
 	const openDatabase = (): BetterSQLite3Database<typeof signInSchema> => db;
+	const runAtomically: AtomicRunner = async (group) => {
+		try {
+			const execute = connection.transaction(() =>
+				group.map((statement) => z.array(z.unknown()).parse(statement.all())),
+			);
+			return { kind: 'committed', rows: execute.immediate() };
+		} catch {
+			return { kind: 'failed', reason: 'database-error' };
+		}
+	};
 	const policyDigests = createOrganizationPolicyDigestStore({
 		openDatabase,
-		platform: { clock: { now: () => now } },
+		platform: { clock: { now: () => now }, runAtomically },
 	});
 	const organizations = createOrganizationMembershipStore({
 		openDatabase,
@@ -93,6 +121,7 @@ it('changes only selected mismatched active fences below the revision limit and 
 	const connection = new Database(':memory:');
 	try {
 		const { db, policyDigests, snapshot } = migratedDatabase(connection);
+		db.insert(organization).values([1, 2, 3, 4, 5, 6, 7].map(org).map(storedOrganization)).run();
 		db.insert(fence)
 			.values([
 				storedFence(7),
@@ -144,12 +173,111 @@ it('changes only selected mismatched active fences below the revision limit and 
 	}
 });
 
+it('uses one constant-size full-fleet update and excludes an active orphan', async () => {
+	const connection = new Database(':memory:');
+	try {
+		const counts: number[] = [];
+		const { db, policyDigests, snapshot } = migratedDatabase(connection, counts);
+		const ids = Array.from({ length: 105 }, (_, index) => org(index));
+		db.insert(organization).values(ids.map(storedOrganization)).run();
+		db.insert(fence)
+			.values(Array.from({ length: 106 }, (_, index) => storedFence(index)))
+			.run();
+		const orphan = snapshot().at(-1);
+		counts.length = 0;
+		expect(
+			await policyDigests.advanceActiveOrganizationFences({ targetPolicyDigest: target }),
+		).toEqual({
+			kind: 'available',
+			value: ids,
+		});
+		expect(counts).toEqual([6]);
+		expect(snapshot().at(-1)).toEqual(orphan);
+	} finally {
+		connection.close();
+	}
+});
+
+it('deduplicates before batching scoped writes and reads, preserves orphan visibility and sorts across batches', async () => {
+	const connection = new Database(':memory:');
+	try {
+		const counts: number[] = [];
+		const { db, policyDigests, snapshot } = migratedDatabase(connection, counts);
+		const ids = Array.from({ length: 105 }, (_, index) => org(index));
+		const orphan = org(105);
+		const outside = org(106);
+		db.insert(organization)
+			.values([...ids, outside].map(storedOrganization))
+			.run();
+		db.insert(fence)
+			.values(Array.from({ length: 107 }, (_, index) => storedFence(index)))
+			.run();
+		const untouched = snapshot().slice(-2);
+		const organizationIds = [orphan, ...ids.toReversed(), ...ids, orphan];
+		counts.length = 0;
+		const advanced = await policyDigests.advanceActiveOrganizationFences({
+			targetPolicyDigest: target,
+			organizationIds,
+		});
+		expect(counts).toEqual([86, 32]);
+		expect(advanced).toEqual({ kind: 'available', value: ids });
+		expect(snapshot().slice(-2)).toEqual(untouched);
+		counts.length = 0;
+		const read = await policyDigests.readOrganizationFences({ organizationIds });
+		expect(counts).toEqual([80, 26]);
+		expect(read).toEqual({
+			kind: 'available',
+			value: [...ids, orphan].map((organizationId) => ({
+				organizationId,
+				state: 'active',
+				revision: organizationId === orphan ? 1 : 2,
+				acknowledgedRevision: 1,
+				permissionPolicyDigest: organizationId === orphan ? oldDigest : target,
+			})),
+		});
+	} finally {
+		connection.close();
+	}
+});
+
+it('rolls back earlier scoped updates if the second batch fails', async () => {
+	const connection = new Database(':memory:');
+	try {
+		const { db, policyDigests, snapshot } = migratedDatabase(connection);
+		const organizationIds = Array.from({ length: 81 }, (_, index) => org(index));
+		db.insert(organization).values(organizationIds.map(storedOrganization)).run();
+		db.insert(fence)
+			.values(organizationIds.map((_, index) => storedFence(index)))
+			.run();
+		const before = snapshot();
+		connection.exec(`CREATE TRIGGER fail_last BEFORE UPDATE ON organization_authorization_revisions
+			WHEN OLD.id = '${org(80)}' BEGIN SELECT RAISE(ABORT, 'last row refused'); END`);
+		expect(
+			await policyDigests.advanceActiveOrganizationFences({
+				targetPolicyDigest: target,
+				organizationIds,
+			}),
+		).toEqual({
+			kind: 'store-unavailable',
+			reason: 'database-error',
+		});
+		expect(snapshot()).toEqual(before);
+	} finally {
+		connection.close();
+	}
+});
+
 it('skips storage for an empty selection and reports unavailable storage for a nonempty operation', async () => {
 	const policyDigests = createOrganizationPolicyDigestStore({
 		openDatabase: () => {
 			throw new Error('offline');
 		},
-		platform: { clock: { now: () => now } },
+		platform: {
+			clock: { now: () => now },
+			runAtomically: async () => {
+				throw new Error('offline');
+			},
+		},
 	});
 	const empty = { kind: 'available', value: [] };
 	expect(await policyDigests.readOrganizationFences({ organizationIds: [] })).toEqual(empty);
