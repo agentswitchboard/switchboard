@@ -1,4 +1,6 @@
 import type {
+	OrganizationPolicyDigestAdvancement,
+	OrganizationPolicyDigestCompleteness,
 	OrganizationRosterBackfill,
 	OrganizationRosterCompleteness,
 } from '@agent-collaboration/sign-in-core';
@@ -12,6 +14,12 @@ type ManagementEntrypoint = InstanceType<
 it('keeps the generated sign-in entrypoint and its RPC results typed', () => {
 	expectTypeOf<ManagementEntrypoint>().not.toBeAny();
 	expectTypeOf<ManagementEntrypoint>().toMatchTypeOf<AgentClientManagementPort>();
+	expectTypeOf<ManagementEntrypoint['advanceOrganizationPolicyDigest']>().toEqualTypeOf<
+		() => Promise<OrganizationPolicyDigestAdvancement>
+	>();
+	expectTypeOf<ManagementEntrypoint['verifyOrganizationPolicyDigestCompleteness']>().toEqualTypeOf<
+		() => Promise<OrganizationPolicyDigestCompleteness>
+	>();
 	expectTypeOf<ManagementEntrypoint['backfillOrganizationRoster']>().returns.toEqualTypeOf<
 		Promise<OrganizationRosterBackfill>
 	>();
