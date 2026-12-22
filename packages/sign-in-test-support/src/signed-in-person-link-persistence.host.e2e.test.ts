@@ -1,6 +1,6 @@
 import { session, uuid7Schema, personLinkCalls } from '@agent-collaboration/sign-in-core';
 import { eq } from 'drizzle-orm';
-import type { Page } from 'playwright';
+import type { CDPSession, Page } from 'playwright';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -232,10 +232,29 @@ async function revoke({ harness, sessionId }: Journey): Promise<void> {
 	await harness.database.delete(session).where(eq(session.id, sessionId));
 }
 
-async function signOutFromSecurity(page: Page, signal: AbortSignal): Promise<number> {
+async function awaitWithSignal(
+	promise: Promise<void>,
+	signal: AbortSignal,
+	step: string,
+): Promise<void> {
+	const aborted = Promise.withResolvers<never>();
+	const onAbort = (): void => aborted.reject(new Error(`Aborted waiting for ${step}`));
+	signal.addEventListener('abort', onAbort, { once: true });
+	try {
+		if (signal.aborted) onAbort();
+		await Promise.race([aborted.promise, promise]);
+	} finally {
+		signal.removeEventListener('abort', onAbort);
+	}
+}
+
+async function signOutFromSecurity(
+	page: Page,
+	cdp: CDPSession,
+	signal: AbortSignal,
+): Promise<number> {
 	// Chromium exposes the manual redirect's wire status through CDP.
 	const origin = new URL(page.url()).origin;
-	const cdp = await page.context().newCDPSession(page);
 	let signOutRequestId: string | undefined;
 	// CDP may deliver the response headers before it identifies the sign-out POST.
 	const statusByRequestId = new Map<string, number>();
@@ -278,7 +297,6 @@ async function signOutFromSecurity(page: Page, signal: AbortSignal): Promise<num
 		return await response.completed;
 	} finally {
 		response.cancel();
-		await cdp.detach();
 	}
 }
 
@@ -365,16 +383,22 @@ for (const host of selectedHosts) {
 							await allowDocument.promise;
 							await route.continue();
 						});
+						const cdp = await page.context().newCDPSession(page);
 						try {
-							expect(await signOutFromSecurity(page, signal)).toBe(303);
-							await leaving.promise;
-							// Keep the old document alive so browser navigation cannot close the link for us.
-							await closed;
-							release.resolve();
-							await released.promise;
-							expect(mints()).toBe(1);
+							try {
+								expect(await signOutFromSecurity(page, cdp, signal)).toBe(303);
+								await awaitWithSignal(leaving.promise, signal, 'sign-in navigation');
+								// Keep the old document alive so browser navigation cannot close the link for us.
+								await awaitWithSignal(closed, signal, 'the live link to close');
+								release.resolve();
+								await awaitWithSignal(released.promise, signal, 'the pending reply to be released');
+								expect(mints()).toBe(1);
+							} finally {
+								allowDocument.resolve();
+							}
 						} finally {
-							allowDocument.resolve();
+							// Chromium blocks Target.detachFromTarget while page.route holds the navigation.
+							await cdp.detach().catch(() => undefined);
 						}
 						await page.waitForURL(harness.issuer + '/sign-in');
 						expect(

@@ -363,7 +363,9 @@ export async function startStandInCentralApprovals(props: {
 						break;
 					case closeOpcode:
 						send(closeOpcode, frame.payload);
-						socket.end();
+						socket.end((): void => {
+							socket.destroy();
+						});
 						break;
 					default:
 						break;
