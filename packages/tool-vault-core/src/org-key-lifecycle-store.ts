@@ -140,20 +140,32 @@ export function inspectOrgKeyLifecycle(database: VaultSqliteDatabaseV2): OrgKeyL
 		.orderBy(keys.orgKeyGeneration)
 		.all();
 	if (rows.length === 0) {
-		const retained = [metadata, credentials, clients, ceremonies].some(
-			(table) =>
+		const retentionChecks = [
+			[metadata, undefined],
+			[
+				credentials,
+				or(isNotNull(credentials.sealedCredentialEnv), isNotNull(credentials.kekGeneration)),
+			],
+			[clients, or(isNotNull(clients.sealedClientSecretEnv), isNotNull(clients.kekGeneration))],
+			[
+				ceremonies,
+				or(
+					isNotNull(ceremonies.pkceKekGeneration),
+					isNotNull(ceremonies.sealedResultEnv),
+					isNotNull(ceremonies.resultKekGeneration),
+				),
+			],
+		] as const;
+		const hasMaterial = retentionChecks.some(
+			([table, predicate]) =>
 				database
 					.select({ present: sql<number>`1` })
 					.from(table)
-					.where(
-						table === clients
-							? or(isNotNull(clients.sealedClientSecretEnv), isNotNull(clients.kekGeneration))
-							: undefined,
-					)
+					.where(predicate)
 					.limit(1)
 					.get() !== undefined,
 		);
-		return retained
+		return hasMaterial
 			? { state: 'inconsistent', reason: 'missing_key_catalog' }
 			: { state: 'uninitialized' };
 	}

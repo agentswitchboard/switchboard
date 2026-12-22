@@ -295,6 +295,8 @@ it.each([
 		writeRefreshedCredential: () =>
 			store.writeRefreshedCredential({
 				...firstRefreshLease,
+				expectedCredentialVersion: 1,
+				expectedLeaseExpiresAt: firstRefreshLease.nowMs + firstRefreshLease.leaseDurationMs,
 				refreshed: { accessToken: 'fresh', refreshToken: null, accessExpiresAtMs: null },
 			}),
 	};
@@ -424,6 +426,8 @@ it.each([1, 2])(
 		});
 		const result = await writer.store.writeRefreshedCredential({
 			...firstRefreshLease,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: firstRefreshLease.nowMs + firstRefreshLease.leaseDurationMs,
 			refreshed: { accessToken: 'renewed', refreshToken: 'next-refresh', accessExpiresAtMs: null },
 		});
 		expect(generations).toEqual([1, 2]);

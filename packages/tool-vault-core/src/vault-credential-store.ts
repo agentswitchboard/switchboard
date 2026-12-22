@@ -122,11 +122,13 @@ interface RefreshLeaseIdentity {
 }
 
 interface RefreshCommitIdentity extends RefreshLeaseIdentity {
-	readonly expectedCredentialVersion?: number;
-	readonly expectedLeaseExpiresAt?: number;
+	readonly expectedCredentialVersion: number;
+	readonly expectedLeaseExpiresAt: number;
 }
 
-function matchingLease(props: RefreshCommitIdentity): SQL | undefined {
+type RefreshReleaseIdentity = RefreshLeaseIdentity & Partial<RefreshCommitIdentity>;
+
+function matchingLease(props: RefreshReleaseIdentity): SQL | undefined {
 	return and(
 		eq(vaultCredentialsV2.accountId, props.accountId),
 		eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
@@ -142,7 +144,7 @@ function matchingLease(props: RefreshCommitIdentity): SQL | undefined {
 
 export function releaseRefreshLease(
 	context: VaultStoreContext,
-	props: RefreshCommitIdentity,
+	props: RefreshReleaseIdentity,
 ): 'released' | 'not_held' | 'invalid_identifier' {
 	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId]))
 		return 'invalid_identifier';

@@ -441,7 +441,7 @@ export async function commitOAuthRefreshOutcome(
 	context: HealthContext &
 		HeldRefreshLease & {
 			readonly outcome: RefreshOutcome;
-			readonly expectedCredentialVersion?: number;
+			readonly expectedCredentialVersion: number;
 		},
 ): Promise<SingleFlightRefreshResult> {
 	const { session, nowMs, lease, expiresAt, outcome } = context;
@@ -451,9 +451,7 @@ export async function commitOAuthRefreshOutcome(
 	const acquisition = {
 		...lease,
 		expectedLeaseExpiresAt: expiresAt,
-		...(context.expectedCredentialVersion === undefined
-			? {}
-			: { expectedCredentialVersion: context.expectedCredentialVersion }),
+		expectedCredentialVersion: context.expectedCredentialVersion,
 	};
 	if (!outcome.ok) {
 		const failure =

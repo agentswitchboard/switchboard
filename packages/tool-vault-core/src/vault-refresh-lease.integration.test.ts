@@ -150,6 +150,7 @@ it('refuses a different acquisition before opening the credential', async () => 
 		await store.writeRefreshedCredential({
 			...lease,
 			nowMs,
+			expectedCredentialVersion: 1,
 			expectedLeaseExpiresAt: expiry - 1,
 			refreshed,
 		}),
@@ -167,6 +168,8 @@ it.each([expiry - 1, expiry, expiry + 1])(
 		const result = await store.writeRefreshedCredential({
 			...lease,
 			nowMs,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: expiry,
 			liveNowMs: () => clock,
 			refreshed,
 		});
@@ -187,6 +190,7 @@ it.each([Number.NaN, Infinity, expiry + 0.5, expiry + 1])(
 		const context = {
 			session,
 			lease,
+			expectedCredentialVersion: 1,
 			expiresAt,
 			nowMs: () => (Number.isSafeInteger(expiresAt) ? expiry : nowMs),
 			central: { projectCredentialHealth },
@@ -201,9 +205,7 @@ it.each([Number.NaN, Infinity, expiry + 0.5, expiry + 1])(
 				outcome: { ok: false, reason: 'invalid_grant' },
 			}),
 		).toEqual({ ok: false, reason: 'lease_lost' });
-		expect(await verifyRefreshLeaseOwnership({ ...context, expectedCredentialVersion: 1 })).toBe(
-			false,
-		);
+		expect(await verifyRefreshLeaseOwnership(context)).toBe(false);
 		expect(projectCredentialHealth).not.toHaveBeenCalled();
 		expect(credentialRow()).toEqual(before);
 	},
@@ -218,6 +220,7 @@ it('rejects a mismatched acquisition before sealing or projecting health', async
 	const before = credentialRow();
 	const result = await commitOAuthRefreshOutcome({
 		session: writer,
+		expectedCredentialVersion: 1,
 		lease,
 		expiresAt: expiry + 1000,
 		nowMs: () => clock,
@@ -243,9 +246,15 @@ it('refuses a foreign purge without changing the credential', () => {
 it('clears every hint and pending retry on disconnect', () => {
 	const { store } = session;
 	expect(store.acquireRefreshLease(firstRefreshLease)).toBe('acquired');
-	expect(store.recordRefreshFailure({ ...lease, nowMs, failure: 'transient_upstream_error' })).toBe(
-		'recorded',
-	);
+	expect(
+		store.recordRefreshFailure({
+			...lease,
+			nowMs,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: expiry,
+			failure: 'transient_upstream_error',
+		}),
+	).toBe('recorded');
 	db.database
 		.update(vaultCredentialsV2)
 		.set({
@@ -303,6 +312,8 @@ it.each(['version', 'reacquisition'] as const)(
 			expect(
 				store.recordRefreshFailure({
 					...nextLease,
+					expectedCredentialVersion: 1,
+					expectedLeaseExpiresAt: expiry + nextLease.leaseDurationMs,
 					nowMs: expiry,
 					failure: 'transient_upstream_error',
 				}),

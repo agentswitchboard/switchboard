@@ -690,6 +690,7 @@ describe('single-flight refresh and health projection', () => {
 			central,
 			nowMs: options.nowMs,
 			expiresAt: acquired.expiresAt,
+			expectedCredentialVersion: acquired.credentialVersion,
 			lease: { ...acquired.lease, refreshLeaseId: syntheticUuidV7(722) },
 		};
 		const lost = { ok: false, reason: 'lease_lost' };
@@ -792,7 +793,13 @@ describe('single-flight refresh and health projection', () => {
 	it('flushes pending health without opening secrets when the root is unavailable for this org', async () => {
 		expect(session.store.acquireRefreshLease({ ...lease, nowMs })).toBe('acquired');
 		expect(
-			session.store.recordRefreshFailure({ ...lease, nowMs, failure: 'transient_upstream_error' }),
+			session.store.recordRefreshFailure({
+				...lease,
+				nowMs,
+				expectedCredentialVersion: 1,
+				expectedLeaseExpiresAt: nowMs + lease.leaseDurationMs,
+				failure: 'transient_upstream_error',
+			}),
 		).toBe('recorded');
 		session = createOrgVaultSession({
 			orgId,
