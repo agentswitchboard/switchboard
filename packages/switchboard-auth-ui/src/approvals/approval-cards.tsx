@@ -206,7 +206,12 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						</div>
 						{props.metaLine}
 						{request.offer.description !== undefined ? (
-							<LazyMarkdownText markdown={request.offer.description} size="sm" tone="muted" />
+							<LazyMarkdownText
+								markdown={request.offer.description}
+								profile="approval"
+								size="sm"
+								tone="muted"
+							/>
 						) : null}
 					</div>
 

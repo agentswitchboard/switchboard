@@ -250,6 +250,44 @@ describe('MarkdownComposer in a real browser', () => {
 });
 
 describe('MarkdownView in a real browser', () => {
+	it('shows approval destinations as text and preserves full Board links and headings', async () => {
+		const markdown = [
+			'# Review this',
+			'## Details',
+			'### Summary',
+			'#### Checklist',
+			'[Runbook](https://example.invalid/runbook)',
+			'[Hidden ref][r]',
+			'[r]: https://evil.example/phish',
+			'<https://example.invalid/checklist>',
+			'[](https://example.invalid/empty)',
+			'![Remote image](https://example.invalid/pixel)',
+			'<script>alert(1)</script>',
+		].join('\n\n');
+		const { container, rerender } = mountInBrowser(
+			createElement(MarkdownView, { markdown, profile: 'approval' }),
+		);
+		expect(container.querySelector('a, h1, h2, h3, h4, img, script')).toBeNull();
+		expect(container.querySelector('p')?.textContent).toBe('Review this');
+		expect(container.textContent).toContain('Runbook (https://example.invalid/runbook)');
+		expect(container.textContent).toContain('Hidden ref (https://evil.example/phish)');
+		expect(container.textContent?.match(/https:\/\/example\.invalid\/checklist/gu)).toHaveLength(1);
+		expect(container.textContent).toContain('https://example.invalid/empty');
+		expect(container.textContent).toContain('Remote image');
+		expect(container.textContent).toContain('<script>alert(1)</script>');
+		rerender(
+			createElement(MarkdownView, {
+				markdown: '# Review this\n\n[Runbook](https://example.invalid/runbook)',
+				profile: 'full',
+			}),
+		);
+		await expect.element(page.getByRole('heading', { level: 1 })).toHaveTextContent('Review this');
+		const link = page.getByRole('link', { name: 'Runbook' });
+		await expect.element(link).toHaveAttribute('href', 'https://example.invalid/runbook');
+		await expect.element(link).toHaveAttribute('target', '_blank');
+		await expect.element(link).toHaveAttribute('rel', 'noopener noreferrer');
+	});
+
 	it('renders GFM structure and leaves raw HTML inert', async () => {
 		const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
 		const markdown = [

@@ -7,7 +7,6 @@ import {
 	type BoardInboxItemView,
 	type BoardLoadable,
 	type BoardNudgeTarget,
-	type BoardPostView,
 	type BoardReplyTarget,
 	type BoardsInboxFilter,
 	type BoardThreadView,
@@ -69,8 +68,10 @@ import { usePersonLinkStore } from './person-link-store';
 import { liveAgentsOf } from './workspace-board-live-agents';
 import {
 	lastPageRequest,
+	reconcileConfirmedPostPages,
+	reconcileRevalidatedPostPage,
 	WorkspaceBoardsPostCache,
-	type CachedThreadPosts,
+	type ThreadPostState,
 } from './workspace-boards-post-cache';
 
 function ActiveBoardsPanel(props: BoardsInboxPanelProps): ReactElement {
@@ -141,12 +142,8 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 	// newest read may land, so an older answer finishing late never replaces a newer one.
 	const postsReadSeqRef = useRef(0);
 	const [postCache] = useState(() => new WorkspaceBoardsPostCache());
-	const [postPage, setPostPage] = useState<
-		CachedThreadPosts | Exclude<BoardLoadable<readonly BoardPostView[]>, { kind: 'loaded' }> | null
-	>(null);
+	const [postPage, setPostPage] = useState<ThreadPostState>(null);
 	const loadedPage = postPage && 'posts' in postPage ? postPage : null;
-	const threadPosts =
-		postPage && 'posts' in postPage ? { kind: 'loaded' as const, value: postPage.posts } : postPage;
 	const threadPostsCursor = loadedPage?.nextCursor ?? null;
 	const lastLoadedPostsCursor = loadedPage?.lastFetchedCursor ?? null;
 	const [loadingMorePosts, setLoadingMorePosts] = useState(false);
@@ -170,8 +167,6 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 
 	const subscribeLink = useCallback(() => {
 		mountedRef.current = true;
-		prefetchFloatingComposer();
-		prefetchMarkdownText();
 		return (): void => {
 			mountedRef.current = false;
 			postCache.clear();
@@ -382,10 +377,9 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 					if (
 						isLatestRefresh() &&
 						postsReadSeqRef.current === postsReadSeq &&
-						selectedThreadRef.current === threadId &&
-						posts.kind === 'loaded'
+						selectedThreadRef.current === threadId
 					)
-						setPostPage(postCache.record(post, posts));
+						setPostPage(reconcileConfirmedPostPages(postCache, post, posts));
 				});
 			}
 			const postedWorkspace = workspaces.find((workspace) => workspace.workspaceId === workspaceId);
@@ -515,6 +509,8 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 				setPostPage(null);
 				return;
 			}
+			prefetchMarkdownText();
+			prefetchFloatingComposer();
 			const cached = postCache.read(thread);
 			setPostPage(cached ?? LOADING);
 			const request = lastPageRequest(cached);
@@ -530,14 +526,23 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 					postsReadSeqRef.current === postsReadSeq &&
 					selectedThreadRef.current === thread.threadId
 				) {
-					if (posts.kind === 'loaded')
-						setPostPage(postCache.record(thread, { ...posts, lastFetchedCursor: request.cursor }));
-					else if (!cached) setPostPage(posts);
+					setPostPage(
+						reconcileRevalidatedPostPage(postCache, thread, cached, request.cursor, posts),
+					);
 				}
 			});
 		},
 		[loadedThreads, loadedInbox, link, ports.nextId, postCache],
 	);
+
+	const staleNotice =
+		loadedPage?.staleMessage !== undefined && selectedThreadId !== null
+			? { message: loadedPage.staleMessage, onRetry: () => selectThread(selectedThreadId) }
+			: undefined;
+	const threadPosts =
+		postPage && 'posts' in postPage
+			? { kind: 'loaded' as const, value: postPage.posts, staleNotice }
+			: postPage;
 
 	const replyOnBoard = useCallback(
 		(target: BoardReplyTarget): void => {
@@ -683,9 +688,7 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 		});
 	}, [boards, workspaces, link, ports.nextId]);
 	const loadMoreThreadPosts = useCallback((): void => {
-		const thread =
-			loadedThreads.find((candidate) => candidate.threadId === selectedThreadId) ??
-			loadedInbox.find((candidate) => candidate.threadId === selectedThreadId);
+		const thread = effectiveThreads.find((candidate) => candidate.threadId === selectedThreadId);
 		if (
 			!thread ||
 			!threadPostsCursor ||
@@ -716,17 +719,12 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 				setPostPage(
 					postCache.record(thread, { ...result, lastFetchedCursor: threadPostsCursor.nextCursor }),
 				);
+			} else if (result.refused) {
+				postCache.evict(thread);
+				setPostPage(result);
 			}
 		});
-	}, [
-		loadedThreads,
-		loadedInbox,
-		selectedThreadId,
-		threadPostsCursor,
-		link,
-		ports.nextId,
-		postCache,
-	]);
+	}, [effectiveThreads, selectedThreadId, threadPostsCursor, link, ports.nextId, postCache]);
 	const targetCursors = useMemo(
 		() =>
 			[...threadCursors].filter(([id]) => filter.workspaceId === null || filter.workspaceId === id),
@@ -748,10 +746,10 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 	);
 	const threadPostsPagination = useMemo(
 		(): LoadMorePaginationProps | undefined =>
-			threadPosts?.kind === 'loaded' && threadPostsCursor !== null
+			threadPostsCursor !== null
 				? { hasMore: true, loadingMore: loadingMorePosts, onLoadMore: loadMoreThreadPosts }
 				: undefined,
-		[threadPosts?.kind, threadPostsCursor, loadingMorePosts, loadMoreThreadPosts],
+		[threadPostsCursor, loadingMorePosts, loadMoreThreadPosts],
 	);
 
 	const active = useContext(AgentBoardsActive);

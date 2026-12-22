@@ -1,12 +1,13 @@
 import { cn } from 'cn';
 import { CheckIcon, CircleIcon } from 'lucide-react';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 export interface MarkdownViewProps {
 	readonly markdown: string;
 	readonly className?: string;
+	readonly profile?: 'full' | 'approval';
 }
 
 const EXTERNAL_LINK_PATTERN = /^https?:\/\//iu;
@@ -120,11 +121,49 @@ const markdownComponents: Components = {
 	),
 };
 
+function ApprovalHeading({
+	children,
+	className,
+}: {
+	readonly children?: ReactNode;
+	readonly className?: string | undefined;
+}): ReactElement {
+	return <p className={cn('my-2 font-semibold text-foreground', className)}>{children}</p>;
+}
+
+// Card titles and actions belong to Switchboard. Supplied text can describe a
+// destination, but cannot turn it into an action or load a remote image.
+const approvalMarkdownComponents: Components = {
+	...markdownComponents,
+	h1: ApprovalHeading,
+	h2: ApprovalHeading,
+	h3: ApprovalHeading,
+	h4: ApprovalHeading,
+	a: ({ href, children }) => {
+		if (!href) return <span>{children}</span>;
+		const destination = (
+			<span className="font-mono text-xs text-muted-foreground break-all">{href}</span>
+		);
+		const label = typeof children === 'string' ? children.trim() : children;
+		if (!label || label === href) return destination;
+		return (
+			<span>
+				{children} ({destination})
+			</span>
+		);
+	},
+	img: ({ alt, src }) => <span>{alt || (typeof src === 'string' ? src : '')}</span>,
+};
+
 /**
  * Renders untrusted Markdown (GFM) as React elements. Raw HTML is never interpreted (no
  * rehype-raw, no innerHTML), and react-markdown's default URL transform drops script URLs.
  */
-export function MarkdownView({ markdown, className }: MarkdownViewProps): ReactElement {
+export function MarkdownView({
+	markdown,
+	className,
+	profile = 'full',
+}: MarkdownViewProps): ReactElement {
 	return (
 		<div
 			data-slot="markdown-view"
@@ -133,7 +172,10 @@ export function MarkdownView({ markdown, className }: MarkdownViewProps): ReactE
 				className,
 			)}
 		>
-			<Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+			<Markdown
+				remarkPlugins={[remarkGfm]}
+				components={profile === 'approval' ? approvalMarkdownComponents : markdownComponents}
+			>
 				{markdown}
 			</Markdown>
 		</div>

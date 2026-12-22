@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import { ProviderApprovalCard } from './approval-cards';
 import {
 	approvalRequestRecordSchema,
@@ -404,6 +405,19 @@ function confirmedButtonAfterSettling(
 	return result;
 }
 
+it('keeps a cold Markdown view mounted when its text changes after loading', async () => {
+	const { container, rerender } = render(
+		createElement(LazyMarkdownText, { markdown: '**First**' }),
+	);
+	expect(container.textContent).toBe('**First**');
+	await screen.findByText('First', { selector: 'strong' }, { timeout: 5_000 });
+	const view = container.querySelector('[data-slot="markdown-view"]');
+	expect(view).not.toBeNull();
+	rerender(createElement(LazyMarkdownText, { markdown: '**Updated**' }));
+	expect(container.querySelector('[data-slot="markdown-view"]')).toBe(view);
+	expect(view?.querySelector('strong')?.textContent).toBe('Updated');
+});
+
 it('shows an expanded decision once and retains detail, expiry and pane outcomes', (): void => {
 	const [fixture] = buildFixtureRequests();
 	if (fixture?.kind !== 'providerApproval') throw new Error('Expected a provider approval');
@@ -428,8 +442,20 @@ it('renders safe Markdown for approval descriptions, question fields and full ac
 	const [approval, question] = buildFixtureRequests();
 	if (approval?.kind !== 'providerApproval' || question?.kind !== 'providerQuestion')
 		throw new Error('Missing request fixtures');
-	const markdown =
-		'**Review** `changes`\n\n- [Details](https://example.test/info)\n\n<script>alert(1)</script>';
+	const markdown = [
+		'# Proposed action',
+		'## Details',
+		'### Scope',
+		'#### Note',
+		'**Review** `changes`',
+		'- [Runbook](https://example.invalid/runbook)\n- [Checklist](https://example.invalid/checklist)',
+		'> Read carefully',
+		'[Hidden ref][r]',
+		'[r]: https://evil.example/phish',
+		'![Remote image](https://example.invalid/pixel)',
+		'[Unsafe](javascript:alert(1))',
+		'<script>alert(1)</script>',
+	].join('\n\n');
 	const { container } = render(
 		createElement(M2ApprovalsInboxView, {
 			organizationId: 'org-test',
@@ -477,7 +503,7 @@ it('renders safe Markdown for approval descriptions, question fields and full ac
 		}),
 	);
 	expect(container.textContent).toContain('Review');
-	const views = await screen.findAllByRole('link', { name: 'Details' }, { timeout: 5_000 });
+	const views = await screen.findAllByText('Review', { selector: 'strong' }, { timeout: 5_000 });
 	expect(views).toHaveLength(5);
 	for (const [id, count] of [
 		[approval.requestId, 1],
@@ -490,7 +516,17 @@ it('renders safe Markdown for approval descriptions, question fields and full ac
 		for (const view of rendered) {
 			expect(view.querySelector('strong')?.textContent).toBe('Review');
 			expect(view.querySelector('code')?.textContent).toBe('changes');
-			expect(view.querySelector('ul li a')?.getAttribute('href')).toBe('https://example.test/info');
+			expect([...view.querySelectorAll('ul li')].map((item) => item.textContent)).toEqual([
+				'Runbook (https://example.invalid/runbook)',
+				'Checklist (https://example.invalid/checklist)',
+			]);
+			expect(view.querySelector('blockquote')?.textContent?.trim()).toBe('Read carefully');
+			expect(view.textContent).toContain('Hidden ref (https://evil.example/phish)');
+			expect(view.textContent).toContain('Remote image');
+			expect(view.textContent).toContain('Unsafe');
+			expect(view.textContent).not.toContain('javascript:');
+			expect(view.querySelector('a, h1, h2, h3, h4, img')).toBeNull();
+			expect(view.querySelector('p')?.textContent).toBe('Proposed action');
 			expect(view.textContent).toContain('<script>alert(1)</script>');
 			expect(view.querySelector('script')).toBeNull();
 		}

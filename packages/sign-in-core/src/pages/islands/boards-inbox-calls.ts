@@ -59,7 +59,9 @@ type FailedOutcome = Exclude<
 type PageFailure = FailedOutcome | { readonly kind: 'paging-failed'; readonly message: string };
 type BoardPages<Page> = { readonly kind: 'loaded'; readonly value: readonly Page[] } | PageFailure;
 
-type BoardReadFailure = Extract<BoardLoadable<never>, { kind: 'failed' }>;
+export type BoardReadFailure = Extract<BoardLoadable<never>, { kind: 'failed' }> & {
+	readonly refused?: boolean;
+};
 
 function failedRead(outcome: PageFailure): BoardReadFailure {
 	switch (outcome.kind) {
@@ -68,10 +70,14 @@ function failedRead(outcome: PageFailure): BoardReadFailure {
 		case 'link-refused':
 			switch (outcome.reason.kind) {
 				case 'notPermitted':
-					return { kind: 'failed', message: 'You do not have permission to read this board.' };
+					return {
+						kind: 'failed',
+						refused: true,
+						message: 'You do not have permission to read this board.',
+					};
 				case 'authorityLapsed':
 				case 'sessionProofNotAccepted':
-					return { kind: 'failed', message: 'Sign in again to view this board.' };
+					return { kind: 'failed', refused: true, message: 'Sign in again to view this board.' };
 				case 'wrongTarget':
 				case 'unknownCall':
 				case 'centralFault':
@@ -83,6 +89,7 @@ function failedRead(outcome: PageFailure): BoardReadFailure {
 					return outcome.reason satisfies never;
 			}
 		case 'signed-out':
+			return { kind: 'failed', refused: true, message: 'Sign in again to view this board.' };
 		case 'unavailable':
 		case 'not-confirmed':
 			return { kind: 'failed', message: noAnswerWords };
@@ -410,7 +417,8 @@ export async function loadPersonInboxPage(props: {
 			pages.reason.kind !== 'centralFault' ||
 			props.workspaces.length <= 1
 		) {
-			return { inbox: failedRead(pages), failedWorkspaces: [], nextCursor: props.cursor ?? null };
+			const { kind, message } = failedRead(pages);
+			return { inbox: { kind, message }, failedWorkspaces: [], nextCursor: props.cursor ?? null };
 		}
 	}
 
@@ -486,6 +494,12 @@ export async function loadThreadPostsPage(props: {
 	};
 }
 
+export interface FetchedPostPage {
+	readonly posts: readonly BoardPostView[];
+	readonly nextCursor: ThreadPostsCursorState | null;
+	readonly lastFetchedCursor: string | null;
+}
+
 export async function loadThreadPostsThroughConfirmation(props: {
 	readonly link: OrganizationAdminLink;
 	readonly workspaceId: string;
@@ -494,23 +508,25 @@ export async function loadThreadPostsThroughConfirmation(props: {
 	readonly seenKeys?: ReadonlySet<string>;
 	readonly nextId: () => string;
 }): Promise<
-	| {
+	| (FetchedPostPage & {
 			readonly kind: 'loaded';
-			readonly posts: readonly BoardPostView[];
-			readonly nextCursor: ThreadPostsCursorState | null;
-			readonly lastFetchedCursor: string | null;
-	  }
+			readonly precedingPages: readonly FetchedPostPage[];
+			readonly lastPage: FetchedPostPage;
+	  })
 	| BoardReadFailure
 > {
 	let cursor = props.startCursor;
 	let seenKeys = props.seenKeys ?? new Set<string>();
 	let posts: readonly BoardPostView[] = [];
+	const precedingPages: FetchedPostPage[] = [];
 	for (let count = 0; count < maxPostConfirmationDrainPages; count += 1) {
 		const page = await loadThreadPostsPage({ ...props, cursor, seenKeys });
 		if (page.kind === 'failed') return page;
 		posts = appendThreadPosts(posts, page.posts);
+		const fetched = { ...page, lastFetchedCursor: cursor };
 		if (page.nextCursor === null || count + 1 === maxPostConfirmationDrainPages)
-			return { ...page, posts, lastFetchedCursor: cursor };
+			return { ...fetched, posts, precedingPages, lastPage: fetched };
+		precedingPages.push(fetched);
 		cursor = page.nextCursor.nextCursor;
 		seenKeys = page.nextCursor.seenKeys;
 	}

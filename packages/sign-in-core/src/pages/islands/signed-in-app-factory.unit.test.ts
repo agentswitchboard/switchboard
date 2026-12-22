@@ -237,8 +237,13 @@ it('warms Boards and the editor on navigation intent without preauthorizing a re
 			link.dispatchEvent(new Event('pointerover', { bubbles: true }));
 			await vi.dynamicImportSettled();
 		});
-		expect(routeProbe.boards).toHaveBeenCalledOnce();
-		expect(routeProbe.editor).toHaveBeenCalledOnce();
+		await vi.waitFor(
+			() => {
+				expect(routeProbe.boards).toHaveBeenCalledOnce();
+				expect(routeProbe.editor).toHaveBeenCalledOnce();
+			},
+			{ timeout: 5_000 },
+		);
 		await routeProbe.editor.mock.calls[0]?.[0];
 		const reply = document.querySelector<HTMLButtonElement>('#open-board-draft');
 		if (!reply) throw new Error('Missing draft trigger');

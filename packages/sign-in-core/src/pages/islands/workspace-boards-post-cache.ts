@@ -1,16 +1,26 @@
-import type { BoardPostView } from '@agent-collaboration/switchboard-auth-ui/boards';
-
-import { appendThreadPosts, type ThreadPostsCursorState } from './boards-inbox-calls';
+import {
+	appendThreadPosts,
+	type BoardReadFailure,
+	type FetchedPostPage,
+	type loadThreadPostsPage,
+	type loadThreadPostsThroughConfirmation,
+} from './boards-inbox-calls';
 
 interface ThreadKey {
 	readonly workspaceId: string;
 	readonly threadId: string;
 }
-export interface CachedThreadPosts {
-	readonly posts: readonly BoardPostView[];
-	readonly nextCursor: ThreadPostsCursorState | null;
-	readonly lastFetchedCursor: string | null;
+export interface CachedThreadPosts extends FetchedPostPage {
+	/** Posts preceding the page that will be replaced on the next revalidation. */
+	readonly pageBoundaryCount?: number;
+	readonly staleMessage?: string;
 }
+
+export type ThreadPostState =
+	| CachedThreadPosts
+	| BoardReadFailure
+	| { readonly kind: 'loading' }
+	| null;
 
 const maxCachedThreads = 50;
 
@@ -37,11 +47,22 @@ export class WorkspaceBoardsPostCache {
 		return this.entries.get(threadKey(thread));
 	}
 
-	record(thread: ThreadKey, page: CachedThreadPosts): CachedThreadPosts {
+	evict(thread: ThreadKey): void {
+		this.entries.delete(threadKey(thread));
+	}
+
+	record(thread: ThreadKey, page: FetchedPostPage): CachedThreadPosts {
 		const key = threadKey(thread);
 		const previous = this.entries.get(key);
+		const earlier =
+			page.lastFetchedCursor === null || !previous
+				? []
+				: page.lastFetchedCursor === previous.lastFetchedCursor
+					? previous.posts.slice(0, previous.pageBoundaryCount ?? 0)
+					: previous.posts;
 		const entry = {
-			posts: previous ? appendThreadPosts(previous.posts, page.posts) : page.posts,
+			posts: page.lastFetchedCursor === null ? page.posts : appendThreadPosts(earlier, page.posts),
+			pageBoundaryCount: earlier.length,
 			nextCursor: page.nextCursor,
 			lastFetchedCursor: page.lastFetchedCursor,
 		};
@@ -57,4 +78,34 @@ export class WorkspaceBoardsPostCache {
 	clear(): void {
 		this.entries.clear();
 	}
+}
+
+export function reconcileRevalidatedPostPage(
+	cache: WorkspaceBoardsPostCache,
+	thread: ThreadKey,
+	cached: CachedThreadPosts | undefined,
+	cursor: string | null,
+	result: Awaited<ReturnType<typeof loadThreadPostsPage>>,
+): CachedThreadPosts | BoardReadFailure {
+	if (result.kind === 'loaded')
+		return cache.record(thread, { ...result, lastFetchedCursor: cursor });
+	if (result.refused) {
+		cache.evict(thread);
+		return result;
+	}
+	return cached
+		? { ...cached, staleMessage: "Couldn't refresh — showing posts from earlier." }
+		: result;
+}
+
+export function reconcileConfirmedPostPages(
+	cache: WorkspaceBoardsPostCache,
+	thread: ThreadKey,
+	result: Awaited<ReturnType<typeof loadThreadPostsThroughConfirmation>>,
+): CachedThreadPosts | BoardReadFailure {
+	if (result.kind === 'failed')
+		return reconcileRevalidatedPostPage(cache, thread, cache.read(thread), null, result);
+	// A confirmation can drain several pages. Only its final page is replaceable on revisit.
+	for (const page of result.precedingPages) cache.record(thread, page);
+	return cache.record(thread, result.lastPage);
 }

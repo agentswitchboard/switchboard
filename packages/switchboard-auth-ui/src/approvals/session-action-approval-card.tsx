@@ -277,7 +277,12 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 							className="rounded-lg border border-border-subtle bg-input/60 px-3.5 py-2.5 text-sm text-foreground"
 						>
 							<div className="mb-1 text-xs font-medium text-faint-foreground">Note</div>
-							<LazyMarkdownText markdown={request.subject.note} size="sm" tone="default" />
+							<LazyMarkdownText
+								markdown={request.subject.note}
+								profile="approval"
+								size="sm"
+								tone="default"
+							/>
 						</div>
 					) : null}
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">

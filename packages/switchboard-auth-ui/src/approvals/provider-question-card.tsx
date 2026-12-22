@@ -154,7 +154,7 @@ function QuestionFieldHeading(props: {
 				) : null}
 			</div>
 			{props.description !== undefined ? (
-				<LazyMarkdownText markdown={props.description} size="xs" tone="faint" />
+				<LazyMarkdownText markdown={props.description} profile="approval" size="xs" tone="faint" />
 			) : null}
 		</div>
 	);
