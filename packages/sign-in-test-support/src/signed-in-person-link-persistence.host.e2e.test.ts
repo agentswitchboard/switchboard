@@ -236,37 +236,47 @@ async function signOutFromSecurity(page: Page, signal: AbortSignal): Promise<num
 	const origin = new URL(page.url()).origin;
 	const cdp = await page.context().newCDPSession(page);
 	let signOutRequestId: string | undefined;
-	function rememberPost(event: {
-		readonly requestId: string;
-		readonly request: { readonly method: string; readonly url: string };
-	}): void {
-		if (event.request.method !== 'POST') return;
-		const url = new URL(event.request.url);
-		if (url.origin === origin && url.pathname === signOutPath) signOutRequestId = event.requestId;
-	}
-	cdp.on('Network.requestWillBeSent', rememberPost);
-	const response = waitForBrowserEvent<{ readonly requestId: string; readonly statusCode: number }>(
-		{
-			signal,
-			subscribe(receive) {
-				cdp.on('Network.responseReceivedExtraInfo', receive);
-				return (): void => {
-					cdp.off('Network.responseReceivedExtraInfo', receive);
-				};
-			},
-			matches: (receipt) => receipt.requestId === signOutRequestId,
+	// CDP may deliver the response headers before it identifies the sign-out POST.
+	const statusByRequestId = new Map<string, number>();
+	const response = waitForBrowserEvent<number>({
+		signal,
+		subscribe(receive) {
+			function rememberPost(event: {
+				readonly requestId: string;
+				readonly request: { readonly method: string; readonly url: string };
+			}): void {
+				if (event.request.method !== 'POST') return;
+				const url = new URL(event.request.url);
+				if (url.origin !== origin || url.pathname !== signOutPath) return;
+				signOutRequestId = event.requestId;
+				const statusCode = statusByRequestId.get(event.requestId);
+				if (statusCode !== undefined) receive(statusCode);
+			}
+			function rememberStatus(event: {
+				readonly requestId: string;
+				readonly statusCode: number;
+			}): void {
+				statusByRequestId.set(event.requestId, event.statusCode);
+				if (event.requestId === signOutRequestId) receive(event.statusCode);
+			}
+			cdp.on('Network.requestWillBeSent', rememberPost);
+			cdp.on('Network.responseReceivedExtraInfo', rememberStatus);
+			return (): void => {
+				cdp.off('Network.requestWillBeSent', rememberPost);
+				cdp.off('Network.responseReceivedExtraInfo', rememberStatus);
+			};
 		},
-	);
+		matches: () => true,
+	});
 	try {
 		await cdp.send('Network.enable');
 		await page
 			.locator(security)
 			.getByRole('button', { name: 'Sign out', exact: true })
 			.click({ noWaitAfter: true });
-		return (await response.completed).statusCode;
+		return await response.completed;
 	} finally {
 		response.cancel();
-		cdp.off('Network.requestWillBeSent', rememberPost);
 		await cdp.detach();
 	}
 }

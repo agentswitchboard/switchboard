@@ -140,7 +140,9 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 	return (
 		<div data-sb-view="people" className="flex flex-col gap-5">
 			<div className="flex flex-col gap-0.5">
-				<h1 className="text-xl font-semibold tracking-tight text-foreground">People</h1>
+				<h1 className="sr-only sm:not-sr-only text-xl font-semibold tracking-tight text-foreground">
+					People
+				</h1>
 				{props.organizationName !== undefined ? (
 					<p className="text-xs break-words text-muted-foreground">{props.organizationName}</p>
 				) : null}
@@ -219,7 +221,9 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 													phoneHitbox
 													size="xs"
 													icon={<UserMinusIcon className="size-3.5" aria-hidden="true" />}
-													armDelayMs={props.armDelayMs ?? 500}
+													{...(props.armDelayMs === undefined
+														? {}
+														: { armDelayMs: props.armDelayMs })}
 													pending={removing}
 													disabled={removal.kind === 'removing'}
 													dialogTitle={`Remove ${member.name} from ${props.organizationName ?? 'this organization'}?`}
@@ -375,7 +379,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 						<div className="p-4">
 							<Alert variant="warning" data-sb-people-invitations-error="">
 								<AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-								<AlertDescription>Invitations unavailable.</AlertDescription>
+								<AlertDescription>Invitations unavailable. Refresh to try again.</AlertDescription>
 								{props.onRetryInvitations !== undefined ? (
 									<Button
 										type="button"

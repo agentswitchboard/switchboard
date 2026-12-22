@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { createElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { armWithRapidPresses } from '../confirmation-test-harness';
 import { SessionActionApprovalCard } from './session-action-approval-card';
 import {
 	sessionActionApprovalCardRecordSchema,
@@ -63,7 +64,7 @@ it('renders the admission context and dispatches both decisions immediately', ()
 	]);
 });
 
-it('in armed-passkey mode, arms each decision for 500 ms and decides only on the second press', () => {
+it('in armed-passkey mode, arms each decision for 180 ms and decides only on the second press', () => {
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 	try {
 		const onDecide = vi.fn();
@@ -85,7 +86,7 @@ it('in armed-passkey mode, arms each decision for 500 ms and decides only on the
 		fireEvent.click(approve);
 		expect(onDecide).not.toHaveBeenCalled();
 		act(() => {
-			vi.advanceTimersByTime(500);
+			vi.advanceTimersByTime(180);
 		});
 		expect(screen.getByRole('button', { name: 'Confirm with passkey' })).toBe(approve);
 		expect(screen.getByText('Confirm with your passkey to finish.')).toBeTruthy();
@@ -192,7 +193,7 @@ it.each(fullAccessCases)(
 		).toEqual(
 			target.kind === 'createSession'
 				? ['Operation ID', 'Requested by']
-				: ['Session ID', 'Central session', 'Requested by'],
+				: ['Session ID', 'Switchboard session', 'Requested by'],
 		);
 		expect(details?.textContent).toContain('central-1');
 		expect(screen.getByRole('heading').nextElementSibling?.textContent).toBe(
@@ -557,7 +558,7 @@ it.each([
 			fireEvent.click(screen.getByRole('button', { name: label }));
 			expect(onDecide).not.toHaveBeenCalled();
 			act(() => {
-				vi.advanceTimersByTime(500);
+				vi.advanceTimersByTime(180);
 			});
 			expect(screen.getByText(caption)).toBeTruthy();
 			expect(screen.queryByText(/passkey/u)).toBeNull();
@@ -567,5 +568,27 @@ it.each([
 			cleanup();
 			vi.useRealTimers();
 		}
+	},
+);
+
+it.each([
+	['armed-confirm', 'Approve admission', 'Confirm', 'approve', 'check'],
+	['armed-confirm', 'Decline', 'Confirm decline', 'decline', 'x'],
+	['armed-passkey', 'Approve admission', 'Confirm with passkey', 'approve', 'key-round'],
+	['armed-passkey', 'Decline', 'Decline with passkey', 'decline', 'key-round'],
+] as const)(
+	'guards %s %s against rapid press and Enter',
+	(stepUpMode, label, armed, decision, icon) => {
+		const onDecide = vi.fn();
+		render(
+			createElement(SessionActionApprovalCard, { request: baseRequest, stepUpMode, onDecide }),
+		);
+		const trigger = screen.getByRole('button', { name: label });
+		armWithRapidPresses(trigger);
+		expect(trigger.textContent).toBe(armed);
+		expect(trigger.querySelector('svg.lucide-' + icon)).not.toBeNull();
+		expect(onDecide).not.toHaveBeenCalled();
+		fireEvent.click(trigger, { detail: 0 });
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, decision);
 	},
 );

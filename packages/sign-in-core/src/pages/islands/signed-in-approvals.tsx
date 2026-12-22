@@ -41,11 +41,11 @@ export function SignedInApprovals(props: {
 				}}
 			>
 				<TabsList aria-label="Approvals view" layout="fit">
-					<TabsTrigger size="sm" value="all">
+					<TabsTrigger phoneHitbox size="sm" value="all">
 						<ListIcon className="size-3.5" aria-hidden="true" />
 						<span>View all</span>
 					</TabsTrigger>
-					<TabsTrigger size="sm" value="focus">
+					<TabsTrigger phoneHitbox size="sm" value="focus">
 						<SquareIcon className="size-3.5" aria-hidden="true" />
 						<span>Single card</span>
 					</TabsTrigger>

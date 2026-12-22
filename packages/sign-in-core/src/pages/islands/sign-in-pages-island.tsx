@@ -25,7 +25,9 @@ const renderRouteIsland = {
 					state.kind !== 'signed-in-app'
 						? '/organization-admin'
 						: state.navigation.focusedApprovalId === undefined
-							? state.navigation.page
+							? state.navigation.page === '/me'
+								? '/me' + window.location.search
+								: state.navigation.page
 							: approvalsDeeplinkPath(state.navigation.focusedApprovalId),
 				],
 			}),

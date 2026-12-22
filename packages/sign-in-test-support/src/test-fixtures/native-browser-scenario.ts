@@ -370,10 +370,12 @@ export async function observeNativeFactorBrowser(
 		activeStep = 'replacement-codes';
 		await activeBrowser.click('[data-sign-in-island] button', 'Regenerate codes');
 		await activeBrowser.readyWhen(
-			`[...document.querySelectorAll('[data-sign-in-island] button')].some(node=>node.textContent?.trim()==='Confirm regenerate')`,
+			`[...document.querySelectorAll('[data-sign-in-island] button[data-sb-confirm-phase="armed"]')].some(node=>node.textContent?.trim()==='Confirm regenerate')`,
 		);
 		await activeBrowser.click('[data-sign-in-island] button', 'Confirm regenerate');
-		await activeBrowser.readyWhen(`!!document.querySelector('[role="alertdialog"]')`);
+		await activeBrowser.readyWhen(
+			`[...document.querySelectorAll('[role="alertdialog"] button')].some(node=>node.textContent?.trim()==='Regenerate' && !node.disabled)`,
+		);
 		const replacement = await activeBrowser.responseTo(
 			'/api/auth/two-factor/generate-backup-codes',
 			async (): Promise<void> => activeBrowser.click('[role="alertdialog"] button', 'Regenerate'),

@@ -238,13 +238,13 @@ it.each(sizes)(
 			if (!badges) throw new Error('Missing machine badges');
 			expect(badges.scrollWidth).toBeLessThanOrEqual(badges.clientWidth);
 			const labels = badges.querySelectorAll('[data-slot="badge"]');
-			expect(labels).toHaveLength(3);
+			expect(labels).toHaveLength(2);
 			expect(labels.item(1).textContent).toBe(machine === retired ? 'Revoked' : 'Active');
 			expect(labels.item(1).classList).toContain(
 				machine === retired ? 'text-muted-foreground' : 'text-positive',
 			);
 		}
-		await expect.element(page.getByText('gen 3').first()).toBeVisible();
+		await expect.element(page.getByText('Enrollment gen 3').first()).toBeVisible();
 		await expect
 			.element(row(retired).getByRole('button', { name: 'Revoke', exact: true }))
 			.not.toBeInTheDocument();
@@ -345,6 +345,26 @@ it('shows view tabs only for a ready inventory with a map renderer and respects 
 		.element(tabs.getByRole('tab', { name: 'List' }))
 		.toHaveAttribute('aria-selected', 'true');
 	await expect.element(page.getByRole('list', { name: 'Machines' })).toBeVisible();
+});
+
+it('uses hosted controls on desktop, keeps phone view tabs and retries failed reads', async () => {
+	const onRefresh = vi.fn();
+	const render = panel({ controlsFromHost: true, renderTopologyMap, onRefresh });
+	await page.viewport(1280, 800);
+	const tabs = page.getByRole('tablist', { name: 'Machines view' });
+	await expect.element(tabs).not.toBeInTheDocument();
+	const hiddenTabs = document.querySelector<HTMLElement>('[aria-label="Machines view"]');
+	if (!hiddenTabs) throw new Error('Expected mounted Machines view tablist');
+	const wrapper = hiddenTabs.closest('[data-slot="tabs"]')?.parentElement;
+	if (!wrapper) throw new Error('Expected a responsive wrapper around the Machines tabs');
+	expect(getComputedStyle(wrapper).display).toBe('none');
+	await expect.element(page.getByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+	await page.viewport(390, 844);
+	await expect.element(tabs).toBeVisible();
+	await expect.element(page.getByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+	render({ view: { kind: 'unavailable', message: 'Offline' } });
+	await userEvent.click(page.getByRole('button', { name: 'Retry' }));
+	expect(onRefresh).toHaveBeenCalledOnce();
 });
 
 it('shows the direct map empty state without mounting a canvas', async (): Promise<void> => {

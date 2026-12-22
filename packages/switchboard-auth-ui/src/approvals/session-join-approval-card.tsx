@@ -1,17 +1,14 @@
-import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import {
 	ArrowLeftIcon,
-	CheckCircle2Icon,
 	CheckIcon,
-	ClockIcon,
 	CpuIcon,
 	HashIcon,
 	LayersIcon,
 	SearchXIcon,
 	TerminalIcon,
-	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
@@ -19,42 +16,18 @@ import type { ReactElement, ReactNode } from 'react';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
-	approvalOutcomeLabel,
 	decidedWorkspaceLabelClass,
 	ApprovalTechnicalDetails,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
 import { formatDisplayIdentifier, isRawUuid } from './approval-identifier';
 import { FilterableWorkspaceBadge } from './approval-request-badges';
+import { SESSION_JOIN_STATUS_PRESENTATION } from './approval-status-presentation';
 import {
 	isTerminalSessionJoinStatus,
 	type SessionJoinApprovalRecord,
-	type SessionJoinApprovalStatus,
 } from './session-join-approval-schema';
 import { useApprovalConfirmation } from './use-approval-confirmation';
-
-function assertNever(value: never): never {
-	throw new Error(`Unhandled session join status: ${JSON.stringify(value)}`);
-}
-
-function formatSessionJoinStatusVariant(
-	status: SessionJoinApprovalStatus,
-): NonNullable<BadgeProps['variant']> {
-	switch (status) {
-		case 'waiting':
-			return 'warning';
-		case 'approved':
-			return 'positive';
-		case 'declined':
-			return 'destructive';
-		case 'decided':
-		case 'expired':
-		case 'cancelled':
-			return 'neutral';
-		default:
-			return assertNever(status);
-	}
-}
 
 /**
  * How a detail value wraps on narrow cards (390px phones): `identifier` values are monospaced and
@@ -113,15 +86,10 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 	});
 	const pane = props.surface === 'pane';
 	const settled = isTerminal && confirmation.confirmedAction === undefined;
-	const statusLabel = approvalOutcomeLabel(request);
-	const StatusIcon =
-		request.status === 'approved'
-			? CheckCircle2Icon
-			: request.status === 'declined' || request.status === 'cancelled'
-				? XCircleIcon
-				: ClockIcon;
+	const appearance = SESSION_JOIN_STATUS_PRESENTATION[request.status];
+	const { label: statusLabel, Icon: StatusIcon } = appearance;
 	const statusBadge = (
-		<Badge variant={formatSessionJoinStatusVariant(request.status)}>
+		<Badge variant={appearance.variant}>
 			<StatusIcon className="size-3.5" aria-hidden="true" />
 			<span>{statusLabel}</span>
 		</Badge>
@@ -156,6 +124,7 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 				decided={
 					isTerminal
 						? {
+								appearance,
 								outcomeLabel: statusLabel,
 								status: statusBadge,
 								workspace: workspaceBadge,

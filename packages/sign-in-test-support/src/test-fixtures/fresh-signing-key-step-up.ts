@@ -1,5 +1,6 @@
 import type { Page } from 'playwright';
 import { expect } from 'vitest';
+import { z } from 'zod';
 
 import type { startSplitOriginAppRuntime } from '#sign-in-test-support/test-fixtures/split-origin-app-runtime';
 
@@ -37,12 +38,78 @@ export async function confirmFreshSigningKeyStepUp(
 		button.click(),
 	]);
 	expect(callback.status()).toBe(303);
-	await page.waitForURL(runtime.appOrigin + returnTo);
-	await page.getByRole('tab', { name: 'Signing keys', selected: true }).waitFor();
-	await page.getByText('Signing keys are unavailable. Refresh to try again.').waitFor();
-	expect(
+
+	await page.waitForURL(runtime.authOrigin + '/me?tab=signing-keys');
+	await page.getByRole('tab', { name: 'Organization keys', selected: true }).waitFor();
+	await page.getByRole('button', { name: 'Create first key' }).waitFor();
+	const signingRequests = (): readonly unknown[] =>
 		runtime.central.calls
 			.filter((call) => call.call === 'organizationTicketSigningKeys')
-			.map((call) => call.body),
-	).toEqual([{ operation: 'list' }]);
+			.map((call) => call.body);
+	expect(signingRequests()).toEqual([{ operation: 'list' }]);
+
+	// The old bookmark above checks the existing OAuth callback. Start a fresh document
+	// for the in-place journey so only its own requests count.
+	let mints = 0;
+	let sockets = 0;
+	let stepUps = 0;
+	let documents = 0;
+	page.on('request', (request) => {
+		const path = new URL(request.url()).pathname;
+		if (request.method() === 'POST' && path.endsWith('/ws/web-token')) mints++;
+		if (path === '/auth/step-up') stepUps++;
+		if (request.isNavigationRequest()) documents++;
+	});
+	page.on('websocket', (socket) => {
+		if (new URL(socket.url()).origin === runtime.centralOrigin) sockets++;
+	});
+	await runtime.demote('member');
+	await page.goto(runtime.authOrigin + '/me?tab=signing-keys');
+	await page.waitForURL(runtime.authOrigin + '/me');
+	await page.getByRole('button', { name: 'Add passkey', exact: true }).waitFor();
+	expect(await page.getByRole('tab', { name: 'Organization keys' }).count()).toBe(0);
+	expect({ mints, sockets }).toEqual({ mints: 0, sockets: 0 });
+	await runtime.demote('owner');
+	await page.goto(runtime.authOrigin + '/me');
+	await page.getByRole('tab', { name: 'Personal', selected: true }).waitFor();
+	await page.getByRole('button', { name: 'Add passkey', exact: true }).waitFor();
+	expect({ mints, sockets }).toEqual({ mints: 0, sockets: 0 });
+	documents = 0;
+	const sameWindow = await page.evaluateHandle(() => window);
+	await page.getByRole('tab', { name: 'Organization keys' }).click();
+	await page.waitForURL(runtime.authOrigin + '/me?tab=signing-keys');
+	const create = page.getByRole('button', { name: 'Create first key' });
+	await create.waitFor();
+	expect({ mints, sockets }).toEqual({ mints: 1, sockets: 1 });
+	const getCount = await page.evaluateHandle(() => {
+		let count = 0;
+		const original = navigator.credentials.get.bind(navigator.credentials);
+		navigator.credentials.get = (options) => {
+			if (options?.publicKey) count++;
+			return original(options);
+		};
+		return () => count;
+	});
+	const confirmation = page.waitForResponse(
+		(response) => new URL(response.url()).pathname === '/api/auth/passkey/confirm',
+	);
+	void confirmation.catch(() => undefined);
+	await create.click();
+	expect((await confirmation).status()).toBe(200);
+	await page.getByText('Setup in progress · Step 2 of 3').waitFor();
+	expect(await getCount.evaluate((count) => count())).toBe(1);
+	expect(await sameWindow.evaluate((original) => original === window)).toBe(true);
+	expect({ stepUps, documents }).toEqual({ stepUps: 0, documents: 0 });
+	const calls = signingRequests();
+	const stage = z
+		.strictObject({ operation: z.literal('stage'), operationId: z.uuidv7() })
+		.parse(calls[2]);
+	expect(calls).toEqual([
+		{ operation: 'list' },
+		{ operation: 'list' },
+		stage,
+		{ operation: 'list' },
+	]);
+	await getCount.dispose();
+	await sameWindow.dispose();
 }

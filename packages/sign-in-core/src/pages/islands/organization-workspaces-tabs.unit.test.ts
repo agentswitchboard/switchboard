@@ -8,6 +8,7 @@ import {
 describe('Workspaces sub-tab URL', () => {
 	it.each([
 		{ search: '', expected: 'boards' },
+		{ search: '?tab=signing-keys', expected: 'boards' },
 		{ search: '?tab=boards', expected: 'boards' },
 		{ search: '?tab=Manage', expected: 'boards' },
 		{ search: '?tab=', expected: 'boards' },

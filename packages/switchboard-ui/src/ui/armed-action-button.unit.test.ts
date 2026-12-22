@@ -51,23 +51,27 @@ function armedButton(): HTMLElement {
 function arm(): void {
 	fireEvent.click(armedButton());
 	act(() => {
-		vi.advanceTimersByTime(500);
+		vi.advanceTimersByTime(180);
 	});
 }
 
 describe('ArmedActionButton two-stage arming', () => {
-	it('arms for 500 ms, ignores presses while arming, then confirms on the second press', () => {
+	it('arms for 180 ms, ignores presses while arming, then confirms on the second press', () => {
 		const { onConfirm } = renderArmedButton();
 		const button = armedButton();
 		expect(button.getAttribute('data-sb-confirm-phase')).toBe('idle');
 
 		fireEvent.click(button);
 		expect(button.getAttribute('data-sb-confirm-phase')).toBe('arming');
-		expect(button.getAttribute('aria-busy')).toBe('true');
-		expect(button.querySelector('svg[aria-label="Loading"]')).not.toBeNull();
+		expect(button.hasAttribute('aria-busy')).toBe(false);
+		expect(button.textContent).toBe('Confirm with passkey');
+		expect(screen.getByRole('button', { name: 'Approve admission' })).toBe(button);
+		expect(screen.queryByRole('button', { name: 'Confirm with passkey' })).toBeNull();
+		expect(button.querySelector('svg')).not.toBeNull();
+		expect(button.querySelector('svg[aria-label="Loading"]')).toBeNull();
 
 		act(() => {
-			vi.advanceTimersByTime(499);
+			vi.advanceTimersByTime(179);
 		});
 		fireEvent.click(button);
 		expect(button.getAttribute('data-sb-confirm-phase')).toBe('arming');
@@ -132,7 +136,7 @@ describe('ArmedActionButton two-stage arming', () => {
 			const { onConfirm } = renderArmedButton();
 			fireEvent.click(armedButton());
 			act(() => {
-				vi.advanceTimersByTime(250);
+				vi.advanceTimersByTime(90);
 			});
 			expect(armedButton().getAttribute('data-sb-confirm-phase')).toBe('arming');
 
@@ -140,9 +144,9 @@ describe('ArmedActionButton two-stage arming', () => {
 			else fireEvent.pointerDown(screen.getByRole('button', { name: 'Elsewhere' }));
 			expect(armedButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
 
-			// Past the original 500 ms: the arm timer was cancelled with the disarm.
+			// Past the original 180 ms: the arm timer was cancelled with the disarm.
 			act(() => {
-				vi.advanceTimersByTime(500);
+				vi.advanceTimersByTime(180);
 			});
 			expect(armedButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
 			expect(screen.queryByRole('button', { name: 'Confirm with passkey' })).toBeNull();
@@ -189,11 +193,11 @@ describe('ArmedActionButton two-stage arming', () => {
 		const { rerenderWith } = renderArmedButton({ onPhaseChange: first });
 		fireEvent.click(armedButton());
 		act((): void => {
-			vi.advanceTimersByTime(250);
+			vi.advanceTimersByTime(90);
 		});
 		rerenderWith({ onPhaseChange: latest });
 		act((): void => {
-			vi.advanceTimersByTime(249);
+			vi.advanceTimersByTime(89);
 		});
 		expect(latest).not.toHaveBeenCalled();
 

@@ -1,9 +1,12 @@
+import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
 import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ToggleChip } from '@agent-collaboration/switchboard-ui/ui/toggle-chip';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import {
+	type LucideIcon,
+	CheckCircle2Icon,
 	AlertTriangleIcon,
 	CheckIcon,
 	CopyIcon,
@@ -24,7 +27,11 @@ import {
 	type MachinesOperationState,
 	type MachineWorkspaceOption,
 } from './machine-list-model';
-import type { MachineAllowanceState, OrganizationMachineSummary } from './machine-list-schema';
+import type {
+	MachineAllowanceState,
+	MachineState,
+	OrganizationMachineSummary,
+} from './machine-list-schema';
 
 export interface MachineAllowanceChange {
 	readonly enrollmentId: string;
@@ -43,6 +50,12 @@ export interface MachineRowProps {
 	readonly onRequestRevoke?: ((machine: OrganizationMachineSummary) => void) | undefined;
 }
 
+export const MACHINE_STATE_PRESENTATION = {
+	active: { label: 'Active', variant: 'positive', Icon: CheckCircle2Icon },
+	revoked: { label: 'Revoked', variant: 'neutral', Icon: ShieldOffIcon },
+} satisfies Readonly<
+	Record<MachineState, { label: string; variant: SemanticTone; Icon: LucideIcon }>
+>;
 export function PresenceBadge({
 	machine,
 }: {
@@ -168,7 +181,7 @@ export function RevokeButton({
 	machine,
 	authority,
 	operation = idleMachinesOperation,
-	armDelayMs = 500,
+	armDelayMs,
 	onRequestRevoke,
 	label = 'Revoke',
 }: MachineRowProps & { readonly label?: string }): ReactElement | null {
@@ -187,7 +200,7 @@ export function RevokeButton({
 			tone="destructive"
 			icon={<ShieldOffIcon aria-hidden="true" />}
 			size="sm"
-			armDelayMs={armDelayMs}
+			{...(armDelayMs === undefined ? {} : { armDelayMs })}
 			disabled={!eligibility.allowed}
 			pending={operation.kind === 'revoking' && operation.enrollmentId === machine.enrollmentId}
 			onConfirm={(): void => onRequestRevoke(machine)}
@@ -197,7 +210,7 @@ export function RevokeButton({
 
 export function MachineRow(props: MachineRowProps): ReactElement {
 	const { machine, onCopyId } = props;
-	const active = machine.state === 'active';
+	const { label, variant, Icon } = MACHINE_STATE_PRESENTATION[machine.state];
 	return (
 		<li
 			aria-label={machine.label}
@@ -214,10 +227,13 @@ export function MachineRow(props: MachineRowProps): ReactElement {
 					</div>
 					<div data-machine-badges="" className="flex flex-wrap items-center gap-1.5">
 						<PresenceBadge machine={machine} />
-						<Badge variant={active ? 'positive' : 'neutral'}>{active ? 'Active' : 'Revoked'}</Badge>
-						<Badge mono>gen {machine.enrollmentGeneration}</Badge>
+						<Badge variant={variant}>
+							<Icon className="size-3" aria-hidden="true" />
+							{label}
+						</Badge>
 					</div>
 					<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+						<span>Enrollment gen {machine.enrollmentGeneration}</span>
 						<MachineIdentifier
 							key={`machine-${machine.machineId}`}
 							label="Machine"

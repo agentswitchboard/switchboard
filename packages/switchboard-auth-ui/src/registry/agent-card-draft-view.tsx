@@ -254,7 +254,7 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 							tone="destructive"
 							icon={<Trash2Icon className="size-3.5" aria-hidden="true" />}
 							armedIcon={<AlertTriangleIcon className="size-3.5" aria-hidden="true" />}
-							armDelayMs={props.armDelayMs ?? 500}
+							{...(props.armDelayMs === undefined ? {} : { armDelayMs: props.armDelayMs })}
 							pending={phase === 'committing' && props.committingActionId === action.actionId}
 							disabled={actionsDisabled}
 							data-sb-action-id={action.actionId}

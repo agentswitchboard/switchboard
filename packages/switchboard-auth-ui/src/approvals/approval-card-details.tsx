@@ -1,3 +1,4 @@
+import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import {
@@ -8,6 +9,7 @@ import {
 	XCircleIcon,
 } from 'lucide-react';
 import {
+	isValidElement,
 	memo,
 	useCallback,
 	useId,
@@ -17,49 +19,33 @@ import {
 	type ReactNode,
 } from 'react';
 
-import type { ApprovalRequestRecord, OptionEffect } from './approval-schema';
+import type { ApprovalRequestRecord } from './approval-schema';
+import {
+	type StatusPresentation,
+	requestPresentation,
+	APPROVAL_REQUEST_STATUS_PRESENTATION,
+	SESSION_ACTION_STATUS_PRESENTATION,
+	SESSION_JOIN_STATUS_PRESENTATION,
+} from './approval-status-presentation';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
 import type { ApprovalCollapsePhase } from './use-approval-confirmation';
-
 type ApprovalRecord =
 	| ApprovalRequestRecord
 	| SessionActionApprovalCardRecord
-	| SessionJoinApprovalRecord;
+	| SessionJoinApprovalRecord
+	| { readonly status: 'waiting' | 'approved' | 'denied' };
+export type OutcomeLabel =
+	| ReturnType<typeof requestPresentation>['label']
+	| (typeof SESSION_ACTION_STATUS_PRESENTATION)[SessionActionApprovalCardRecord['status']]['label'];
 
-const statusLabels = {
-	waiting: 'Waiting',
-	approved: 'Approved',
-	declined: 'Declined',
-	denied: 'Denied',
-	aborted: 'Aborted',
-	expired: 'Expired',
-	timedOut: 'Timed out',
-	cancelled: 'Cancelled',
-	withdrawn: 'Withdrawn',
-	superseded: 'Superseded',
-	decided: 'Decided',
-} as const satisfies Record<ApprovalRecord['status'], string>;
-
-const optionLabels = {
-	allow: 'Allowed',
-	decline: 'Declined',
-	abort: 'Aborted',
-} as const satisfies Record<OptionEffect, string>;
-
-type OutcomeLabel =
-	| (typeof statusLabels)[keyof typeof statusLabels]
-	| (typeof optionLabels)[OptionEffect]
-	| 'Answered';
-
-/** A decision made elsewhere may omit the option or withhold the answer. */
-export function approvalOutcomeLabel(
-	request: ApprovalRecord | { readonly status: 'waiting' | 'approved' | 'denied' },
-): OutcomeLabel {
-	if (request.status !== 'decided' || !('kind' in request)) return statusLabels[request.status];
-	if (request.kind === 'providerQuestion') return request.answerWithheld ? 'Decided' : 'Answered';
-	const option = request.offer.options.find(({ id }) => id === request.chosenOptionId);
-	return option === undefined ? 'Decided' : optionLabels[option.effect];
+export function approvalOutcomeLabel(request: ApprovalRecord): OutcomeLabel {
+	if ('kind' in request && request.kind !== 'sessionAction')
+		return requestPresentation(request).label;
+	if (request.status === 'denied') return APPROVAL_REQUEST_STATUS_PRESENTATION.denied.label;
+	if (request.status === 'cancelled' || request.status === 'decided')
+		return SESSION_JOIN_STATUS_PRESENTATION[request.status].label;
+	return SESSION_ACTION_STATUS_PRESENTATION[request.status].label;
 }
 
 export interface ApprovalDetailsInteraction {
@@ -114,15 +100,23 @@ export function ApprovalTechnicalDetails({
 }
 
 function ApprovalOutcome({
+	status,
+	appearance,
 	label,
 	detail,
 }: {
+	readonly status: ReactNode;
+	readonly appearance: StatusPresentation | undefined;
 	readonly label: OutcomeLabel;
 	readonly detail: string | undefined;
 }): ReactElement {
-	const declined = label === 'Declined' || label === 'Denied' || label === 'Aborted';
-	const positive =
-		label === 'Approved' || label === 'Allowed' || label === 'Answered' || label === 'Decided';
+	const tone =
+		appearance?.outcomeTone ??
+		(isValidElement<BadgeProps>(status) && status.type === Badge
+			? status.props.variant
+			: undefined);
+	const declined = tone === 'destructive';
+	const positive = tone === 'positive';
 	const OutcomeIcon = declined ? XCircleIcon : positive ? CheckCircle2Icon : ClockIcon;
 	return (
 		<div
@@ -135,7 +129,7 @@ function ApprovalOutcome({
 				}
 				aria-hidden="true"
 			/>
-			{detail ?? (label === 'Expired' ? 'Expired · no decision' : label)}
+			{detail ?? (appearance?.expired ? 'Expired · no decision' : label)}
 		</div>
 	);
 }
@@ -148,6 +142,7 @@ interface ApprovalCardDetailsProps extends ApprovalDetailsInteraction {
 		| {
 				readonly status: ReactNode;
 				readonly outcomeLabel?: OutcomeLabel;
+				readonly appearance?: StatusPresentation;
 				readonly workspace?: ReactNode;
 				readonly summary: string;
 				readonly decidedAt?: string | undefined;
@@ -259,9 +254,14 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 					{alwaysExpanded &&
 					outcomeLabel !== undefined &&
 					collapsePhase === 'steady' &&
-					(pane || outcomeDetail !== undefined || outcomeLabel === 'Expired') ? (
+					(pane || outcomeDetail !== undefined || decided?.appearance?.expired) ? (
 						<div className="pt-4">
-							<ApprovalOutcome label={outcomeLabel} detail={outcomeDetail} />
+							<ApprovalOutcome
+								status={decided?.status}
+								appearance={decided?.appearance}
+								label={outcomeLabel}
+								detail={outcomeDetail}
+							/>
 						</div>
 					) : null}
 				</div>

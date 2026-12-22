@@ -1,7 +1,7 @@
 // Disable Zod's JIT before constructing any browser schema.
 import '#sign-in-core/pages/islands/zod-without-jit';
 import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 
 import type {
 	OrganizationPeopleListRequest,
@@ -71,42 +71,56 @@ const ownerPeopleTransport = {
 	},
 } satisfies OrganizationPeopleTransport;
 
+function SignedInPeople({
+	state,
+}: {
+	readonly state: Extract<SignInIslandState, { kind: 'signed-in-app' }>;
+}): ReactElement {
+	const [refreshSlot, setRefreshSlot] = useState<HTMLDivElement | null>(null);
+	const [phoneRefreshSlot, setPhoneRefreshSlot] = useState<HTMLDivElement | null>(null);
+	const active = state.navigation.activeOrganization;
+	const topLevelStepUp = async (): Promise<boolean> => {
+		location.assign('/auth/step-up?returnTo=%2Fpeople');
+		return false;
+	};
+	const ownerTransport =
+		state.authOrigin === undefined
+			? ownerPeopleTransport
+			: {
+					...ownerPeopleTransport,
+					management: {
+						...ownerPeopleTransport.management,
+						verifySecondFactor: topLevelStepUp,
+						confirmPasskey: topLevelStepUp,
+					},
+				};
+	return (
+		<LiveSwitchboardShell
+			topbarRightSlot={<div ref={setRefreshSlot} />}
+			phoneTopbarRightSlot={<div className="contents" ref={setPhoneRefreshSlot} />}
+			navigation={state.navigation}
+			personLink={signedInPersonLink}
+		>
+			<AgentPageLocation
+				page="people"
+				selection={null}
+				listFilter={null}
+				visibleItems={[]}
+				availableCardKinds={state.navigation.showOrganizationAdmin ? ['createWorkspace'] : []}
+			/>
+			<OrganizationPeople
+				key={active.organizationId}
+				refreshSlot={refreshSlot}
+				phoneRefreshSlot={phoneRefreshSlot}
+				organizationId={active.organizationId}
+				organizationName={active.organizationName}
+				transport={active.role === 'owner' ? ownerTransport : organizationPeopleTransport}
+			/>
+		</LiveSwitchboardShell>
+	);
+}
 export function renderPeopleIsland(state: SignInIslandState): ReactElement | null {
-	if (state.kind === 'signed-in-app') {
-		const active = state.navigation.activeOrganization;
-		const topLevelStepUp = async (): Promise<boolean> => {
-			location.assign('/auth/step-up?returnTo=%2Fpeople');
-			return false;
-		};
-		const ownerTransport =
-			state.authOrigin === undefined
-				? ownerPeopleTransport
-				: {
-						...ownerPeopleTransport,
-						management: {
-							...ownerPeopleTransport.management,
-							verifySecondFactor: topLevelStepUp,
-							confirmPasskey: topLevelStepUp,
-						},
-					};
-		return (
-			<LiveSwitchboardShell navigation={state.navigation} personLink={signedInPersonLink}>
-				<AgentPageLocation
-					page="people"
-					selection={null}
-					listFilter={null}
-					visibleItems={[]}
-					availableCardKinds={state.navigation.showOrganizationAdmin ? ['createWorkspace'] : []}
-				/>
-				<OrganizationPeople
-					key={active.organizationId}
-					organizationId={active.organizationId}
-					organizationName={active.organizationName}
-					transport={active.role === 'owner' ? ownerTransport : organizationPeopleTransport}
-				/>
-			</LiveSwitchboardShell>
-		);
-	}
+	if (state.kind === 'signed-in-app') return <SignedInPeople state={state} />;
 	if (state.kind !== 'organization-people') return null;
 	return (
 		<CeremonyFrame wide>

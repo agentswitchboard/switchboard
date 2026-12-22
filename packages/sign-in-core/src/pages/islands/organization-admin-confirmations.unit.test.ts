@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import * as React from 'react';
 import { expect, it } from 'vitest';
 
@@ -74,7 +75,8 @@ it('requires AlertDialog confirmation before revoking a valid enrollment ID (F2)
 		() => alertDialogButton('Revoke machine') !== undefined,
 	);
 	await React.act(async (): Promise<void> => {
-		alertDialogButton('Revoke machine')?.click();
+		const confirm = alertDialogButton('Revoke machine');
+		confirm?.click();
 	});
 	await until('the revoke settled', () => status() !== '');
 	expect(status()).toBe('Machine enrollment revoked.');

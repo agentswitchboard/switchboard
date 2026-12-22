@@ -8,7 +8,7 @@ export function Spinner({ className, ...props }: ComponentProps<'svg'>): ReactEl
 		<Loader2Icon
 			role="status"
 			aria-label="Loading"
-			className={cn('size-4 animate-spin', className)}
+			className={cn('size-4 animate-spin motion-reduce:animate-none', className)}
 			{...props}
 		/>
 	);

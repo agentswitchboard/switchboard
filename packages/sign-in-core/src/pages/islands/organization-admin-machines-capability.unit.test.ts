@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
 import { OrganizationAdmin } from './organization-admin';
 import {
 	scriptedCentral,
@@ -97,7 +99,9 @@ it('shows a bounded summary and removes a revoked choice before either refresh c
 	);
 	await armDestructiveButton('Revoke selected machine');
 	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-	await act(async () => button('Confirm revoke').click());
+	await openDialogAndAdvanceGuard(async () => {
+		await act(async () => button('Confirm revoke').click());
+	});
 	await act(async () => button('Revoke machine').click());
 	expect(document.querySelector('[aria-label="Active machines"]')).toBeNull();
 	expect(element(summary, HTMLElement).textContent).toContain('1+ revoked');
@@ -123,7 +127,9 @@ it('waits for an explicit machine retry when the overview cannot open the person
 	await mount({ ...central, ports: { ...central.ports, openPersonLink } });
 
 	expect(openPersonLink).toHaveBeenCalledTimes(1);
-	expect(element('#status', HTMLElement).textContent).toContain('Change records are unavailable.');
+	expect(element('#status', HTMLElement).textContent).toContain(
+		'Change records are unavailable. Refresh to try again.',
+	);
 	expect(element(summary, HTMLElement).textContent).toContain('Machines could not be loaded');
 	expect(button('Enter enrollment ID manually').disabled).toBe(false);
 

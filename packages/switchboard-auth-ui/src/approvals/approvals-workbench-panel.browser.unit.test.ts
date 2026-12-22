@@ -256,7 +256,7 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(login.querySelector('a')?.getAttribute('href')).toBe('/device?user_code=A%2BB');
 	expect(context.textContent).toContain('No related decisions found.');
 	render('all', true);
-	expect(context.textContent).toContain('History unavailable.');
+	expect(context.textContent).toContain('History unavailable. Refresh to try again.');
 	expect(context.textContent).not.toContain('No related decisions found.');
 	render('focus');
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(1);
@@ -720,3 +720,33 @@ it('preserves the short session ID beside a long workspace on a 360px phone', as
 		.toBeVisible();
 	checkWidth();
 });
+
+it.each(['desktop', 'phone'])(
+	'keeps the %s refresh treatment and disables it while refreshing',
+	async (mode) => {
+		const container = document.body.appendChild(document.createElement('div'));
+		const mounted = createRoot(container);
+		root = mounted;
+		const onRefresh = vi.fn();
+		const render = (refreshing: boolean): void =>
+			flushSync(() =>
+				mounted.render(
+					createElement(RefreshApprovals, {
+						onRefresh,
+						refreshing,
+						iconOnly: mode === 'phone',
+					}),
+				),
+			);
+		render(false);
+		const control = page.getByRole('button', { name: 'Refresh' });
+		await userEvent.click(control);
+		expect(onRefresh).toHaveBeenCalledOnce();
+		render(true);
+		await expect.element(control).toBeDisabled();
+		{
+			await expect.element(control).toHaveAttribute('aria-busy', 'true');
+			expect(control.element().querySelector('svg.animate-spin')).not.toBeNull();
+		}
+	},
+);

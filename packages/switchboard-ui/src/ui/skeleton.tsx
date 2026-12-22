@@ -3,7 +3,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
 import type { ComponentProps, ReactElement } from 'react';
 
-const skeletonVariants = cva('animate-pulse rounded-md bg-accent/60', {
+const skeletonVariants = cva('animate-pulse motion-reduce:animate-none rounded-md bg-accent/60', {
 	variants: {
 		size: {
 			default: 'h-4 w-full',

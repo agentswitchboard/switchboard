@@ -394,3 +394,14 @@ it.each([
 		else expect(response.headers.get('set-cookie')).not.toContain(appSessionCookieName);
 	},
 );
+
+it('redirects legacy signing-key bookmarks to Security before session admission and drops unrelated parameters', async () => {
+	const { bindings, calls } = fixture();
+	const handler = createAppRequestHandler(bindings, { crypto, now: () => now });
+	const response = await handler(
+		new Request(appOrigin + '/organization-admin?tab=signing-keys&extra=ignored'),
+	);
+	expect(response.status).toBe(303);
+	expect(response.headers.get('location')).toBe(authOrigin + '/me?tab=signing-keys');
+	expect(calls).not.toHaveBeenCalled();
+});

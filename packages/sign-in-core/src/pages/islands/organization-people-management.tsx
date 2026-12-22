@@ -48,7 +48,7 @@ export function peopleChangeRefusalWords(reason: string): string {
 		case 'people-change-already-started':
 			return 'Another change to people is still being saved. Try again.';
 		case 'secondFactorRequired':
-			return 'Sign-in still needs a recent confirmation for this change.';
+			return 'Confirm your identity in Switchboard and try again.';
 		case 'USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION':
 			return 'That person is already a member.';
 		case 'USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION':
@@ -56,7 +56,7 @@ export function peopleChangeRefusalWords(reason: string): string {
 		case 'MEMBER_NOT_FOUND':
 			return 'That person is no longer a member.';
 		default:
-			return 'Sign-in refused that change.';
+			return 'Switchboard could not make that change. Check your permissions and try again.';
 	}
 }
 
@@ -96,7 +96,7 @@ export function peopleChangeEndingWords(ending: PeopleChangeEnding, done: string
 		case 'not-confirmed':
 			return 'Not confirmed; nothing was changed.';
 		case 'unavailable':
-			return 'Sign-in is unavailable. Try again.';
+			return 'Switchboard is unavailable. Try again.';
 		default:
 			return ending satisfies never;
 	}

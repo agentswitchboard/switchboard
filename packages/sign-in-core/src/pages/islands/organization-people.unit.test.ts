@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -14,6 +15,7 @@ import {
 } from '#sign-in-core/pages/islands/organization-people-management';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
 import { armDestructiveButton } from './workspace-members-test-harness';
 
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
@@ -75,7 +77,7 @@ async function render(
 async function openRemovalDialog(): Promise<void> {
 	await armDestructiveButton('Remove member@example.invalid');
 	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-	await click('Confirm remove');
+	await openDialogAndAdvanceGuard(() => click('Confirm remove'));
 	expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
 		'member@example.invalid',
 	);
@@ -555,4 +557,38 @@ it.each([
 	[503, { message: 'people-change-intent-unconfirmed' }, { kind: 'unavailable' }],
 ] as const)('reads a %i people-change answer', (status, body, outcome) => {
 	expect(peopleChangeOutcomeFromResponse(status, body)).toEqual(outcome);
+});
+
+it('refreshes the shared People listing from either top bar and both failure actions', async () => {
+	const list = vi.fn(async () => ({ kind: 'unavailable' }));
+	const refreshSlot = document.body.appendChild(document.createElement('div'));
+	const phoneRefreshSlot = document.body.appendChild(document.createElement('div'));
+	await React.act(async () =>
+		root.render(
+			React.createElement(OrganizationPeople, {
+				organizationId,
+				organizationName: 'Research',
+				transport: { list, lookup: vi.fn() },
+				refreshSlot,
+				phoneRefreshSlot,
+			}),
+		),
+	);
+	expect(document.querySelector('h1')?.classList.contains('sr-only')).toBe(true);
+	expect(list).toHaveBeenCalledTimes(1);
+	for (const slot of [refreshSlot, phoneRefreshSlot]) {
+		const refresh = slot.querySelector('button');
+		if (!refresh) throw new Error('Missing refresh');
+		await React.act(async () => refresh.click());
+	}
+	expect(list).toHaveBeenCalledTimes(3);
+	const retryButtons = (): HTMLButtonElement[] =>
+		Array.from(document.querySelectorAll('button')).filter(
+			(button) => button.textContent === 'Retry',
+		);
+	expect(retryButtons()).toHaveLength(2);
+	await React.act(async () => retryButtons()[0]?.click());
+	expect(list).toHaveBeenCalledTimes(4);
+	await React.act(async () => retryButtons()[1]?.click());
+	expect(list).toHaveBeenCalledTimes(5);
 });

@@ -352,7 +352,7 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 	await page.locator('[data-sb-view="boards-inbox"]').waitFor();
 	await page
 		.locator('#status')
-		.filter({ hasText: 'Central refused: unknownCall' })
+		.filter({ hasText: 'Switchboard could not load this information. Refresh to try again.' })
 		.waitFor({ state: 'attached' });
 	expect(mints()).toBe(1);
 	await assertSurvival();

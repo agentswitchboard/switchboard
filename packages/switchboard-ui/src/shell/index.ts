@@ -39,3 +39,4 @@ export {
 	type WorkbenchShellProps,
 } from './workbench-shell';
 export { useWorkbenchTier, type WorkbenchTier } from './workbench-tier';
+export { TopbarRefreshButton, type TopbarRefreshButtonProps } from './topbar-refresh-button';

@@ -545,7 +545,7 @@ describe('WorkspacesPanel revoke confirmation keyboard and focus in real Chromiu
 		const dialog = page.getByRole('alertdialog', { name: 'Revoke machine enrollment?' });
 		await expect.element(dialog).toBeVisible();
 		await expect.element(dialog.getByText(ENROLLMENT_ID)).toBeVisible();
-		await expect.poll(() => dialog.element().contains(document.activeElement)).toBe(true);
+		await expect.element(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
 
 		await userEvent.keyboard('{Escape}');
 
@@ -560,6 +560,8 @@ describe('WorkspacesPanel revoke confirmation keyboard and focus in real Chromiu
 		await userEvent.keyboard('{Enter}');
 		await expect.element(dialog).toBeVisible();
 		const confirm = dialog.getByRole('button', { name: 'Revoke machine' });
+		await expect.element(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+		await expect.element(confirm).toBeEnabled();
 		confirm.element().focus();
 		await expect.element(confirm).toHaveFocus();
 		await userEvent.keyboard('{Enter}');

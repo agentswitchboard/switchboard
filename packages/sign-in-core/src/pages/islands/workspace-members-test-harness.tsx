@@ -1,8 +1,3 @@
-/**
- * Test-only harness for the workspace members controller's unit tests: central behind typed
- * in-memory 0028 ports, a host page that renders the real `WorkspacesPanel` and members sheet,
- * and the page actions the tests drive. Never imported by production code.
- */
 import {
 	WorkspacesPanel,
 	type WorkspaceMemberCandidate,
@@ -34,6 +29,13 @@ import {
 	type WorkspaceMembershipReply,
 	type WorkspaceMembershipRequest,
 } from '#sign-in-core/person-link/workspace-membership-wire';
+
+/**
+ * Test-only harness for the workspace members controller's unit tests: central behind typed
+ * in-memory 0028 ports, a host page that renders the real `WorkspacesPanel` and members sheet,
+ * and the page actions the tests drive. Never imported by production code.
+ */
+import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
 
 /** A canonical lowercase UUIDv7 ending in `suffix` (hex). */
 export function uuid7(suffix: string): string {
@@ -370,8 +372,9 @@ export async function changeRole(displayName: string, value: string): Promise<vo
 	const select = roleSelect(displayName);
 	if (select === null) throw new Error(`Missing role select for ${displayName}`);
 	const demoting = select.value === 'workspace_manager' && value === 'workspace_operator';
-	await changeSelectElement(select, value);
-	if (demoting) await click('Demote to Operator');
+	if (!demoting) return changeSelectElement(select, value);
+	await openDialogAndAdvanceGuard(() => changeSelectElement(select, value));
+	await click('Demote to Operator');
 }
 
 export function memberRow(membershipId: string): Element | null {
@@ -385,9 +388,23 @@ export async function armDestructiveButton(
 	await until(`button ${name}`, () => buttonNamed(name, scope) !== undefined);
 	vi.useFakeTimers();
 	try {
+		const trigger = buttonNamed(name, scope);
+		if (!trigger) throw new Error('Missing ' + name);
 		await click(name, scope);
+		await React.act(async () => {
+			trigger.click();
+		});
+		await React.act(async () => {
+			trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+			trigger.click();
+		});
+		if (
+			trigger.getAttribute('data-sb-confirm-phase') !== 'arming' ||
+			document.querySelector('[role="alertdialog"]')
+		)
+			throw new Error('Rapid activation bypassed arming for ' + name);
 		await React.act(async (): Promise<void> => {
-			vi.advanceTimersByTime(500);
+			vi.advanceTimersByTime(180);
 		});
 	} finally {
 		vi.useRealTimers();
@@ -398,13 +415,13 @@ export async function removeMember(membershipId: string): Promise<void> {
 	const row = memberRow(membershipId);
 	if (row === null) throw new Error(`Missing member row ${membershipId}`);
 	await armDestructiveButton('Remove', row);
-	await click('Confirm remove', row);
+	await openDialogAndAdvanceGuard(() => click('Confirm remove', row));
 	await click('Remove member');
 }
 
 export async function leaveWorkspace(): Promise<void> {
 	await armDestructiveButton('Leave workspace');
-	await click('Confirm leave');
+	await openDialogAndAdvanceGuard(() => click('Confirm leave'));
 	const dialog = document.querySelector('[role="alertdialog"]');
 	if (dialog === null) throw new Error('Missing leave dialog');
 	await click('Leave workspace', dialog);

@@ -1,3 +1,4 @@
+import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
@@ -16,6 +17,9 @@ import {
 	PencilIcon,
 	PlusIcon,
 	RotateCwIcon,
+	RefreshCwIcon,
+	ShieldCheckIcon,
+	AlertCircleIcon,
 	SmartphoneIcon,
 	XIcon,
 } from 'lucide-react';
@@ -136,6 +140,38 @@ export function LinkedAccountsSection(props: LinkedAccountsSectionProps): ReactE
 
 export type TotpStatus = 'loading' | 'enrolled' | 'unenrolled' | 'unavailable';
 
+const totpDescription = 'Add a TOTP authenticator app as an additional verification method.';
+export const TOTP_STATUS_PRESENTATION = {
+	loading: {
+		label: 'Checking authenticator status',
+		variant: 'neutral',
+		description: totpDescription,
+		Icon: SmartphoneIcon,
+	},
+	enrolled: {
+		label: 'Enabled',
+		variant: 'positive',
+		description: totpDescription,
+		Icon: ShieldCheckIcon,
+	},
+	unenrolled: {
+		label: 'Optional',
+		variant: 'neutral',
+		description: totpDescription,
+		Icon: SmartphoneIcon,
+	},
+	unavailable: {
+		label: 'Status unavailable',
+		variant: 'neutral',
+		description: 'Authenticator status is temporarily unavailable. Refresh to try again.',
+		Icon: AlertCircleIcon,
+	},
+} satisfies Readonly<
+	Record<
+		TotpStatus,
+		{ label: string; variant: SemanticTone; description: string; Icon: typeof SmartphoneIcon }
+	>
+>;
 export interface SecurityPanelProps {
 	readonly isPhone?: boolean;
 	readonly passkeys: readonly PasskeyListItem[];
@@ -163,6 +199,7 @@ export interface SecurityPanelProps {
 export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 	const isPhone = props.isPhone === true;
 	const totpStatus: TotpStatus = props.totpStatus ?? 'unenrolled';
+	const totp = TOTP_STATUS_PRESENTATION[totpStatus];
 	const passkeyRegionRef = useRef<HTMLDivElement | null>(null);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [draftName, setDraftName] = useState('');
@@ -210,32 +247,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 
 	return (
 		<div data-sb-view="security" className="flex flex-col gap-5">
-			<div
-				className={cn(
-					'flex flex-wrap items-center gap-2',
-					isPhone ? 'justify-end' : 'justify-end sm:justify-between',
-				)}
-			>
-				{/* One accessible <h1> stays in the DOM; phones hide it visually (the shell already titles the page). */}
-				<h1
-					className={
-						isPhone
-							? 'sr-only'
-							: 'sr-only text-xl font-semibold tracking-tight text-foreground sm:not-sr-only'
-					}
-				>
-					Security
-				</h1>
-				<Button type="button" disabled={props.passkeyBusy === true} onClick={props.onAddPasskey}>
-					{props.passkeyBusy === true ? (
-						<Spinner />
-					) : (
-						<PlusIcon className="size-4" aria-hidden="true" />
-					)}
-					<span>Add passkey</span>
-				</Button>
-			</div>
-
+			<h1 className="sr-only">Security</h1>
 			{props.stepUpSlot}
 
 			<Card data-sb-first-content="" padding="md">
@@ -249,6 +261,18 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 								Sign in and verify machine actions with 1Password or Touch ID.
 							</p>
 						</div>
+						<Button
+							type="button"
+							disabled={props.passkeyBusy === true}
+							onClick={props.onAddPasskey}
+						>
+							{props.passkeyBusy === true ? (
+								<Spinner />
+							) : (
+								<PlusIcon className="size-4" aria-hidden="true" />
+							)}
+							<span>Add passkey</span>
+						</Button>
 					</div>
 
 					{props.passkeyErrorMessage !== undefined &&
@@ -294,7 +318,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 												props.onRetryPasskeys?.();
 											}}
 										>
-											<RotateCwIcon className="size-3.5" aria-hidden="true" />
+											<RefreshCwIcon className="size-3.5" aria-hidden="true" />
 											<span>Retry</span>
 										</Button>
 									) : null}
@@ -457,22 +481,17 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 						<div className="flex items-center justify-between gap-2">
 							<h2 className="text-sm font-semibold text-foreground">Authenticator App</h2>
 							{totpStatus === 'loading' ? (
-								<span role="status" aria-label="Checking authenticator status">
+								<span role="status" aria-label={totp.label}>
 									<Skeleton size="badge" />
 								</span>
-							) : totpStatus === 'enrolled' ? (
-								<Badge variant="positive">Enabled</Badge>
-							) : totpStatus === 'unavailable' ? (
-								<Badge variant="neutral">Status unavailable</Badge>
 							) : (
-								<Badge variant="neutral">Optional</Badge>
+								<Badge variant={totp.variant}>
+									<totp.Icon className="size-3" aria-hidden="true" />
+									{totp.label}
+								</Badge>
 							)}
 						</div>
-						<p className="text-xs text-muted-foreground">
-							{totpStatus === 'unavailable'
-								? 'Authenticator status is temporarily unavailable. Refresh to try again.'
-								: 'Add a TOTP authenticator app as an additional verification method.'}
-						</p>
+						<p className="text-xs text-muted-foreground">{totp.description}</p>
 						{totpStatus === 'enrolled' || totpStatus === 'unenrolled' ? (
 							<div className="flex flex-wrap items-center justify-end gap-2">
 								{totpStatus === 'enrolled' ? (
@@ -549,7 +568,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 									variant="secondary"
 									armedVariant="destructive"
 									icon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
-									armedIcon={<RotateCwIcon className="size-3.5" aria-hidden="true" />}
+									armedIcon={<RefreshCwIcon className="size-3.5" aria-hidden="true" />}
 									label="Regenerate codes"
 									armedLabel="Confirm regenerate"
 									dialogTitle="Regenerate recovery codes?"

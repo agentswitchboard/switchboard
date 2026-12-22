@@ -7,11 +7,12 @@ import {
 	createAgentTaskStore,
 	type AgentTaskMemory,
 } from '@agent-collaboration/switchboard-genui';
+import type { CDPSession } from '@vitest/browser-playwright';
 import { createElement, StrictMode, Profiler } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { cdp, page, userEvent } from 'vitest/browser';
 
 import {
 	signedInNavigationStateSchema,
@@ -119,6 +120,14 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 });
+function supportsMediaEmulation(session: unknown): session is Pick<CDPSession, 'send'> {
+	return (
+		typeof session === 'object' &&
+		session !== null &&
+		'send' in session &&
+		typeof session.send === 'function'
+	);
+}
 function requireElement(selector: string): HTMLElement {
 	const element = document.querySelector(selector);
 	if (!(element instanceof HTMLElement)) throw new Error(`Missing ${selector}`);
@@ -328,6 +337,53 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		expect(requireElement('[data-test-approvals-opened]').textContent).toBe('1');
 		expect(surface().dataset['agentOpenness']).toBe('open');
 	});
+	it.each(['keyboard', 'pointer', 'settle'])(
+		'restores ask focus after %s while retaining Cancel',
+		async (method) => {
+			mountHost();
+			await openWithShortcut();
+			const answer = await askAndStream('Explain this queue');
+			const stop = page.getByRole('button', { name: 'Stop', exact: true });
+			await expect.element(stop).toBeEnabled();
+			expect(stop.elements()).toHaveLength(1);
+			await expect.element(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+			if (method === 'pointer') await userEvent.click(stop);
+			else {
+				const button = stop.element();
+				if (!(button instanceof HTMLButtonElement)) throw new Error('Missing Stop');
+				button.focus();
+				expect(document.activeElement).toBe(button);
+				if (method === 'keyboard') await userEvent.keyboard('{Enter}');
+				else {
+					answer.push({ type: 'reply', textDelta: 'All clear' });
+					answer.push({ type: 'done' });
+				}
+			}
+			await expect.element(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
+			await expect.element(askInput()).toHaveFocus();
+			expect(answer.signal.aborted).toBe(method !== 'settle');
+		},
+	);
+	it('keeps the thinking signal steady with reduced motion and clears the row on the first text', async () => {
+		const session: unknown = cdp();
+		if (!supportsMediaEmulation(session))
+			throw new Error('Chromium media emulation requires a CDP session');
+		await session.send('Emulation.setEmulatedMedia', {
+			features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+		});
+		try {
+			mountHost();
+			await openWithShortcut();
+			const answer = await askAndStream('Explain my current workspace');
+			await expect.poll(() => document.querySelectorAll('[data-agent-working]').length).toBe(1);
+			for (const node of document.querySelectorAll('[data-agent-working] > span'))
+				expect(getComputedStyle(node).animationName).toBe('none');
+			answer.push({ type: 'reply', textDelta: 'Here it is.' });
+			await expect.poll(() => document.querySelector('[data-agent-thinking]')).toBeNull();
+		} finally {
+			await session.send('Emulation.setEmulatedMedia', { features: [] });
+		}
+	});
 	it('shows “Go to Approvals” for “appro” with no network call and goes there on Enter (R2)', async () => {
 		const fetchSpy = vi.spyOn(globalThis, 'fetch');
 		mountHost();
@@ -367,8 +423,31 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		askInput()
 			.element()
 			.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+		const sendColor = getComputedStyle(send.element()).backgroundColor;
 		await userEvent.click(send);
-		await expect.element(send).toBeDisabled();
+		const working = page.getByRole('button', { name: 'Stop' });
+		await expect.element(working).toBeEnabled();
+		const button = working.element();
+		const dots = document.querySelectorAll('[data-agent-thinking] [data-agent-working] > span');
+		expect(dots).toHaveLength(3);
+		expect(getComputedStyle(button).opacity).toBe('1');
+		expect(button.classList.contains('bg-elevated')).toBe(true);
+		expect(button.classList.contains('text-foreground')).toBe(true);
+		await expect.poll(() => getComputedStyle(button).backgroundColor).not.toBe(sendColor);
+		const stopIcon = button.querySelector('svg.lucide-square');
+		if (!stopIcon) throw new Error('Missing Stop icon');
+		const fill = getComputedStyle(stopIcon).fill;
+		expect(fill).toBe(getComputedStyle(button).color);
+		expect(fill).not.toBe(getComputedStyle(button).backgroundColor);
+		for (const dot of dots) {
+			const panel = dot.closest('[data-agent-surface]');
+			if (!panel) throw new Error('Thinking signal is outside the agent surface');
+			expect(getComputedStyle(dot).backgroundColor).not.toBe(
+				getComputedStyle(panel).backgroundColor,
+			);
+		}
+		await expect.element(page.getByText('Thinking…', { exact: true })).toBeVisible();
+		expect(requireElement('[data-agent-thinking]').hasAttribute('aria-live')).toBe(false);
 		expect(scripted.answers).toHaveLength(1);
 		const answer = scripted.answers[0];
 		if (!answer) throw new Error('Missing submitted ask');
@@ -880,8 +959,11 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			);
 			expect(boot.readOnly).toBe(false);
 			if (method === 'Enter') await userEvent.keyboard('{Enter}{Enter}');
-			else await userEvent.click(page.getByRole('button', { name: 'Send', exact: true }));
+			else await userEvent.click(page.getByRole('button', { name: 'Send message', exact: true }));
 			expect(boot.readOnly).toBe(true);
+			expect(
+				requireElement('button[aria-label="Agent is thinking"] [data-agent-working]').children,
+			).toHaveLength(3);
 			expect(scripted.answers).toHaveLength(0);
 			delayed.resolve({ default: AgentSurfaceHost });
 			await expect.element(askInput()).toHaveValue('');

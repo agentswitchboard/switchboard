@@ -11,7 +11,7 @@ import {
 } from '@agent-collaboration/switchboard-ui/ui/agent-surface-chrome';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
-import { ArrowUpIcon } from 'lucide-react';
+import { ArrowUpIcon, SparklesIcon, XIcon, SquareMinusIcon } from 'lucide-react';
 import {
 	lazy,
 	useRef,
@@ -37,6 +37,7 @@ import {
 	AgentSurfaceWorkbenchBridgeProvider,
 	type AgentSurfaceWorkbenchSlots,
 } from './agent-surface-workbench-bridge';
+import { AgentWorkingGlyph } from './agent-working-glyph';
 
 type HostModule = { default: typeof AgentSurfaceHost };
 let hostPromise: Promise<HostModule> | undefined;
@@ -105,9 +106,16 @@ function DeferredAgentAskShell(props: {
 		>
 			<div
 				data-agent-header=""
-				className="flex items-center border-b border-wb-border py-2 pl-3 text-sm font-bold"
+				className="flex shrink-0 items-center gap-2.5 border-b border-wb-border py-2 pr-2.5 pl-3 text-sm font-bold"
 			>
 				<span
+					aria-hidden="true"
+					className="grid size-agent-spark shrink-0 place-items-center rounded-full border border-wb-border-selected bg-primary-tint text-primary-text"
+				>
+					<SparklesIcon className="size-3" />
+				</span>
+				<span
+					data-agent-title=""
 					className={
 						props.tier === 'phone'
 							? 'flex h-phone-input items-center'
@@ -116,6 +124,23 @@ function DeferredAgentAskShell(props: {
 				>
 					Agent · Ask anything
 				</span>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					className="ml-auto"
+					phoneHitbox
+					aria-label="Minimize"
+					aria-keyshortcuts="Escape"
+					data-agent-control="minimize"
+					onClick={props.fold}
+				>
+					{props.tier === 'phone' ? (
+						<XIcon aria-hidden="true" />
+					) : (
+						<SquareMinusIcon aria-hidden="true" />
+					)}
+				</Button>
 			</div>
 			<div className="px-3 pt-2.5 pb-3">
 				<div data-agent-talk="">
@@ -148,13 +173,14 @@ function DeferredAgentAskShell(props: {
 							<Button
 								type="button"
 								shape="pill"
+								phoneHitbox
 								size="icon-xs"
-								aria-label="Send"
+								aria-label={props.pending ? 'Agent is thinking' : 'Send message'}
 								disabled={props.pending || !text.trim()}
 								onMouseDown={(event) => event.preventDefault()}
 								onClick={props.submit}
 							>
-								<ArrowUpIcon aria-hidden="true" />
+								{props.pending ? <AgentWorkingGlyph /> : <ArrowUpIcon aria-hidden="true" />}
 							</Button>
 						</div>
 						{text.length > 0 ? (

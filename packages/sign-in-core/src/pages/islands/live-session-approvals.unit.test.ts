@@ -360,11 +360,11 @@ it('arms the button, confirms with the passkey without any dialog, resends the s
 
 		// The first press only arms the card's own button; nothing is sent yet.
 		await click(cardButton(approvalId, 'Approve admission'));
-		expect(cardButton(approvalId, 'Approve admission')?.getAttribute('data-sb-confirm-phase')).toBe(
-			'arming',
-		);
+		expect(
+			cardButton(approvalId, 'Confirm with passkey')?.getAttribute('data-sb-confirm-phase'),
+		).toBe('arming');
 		await React.act(async () => {
-			vi.advanceTimersByTime(500);
+			vi.advanceTimersByTime(180);
 		});
 		const armed = cardButton(approvalId, 'Confirm with passkey');
 		expect(armed?.getAttribute('data-sb-confirm-phase')).toBe('armed');
@@ -489,7 +489,7 @@ async function armAndConfirm(approvalId: string, label: string): Promise<void> {
 	try {
 		await click(cardButton(approvalId, label));
 		await React.act(async () => {
-			vi.advanceTimersByTime(500);
+			vi.advanceTimersByTime(180);
 		});
 	} finally {
 		vi.useRealTimers();

@@ -1,14 +1,44 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import {
 	DestructiveConfirmDialog,
 	type DestructiveConfirmDialogProps,
 } from './destructive-confirm-dialog';
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
+
+it('ignores taps for 150 ms on every opening without consuming the deliberate confirmation', () => {
+	vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+	const events: string[] = [];
+	const show = (open: boolean): React.ReactElement =>
+		confirmation(events, { open, openGuardMs: undefined });
+	const view = render(show(true));
+	for (let opening = 0; opening < 2; opening += 1) {
+		if (opening > 0) {
+			view.rerender(show(false));
+			view.rerender(show(true));
+		}
+		expect(removeButton().hasAttribute('disabled')).toBe(true);
+		act(() => {
+			vi.advanceTimersByTime(149);
+		});
+		expect(removeButton().hasAttribute('disabled')).toBe(true);
+		fireEvent.click(removeButton());
+		expect(events).toEqual([]);
+		act(() => {
+			vi.advanceTimersByTime(1);
+		});
+		expect(removeButton().hasAttribute('disabled')).toBe(false);
+		fireEvent.click(removeButton());
+		expect(events.splice(0)).toEqual(['close', 'confirm']);
+	}
+});
 
 function confirmation(
 	events: string[],
@@ -16,6 +46,7 @@ function confirmation(
 ): React.ReactElement {
 	return createElement(DestructiveConfirmDialog, {
 		open: true,
+		openGuardMs: 0,
 		title: 'Remove device?',
 		summary: 'Remove this device.',
 		consequences: ['Access ends.'],

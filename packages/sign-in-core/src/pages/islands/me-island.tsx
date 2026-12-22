@@ -1,7 +1,8 @@
 // Disable Zod's JIT before constructing any browser schema.
 import '#sign-in-core/pages/islands/zod-without-jit';
 import type { PasskeyListItem } from '@agent-collaboration/switchboard-auth-ui';
-import type { ReactElement } from 'react';
+import { useRouter, useRouterState } from '@tanstack/react-router';
+import { useCallback, type ReactElement } from 'react';
 import { z } from 'zod';
 
 import { browserAuthClient } from '#sign-in-core/pages/islands/browser-auth-client';
@@ -14,7 +15,7 @@ import type {
 import { signedInPersonLink } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
-import { SignedInSecurity } from '#sign-in-core/pages/islands/signed-in-security';
+import { SignedInSecurity, type SecurityTab } from '#sign-in-core/pages/islands/signed-in-security';
 
 const linkedAccountsPorts: LinkedAccountsPorts = {
 	fetch: (input, init) => fetch(input, init),
@@ -61,7 +62,8 @@ const passkeyManagementPorts: PasskeyManagementPorts = {
 			method: 'GET',
 			credentials: 'same-origin',
 		});
-		if (!response.ok) throw new Error('Passkeys unavailable.');
+		if (!response.ok)
+			throw new Error('Switchboard could not load your passkeys. Refresh to try again.');
 		const parsed = listedPasskeysSchema.parse(await response.json());
 		return parsed.map((entry) => ({
 			id: entry.id,
@@ -96,12 +98,36 @@ const passkeyManagementPorts: PasskeyManagementPorts = {
 
 export function renderMeIsland(state: SignInIslandState): ReactElement | null {
 	if (state.kind !== 'signed-in-app') return null;
-	return state.navigation.page === '/me' ? (
+	return state.navigation.page === '/me' ? <MeRoute state={state} /> : null;
+}
+
+function MeRoute({
+	state,
+}: {
+	readonly state: Extract<SignInIslandState, { kind: 'signed-in-app' }>;
+}): ReactElement {
+	const router = useRouter();
+	const tab = useRouterState({
+		select: (current) => new URLSearchParams(current.location.searchStr).get('tab'),
+	});
+	const selectTab = useCallback(
+		(next: SecurityTab): void => {
+			void router.navigate({
+				to: '/me',
+				search: next === 'signing-keys' ? { tab: next } : {},
+				replace: true,
+			});
+		},
+		[router],
+	);
+	return (
 		<SignedInSecurity
+			tab={tab}
+			onSelectTab={selectTab}
 			navigation={state.navigation}
 			passkeyPorts={passkeyManagementPorts}
 			linkedAccountsPorts={linkedAccountsPorts}
 			personLink={signedInPersonLink}
 		/>
-	) : null;
+	);
 }

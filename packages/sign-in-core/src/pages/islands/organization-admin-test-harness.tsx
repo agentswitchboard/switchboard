@@ -21,6 +21,7 @@ import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-lin
 import type { CallerWorkspaceMembership } from '#sign-in-core/person-link/workspace-membership-wire';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
 import { armDestructiveButton } from './workspace-members-test-harness';
 
 export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
@@ -319,8 +320,8 @@ export async function submitManualRevoke(id: string): Promise<void> {
 	await armDestructiveButton('Revoke machine', form);
 	const armed = element('#revoke-machine [data-sb-confirm-phase="armed"]', HTMLButtonElement);
 	if (armed.textContent?.trim() !== 'Confirm revoke') throw new Error('Revoke did not arm');
-	await React.act(async () => {
-		armed.click();
+	await openDialogAndAdvanceGuard(async () => {
+		await React.act(async () => armed.click());
 	});
 }
 export async function submitCreate(name: string): Promise<void> {

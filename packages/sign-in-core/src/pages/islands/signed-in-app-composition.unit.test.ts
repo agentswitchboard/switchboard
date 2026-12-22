@@ -115,7 +115,7 @@ const assetPath = '/assets/synthetic-1111111111111111.js';
 const source = 'export function mountSignInIslands(page){page.title="Synthetic"}';
 const route = '/synthetic';
 const contextPath = '/api/fleet/signed-in-route-context?route=';
-function setupRouteAdmission(): {
+function setupRouteAdmission(hasPasskey = false): {
 	readonly session: { signedIn: boolean; active: boolean; owner: boolean; enrolled: boolean };
 	readonly get: (href: string) => Promise<Response>;
 } {
@@ -178,6 +178,23 @@ function setupRouteAdmission(): {
 		(store) => ({
 			...store,
 			persons: { ...store.persons, isPersonSessionActive: async () => availableStoreValue(true) },
+			passkeys: {
+				...store.passkeys,
+				listForPerson: async (id) =>
+					availableStoreValue(
+						hasPasskey
+							? [
+									{
+										id: uuid7Schema.parse(personId),
+										personId: id,
+										credentialId: 'synthetic-id',
+										publicKey: 'AQ==',
+										counter: 1,
+									},
+								]
+							: [],
+					),
+			},
 			organizations: {
 				...store.organizations,
 				membershipsForPerson: async () =>
@@ -241,6 +258,25 @@ it('admits a contributed document, reload and immutable entry through the real H
 	expect((await createTestHandler()(new Request(issuer + route))).status).toBe(404);
 });
 
+it.each([true, false])(
+	'bootstraps owner passkey enrollment %s on Security and its context without exposing it to contributions',
+	async (hasPasskey) => {
+		const { get, session } = setupRouteAdmission(hasPasskey);
+		const path = '/me?tab=signing-keys';
+		const context = contextPath + encodeURIComponent(path);
+		const html = await (await get(path)).text();
+		expect(html).toContain('&quot;hasEnrolledPasskey&quot;:' + String(hasPasskey));
+		expect(html).not.toContain('synthetic-id');
+		expect(await (await get(context)).json()).toMatchObject({
+			navigation: { page: '/me', hasEnrolledPasskey: hasPasskey },
+		});
+		expect(await (await get(contextPath + encodeURIComponent(route))).json()).not.toHaveProperty(
+			'navigation.hasEnrolledPasskey',
+		);
+		session.owner = false;
+		expect(await (await get(context)).json()).not.toHaveProperty('navigation.hasEnrolledPasskey');
+	},
+);
 it('admits Machines documents and route context for owners and refuses both for members', async () => {
 	const { get, session } = setupRouteAdmission();
 	const path = '/machines?view=map';

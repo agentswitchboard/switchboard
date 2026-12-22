@@ -77,7 +77,7 @@ const armedButtonEventGenerator = generators.sampledFrom<ArmedButtonEvent>([
 ]);
 
 const armDelayGenerator = generators.oneOf(
-	generators.sampledFrom([0, 1, 500]),
+	generators.sampledFrom([0, 1, 180, 500]),
 	generators.integers({ minValue: 2, maxValue: 800 }),
 );
 
@@ -119,11 +119,9 @@ function expectMatchesModel(view: RenderResult, model: ArmingModel, onConfirm: (
 	);
 	expect(vi.mocked(onConfirm).mock.calls.length).toBe(model.confirms);
 	expect((button.textContent ?? '').includes(ARMED_LABEL)).toBe(
-		model.phase === 'armed' && !model.pending,
+		model.phase !== 'idle' && !model.pending,
 	);
-	expect(button.getAttribute('aria-busy')).toBe(
-		model.phase === 'arming' || model.pending ? 'true' : null,
-	);
+	expect(button.getAttribute('aria-busy')).toBe(model.pending ? 'true' : null);
 }
 
 describe('H5: ArmedActionButton event histories', () => {

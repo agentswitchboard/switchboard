@@ -391,12 +391,12 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 				case 'refused':
 					if (initialMachinesLoad) directory.markUnavailable();
 					setStatusTone('destructive');
-					say(`Central refused: ${read.reason}`);
+					say('Switchboard could not load this information. Refresh to try again.');
 					return;
 				case 'unavailable':
 					if (initialMachinesLoad) directory.markUnavailable();
 					setStatusTone('destructive');
-					say('Change records are unavailable.');
+					say('Change records are unavailable. Refresh to try again.');
 					return;
 				default:
 					read satisfies never;

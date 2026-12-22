@@ -119,7 +119,7 @@ interface SheetSession {
 	readonly session: number;
 }
 
-const unavailableWords = 'Central is unavailable. Try again.';
+const unavailableWords = 'Switchboard is unavailable. Try again.';
 const notConfirmedWords = 'Not confirmed; nothing was changed.';
 
 /**
@@ -147,7 +147,7 @@ export function useWorkspaceMembersController(
 		membershipPort,
 		orderClock: props.orderClock,
 		onUnavailable: (): void => {
-			onStatus('Workspace memberships are unavailable.', 'destructive');
+			onStatus('Workspace memberships are unavailable. Refresh to try again.', 'destructive');
 		},
 	});
 	const [members, setMembers] = useState<MembersView | null>(null);

@@ -21,7 +21,6 @@ import {
 	CheckIcon,
 	CpuIcon,
 	LaptopIcon,
-	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
 import type { ReactElement } from 'react';
@@ -29,9 +28,12 @@ import type { ReactElement } from 'react';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
-	approvalOutcomeLabel,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
+import {
+	APPROVAL_REQUEST_STATUS_PRESENTATION,
+	SESSION_ACTION_STATUS_PRESENTATION,
+} from './approval-status-presentation';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 
 export interface MachineLoginWorkspaceChoice {
@@ -85,7 +87,11 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 		collapseDelayMs: props.collapseDelayMs,
 		onCollapseComplete: props.onCollapseComplete,
 	});
-	const StatusIcon = isApproved ? CheckCircle2Icon : XCircleIcon;
+	const appearance =
+		props.status === 'approved'
+			? SESSION_ACTION_STATUS_PRESENTATION.approved
+			: APPROVAL_REQUEST_STATUS_PRESENTATION[props.status];
+	const StatusIcon = appearance.Icon;
 	const selectedWorkspaces = props.workspaces.filter((workspace) =>
 		isMultiSelect
 			? props.selectedWorkspaceIds?.includes(workspace.id) === true
@@ -119,11 +125,12 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 				decided={
 					isTerminal
 						? {
-								outcomeLabel: approvalOutcomeLabel(props),
+								appearance,
+								outcomeLabel: appearance.label,
 								status: (
-									<Badge variant={isApproved ? 'positive' : 'destructive'}>
+									<Badge variant={appearance.variant}>
 										<StatusIcon className="size-3.5" aria-hidden="true" />
-										{isApproved ? 'Approved' : 'Denied'}
+										{appearance.label}
 									</Badge>
 								),
 								summary: props.machineLabel,

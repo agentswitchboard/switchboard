@@ -546,7 +546,9 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 										armedIcon={<AlertTriangleIcon className="size-3.5" aria-hidden="true" />}
 										size="sm"
 										pending={revoking}
-										armDelayMs={machineRevoke.armDelayMs ?? 500}
+										{...(machineRevoke.armDelayMs === undefined
+											? {}
+											: { armDelayMs: machineRevoke.armDelayMs })}
 										onConfirm={(): void => setConfirmRevokeId(trimmedId)}
 									/>
 								) : (

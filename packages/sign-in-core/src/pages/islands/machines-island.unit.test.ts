@@ -11,6 +11,7 @@ import {
 	type PublishedAgentLocation,
 } from './agent-surface/use-agent-location';
 import { usePublishedValue } from './island-subscriptions';
+import { SignedInAppShell } from './live-switchboard-shell';
 import { renderMachinesIsland } from './machines-island';
 import {
 	scriptedCentral,
@@ -108,8 +109,12 @@ async function mount(central: ScriptedCentral, id = organizationId): Promise<voi
 					createElement(
 						Suspense,
 						{ fallback: 'Loading route' },
-						renderMachinesIsland(state),
-						createElement(MachineLocationReader),
+						createElement(
+							SignedInAppShell,
+							{ navigation: state.navigation },
+							renderMachinesIsland(state),
+							createElement(MachineLocationReader),
+						),
 					),
 				),
 			),
@@ -154,7 +159,17 @@ it('drops the old cursor page while Refresh is outstanding and keeps Load more l
 	await mount(central);
 	await click('Load more');
 	expect(reads).toBe(2);
+	const refreshButton = element(
+		'[data-sb-top-bar="desktop"] button:has(.lucide-refresh-cw)',
+		HTMLButtonElement,
+	);
+	expect(refreshButton.disabled).toBe(false);
+	expect(refreshButton.hasAttribute('aria-busy')).toBe(false);
+	expect(refreshButton.querySelector('.animate-spin')).toBeNull();
 	await click('Refresh');
+	expect(refreshButton.disabled).toBe(true);
+	expect(refreshButton.getAttribute('aria-busy')).toBe('true');
+	expect(refreshButton.querySelector('.animate-spin')).not.toBeNull();
 	await act(async () => oldPage.resolve());
 	expect(reads).toBe(3);
 	expect(document.body.textContent).not.toContain('Laptop');
@@ -224,6 +239,37 @@ it('retires pending pages when the organization changes', async () => {
 	expect(document.body.textContent).not.toContain('Laptop');
 });
 
+it('locks both refresh controls without spinning during an allowance update', async () => {
+	const pending = Promise.withResolvers<void>();
+	const central = scriptedCentral({
+		reply: ({ call }) => ({
+			kind: 'answer',
+			body:
+				call === 'listOrganizationMachines'
+					? first
+					: call === 'setMachineWorkspaceAllowance'
+						? { result: 'applied', allowance: { workspaceId, state: 'active', updatedAtMillis: 3 } }
+						: catalog,
+		}),
+		holdReply: ({ call }) =>
+			call === 'setMachineWorkspaceAllowance' ? pending.promise : undefined,
+	});
+	await mount(central);
+	await act(async () =>
+		element('[aria-label="Studio"] button[aria-label="Design"]', HTMLButtonElement).click(),
+	);
+	const controls = Array.from(
+		document.querySelectorAll<HTMLButtonElement>('[data-sb-top-bar] button'),
+	).filter((button) => button.textContent === 'Refresh');
+	expect(controls).toHaveLength(2);
+	for (const button of controls) {
+		expect(button.disabled).toBe(true);
+		expect(button.hasAttribute('aria-busy')).toBe(false);
+	}
+	await act(async () => pending.resolve());
+	for (const button of controls) expect(button.disabled).toBe(false);
+});
+
 it('deduplicates enrollments and reconciles a toggle and revoke without losing the next page', async () => {
 	const central = scriptedCentral({
 		reply: ({ call, body }) => {
@@ -254,13 +300,26 @@ it('deduplicates enrollments and reconciles a toggle and revoke without losing t
 	expect(central.sent.at(-1)?.body).toMatchObject({ machineId, workspaceId, state: 'active' });
 	expect(toggle.getAttribute('aria-pressed')).toBe('true');
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-	await act(async () =>
-		element('[aria-label="Studio"] [data-sb-confirm-phase]', HTMLButtonElement).click(),
+	const revoke = element('[aria-label="Studio"] [data-sb-confirm-phase]', HTMLButtonElement);
+	await act(async () => revoke.click());
+	await act(async () => revoke.click());
+	await act(async () => {
+		revoke.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+		revoke.click();
+	});
+	expect(revoke.dataset.sbConfirmPhase).toBe('arming');
+	expect(revoke.hasAttribute('aria-busy')).toBe(false);
+	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+	expect(central.sent.some((sent) => sent.call === 'revokeOrganizationMachineEnrollment')).toBe(
+		false,
 	);
 	await act(async () => {
-		vi.advanceTimersByTime(500);
+		vi.advanceTimersByTime(180);
 	});
 	await click('Confirm revoke');
+	await act(async () => {
+		vi.advanceTimersByTime(150);
+	});
 	await click('Revoke machine');
 	expect(central.sent.at(-1)?.body['enrollmentId']).toBe(firstOperationId);
 	expect(document.body.textContent).toContain('Machine enrollment revoked.');
@@ -343,4 +402,33 @@ it('publishes active machine ids only and reveals a selected machine from the ma
 		readLocation()?.onViewAction?.({ kind: 'open-detail', itemKind: 'machine', itemId: machineId }),
 	);
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+});
+
+it('starts both queries before the first reply, preserves socket order and tolerates a refused catalog', async () => {
+	const gate = Promise.withResolvers<void>();
+	const central = scriptedCentral({
+		repliesHeld: gate.promise,
+		reply: ({ call }) =>
+			call === 'listOrganizationMachines'
+				? { kind: 'answer', body: first }
+				: { kind: 'refuse', reason: { kind: 'notPermitted' } },
+	});
+	await mount(central);
+	const inFlight = stores
+		.at(-1)
+		?.queryClient.getQueryCache()
+		.findAll({ fetchStatus: 'fetching' })
+		.map((query) => query.queryKey[3]);
+	const beforeReply = central.sent.map((sent) => sent.call);
+	await act(async () => gate.resolve());
+	expect(inFlight).toEqual(
+		expect.arrayContaining(['listOrganizationMachines', 'listOrganizationWorkspaces']),
+	);
+	expect(beforeReply).toEqual(['listOrganizationMachines']);
+	expect(central.sent.map((sent) => sent.call)).toEqual([
+		'listOrganizationMachines',
+		'listOrganizationWorkspaces',
+	]);
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Enrollment gen 1');
+	expect(document.querySelector('[data-machine-badges]')?.textContent).not.toContain('gen 1');
 });

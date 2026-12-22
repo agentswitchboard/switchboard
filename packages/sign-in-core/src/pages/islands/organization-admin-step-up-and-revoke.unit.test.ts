@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -421,7 +422,7 @@ it('repeats a revoke that got no answer under the same operation ID', async () =
 	await until('the repeated revoke settled', () => status() !== '' && status() !== words);
 
 	// Assert
-	expect(words).toBe('Central is unavailable. Try again.');
+	expect(words).toBe('Switchboard is unavailable. Try again.');
 	const [first, second] = revokes(central).map((sent) => sent.body['operationId']);
 	expect(second).toBe(first);
 	expect(status()).toBe('Machine enrollment revoked.');

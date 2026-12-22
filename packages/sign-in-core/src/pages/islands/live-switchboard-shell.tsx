@@ -355,6 +355,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						onSignOut={handleSignOut}
 						banner={
 							<div
+								data-sb-shell-banner=""
 								id={props.statusElementId ?? 'status'}
 								role="status"
 								aria-live="polite"

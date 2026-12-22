@@ -168,7 +168,7 @@ describe('only the person commits, through the card’s own buttons (R9)', () =>
 				AgentCardDraftView,
 				viewProps({
 					declaration: removePasskeyDeclaration,
-					armDelayMs: 0,
+
 					fields: { passkeyId: { value: 'pk-1', filledBy: 'agent' } },
 					destructiveTargetId: 'pk-1',
 					trustedDestructiveTargets: [{ id: 'pk-1', displayName: 'Work laptop passkey' }],
@@ -178,16 +178,25 @@ describe('only the person commits, through the card’s own buttons (R9)', () =>
 		);
 
 		// Act: press, then back out.
-		await userEvent.click(page.getByRole('button', { name: 'Remove passkey' }));
+		const trigger = page.getByRole('button', { name: 'Remove passkey', exact: true }).element();
+		if (!(trigger instanceof HTMLButtonElement)) throw new Error('Missing removal button');
+		trigger.focus();
+		flushSync(() => trigger.click());
+		flushSync(() => trigger.click());
+		expect(trigger.dataset.sbConfirmPhase).toBe('arming');
+		expect(trigger.textContent).toBe('Confirm remove passkey');
+		expect(trigger.hasAttribute('aria-busy')).toBe(false);
 		await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
+		await expect.poll(() => trigger.dataset.sbConfirmPhase).toBe('armed');
 		expect(onActionPress).not.toHaveBeenCalled();
-		await userEvent.click(page.getByRole('button', { name: 'Confirm remove passkey' }));
+		await userEvent.keyboard('{Enter}');
 		const dialog = page.getByRole('alertdialog');
 		await expect.element(dialog).toBeVisible();
 		await expect.element(dialog.getByText('Work laptop passkey')).toBeVisible();
 		await expect.element(dialog).toHaveTextContent('This passkey stops working for sign-in.');
 		await expect.element(dialog).toHaveTextContent('Register a new passkey in Security');
-		await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+		await expect.element(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+		await userEvent.keyboard('{Enter}');
 
 		// Assert
 		await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
@@ -197,6 +206,9 @@ describe('only the person commits, through the card’s own buttons (R9)', () =>
 		await userEvent.click(page.getByRole('button', { name: 'Remove passkey' }));
 		await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
 		expect(onActionPress).not.toHaveBeenCalled();
+		await expect
+			.element(page.getByRole('button', { name: 'Confirm remove passkey' }))
+			.toHaveAttribute('data-sb-confirm-phase', 'armed');
 		await userEvent.click(page.getByRole('button', { name: 'Confirm remove passkey' }));
 		await userEvent.click(
 			page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }),

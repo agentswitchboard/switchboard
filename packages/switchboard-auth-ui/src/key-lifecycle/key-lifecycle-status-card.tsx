@@ -27,7 +27,7 @@ export interface KeyLifecycleStatusCardProps {
 export function RotateKeyButton(props: {
 	readonly summary: KeyLifecycleSummary;
 	readonly label: string;
-	readonly armDelayMs: number;
+	readonly armDelayMs?: number;
 	readonly disabled: boolean;
 	readonly operation: KeyLifecycleOperationState;
 	readonly onRotate: () => void;
@@ -40,7 +40,7 @@ export function RotateKeyButton(props: {
 			variant="default"
 			armedVariant="warning-solid"
 			dialogSeverity="warning"
-			armDelayMs={props.armDelayMs}
+			{...(props.armDelayMs === undefined ? {} : { armDelayMs: props.armDelayMs })}
 			icon={<RotateCwIcon aria-hidden="true" />}
 			dialogTitle="Rotate key?"
 			dialogDescription="Create a new active key generation for this scope."
@@ -102,7 +102,7 @@ export function KeyLifecycleStatusCard({
 	summary,
 	authority,
 	operation = idleKeyOperation,
-	armDelayMs = 500,
+	armDelayMs,
 	onRefresh,
 	onRotate,
 }: KeyLifecycleStatusCardProps): ReactElement {
@@ -137,7 +137,7 @@ export function KeyLifecycleStatusCard({
 						<RotateKeyButton
 							summary={summary}
 							label="Rotate key"
-							armDelayMs={armDelayMs}
+							{...(armDelayMs === undefined ? {} : { armDelayMs })}
 							disabled={!eligibility.allowed || !onRotate}
 							operation={operation}
 							onRotate={(): void => onRotate?.()}

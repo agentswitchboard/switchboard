@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,22 +21,11 @@ import {
 } from './ceremony/create-organization-view';
 import { FactorSetupView } from './ceremony/factor-setup-view';
 import { SignInCardView } from './ceremony/sign-in-card-view';
+import { armWithRapidPresses, pressAfterDialogEntrance } from './confirmation-test-harness';
 import {
 	SwitchboardSectionRenderer,
 	type SwitchboardComposerCallbacks,
 } from './registry/switchboard-registry';
-
-function armDestructiveButton(button: HTMLElement): void {
-	vi.useFakeTimers();
-	try {
-		fireEvent.click(button);
-		act(() => {
-			vi.advanceTimersByTime(500);
-		});
-	} finally {
-		vi.useRealTimers();
-	}
-}
 
 afterEach(() => {
 	cleanup();
@@ -134,7 +124,7 @@ describe('Switchboard auth-ui schemas and catalog', () => {
 });
 
 describe('Switchboard auth-ui approval cards', () => {
-	it('dispatches primary allow, dropdown extra allow scope, decline, and abort on ProviderApprovalCard', () => {
+	it('dispatches primary allow, dropdown extra allow scope, decline, and abort on ProviderApprovalCard', async (): Promise<void> => {
 		const onSelectOption = vi.fn();
 		const request: Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }> = {
 			kind: 'providerApproval',
@@ -194,7 +184,9 @@ describe('Switchboard auth-ui approval cards', () => {
 		expect(onSelectOption).not.toHaveBeenCalledWith('apr-01', 3, 'allow');
 		const persistentDialog = screen.getByRole('alertdialog');
 		expect(persistentDialog.textContent).toContain('Rules file');
-		fireEvent.click(within(persistentDialog).getByRole('button', { name: 'Allow persistently' }));
+		await pressAfterDialogEntrance(
+			within(persistentDialog).getByRole('button', { name: 'Allow persistently' }),
+		);
 		expect(onSelectOption).toHaveBeenCalledWith('apr-01', 3, 'allow');
 	});
 
@@ -631,7 +623,7 @@ describe('Switchboard auth-ui admin panels and agent sections', () => {
 		expect(onNewWorkspace).toHaveBeenCalledOnce();
 	});
 
-	it('renders empty and populated passkey lists on SecurityPanel', () => {
+	it('renders empty and populated passkey lists on SecurityPanel', async (): Promise<void> => {
 		const onRemovePasskey = vi.fn();
 		const { rerender } = render(
 			createElement(SecurityPanel, {
@@ -664,7 +656,7 @@ describe('Switchboard auth-ui admin panels and agent sections', () => {
 		expect(screen.getByText('1Password Passkey')).toBeTruthy();
 		expect(screen.getByText('8 remaining')).toBeTruthy();
 		const passkeyList = screen.getByRole('region', { name: 'Passkey list' });
-		armDestructiveButton(within(passkeyList).getByRole('button', { name: 'Remove' }));
+		armWithRapidPresses(within(passkeyList).getByRole('button', { name: 'Remove' }));
 		expect(onRemovePasskey).not.toHaveBeenCalled();
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		fireEvent.click(within(passkeyList).getByRole('button', { name: 'Confirm remove' }));
@@ -681,12 +673,12 @@ describe('Switchboard auth-ui admin panels and agent sections', () => {
 		expect(dialog.querySelector('[data-slot="confirm-reversibility"]')?.textContent).toContain(
 			'Register',
 		);
-		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove passkey' }));
+		await pressAfterDialogEntrance(within(dialog).getByRole('button', { name: 'Remove passkey' }));
 		expect(onRemovePasskey).toHaveBeenCalledOnce();
 		expect(onRemovePasskey).toHaveBeenCalledWith(passkey);
 	});
 
-	it('requires the two-stage confirmation before removing the authenticator app', () => {
+	it('requires the two-stage confirmation before removing the authenticator app', async (): Promise<void> => {
 		const onRemoveApp = vi.fn();
 		render(
 			createElement(SecurityPanel, {
@@ -703,14 +695,14 @@ describe('Switchboard auth-ui admin panels and agent sections', () => {
 		expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
 		expect(screen.getByRole('heading', { level: 1 }).className).toContain('sr-only');
 
-		armDestructiveButton(screen.getByRole('button', { name: 'Remove' }));
+		armWithRapidPresses(screen.getByRole('button', { name: 'Remove' }));
 		expect(onRemoveApp).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
 		expect(onRemoveApp).not.toHaveBeenCalled();
 		const dialog = screen.getByRole('alertdialog');
 		expect(dialog.textContent).toContain('Two-factor codes from your authenticator app');
 		expect(dialog.textContent).toContain('You currently have no passkeys registered');
-		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove app' }));
+		await pressAfterDialogEntrance(within(dialog).getByRole('button', { name: 'Remove app' }));
 		expect(onRemoveApp).toHaveBeenCalledOnce();
 	});
 

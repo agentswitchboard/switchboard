@@ -8,12 +8,12 @@ import {
 	type DestructiveConfirmDialogTarget,
 } from './destructive-confirm-dialog';
 import { Spinner } from './spinner';
-import { useArmedTrigger, type ArmedTriggerPhase } from './use-armed-trigger';
+import { DEFAULT_ARM_GUARD_MS, useArmedTrigger, type ArmedTriggerPhase } from './use-armed-trigger';
 
 /**
  * Two-stage confirmation phase for a sensitive action.
  * - `idle`: resting button; the first press starts arming.
- * - `arming`: the button shows a spinner and ignores presses until the delay elapses.
+ * - `arming`: the button shows its armed state and ignores presses until the delay elapses.
  * - `armed`: the button reads `armedLabel`; a second press opens the dialog. Any outside
  *   pointer press, focus leaving the button, Escape, or `disabled` disarms it.
  * - `pending`: the action is in progress and the trigger is disabled.
@@ -35,7 +35,7 @@ export interface ConfirmedDestructiveButtonProps {
 	readonly size?: ButtonProps['size'];
 	readonly icon?: ReactNode;
 	readonly armedIcon?: ReactNode;
-	/** Delay before a second press can open the dialog. Defaults to 500 ms. */
+	/** Delay before a second press can open the dialog. Defaults to 180 ms. */
 	readonly armDelayMs?: number;
 	readonly dialogSeverity?: 'destructive' | 'warning';
 	readonly dialogTarget?: DestructiveConfirmDialogTarget;
@@ -79,10 +79,10 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 	const pending = props.pending === true;
 	const disabled = pending || props.disabled === true;
 	const { phase, buttonRefCallback, handleBlur, arm, disarm } = useArmedTrigger({
-		armDelayMs: props.armDelayMs ?? 500,
+		armDelayMs: props.armDelayMs ?? DEFAULT_ARM_GUARD_MS,
 		unavailable: disabled,
 	});
-	const isArming = phase === 'arming';
+	const showArmed = phase !== 'idle';
 	const isArmed = phase === 'armed';
 
 	if (disabled && dialogOpen) setDialogOpen(false);
@@ -93,11 +93,11 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 	);
 	const triggerLabel = pending
 		? (props.pendingLabel ?? 'Confirming…')
-		: isArmed
+		: showArmed
 			? props.armedLabel
 			: props.label;
-	const iconOnlyResting = props.iconOnly === true && !isArmed;
-	const phoneIconOnlyResting = props.phoneIconOnly === true && !isArmed && !iconOnlyResting;
+	const compact = props.iconOnly === true;
+	const phoneIconOnlyResting = props.phoneIconOnly === true && !showArmed && !compact;
 
 	return (
 		<>
@@ -106,15 +106,17 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 				type="button"
 				data-sb-confirm-phase={pending ? 'pending' : dialogOpen ? 'dialog' : phase}
 				variant={
-					isArmed ? (props.armedVariant ?? 'destructive-solid') : (props.variant ?? 'destructive')
+					showArmed ? (props.armedVariant ?? 'destructive-solid') : (props.variant ?? 'destructive')
 				}
-				size={resolveRestingSize(iconOnlyResting, props.size)}
+				size={resolveRestingSize(compact, props.size)}
 				disabled={disabled}
-				aria-busy={isArming || pending ? true : undefined}
-				aria-label={iconOnlyResting ? triggerLabel : undefined}
+				aria-busy={pending ? true : undefined}
+				title={compact ? triggerLabel : undefined}
+				aria-label={phase === 'arming' ? props.label : compact ? triggerLabel : undefined}
 				phoneHitbox={props.phoneHitbox === true}
 				className={cn(
-					props.wrap === true && !iconOnlyResting ? WRAPPING_BUTTON_CLASS : undefined,
+					showArmed && 'sb-step-up-enter',
+					props.wrap === true && !compact ? WRAPPING_BUTTON_CLASS : undefined,
 					props.className,
 				)}
 				onBlur={handleBlur}
@@ -129,8 +131,8 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 					setDialogOpen(true);
 				}}
 			>
-				{isArming || pending ? <Spinner aria-hidden="true" /> : isArmed ? armedIcon : icon}
-				{iconOnlyResting ? null : (
+				{pending ? <Spinner aria-hidden="true" /> : showArmed ? armedIcon : icon}
+				{compact ? null : (
 					<span className={phoneIconOnlyResting ? 'sr-only sm:not-sr-only' : undefined}>
 						{triggerLabel}
 					</span>

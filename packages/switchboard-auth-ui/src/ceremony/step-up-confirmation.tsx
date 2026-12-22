@@ -71,34 +71,39 @@ interface MethodLink {
 	readonly method: StepUpMethodView;
 }
 
-/** The icon each step-up method shows: on its header mark's badge and on its switch button. */
+export const STEP_UP_METHOD_PRESENTATION = {
+	passkey: { label: 'Confirm with passkey', linkLabel: 'Passkey', Icon: FingerprintIcon },
+	app: { label: 'Confirm app', linkLabel: '6-digit code', Icon: ShieldCheckIcon },
+	recovery: { label: 'Use recovery code', linkLabel: 'Recovery code', Icon: KeyRoundIcon },
+} satisfies Readonly<
+	Record<StepUpMethodView, { label: string; linkLabel: string; Icon: typeof FingerprintIcon }>
+>;
 function StepUpMethodIcon(props: {
 	readonly method: StepUpMethodView;
 	readonly className: string;
 }): ReactElement {
-	switch (props.method) {
-		case 'passkey':
-			return <FingerprintIcon className={props.className} aria-hidden="true" />;
-		case 'app':
-			return <ShieldCheckIcon className={props.className} aria-hidden="true" />;
-		case 'recovery':
-			return <KeyRoundIcon className={props.className} aria-hidden="true" />;
-		default:
-			return props.method satisfies never;
-	}
+	const { Icon } = STEP_UP_METHOD_PRESENTATION[props.method];
+	return <Icon className={props.className} aria-hidden="true" />;
 }
-
-const noticeClass: Readonly<Record<StepUpNoticeTone, string>> = {
-	warning:
-		'flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs leading-snug text-foreground',
-	destructive:
-		'flex items-center gap-2.5 rounded-lg border border-destructive-border bg-destructive-tint px-3.5 py-2.5 text-xs leading-snug text-foreground',
-};
-
-const noticeIconClass: Readonly<Record<StepUpNoticeTone, string>> = {
-	warning: 'size-4 shrink-0 text-warning',
-	destructive: 'size-4 shrink-0 text-destructive',
-};
+export const STEP_UP_NOTICE_PRESENTATION = {
+	warning: {
+		containerClass:
+			'flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs leading-snug text-foreground',
+		iconClass: 'size-4 shrink-0 text-warning',
+		Icon: AlertCircleIcon,
+	},
+	destructive: {
+		containerClass:
+			'flex items-center gap-2.5 rounded-lg border border-destructive-border bg-destructive-tint px-3.5 py-2.5 text-xs leading-snug text-foreground',
+		iconClass: 'size-4 shrink-0 text-destructive',
+		Icon: AlertCircleIcon,
+	},
+} satisfies Readonly<
+	Record<
+		StepUpNoticeTone,
+		{ containerClass: string; iconClass: string; Icon: typeof AlertCircleIcon }
+	>
+>;
 
 function resolveNoticeTone(tone: StepUpNoticeTone | undefined): StepUpNoticeTone {
 	return tone ?? 'destructive';
@@ -127,6 +132,7 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 	const embedded = props.embedded === true;
 	const errorMessage = props.errorMessage ?? '';
 	const noticeTone = resolveNoticeTone(props.noticeTone);
+	const notice = STEP_UP_NOTICE_PRESENTATION[noticeTone];
 	const showCancel = props.showCancel !== false && props.onCancel !== undefined;
 
 	const selectMethod = (next: StepUpMethodView): void => {
@@ -135,15 +141,18 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 	};
 	// Short labels, so the method switches and Cancel always fit one footer row, even on a phone.
 	const passkeyAgain: readonly MethodLink[] = showPasskey
-		? [{ label: 'Passkey', method: 'passkey' }]
+		? [{ label: STEP_UP_METHOD_PRESENTATION.passkey.linkLabel, method: 'passkey' }]
 		: [];
 	const methodLinks: readonly MethodLink[] = props.passkeyOnly
 		? []
 		: method === 'passkey'
-			? [{ label: 'Use 6-digit code', method: 'app' }]
+			? [{ label: 'Use ' + STEP_UP_METHOD_PRESENTATION.app.linkLabel, method: 'app' }]
 			: method === 'app'
-				? [{ label: 'Recovery code', method: 'recovery' }, ...passkeyAgain]
-				: [{ label: '6-digit code', method: 'app' }, ...passkeyAgain];
+				? [
+						{ label: STEP_UP_METHOD_PRESENTATION.recovery.linkLabel, method: 'recovery' },
+						...passkeyAgain,
+					]
+				: [{ label: STEP_UP_METHOD_PRESENTATION.app.linkLabel, method: 'app' }, ...passkeyAgain];
 
 	return (
 		<section
@@ -193,9 +202,9 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 					role="alert"
 					data-slot="field-error"
 					data-sb-notice-tone={noticeTone}
-					className={noticeClass[noticeTone]}
+					className={notice.containerClass}
 				>
-					<AlertCircleIcon className={noticeIconClass[noticeTone]} aria-hidden="true" />
+					<notice.Icon className={notice.iconClass} aria-hidden="true" />
 					<span>{errorMessage}</span>
 				</p>
 			) : null}
@@ -225,10 +234,12 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 						{props.pendingMethod === 'passkey' ? (
 							<Spinner />
 						) : (
-							<FingerprintIcon aria-hidden="true" />
+							<StepUpMethodIcon method="passkey" className="size-4" />
 						)}
 						<span>
-							{props.pendingMethod === 'passkey' ? 'Confirming…' : 'Confirm with passkey'}
+							{props.pendingMethod === 'passkey'
+								? 'Confirming…'
+								: STEP_UP_METHOD_PRESENTATION.passkey.label}
 						</span>
 					</Button>
 				) : null}
@@ -271,9 +282,13 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 							{props.pendingMethod === 'app' ? (
 								<Spinner />
 							) : (
-								<ShieldCheckIcon className="size-4" aria-hidden="true" />
+								<StepUpMethodIcon method="app" className="size-4" />
 							)}
-							<span>{props.pendingMethod === 'app' ? 'Confirming…' : 'Confirm app'}</span>
+							<span>
+								{props.pendingMethod === 'app'
+									? 'Confirming…'
+									: STEP_UP_METHOD_PRESENTATION.app.label}
+							</span>
 						</Button>
 					</form>
 				) : null}
@@ -316,10 +331,12 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 							{props.pendingMethod === 'recovery' ? (
 								<Spinner />
 							) : (
-								<KeyRoundIcon className="size-4" aria-hidden="true" />
+								<StepUpMethodIcon method="recovery" className="size-4" />
 							)}
 							<span>
-								{props.pendingMethod === 'recovery' ? 'Confirming…' : 'Use recovery code'}
+								{props.pendingMethod === 'recovery'
+									? 'Confirming…'
+									: STEP_UP_METHOD_PRESENTATION.recovery.label}
 							</span>
 						</Button>
 					</form>

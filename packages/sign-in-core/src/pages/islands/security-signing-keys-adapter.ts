@@ -44,7 +44,7 @@ export function signingKeySummary(
 			} = key;
 			return {
 				kid,
-				shortKid: kid.length > 16 ? kid.slice(0, 12) : kid,
+				shortKid: kid.slice(0, 8),
 				algorithm,
 				status,
 				lifecycleGeneration,
@@ -54,9 +54,11 @@ export function signingKeySummary(
 				stageRemainingLabel: status === 'staged' ? remaining(start, now) : null,
 				activatedAtLabel: timestamp(key.activatedAtMs),
 				gracedAtLabel: timestamp(key.gracedAtMs),
-				graceEndsAtLabel: timestamp(end),
+				graceEndsAtLabel: end === null ? null : formatter.format(end),
+				lastIssuedExpiresAtLabel: timestamp(key.lastIssuedExpiresAtMs),
+				earliestRetireAtLabel: timestamp(end),
 				graceRemainingLabel: status === 'grace' ? remaining(end, now) : null,
-				retireReady: (status === 'staged' || status === 'grace') && (end === null || now >= end),
+				retireReady: status === 'staged' || (status === 'grace' && (end === null || now >= end)),
 				retiredAtLabel: timestamp(key.retiredAtMs),
 				revokedAtLabel: timestamp(key.revokedAtMs),
 			};
@@ -69,43 +71,34 @@ export function formatSigningKeyRefusal(reason: OrganizationTicketSigningKeysRef
 		case 'notPermitted':
 			return 'Only organization owners can manage signing keys.';
 		case 'freshPasskeyRequired':
-			return (
-				'Try again and confirm with your passkey within ' +
-				String(reason.withinSeconds) +
-				' seconds.'
-			);
-		case 'operationConflict':
-			return 'This action conflicts with an earlier change. Refresh the key list and try again.';
+			return `Passkey confirmation expired. Tap the action again and confirm within ${reason.withinSeconds} seconds.`;
 		case 'stagedKeyAlreadyExists':
-			return 'A staged key is already waiting to be activated.';
-		case 'keyNotFound':
-			return 'This signing key was not found. Refresh the key list.';
+			return 'A new key is already staged and waiting to be activated. Refresh to see its status.';
 		case 'stageIntervalNotElapsed':
-			return (
-				'Wait until ' + formatter.format(reason.earliestActivateAtMs) + ' to activate this key.'
-			);
+			return `Still syncing to connected machines and services — you can activate this key at ${formatter.format(reason.earliestActivateAtMs)}.`;
 		case 'retireWindowNotElapsed':
-			return 'Wait until ' + formatter.format(reason.earliestRetireAtMs) + ' to retire this key.';
+			return `Existing connections may still use this key until ${formatter.format(reason.earliestRetireAtMs)}. You can retire it after that.`;
+		case 'operationConflict':
+		case 'keyNotFound':
 		case 'invalidTransition':
-			return (
-				'The key is now ' + reason.currentLifecycle + '. Refresh the key list before trying again.'
-			);
+			return "This key's state changed in another session. Refresh to see the latest status.";
 		case 'keyCustodyUnavailable':
 			return 'Signing key custody is temporarily unavailable. Try again shortly.';
 		default:
 			return reason satisfies never;
 	}
 }
+export const addPasskeyMessage = 'Add a passkey in Personal to manage organization signing keys.';
 export function formatPasskeyOutcomeForSigningKeys(outcome: PasskeyStepUpOutcome): string | null {
 	switch (outcome.kind) {
 		case 'confirmed':
 			return null;
 		case 'cancelled':
-			return 'Passkey verification was cancelled. Try again.';
+			return 'Passkey check was cancelled. Try again when ready.';
 		case 'no-passkey':
-			return 'Enroll a passkey in Security (after setting up an authenticator app) to manage signing keys.';
+			return addPasskeyMessage;
 		case 'failed':
-			return 'Passkey verification could not be completed. Try again.';
+			return 'Passkey check could not be completed. Try again.';
 		default:
 			return outcome satisfies never;
 	}

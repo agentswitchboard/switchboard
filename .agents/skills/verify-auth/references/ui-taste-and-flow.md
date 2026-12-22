@@ -59,7 +59,7 @@ Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for
 
 ### Draft capture route (not yet driven)
 
-The `workspaces` storyboard captures only Inbox and All. It never opens `/organization-admin?tab=signing-keys`. Report the missing signing-keys frames as a coverage gap and keep this route `draft` until you implement and run it.
+The `workspaces` storyboard captures only Inbox and All. It never opens `/me?tab=signing-keys`. Report the missing signing-keys frames as a coverage gap and keep this route `draft` until you implement and run it.
 
 Capture full-resolution PNGs of the tab in Chromium and WebKit on desktop and phone. Cover the empty (genesis) state, the timed-wait stepper, the active state and an actionable error. Use the [UI taste and craft checklist](../../review-switchboard/references/ui-taste-review.md) to review the frames.
 
