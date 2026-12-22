@@ -154,39 +154,60 @@ function isRedirect(response: Response): boolean {
 async function readBoundedBody(
 	response: Response,
 	maxBytes: number,
+	signal: AbortSignal,
 ): Promise<{ readonly ok: true; readonly body: Uint8Array<ArrayBuffer> } | { readonly ok: false }> {
-	const declaredLength = Number(response.headers.get('content-length') ?? Number.NaN);
-	if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-		await response.body?.cancel();
-		return { ok: false };
-	}
 	if (response.body === null) {
+		signal.throwIfAborted();
 		return { ok: true, body: new Uint8Array(0) };
 	}
 	const reader = response.body.getReader();
+	const deadline = Promise.withResolvers<never>();
+	const cancel = (): void => {
+		void reader.cancel().catch(() => undefined);
+	};
+	const abort = (): void => {
+		deadline.reject(signal.reason ?? new Error('Aborted'));
+		cancel();
+	};
 	const chunks: Uint8Array[] = [];
 	// Chunks arrive in order from one stream, so each read waits for the previous one.
 	const readNext = async (
 		received: number,
 	): Promise<{ ok: true; body: Uint8Array<ArrayBuffer> } | { ok: false }> => {
 		const chunk = await reader.read();
+		signal.throwIfAborted();
 		if (chunk.done) {
 			return { ok: true, body: concatenateBytes(chunks) };
 		}
 		const bytes: unknown = chunk.value;
 		if (!(bytes instanceof Uint8Array)) {
-			await reader.cancel();
+			cancel();
 			return { ok: false };
 		}
 		const total = received + bytes.byteLength;
 		if (total > maxBytes) {
-			await reader.cancel();
+			cancel();
 			return { ok: false };
 		}
 		chunks.push(bytes);
 		return await readNext(total);
 	};
-	return await readNext(0);
+	signal.addEventListener('abort', abort, { once: true });
+	try {
+		if (signal.aborted) {
+			cancel();
+			throw signal.reason ?? new Error('Aborted');
+		}
+		const declaredLength = Number(response.headers.get('content-length') ?? Number.NaN);
+		if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+			cancel();
+			return { ok: false };
+		}
+		return await Promise.race([readNext(0), deadline.promise]);
+	} finally {
+		signal.removeEventListener('abort', abort);
+		reader.releaseLock();
+	}
 }
 
 export interface VaultOutboundGuard {
@@ -256,7 +277,7 @@ export function createVaultOutboundGuard(options: VaultOutboundGuardOptions): Va
 					await response.body?.cancel();
 					return { outcome: 'blocked_redirect', targetHost, status: response.status };
 				}
-				const body = await readBoundedBody(response, maxResponseBytes);
+				const body = await readBoundedBody(response, maxResponseBytes, signal);
 				if (!body.ok) {
 					return { outcome: 'response_too_large', targetHost, status: response.status };
 				}

@@ -367,7 +367,7 @@ describe('(e) a superseded in-flight refresh never writes back', () => {
 			accountGeneration: generation,
 			refreshLeaseId: leaseA,
 			refreshed: { accessToken: 'token-a-stale', refreshToken: null, accessExpiresAtMs: null },
-			nowMs: nowMs + leaseDurationMs + 1,
+			nowMs: nowMs + leaseDurationMs - 1,
 		});
 		const writebackB = await store.writeRefreshedCredential({
 			accountId: accountLinear,

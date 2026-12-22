@@ -281,6 +281,22 @@ async function bootstrap(context: Mutation, inserted?: () => void): Promise<OrgK
 	});
 }
 
+export async function resolveActiveOrgKeyForStrictWrite(
+	context: OrgKeyStoreContext,
+): Promise<OrgKeyResolveResult | { readonly ok: false; readonly reason: 'uninitialized' }> {
+	const active = readActive(context.database);
+	if (!active) {
+		const owner = readVaultOwnerOrgId(context.database);
+		if (owner !== undefined && owner !== context.orgId)
+			return { ok: false, reason: 'org_mismatch' };
+		return { ok: false, reason: 'uninitialized' };
+	}
+	const result = await resolveStoredOrgKey(context, active.orgKeyGeneration);
+	if (result.ok && !isActiveOrgKey(context.database, result.key))
+		return { ok: false, reason: 'stale_writer' };
+	return result;
+}
+
 export async function ensureActiveOrgKeyForWrite(context: Mutation): Promise<OrgKeyResolveResult> {
 	const active = readActive(context.database);
 	const result = active
