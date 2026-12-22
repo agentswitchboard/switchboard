@@ -143,6 +143,8 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 					accountId: accountLinear,
 					accountGeneration: generation,
 					refreshLeaseId: refresher.leaseId,
+					expectedCredentialVersion: 1,
+					expectedLeaseExpiresAt: nowMs + leaseDurationMs,
 					refreshed: {
 						accessToken: `token-from-${refresher.leaseId}`,
 						refreshToken: null,
@@ -198,6 +200,8 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 			accountId: accountLinear,
 			accountGeneration: generation,
 			refreshLeaseId: leaseB,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + 2 * leaseDurationMs,
 			refreshed: { accessToken: 'token-b', refreshToken: 'refresh-b', accessExpiresAtMs: null },
 			nowMs: nowMs + leaseDurationMs + 1,
 		});
@@ -207,6 +211,8 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 			accountId: accountLinear,
 			accountGeneration: generation,
 			refreshLeaseId: leaseA,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + leaseDurationMs,
 			refreshed: {
 				accessToken: 'token-a-stale',
 				refreshToken: 'refresh-a',
@@ -218,6 +224,8 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 			accountId: accountLinear,
 			accountGeneration: generation,
 			refreshLeaseId: leaseA,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + leaseDurationMs,
 			failure: 'invalid_grant',
 			nowMs: nowMs + leaseDurationMs + 3,
 		});
@@ -277,6 +285,8 @@ describe('(e) a superseded in-flight refresh never writes back', () => {
 			accountId: accountLinear,
 			accountGeneration: generation,
 			refreshLeaseId: leaseA,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + leaseDurationMs,
 			refreshed: { accessToken: 'token-a-stale', refreshToken: null, accessExpiresAtMs: null },
 			nowMs: nowMs + 1,
 		});
@@ -322,6 +332,8 @@ describe('(e) a superseded in-flight refresh never writes back', () => {
 			accountId: accountLinear,
 			accountGeneration: generation,
 			refreshLeaseId: leaseA,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + leaseDurationMs,
 			refreshed: { accessToken: 'token-after-purge', refreshToken: null, accessExpiresAtMs: null },
 			nowMs: nowMs + 1,
 		});
@@ -366,6 +378,8 @@ describe('(e) a superseded in-flight refresh never writes back', () => {
 			accountId: accountLinear,
 			accountGeneration: generation,
 			refreshLeaseId: leaseA,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + leaseDurationMs,
 			refreshed: { accessToken: 'token-a-stale', refreshToken: null, accessExpiresAtMs: null },
 			nowMs: nowMs + leaseDurationMs - 1,
 		});
@@ -373,6 +387,8 @@ describe('(e) a superseded in-flight refresh never writes back', () => {
 			accountId: accountLinear,
 			accountGeneration: generation,
 			refreshLeaseId: leaseB,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + 2 * leaseDurationMs,
 			refreshed: { accessToken: 'token-b', refreshToken: null, accessExpiresAtMs: null },
 			nowMs: nowMs + leaseDurationMs + 2,
 		});
@@ -405,6 +421,8 @@ describe('(f) refresh failures project health without losing or keeping the wron
 			accountId: accountLinear,
 			accountGeneration: generation,
 			refreshLeaseId: leaseOne,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + leaseDurationMs,
 			failure: 'transient_upstream_error',
 			nowMs,
 		});
@@ -438,6 +456,8 @@ describe('(f) refresh failures project health without losing or keeping the wron
 			accountId: accountLinear,
 			accountGeneration: generation,
 			refreshLeaseId: leaseOne,
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + leaseDurationMs,
 			failure: 'invalid_grant',
 			nowMs,
 		});

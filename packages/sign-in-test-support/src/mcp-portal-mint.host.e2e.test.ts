@@ -42,12 +42,20 @@ afterAll(async () => {
 	await fixture?.harness.close();
 });
 
+function expectPortalHeader(token: string): void {
+	const header = decodeProtectedHeader(token);
+	expect(Object.keys(header).toSorted()).toEqual(['alg', 'kid', 'typ']);
+	expect(header.typ).toBe('at+jwt');
+	expect(header.alg).toBe('EdDSA');
+	expect(typeof header.kid === 'string' && header.kid.length > 0).toBe(true);
+}
+
 it('verifies both signers at live JWKS with exact scope, expiry and fresh grant IDs', async () => {
 	const { issuer, organizationId } = fixture.target;
 	const options = { issuer, jwksUrl: new URL('/api/auth/jwks', issuer), now: fixture.io.now };
 	const portal = await mintPortalCaller(fixture, workspaceId);
 	expect(portal.portalUrl).toBe(`https://portal-test.invalid/workspaces/${workspaceId}/mcp`);
-	expect(decodeProtectedHeader(portal.token)).toMatchObject({ typ: 'at+jwt', alg: 'EdDSA' });
+	expectPortalHeader(portal.token);
 	const portalCheck = createMcpPortalCallerTokenVerifier(options);
 	const verified = await portalCheck.verify(portal.token, { workspaceId });
 	if (verified.kind !== 'verified' || verified.proof.caller.kind !== 'person')
@@ -56,6 +64,7 @@ it('verifies both signers at live JWKS with exact scope, expiry and fresh grant 
 	expect(verified.proof.expiresAt).toBe(portal.expiresAt);
 	expect(portal.expiresAt - Number(decodeJwt(portal.token).iat)).toBe(300);
 	const scoped = await mintConnectGrant(fixture, workspaceId);
+	expectPortalHeader(scoped.grantToken);
 	const org = await mintConnectGrant(fixture);
 	expect(scoped.jti).not.toBe(org.jti);
 	const grants = createMcpConnectGrantTokenVerifier(options);

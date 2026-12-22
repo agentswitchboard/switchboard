@@ -470,3 +470,19 @@ describe('vault outbound guard resolved-address check for a pinned hostname', ()
 		},
 	);
 });
+
+it.each(['hangs', 'rejects'])('blocks a redirect even when body cancellation %s', async (mode) => {
+	let cancelled = false;
+	const stream = new ReadableStream<Uint8Array>({
+		cancel() {
+			cancelled = true;
+			return mode === 'hangs'
+				? Promise.withResolvers<void>().promise
+				: Promise.reject(new Error('cancel failed'));
+		},
+	});
+	const guard = guardWith({ fetch: async () => new Response(stream, { status: 302 }) });
+	const result = await guard.dispatchMcpToolCall(await armedDispatch(pinnedOrigin + '/redirect'));
+	expect(cancelled).toBe(true);
+	expect(result).toEqual({ outcome: 'blocked_redirect', targetHost: pinnedHost, status: 302 });
+});

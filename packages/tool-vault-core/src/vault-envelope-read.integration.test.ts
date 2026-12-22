@@ -193,6 +193,8 @@ it('distinguishes a wrong key from a corrupted credential across refresh and dis
 	};
 	const write = {
 		...firstRefreshLease,
+		expectedCredentialVersion: 1,
+		expectedLeaseExpiresAt: firstRefreshLease.nowMs + firstRefreshLease.leaseDurationMs,
 		refreshed: { accessToken: 'replacement', refreshToken: null, accessExpiresAtMs: null },
 	};
 	expect(await wrong.readForRefresh(firstRefreshLease)).toEqual(unavailable);
