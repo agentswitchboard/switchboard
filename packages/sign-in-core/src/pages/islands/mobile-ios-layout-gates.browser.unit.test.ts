@@ -5,6 +5,7 @@ import {
 	BoardsInboxPanel,
 	type BoardAuthorView,
 } from '@agent-collaboration/switchboard-auth-ui/boards';
+import { SignInCardView } from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import { MachinesPanel } from '@agent-collaboration/switchboard-auth-ui/machines';
 import {
 	AgentSurfaceFrame,
@@ -393,6 +394,47 @@ it.each(controlsViewports)(
 		expectPageFits();
 	},
 );
+
+it('aligns flexible Turnstile with the passkey button at 360px and preserves desktop card padding', async (): Promise<void> => {
+	await page.viewport(360, 800);
+	mount(
+		createElement(SignInCardView, {
+			onPasskeySignIn: vi.fn(),
+			onGitHubSignIn: vi.fn(),
+			onGoogleSignIn: vi.fn(),
+			turnstileSlot: createElement(
+				'div',
+				{ id: 'sign-in-captcha', className: 'w-full' },
+				createElement('div', { style: { minWidth: '300px', width: '100%', height: '65px' } }),
+			),
+		}),
+	);
+
+	const card = requiredElement('[data-slot="card"]');
+	const cardRect = card.getBoundingClientRect();
+	const cardStyle = getComputedStyle(card);
+	const content = requiredElement('[data-sb-view="sign-in-card"]').getBoundingClientRect();
+	const widget = requiredElement('#sign-in-captcha > div').getBoundingClientRect();
+	const passkey = page
+		.getByRole('button', { name: 'Continue with Passkey', exact: true })
+		.element()
+		.getBoundingClientRect();
+	expect(content.width).toBeGreaterThanOrEqual(300);
+	expect(widget.left).toBeGreaterThanOrEqual(
+		cardRect.left + Number.parseFloat(cardStyle.borderLeftWidth),
+	);
+	expect(widget.right).toBeLessThanOrEqual(
+		cardRect.right - Number.parseFloat(cardStyle.borderRightWidth),
+	);
+	expect(Math.abs(widget.left - passkey.left)).toBeLessThanOrEqual(1);
+	expect(Math.abs(widget.width - passkey.width)).toBeLessThanOrEqual(1);
+	expectPageFits();
+
+	await page.viewport(1440, 900);
+	const desktopStyle = getComputedStyle(card);
+	expect(desktopStyle.paddingLeft).toBe('31.5px');
+	expect(desktopStyle.paddingRight).toBe('31.5px');
+});
 
 it.each([
 	{ width: 390, mode: 'responsive', offset: '52px' },
