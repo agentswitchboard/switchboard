@@ -9,7 +9,7 @@ This file is the single home of Switchboard's screenshots-first taste and craft 
 Deciding frames must show the surface the change renders.
 
 - **Storyboard journeys.** When a rendered change reaches one of the six storyboard journeys (`journeyRoutes` in `packages/sign-in-test-support/src/ui-taste/ui-taste-contracts.ts`: `/sign-in`, `/approvals`, `/organization-admin`, `/machines`, `/people`, `/me`), run `pnpm verify:sign-in:ui-taste --engine both`.
-- The `workspaces` journey covers only Inbox and All. It never renders `/organization-admin?tab=signing-keys`. Changes that reach that tab need their own full-resolution deciding frames from the [draft signing-keys capture route](../../verify-auth/references/ui-taste-and-flow.md#draft-capture-route-not-yet-driven). Without them, Quality stays `UNKNOWN`.
+- The `workspaces` and `security` journeys do not render `/me?tab=signing-keys` (`workspaces` covers only Inbox and All, and `security` stays on the Personal tab). Changes that reach that tab need their own full-resolution deciding frames from the [draft signing-keys capture route](../../verify-auth/references/ui-taste-and-flow.md#draft-capture-route-not-yet-driven). Without them, Quality stays `UNKNOWN`.
 - **Every other rendered surface.** `/device`, `packages/switchboard-ui-demo/**`, `packages/oauth-approval-ui/**`, and component changes that none of the six journeys renders need full-resolution deciding frames captured from that surface's own local harness, browser suite or live preview, at the same head SHA. Name the capture route and the viewports used.
 - **No borrowed frames.** A green storyboard whose journeys never render the affected surface proves nothing about it. Missing deciding frames for the affected surface keep Quality `UNKNOWN`.
 
