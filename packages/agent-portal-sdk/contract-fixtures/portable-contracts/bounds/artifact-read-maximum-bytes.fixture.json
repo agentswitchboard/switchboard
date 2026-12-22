@@ -7,7 +7,7 @@
 		"reference": {
 			"byteLength": 16777216,
 			"expiresAt": "2030-01-01T00:00:00.000Z",
-			"fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			"fingerprint": "sha512:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 			"id": "artifact-maximum"
 		}
 	},
@@ -19,11 +19,11 @@
 			"reference": {
 				"byteLength": 16777216,
 				"expiresAt": "2030-01-01T00:00:00.000Z",
-				"fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"fingerprint": "sha512:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 				"id": "artifact-maximum"
 			}
 		},
-		"canonicalJson": "{\"maxBytes\":16777216,\"offsetBytes\":0,\"reference\":{\"byteLength\":16777216,\"expiresAt\":\"2030-01-01T00:00:00.000Z\",\"fingerprint\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"id\":\"artifact-maximum\"}}",
+		"canonicalJson": "{\"maxBytes\":16777216,\"offsetBytes\":0,\"reference\":{\"byteLength\":16777216,\"expiresAt\":\"2030-01-01T00:00:00.000Z\",\"fingerprint\":\"sha512:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"id\":\"artifact-maximum\"}}",
 		"refinementIdentities": []
 	}
 }

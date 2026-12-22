@@ -6,7 +6,7 @@ import {
 	NonnegativeSafeIntegerSchema,
 	PositiveSafeIntegerSchema,
 	SandboxWorkRelativePathSchema,
-	Sha256DigestSchema,
+	Sha512DigestSchema,
 } from '../../contracts/contract-foundations.js';
 import { SafeDiagnosticSchema } from '../../portal-event-surface/models/safe-diagnostic-schema.js';
 
@@ -16,14 +16,14 @@ export const PORTAL_CATALOG_MAXIMUM_FILE_BYTES = 1 * 1_024 * 1_024;
 export const PORTAL_CATALOG_MAXIMUM_READ_BYTES = 64 * 1_024;
 export const PORTAL_CATALOG_MAXIMUM_MANIFEST_BYTES = 1 * 1_024 * 1_024;
 
-export const PortalCatalogDefinitionFingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+export const PortalCatalogDefinitionFingerprintSchema = z.string().regex(/^[a-f0-9]{128}$/u);
 
 export const PortalCatalogSourceFileSchema = z
 	.object({
 		byteLength: NonnegativeSafeIntegerSchema.max(PORTAL_CATALOG_MAXIMUM_FILE_BYTES),
 		namespace: BoundedOpaqueIdentifierSchema,
 		path: SandboxWorkRelativePathSchema,
-		sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+		sha512: z.string().regex(/^[a-f0-9]{128}$/u),
 	})
 	.strict();
 
@@ -38,7 +38,7 @@ export const PortalCatalogSourceNamespaceSchema = z
 export const PortalCatalogSourceManifestSchema = z
 	.object({
 		bundleByteLength: PositiveSafeIntegerSchema.max(PORTAL_CATALOG_MAXIMUM_BUNDLE_BYTES),
-		bundleSha256: Sha256DigestSchema,
+		bundleSha512: Sha512DigestSchema,
 		definitionFingerprint: PortalCatalogDefinitionFingerprintSchema,
 		files: z.array(PortalCatalogSourceFileSchema).max(PORTAL_CATALOG_MAXIMUM_FILES).readonly(),
 		generatorVersion: BoundedOpaqueIdentifierSchema,

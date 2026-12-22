@@ -7,7 +7,7 @@
 		"messageId": "native-message",
 		"fileName": "report.bin",
 		"byteLength": 4,
-		"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"sha512": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"cleanup": "complete"
 	},
 	"expectation": {
@@ -17,10 +17,10 @@
 			"messageId": "native-message",
 			"fileName": "report.bin",
 			"byteLength": 4,
-			"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"sha512": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			"cleanup": "complete"
 		},
-		"canonicalJson": "{\"byteLength\":4,\"cleanup\":\"complete\",\"fileName\":\"report.bin\",\"kind\":\"attached\",\"messageId\":\"native-message\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+		"canonicalJson": "{\"byteLength\":4,\"cleanup\":\"complete\",\"fileName\":\"report.bin\",\"kind\":\"attached\",\"messageId\":\"native-message\",\"sha512\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
 		"refinementIdentities": []
 	}
 }

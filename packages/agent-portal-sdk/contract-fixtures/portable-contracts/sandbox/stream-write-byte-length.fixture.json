@@ -4,7 +4,7 @@
 	"tags": ["byte-bound", "rejected", "stream"],
 	"input": {
 		"content": { "byteLength": 4, "contentBase64": "aGVsbG8=", "encoding": "base64" },
-		"contentDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"contentDigest": "sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"sequence": 0,
 		"stream": {
 			"channel": "stdin",

@@ -73,17 +73,17 @@ def main() -> int:
     parser.add_argument("--socket", required=True)
     parser.add_argument("--create-directory", action="store_true")
     parser.add_argument("--catalog-fingerprint")
-    parser.add_argument("--catalog-bundle-sha256")
+    parser.add_argument("--catalog-bundle-sha512")
     parser.add_argument("--catalog-bundle-byte-length", type=int)
     arguments = parser.parse_args()
     try:
-        catalog_arguments = (arguments.catalog_fingerprint, arguments.catalog_bundle_sha256, arguments.catalog_bundle_byte_length)
+        catalog_arguments = (arguments.catalog_fingerprint, arguments.catalog_bundle_sha512, arguments.catalog_bundle_byte_length)
         if any(value is not None for value in catalog_arguments) and not all(value is not None for value in catalog_arguments):
             raise ValueError("Catalog startup identity is incomplete.")
         catalog_identity = (
             CatalogPublicationIdentity(
                 definition_fingerprint=arguments.catalog_fingerprint,
-                bundle_sha256=arguments.catalog_bundle_sha256,
+                bundle_sha512=arguments.catalog_bundle_sha512,
                 bundle_byte_length=arguments.catalog_bundle_byte_length,
             )
             if all(value is not None for value in catalog_arguments)

@@ -28,7 +28,7 @@ describe('frozen compiler v2 baseline', () => {
 	it('pins module sources, manifest, native names, fingerprints, file paths, lengths, hashes and versions', async () => {
 		const expected: unknown = JSON.parse(baselineBundleJson);
 		expect(await fingerprintCatalogTypescriptInput(baselineInput)).toBe(
-			'4c0efdc3b69ed61b70584e095adcefbbaa369ce87b9a71f36406470b4902f78d',
+			'9cfbe092392e57960945128f91158b414902a43e78adf75475846f73a6100a9beea49a4a99fa430772267a49b4e2c5b262aeaa3dd34e317e9a8567bf131d42a5',
 		);
 		expect(
 			z

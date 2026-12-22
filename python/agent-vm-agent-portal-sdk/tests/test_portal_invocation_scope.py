@@ -1,4 +1,5 @@
 import asyncio
+import re
 from unittest.mock import patch
 
 import pytest
@@ -70,6 +71,7 @@ def test_call_identity_is_stable_only_inside_its_originating_scope() -> None:
     async def scenario() -> None:
         first = PortalInvocationScope()
         second = PortalInvocationScope()
+        assert re.fullmatch(r"bridge-[a-f0-9]{128}", first.qualify_call_id("request-a", "item"))
         assert first.qualify_call_id("request-a", "item") == first.qualify_call_id("request-a", "item")
         assert first.qualify_call_id("request-a", "item") != second.qualify_call_id("request-a", "item")
         assert first.qualify_call_id("request-a", "item") != first.qualify_call_id("request-a", "other")

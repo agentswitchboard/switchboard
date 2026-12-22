@@ -76,7 +76,7 @@ import { createHash } from 'node:crypto';
 const sdk = await import(${JSON.stringify(path.join(directory, 'agent-portal-sdk/package/dist/index.js'))});
 const access = await import(${JSON.stringify(path.join(directory, 'tool-access/package/dist/contracts/index.js'))});
 const shared = Object.entries(access).filter(([name, value]) => name in sdk && name.endsWith('Schema'));
-const hash = createHash('sha256').update(JSON.stringify(sdk.createPortableContractSchemaManifest())).digest('hex');
+const hash = createHash('sha512').update(JSON.stringify(sdk.createPortableContractSchemaManifest())).digest('hex');
 console.log(JSON.stringify({ exports: Object.keys(sdk).toSorted(), manifestBytes: hash, sharedCount: shared.length, differentInstances: shared.filter(([name, value]) => sdk[name] !== value).map(([name]) => name) }));
 `;
 		const { stdout } = await executeFile(

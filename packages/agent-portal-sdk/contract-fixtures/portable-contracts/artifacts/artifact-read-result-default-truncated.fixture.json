@@ -9,7 +9,7 @@
 		"reference": {
 			"byteLength": 11,
 			"expiresAt": "2030-01-01T00:00:00.000Z",
-			"fingerprint": "sha256:4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93",
+			"fingerprint": "sha512:180ea3cf6e7a00cb12ecff7ce095b8cef1921621de681a64e5e53e3efc0cf6053e557205f2bdb9b9d5af4de3d54c79d1c9b1c474b83897590c647b1e92d9c93a",
 			"id": "artifact-1",
 			"mediaType": "application/json"
 		}
@@ -23,13 +23,13 @@
 			"reference": {
 				"byteLength": 11,
 				"expiresAt": "2030-01-01T00:00:00.000Z",
-				"fingerprint": "sha256:4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93",
+				"fingerprint": "sha512:180ea3cf6e7a00cb12ecff7ce095b8cef1921621de681a64e5e53e3efc0cf6053e557205f2bdb9b9d5af4de3d54c79d1c9b1c474b83897590c647b1e92d9c93a",
 				"id": "artifact-1",
 				"mediaType": "application/json"
 			},
 			"truncated": false
 		},
-		"canonicalJson": "{\"contentBase64\":\"eyJvayI6dHJ1ZX0=\",\"mediaType\":\"application/json\",\"offsetBytes\":0,\"reference\":{\"byteLength\":11,\"expiresAt\":\"2030-01-01T00:00:00.000Z\",\"fingerprint\":\"sha256:4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93\",\"id\":\"artifact-1\",\"mediaType\":\"application/json\"},\"truncated\":false}",
+		"canonicalJson": "{\"contentBase64\":\"eyJvayI6dHJ1ZX0=\",\"mediaType\":\"application/json\",\"offsetBytes\":0,\"reference\":{\"byteLength\":11,\"expiresAt\":\"2030-01-01T00:00:00.000Z\",\"fingerprint\":\"sha512:180ea3cf6e7a00cb12ecff7ce095b8cef1921621de681a64e5e53e3efc0cf6053e557205f2bdb9b9d5af4de3d54c79d1c9b1c474b83897590c647b1e92d9c93a\",\"id\":\"artifact-1\",\"mediaType\":\"application/json\"},\"truncated\":false}",
 		"refinementIdentities": ["portal.artifact-read.default-truncated"]
 	}
 }

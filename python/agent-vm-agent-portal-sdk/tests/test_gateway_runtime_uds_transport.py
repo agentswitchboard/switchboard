@@ -662,8 +662,8 @@ def test_gateway_runtime_uds_transport_exchanges_content_length_frames_over_real
     ).encode("utf-8")
 
     # Act
-    with TemporaryDirectory(prefix="agent-vm-uds-", dir="/tmp") as socket_directory:
-        socket_path = Path(socket_directory) / "gateway-runtime.sock"
+    with TemporaryDirectory(prefix="s-") as socket_directory:
+        socket_path = Path(socket_directory) / "gateway.sock"
         (captured_header, captured_body, captured_request), response, end_of_stream = asyncio.run(
             _exercise_real_uds_exchange(str(socket_path)),
         )
@@ -678,8 +678,8 @@ def test_gateway_runtime_uds_transport_exchanges_content_length_frames_over_real
 
 def test_gateway_runtime_client_negotiates_and_calls_portal_over_real_unix_socket() -> None:
     # Arrange
-    with TemporaryDirectory(prefix="agent-vm-client-uds-", dir="/tmp") as socket_directory:
-        socket_path = Path(socket_directory) / "gateway-runtime.sock"
+    with TemporaryDirectory(prefix="s-") as socket_directory:
+        socket_path = Path(socket_directory) / "gateway.sock"
 
         # Act
         (handshake_frame, portal_frame), result_json, end_of_stream = asyncio.run(
@@ -712,8 +712,8 @@ def test_gateway_runtime_client_negotiates_and_calls_portal_over_real_unix_socke
 
 def test_gateway_runtime_uds_transport_discards_cancelled_response_without_poisoning_connection() -> None:
     # Arrange
-    with TemporaryDirectory(prefix="agent-vm-uds-cancel-", dir="/tmp") as socket_directory:
-        socket_path = Path(socket_directory) / "gateway-runtime.sock"
+    with TemporaryDirectory(prefix="s-") as socket_directory:
+        socket_path = Path(socket_directory) / "gateway.sock"
 
         # Act
         (first_request, cancellation, second_request), second_result = asyncio.run(
@@ -743,8 +743,8 @@ def test_gateway_runtime_uds_transport_discards_cancelled_response_without_poiso
 
 def test_gateway_runtime_uds_transport_preserves_remote_error_without_poisoning_connection() -> None:
     # Arrange
-    with TemporaryDirectory(prefix="agent-vm-uds-remote-error-", dir="/tmp") as socket_directory:
-        socket_path = Path(socket_directory) / "gateway-runtime.sock"
+    with TemporaryDirectory(prefix="s-") as socket_directory:
+        socket_path = Path(socket_directory) / "gateway.sock"
 
         # Act
         remote_error, second_result = asyncio.run(
@@ -760,8 +760,8 @@ def test_gateway_runtime_uds_transport_preserves_remote_error_without_poisoning_
 
 def test_gateway_runtime_uds_transport_correlates_concurrent_responses_by_request_id() -> None:
     # Arrange
-    with TemporaryDirectory(prefix="agent-vm-uds-correlation-", dir="/tmp") as socket_directory:
-        socket_path = Path(socket_directory) / "gateway-runtime.sock"
+    with TemporaryDirectory(prefix="s-") as socket_directory:
+        socket_path = Path(socket_directory) / "gateway.sock"
 
         # Act
         (first_request, second_request), (first_result, second_result) = asyncio.run(
@@ -777,8 +777,8 @@ def test_gateway_runtime_uds_transport_correlates_concurrent_responses_by_reques
 
 def test_gateway_runtime_uds_transport_bounds_pending_requests() -> None:
     # Arrange
-    with TemporaryDirectory(prefix="agent-vm-uds-pending-limit-", dir="/tmp") as socket_directory:
-        socket_path = Path(socket_directory) / "gateway-runtime.sock"
+    with TemporaryDirectory(prefix="s-") as socket_directory:
+        socket_path = Path(socket_directory) / "gateway.sock"
 
         # Act
         captured_error = asyncio.run(_exercise_pending_request_limit(str(socket_path)))
@@ -791,8 +791,8 @@ def test_gateway_runtime_uds_transport_write_failure_fails_all_pending_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Arrange
-    with TemporaryDirectory(prefix="agent-vm-uds-write-failure-", dir="/tmp") as socket_directory:
-        socket_path = Path(socket_directory) / "gateway-runtime.sock"
+    with TemporaryDirectory(prefix="s-") as socket_directory:
+        socket_path = Path(socket_directory) / "gateway.sock"
 
         # Act
         request_errors, disconnected_error = asyncio.run(
@@ -941,8 +941,8 @@ def test_gateway_runtime_uds_transport_rejects_strict_framing_and_envelope_negat
     expected_error_code: str,
 ) -> None:
     # Arrange
-    with TemporaryDirectory(prefix="agent-vm-uds-negative-", dir="/tmp") as socket_directory:
-        socket_path = Path(socket_directory) / "gateway-runtime.sock"
+    with TemporaryDirectory(prefix="s-") as socket_directory:
+        socket_path = Path(socket_directory) / "gateway.sock"
 
         # Act
         captured_error = asyncio.run(

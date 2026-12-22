@@ -510,6 +510,24 @@ def _schema_error_code(schema_id: str, value: object, mismatch_code: str) -> str
     return mismatch_code
 
 
+def _contract_error_message(schema_id: str) -> str:
+    message = "Generated portable contract validation failed."
+    if schema_id in {"portal.file.result", "portal.attachment.result"}:
+        return f"{message} For attached or staged files send sha512 as 128 lowercase hex digits."
+    if schema_id in {"sandbox.fs.write.result", "sandbox.stream.write.request"}:
+        return f"{message} Send contentDigest as sha512: followed by 128 lowercase hex digits."
+    if schema_id in {"portal.artifact.reference", "portal.artifact.read-request", "portal.artifact.read-result"}:
+        return f"{message} Send the artifact fingerprint as sha512: followed by 128 lowercase hex digits."
+    if schema_id in {"portal.catalog.manifest", "portal.catalog.prepare-result", "portal.catalog.offer-result"}:
+        return (
+            f"{message} Catalog manifests require 128 lowercase hex digits for definitionFingerprint and files[].sha512, "
+            "and the sha512: prefix followed by 128 lowercase hex digits for bundleSha512."
+        )
+    if schema_id in {"portal.catalog.offer-request", "portal.catalog.read-request", "portal.catalog.release-request"}:
+        return f"{message} Send definitionFingerprint as 128 lowercase hex digits."
+    return message
+
+
 def _create_contract_adapter(schema_id: str) -> TypeAdapter[object]:
     manifest_schemas = _require_mapping(_GENERATED_PORTABLE_SCHEMA_MANIFEST.get("schemas"))
     definition = _require_mapping(manifest_schemas.get(schema_id))
@@ -530,7 +548,7 @@ def _create_contract_adapter(schema_id: str) -> TypeAdapter[object]:
             return _validate_json_schema(normalized_value, root_schema, root_schema=root_schema)
         except _GeneratedSchemaMismatchError as mismatch:
             error_code = _schema_error_code(schema_id, normalized_value, mismatch.error_code)
-            raise _portable_error(error_code, "Generated portable contract validation failed.") from mismatch
+            raise _portable_error(error_code, _contract_error_message(schema_id)) from mismatch
 
     generated_contract = t.Annotated[_GeneratedContractModel, BeforeValidator(_validate)]
     return TypeAdapter[object](generated_contract)

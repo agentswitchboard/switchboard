@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Mapping
 
 import pytest
+from agent_vm_agent_portal_sdk.contracts import PORTABLE_CONTRACT_ADAPTERS
 from agent_vm_agent_portal_sdk.gateway_runtime_client import GatewayRuntimeClient
 from pydantic import BaseModel, ValidationError
 
@@ -26,16 +27,34 @@ TRUSTED_CONTEXT: dict[str, object] = {
     },
     "requester": {"authenticatedSubjectId": "subject-1"},
 }
-FINGERPRINT = "b" * 64
+FINGERPRINT = "b" * 128
 MANIFEST: dict[str, object] = {
     "bundleByteLength": 123,
-    "bundleSha256": f"sha256:{'c' * 64}",
+    "bundleSha512": f"sha512:{'c' * 128}",
     "definitionFingerprint": FINGERPRINT,
-    "files": [{"byteLength": 10, "namespace": "google", "path": "google.ts", "sha256": "d" * 64}],
+    "files": [{"byteLength": 10, "namespace": "google", "path": "google.ts", "sha512": "d" * 128}],
     "generatorVersion": "generator-1",
     "namespaces": [{"exportedFactoryName": "bindGoogleTools", "modulePath": "google.ts", "namespace": "google"}],
     "sdkContractVersion": "sdk-1",
 }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"definitionFingerprint": "a" * 64},
+        {"bundleSha512": f"sha256:{'b' * 64}"},
+        {"bundleSha512": f"sha512:{'b' * 64}"},
+        {"bundleSha256": f"sha256:{'b' * 64}"},
+        {"files": [{"byteLength": 10, "namespace": "google", "path": "google.ts", "sha512": "d" * 64}]},
+        {"files": [{"byteLength": 10, "namespace": "google", "path": "google.ts", "sha256": "d" * 64}]},
+    ],
+)
+def test_generated_manifest_rejects_old_or_truncated_digests(change: dict[str, object]) -> None:
+    adapter = PORTABLE_CONTRACT_ADAPTERS["portal.catalog.manifest"]
+    adapter.validate_python(MANIFEST, strict=True)
+    with pytest.raises(ValidationError, match="bundleSha512"):
+        adapter.validate_python({**MANIFEST, **change}, strict=True)
 
 
 class _CatalogTransport:

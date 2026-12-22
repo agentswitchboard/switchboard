@@ -146,7 +146,7 @@ export async function createStandaloneHostFixture(
 		id: 'binary-artifact',
 		byteLength: artifactBytes.length,
 		expiresAt: new Date(now() + 60_000).toISOString(),
-		fingerprint: `sha256:${createHash('sha256').update(artifactBytes).digest('hex')}`,
+		fingerprint: `sha512:${createHash('sha512').update(artifactBytes).digest('hex')}`,
 		mediaType: 'application/octet-stream',
 	};
 	let artifactOwner: string | undefined;

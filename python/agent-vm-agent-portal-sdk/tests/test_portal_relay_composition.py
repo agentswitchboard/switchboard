@@ -121,5 +121,5 @@ def test_sequential_composition_reuses_capacity_and_preserves_request_identity()
             await bridge.close()
             await asyncio.gather(pump, return_exceptions=True)
 
-    with TemporaryDirectory(prefix="prb-composition-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(asyncio.wait_for(scenario(f"{directory}/portal.sock"), timeout=30))

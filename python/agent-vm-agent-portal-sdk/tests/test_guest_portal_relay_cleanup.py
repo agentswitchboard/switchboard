@@ -8,7 +8,7 @@ from agent_vm_agent_portal_sdk.portal_relay_protocol import PortalRelayDecoder
 
 def test_helper_removes_only_its_owned_socket_directory_on_stdin_eof() -> None:
     async def scenario(parent: Path) -> None:
-        owned = parent / "invocation"
+        owned = parent / "relay"
         unrelated = parent / "keep.txt"
         unrelated.write_text("retained")
         process = await asyncio.create_subprocess_exec(
@@ -38,5 +38,5 @@ def test_helper_removes_only_its_owned_socket_directory_on_stdin_eof() -> None:
                 process.kill()
                 await process.wait()
 
-    with TemporaryDirectory(prefix="prb-cleanup-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(Path(directory)))

@@ -69,7 +69,7 @@ class GatewayPortalSession:
             command_parts.extend(
                 [
                     f"--catalog-fingerprint {shlex.quote(identity.definition_fingerprint)}",
-                    f"--catalog-bundle-sha256 {shlex.quote(identity.bundle_sha256)}",
+                    f"--catalog-bundle-sha512 {shlex.quote(identity.bundle_sha512)}",
                     f"--catalog-bundle-byte-length {identity.bundle_byte_length}",
                 ],
             )

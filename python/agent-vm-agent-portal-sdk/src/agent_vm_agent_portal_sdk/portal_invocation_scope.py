@@ -73,7 +73,7 @@ class PortalInvocationScope:
         if not request_identity or not caller_item_id:
             raise ValueError("Portal request and call item identities must not be empty.")
         payload = json.dumps([self._nonce, request_identity, caller_item_id], ensure_ascii=False, separators=(",", ":"))
-        return f"bridge-{hashlib.sha256(payload.encode('utf-8')).hexdigest()}"
+        return f"bridge-{hashlib.sha512(payload.encode('utf-8')).hexdigest()}"
 
     def close(self) -> None:
         self._require_loop()

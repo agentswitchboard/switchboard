@@ -63,8 +63,8 @@ def test_catalog_process_receives_only_publication_identity_not_offer_authority(
         source = GatewayPortalCatalogSource(
             offer_id="secret-offer-authority",
             identity=CatalogPublicationIdentity(
-                definition_fingerprint="a" * 64,
-                bundle_sha256=f"sha256:{'b' * 64}",
+                definition_fingerprint="a" * 128,
+                bundle_sha512=f"sha512:{'b' * 128}",
                 bundle_byte_length=123,
             ),
             read=read_catalog,
@@ -87,8 +87,8 @@ def test_catalog_process_receives_only_publication_identity_not_offer_authority(
         start_request = awaited_start.args[0]
         command = start_request["command"]
         assert isinstance(command, str)
-        assert "--catalog-fingerprint " + "a" * 64 in command
-        assert "--catalog-bundle-sha256 sha256:" + "b" * 64 in command
+        assert "--catalog-fingerprint " + "a" * 128 in command
+        assert "--catalog-bundle-sha512 sha512:" + "b" * 128 in command
         assert "--catalog-bundle-byte-length 123" in command
         assert "secret-offer-authority" not in command
         assert start_request["environment"] == {}

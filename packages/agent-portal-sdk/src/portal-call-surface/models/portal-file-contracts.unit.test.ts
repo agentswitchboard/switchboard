@@ -35,11 +35,17 @@ describe('Portal operation file contracts', () => {
 			messageId: 'recorded-message',
 			fileName: 'report.pdf',
 			byteLength: 0,
-			sha256: 'a'.repeat(64),
+			sha512: 'a'.repeat(128),
 			cleanup: 'complete',
 		};
 		// Act / Assert
 		expect(PortalFileResultSchema.safeParse(result).success).toBe(true);
+		expect(PortalFileResultSchema.safeParse({ ...result, sha512: 'a'.repeat(64) }).success).toBe(
+			false,
+		);
+		expect(PortalFileResultSchema.safeParse({ ...result, sha256: 'a'.repeat(64) }).success).toBe(
+			false,
+		);
 		expect(PortalFileResultSchema.safeParse({ ...result, contentBase64: 'AA==' }).success).toBe(
 			false,
 		);

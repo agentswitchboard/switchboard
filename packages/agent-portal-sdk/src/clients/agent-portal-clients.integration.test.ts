@@ -101,7 +101,7 @@ const PORTAL_ARTIFACT_READ_REQUEST = {
 	reference: {
 		byteLength: 11,
 		expiresAt: '2030-01-02T03:04:05.000Z',
-		fingerprint: `sha256:${'a'.repeat(64)}`,
+		fingerprint: `sha512:${'a'.repeat(128)}`,
 		id: 'artifact-1',
 		mediaType: 'text/plain',
 	},

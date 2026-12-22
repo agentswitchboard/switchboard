@@ -54,7 +54,7 @@ export interface CompiledCatalogTypescriptFile {
 	readonly byteLength: number;
 	readonly namespace: string;
 	readonly path: string;
-	readonly sha256: string;
+	readonly sha512: string;
 	readonly source: string;
 }
 

@@ -45,7 +45,7 @@ class ManagedRelayProcessPort:
                     "sequence": self._sequence,
                     "acknowledgedThrough": self._acknowledged,
                     "content": {"encoding": "base64", "byteLength": len(content), "contentBase64": base64.b64encode(content).decode("ascii")},
-                    "contentDigest": f"sha256:{hashlib.sha256(content).hexdigest()}",
+                    "contentDigest": f"sha512:{hashlib.sha512(content).hexdigest()}",
                 },
             )
             received = result.model_dump(by_alias=True, mode="json")

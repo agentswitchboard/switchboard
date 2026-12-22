@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	oauthAuthorizationActionRequestSchema,
+	gogFileInputSnapshotSchema,
 	googlePolicyDefaultsRevisionSchema,
 	managedGoogleInvocationBindingSchema,
 	managedGooglePreflightResultSchema,
@@ -17,6 +18,25 @@ import {
 } from './index.js';
 
 describe('OAuth broker portable contracts', () => {
+	it('requires only the full SHA-512 checksum on each bound file', () => {
+		const metadata = { leaseId: 'lease', leafGeneration: 'generation', vmId: 'vm' };
+		const file = { relativePath: 'report.pdf', byteLength: 4 };
+		const current = { ...file, sha512: 'a'.repeat(128) };
+		const legacy = { ...file, sha256: 'a'.repeat(64) };
+		expect(gogFileInputSnapshotSchema.safeParse({ ...metadata, files: [current] }).success).toBe(
+			true,
+		);
+		for (const invalid of [
+			legacy,
+			{ ...legacy, ...current },
+			{ ...file, sha512: 'a'.repeat(64) },
+		]) {
+			expect(gogFileInputSnapshotSchema.safeParse({ ...metadata, files: [invalid] }).success).toBe(
+				false,
+			);
+		}
+	});
+
 	it('exposes catalog group choices without static account slots or provider secrets', () => {
 		expect(
 			oauthAuthorizationActionResultSchema.parse({

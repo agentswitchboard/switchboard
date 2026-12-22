@@ -20,8 +20,8 @@ CATALOG_SOURCE_SDK_CONTRACT_VERSION = "1"
 class CatalogPublicationIdentity(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    definition_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
-    bundle_sha256: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    definition_fingerprint: str = Field(pattern=r"^[a-f0-9]{128}$")
+    bundle_sha512: str = Field(pattern=r"^sha512:[a-f0-9]{128}$")
     bundle_byte_length: int = Field(gt=0, le=MAXIMUM_CATALOG_BUNDLE_BYTES)
 
 
@@ -39,7 +39,7 @@ class _CatalogSourceFile(BaseModel):
     namespace: str = Field(min_length=1)
     source: str
     byte_length: int = Field(alias="byteLength", ge=0, le=MAXIMUM_CATALOG_FILE_BYTES)
-    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    sha512: str = Field(pattern=r"^[a-f0-9]{128}$")
 
 
 class _CatalogNativeTool(BaseModel):
@@ -55,7 +55,7 @@ class _CatalogNativeTool(BaseModel):
 class _CatalogSourceBundle(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{64}$")
+    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{128}$")
     files: list[_CatalogSourceFile] = Field(max_length=256)
     manifest: dict[str, JsonValue]
     native_tools: list[_CatalogNativeTool] = Field(alias="nativeTools")
@@ -64,7 +64,7 @@ class _CatalogSourceBundle(BaseModel):
 def _validated_bundle(content: bytes, identity: CatalogPublicationIdentity) -> _CatalogSourceBundle:
     if len(content) != identity.bundle_byte_length:
         raise ValueError("Catalog bundle length does not match its trusted manifest.")
-    if f"sha256:{hashlib.sha256(content).hexdigest()}" != identity.bundle_sha256:
+    if f"sha512:{hashlib.sha512(content).hexdigest()}" != identity.bundle_sha512:
         raise ValueError("Catalog bundle digest does not match its trusted manifest.")
     bundle = _CatalogSourceBundle.model_validate_json(content)
     if bundle.definition_fingerprint != identity.definition_fingerprint:
@@ -83,7 +83,7 @@ def _validated_bundle(content: bytes, identity: CatalogPublicationIdentity) -> _
         raise ValueError("Catalog bundle contains duplicate native capability identities.")
     for item in bundle.files:
         encoded = item.source.encode("utf-8")
-        if len(encoded) != item.byte_length or hashlib.sha256(encoded).hexdigest() != item.sha256:
+        if len(encoded) != item.byte_length or hashlib.sha512(encoded).hexdigest() != item.sha512:
             raise ValueError("Catalog source does not match its declared size or digest.")
     return bundle
 
@@ -121,7 +121,7 @@ def cached_catalog_publication(
     bundle = _validated_bundle(content, identity)
     for item in bundle.files:
         source = _read_regular_file(directory / item.path, item.byte_length)
-        if len(source) != item.byte_length or hashlib.sha256(source).hexdigest() != item.sha256:
+        if len(source) != item.byte_length or hashlib.sha512(source).hexdigest() != item.sha512:
             raise ValueError("Published catalog source was modified.")
     manifest_path = directory / "manifest.json"
     manifest_content = _read_regular_file(manifest_path, MAXIMUM_CATALOG_BUNDLE_BYTES)

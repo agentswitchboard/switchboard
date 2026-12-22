@@ -7,7 +7,7 @@ import * as sdk from './index.js';
 import { observeToolPortalSchemas } from './tool-portal-schema-observations.js';
 
 describe('Tool Portal schema ownership', () => {
-	it('preserves pre-move d25be046 schema bytes, exports, defaults and rejection details', async () => {
+	it('pins the PQ2 schema bytes, exports, defaults and rejection details', async () => {
 		const oracle: unknown = JSON.parse(
 			await readFile(
 				new URL('./tool-portal-schema-d25be046.snapshot.json', import.meta.url),
