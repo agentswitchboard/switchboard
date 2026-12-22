@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { PortalCatalogDefinitionFingerprintSchema } from '@agent-collaboration/agent-portal-sdk';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -104,7 +106,11 @@ describe('compileCatalogTypescriptModules', () => {
 		expect(new Set(googleModule?.source.match(/searchMessages[0-9a-f]{8}/gu) ?? [])).toHaveLength(
 			2,
 		);
-		expect(first.definitionFingerprint).toMatch(/^[0-9a-f]{64}$/u);
+		expect(first.definitionFingerprint).toMatch(/^[0-9a-f]{128}$/u);
+		for (const file of first.files) {
+			expect(file.sha512).toBe(createHash('sha512').update(file.source).digest('hex'));
+			expect(file).not.toHaveProperty('sha256');
+		}
 		expect(
 			PortalCatalogDefinitionFingerprintSchema.parse(first.manifest.definitionFingerprint),
 		).toBe(first.definitionFingerprint);

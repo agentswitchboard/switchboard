@@ -35,7 +35,7 @@ def test_guest_relay_routes_each_response_to_its_originating_socket() -> None:
             await asyncio.gather(first.close(), second.close())
             await relay.close()
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(f"{directory}/portal.sock"))
 
 
@@ -73,7 +73,7 @@ def test_slow_guest_reader_does_not_block_another_socket() -> None:
             await fast.close()
             await relay.close()
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(f"{directory}/portal.sock"))
 
 
@@ -122,7 +122,7 @@ def test_guest_relay_waits_for_host_credit_and_cancel_still_progresses() -> None
             await writer.wait_closed()
             await relay.close()
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(f"{directory}/portal.sock"))
 
 
@@ -157,7 +157,7 @@ def test_guest_relay_does_not_forward_more_requests_than_advertised() -> None:
             await asyncio.gather(first.close(), second.close())
             await relay.close()
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(f"{directory}/portal.sock"))
 
 
@@ -193,7 +193,7 @@ def test_guest_relay_bounds_requests_waiting_for_credit_at_sixteen() -> None:
             await writer.wait_closed()
             await relay.close()
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(f"{directory}/portal.sock"))
 
 
@@ -238,7 +238,7 @@ def test_credit_reader_progresses_while_guest_request_output_is_blocked() -> Non
             await asyncio.gather(first.close(), second.close())
             await relay.close()
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(f"{directory}/portal.sock"))
 
 
@@ -271,5 +271,5 @@ def test_request_that_cannot_fit_live_capacity_is_rejected(monkeypatch: pytest.M
             await writer.wait_closed()
             await relay.close()
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(f"{directory}/portal.sock"))

@@ -83,7 +83,7 @@ async def read_catalog_source_bundle(source: GatewayPortalCatalogSource) -> byte
             ),
         )
     bundle = bytes(content)
-    if f"sha256:{hashlib.sha256(bundle).hexdigest()}" != identity.bundle_sha256:
+    if f"sha512:{hashlib.sha512(bundle).hexdigest()}" != identity.bundle_sha512:
         raise PortalRelayProtocolError("Catalog source bytes did not match the selected digest.")
     return bundle
 
@@ -114,7 +114,7 @@ async def stream_catalog_source_to_relay(source: GatewayPortalCatalogSource, sen
         {
             "kind": "catalog-bundle-end",
             "definitionFingerprint": identity.definition_fingerprint,
-            "bundleSha256": identity.bundle_sha256,
+            "bundleSha512": identity.bundle_sha512,
             "bundleByteLength": identity.bundle_byte_length,
         },
     )
@@ -144,7 +144,7 @@ async def publish_catalog_before_relay(
             if message.get("kind") == "catalog-bundle-end":
                 if (
                     message.get("definitionFingerprint") != identity.definition_fingerprint
-                    or message.get("bundleSha256") != identity.bundle_sha256
+                    or message.get("bundleSha512") != identity.bundle_sha512
                     or message.get("bundleByteLength") != identity.bundle_byte_length
                     or expected_offset != identity.bundle_byte_length
                 ):

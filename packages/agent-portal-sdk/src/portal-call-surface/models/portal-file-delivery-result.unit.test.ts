@@ -5,7 +5,7 @@ import { PortalCallItemResultSchema, PortalCallResultSchema } from './portal-cal
 const artifact = {
 	byteLength: 3,
 	expiresAt: '2099-01-01T00:00:00.000Z',
-	fingerprint: `sha256:${'a'.repeat(64)}`,
+	fingerprint: `sha512:${'a'.repeat(128)}`,
 	id: 'completed-output',
 };
 

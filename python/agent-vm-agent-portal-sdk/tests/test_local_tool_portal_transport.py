@@ -121,7 +121,7 @@ def test_real_socket_correlates_reversed_responses() -> None:
             await server.wait_closed()
             await asyncio.wait_for(server_finished.wait(), timeout=2)
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as socket_directory:
+    with TemporaryDirectory(prefix="s-") as socket_directory:
         asyncio.run(scenario(f"{socket_directory}/portal.sock"))
 
 
@@ -179,13 +179,13 @@ def test_disconnect_reports_uncertainty_without_replaying_request() -> None:
             await server.wait_closed()
             await asyncio.wait_for(finished.wait(), timeout=2)
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as socket_directory:
+    with TemporaryDirectory(prefix="s-") as socket_directory:
         asyncio.run(scenario(f"{socket_directory}/portal.sock"))
 
 
 def test_existing_client_reads_chunked_artifact_over_local_socket() -> None:
     async def scenario(socket_path: str) -> None:
-        reference: dict[str, object] = {"id": "proof", "byteLength": 3, "expiresAt": "2030-01-01T00:00:00.000Z", "fingerprint": f"sha256:{'a' * 64}"}
+        reference: dict[str, object] = {"id": "proof", "byteLength": 3, "expiresAt": "2030-01-01T00:00:00.000Z", "fingerprint": f"sha512:{'a' * 128}"}
         finished = asyncio.Event()
 
         async def server_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -236,5 +236,5 @@ def test_existing_client_reads_chunked_artifact_over_local_socket() -> None:
             await server.wait_closed()
             await asyncio.wait_for(finished.wait(), timeout=2)
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as socket_directory:
+    with TemporaryDirectory(prefix="s-") as socket_directory:
         asyncio.run(scenario(f"{socket_directory}/portal.sock"))

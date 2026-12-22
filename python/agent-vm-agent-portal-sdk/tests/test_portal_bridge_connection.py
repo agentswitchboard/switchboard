@@ -311,7 +311,7 @@ def test_artifact_stream_does_not_request_an_aggregate_result() -> None:
         finished = asyncio.Event()
         output: list[dict[str, object]] = []
         decoder = PortalRelayDecoder()
-        reference = {"id": "artifact", "byteLength": 3, "expiresAt": "2030-01-01T00:00:00.000Z", "fingerprint": f"sha256:{'a' * 64}"}
+        reference = {"id": "artifact", "byteLength": 3, "expiresAt": "2030-01-01T00:00:00.000Z", "fingerprint": f"sha512:{'a' * 128}"}
 
         class Process:
             def __init__(self) -> None:

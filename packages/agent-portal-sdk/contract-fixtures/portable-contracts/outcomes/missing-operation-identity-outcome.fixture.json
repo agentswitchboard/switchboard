@@ -7,7 +7,7 @@
 			{
 				"byteLength": 7,
 				"expiresAt": "2026-07-13T20:00:00.000Z",
-				"fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"fingerprint": "sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 				"id": "artifact-1",
 				"mediaType": "text/plain"
 			}

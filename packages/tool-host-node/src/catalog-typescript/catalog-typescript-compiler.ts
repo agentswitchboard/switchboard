@@ -40,9 +40,8 @@ interface CompiledToolSource extends CompiledCatalogTypescriptTool {
 	readonly inputSchema: JsonObject;
 }
 
-// The definitionFingerprint and file checksums move with agent-portal-sdk in P4-1.
-function sha256(value: string): string {
-	return createHash('sha256').update(value).digest('hex');
+function sha512(value: string): string {
+	return createHash('sha512').update(value).digest('hex');
 }
 
 function compareCanonicalText(left: string, right: string): number {
@@ -197,7 +196,7 @@ async function createFingerprintInput(
 export async function fingerprintCatalogTypescriptInput(
 	input: CompileCatalogTypescriptModulesInput,
 ): Promise<string> {
-	return sha256(await createFingerprintInput(normalizeTools(input.tools)));
+	return sha512(await createFingerprintInput(normalizeTools(input.tools)));
 }
 
 function classifyRuntimeValidation(inputSchema: JsonObject): {
@@ -391,7 +390,7 @@ async function compileNamespaceEntry(
 			byteLength: Buffer.byteLength(source),
 			namespace,
 			path: modulePath,
-			sha256: sha256(source),
+			sha512: sha512(source),
 			source,
 		},
 		namespace: {
@@ -417,7 +416,7 @@ export async function compileCatalogTypescriptModules(
 	const namespaces = compiledNamespaces.map((entry) => entry.namespace);
 	const compiledTools = namespaces.flatMap((namespace) => namespace.tools);
 
-	const definitionFingerprint = sha256(await createFingerprintInput(normalizedTools));
+	const definitionFingerprint = sha512(await createFingerprintInput(normalizedTools));
 	return {
 		definitionFingerprint,
 		files,

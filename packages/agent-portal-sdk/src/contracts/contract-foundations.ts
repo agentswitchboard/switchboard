@@ -66,7 +66,7 @@ export const CanonicalBase64Schema = z
 	.string()
 	.max(Math.ceil(SANDBOX_MAXIMUM_BINARY_BYTES / 3) * 4)
 	.regex(canonicalBase64Pattern);
-export const Sha256DigestSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
+export const Sha512DigestSchema = z.string().regex(/^sha512:[0-9a-f]{128}$/u);
 
 export const SandboxWorkRelativePathSchema = withPortableSuperRefinement({
 	refinement: (requestedPath, context) => {

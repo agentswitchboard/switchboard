@@ -2,6 +2,11 @@ import { createPortalArtifactReadResourceRequest } from '@agent-collaboration/ag
 import { ToolPortalMcpClient } from '@agent-collaboration/agent-portal-sdk/tool-portal-mcp-client';
 import { createNodeToolPortalMcpTransport } from '@agent-collaboration/agent-portal-sdk/tool-portal-mcp-client/node-transport';
 import { PortalArtifactReadResultSchema } from '@agent-collaboration/tool-access/contracts';
+import {
+	createPortalArtifactReadResourceRequest as createLegacyRequest,
+	PortalArtifactReadResultSchema as LegacyArtifactResultSchema,
+} from 'legacy-agent-portal-sdk';
+import { ToolPortalMcpClient as LegacyClient } from 'legacy-agent-portal-sdk/tool-portal-mcp-client';
 import { startStandaloneToolPortalMcpHttpServer as startOldMcp } from 'legacy-tool-portal';
 import { expect, it } from 'vitest';
 
@@ -44,7 +49,27 @@ it('preserves the pre-existing old/new SDK rejection of schema-valid artifact by
 		service: fixture.service,
 		artifactReader,
 	};
-	const old = await startOldMcp(common);
+	// The frozen server requires its original digest for these eight fixture bytes.
+	const legacyReference = {
+		...reference,
+		fingerprint: 'sha256:f6b2baadba621433dd281907a06ed25a6ab78e59283577687db8c0fd3f69df9f',
+	};
+	const old = await startOldMcp({
+		...common,
+		artifactReader: {
+			read: async ({ caller, request }) => {
+				expect(caller.authenticatedEnvelope.principal.agentId).toBe('agent-a');
+				expect(request.reference).toEqual(legacyReference);
+				reads++;
+				return LegacyArtifactResultSchema.parse({
+					reference: legacyReference,
+					offsetBytes: 0,
+					contentBase64: fixture.artifactBytes.toString('base64'),
+					truncated: false,
+				});
+			},
+		},
+	});
 	const current = await startStandaloneToolPortalMcpHttpServer(common);
 	const oldTransport = createOldTransport({
 		kind: 'http',
@@ -56,20 +81,24 @@ it('preserves the pre-existing old/new SDK rejection of schema-valid artifact by
 		endpoint: current.endpoint,
 		authorization: 'credential-agent-a',
 	});
-	const oldClient = new ToolPortalMcpClient({ transport: oldTransport });
+	const oldClient = new LegacyClient({ transport: oldTransport });
 	const client = new ToolPortalMcpClient({ transport });
 	const request = { reference, offsetBytes: 0, maxBytes: 8 };
 	try {
 		await Promise.all([oldClient.connect(), client.connect()]);
 		const resource = createPortalArtifactReadResourceRequest(request);
-		const oldBytes = await oldTransport.readResource(resource);
+		const legacyRequest = { ...request, reference: legacyReference };
+		const legacyResource = createLegacyRequest(legacyRequest);
+		await expect(transport.readResource(legacyResource)).rejects.toThrow('artifact read failed');
+		expect(reads).toBe(0);
+		const oldBytes = await oldTransport.readResource(legacyResource);
 		const bytes = await transport.readResource(resource);
 		expect(bytes).toEqual(oldBytes);
 		expect(bytes.contents).toEqual([
 			{ kind: 'blob', uri: resource.uri, blob: fixture.artifactBytes.toString('base64') },
 		]);
 		const oldError: unknown = await oldClient.artifacts
-			.read(request)
+			.read(legacyRequest)
 			.catch((error: unknown) => error);
 		const currentError: unknown = await client.artifacts
 			.read(request)

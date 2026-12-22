@@ -17,8 +17,18 @@ from agent_vm_agent_portal_sdk.catalog_relay_startup import (
 from agent_vm_agent_portal_sdk.contracts import PORTABLE_CONTRACT_ADAPTERS
 from agent_vm_agent_portal_sdk.portal_bridge_connection import PortalBridgeConnection
 from agent_vm_agent_portal_sdk.portal_execution_bridge import PortalExecutionBridge
-from agent_vm_agent_portal_sdk.portal_relay_protocol import PortalRelayProtocolError
+from agent_vm_agent_portal_sdk.portal_relay_protocol import PortalRelayProtocolError, encode_relay_frame
 from pydantic import BaseModel
+
+
+def test_relay_rejects_old_bundle_end_frames() -> None:
+    end = {"kind": "catalog-bundle-end", "definitionFingerprint": "a" * 128, "bundleByteLength": 1}
+    current = {**end, "bundleSha512": f"sha512:{'b' * 128}"}
+    legacy = {**end, "bundleSha256": f"sha256:{'b' * 64}"}
+    assert encode_relay_frame(current)
+    for invalid in (legacy, {**current, **legacy}, {**current, "bundleSha512": f"sha256:{'b' * 64}"}, {**current, "definitionFingerprint": "a" * 64}):
+        with pytest.raises(PortalRelayProtocolError, match="bundleSha512"):
+            encode_relay_frame(invalid)
 
 
 def _catalog_bundle(definition_fingerprint: str, source_sizes: tuple[int, ...]) -> bytes:
@@ -33,7 +43,7 @@ def _catalog_bundle(definition_fingerprint: str, source_sizes: tuple[int, ...]) 
                 "byteLength": len(source.encode()),
                 "namespace": namespace,
                 "path": path,
-                "sha256": hashlib.sha256(source.encode()).hexdigest(),
+                "sha512": hashlib.sha512(source.encode()).hexdigest(),
                 "source": source,
             },
         )
@@ -55,7 +65,7 @@ def _catalog_bundle(definition_fingerprint: str, source_sizes: tuple[int, ...]) 
 def _catalog_identity(content: bytes, definition_fingerprint: str) -> CatalogPublicationIdentity:
     return CatalogPublicationIdentity(
         definition_fingerprint=definition_fingerprint,
-        bundle_sha256=f"sha256:{hashlib.sha256(content).hexdigest()}",
+        bundle_sha512=f"sha512:{hashlib.sha512(content).hexdigest()}",
         bundle_byte_length=len(content),
     )
 
@@ -95,7 +105,7 @@ from agent_vm_agent_portal_sdk.guest_portal_relay_process import run_guest_relay
 
 identity = CatalogPublicationIdentity(
     definition_fingerprint=sys.argv[3],
-    bundle_sha256=sys.argv[4],
+    bundle_sha512=sys.argv[4],
     bundle_byte_length=int(sys.argv[5]),
 )
 asyncio.run(run_guest_relay(sys.argv[1], catalog_identity=identity, catalog_root=Path(sys.argv[2]), create_directory=True))
@@ -107,7 +117,7 @@ asyncio.run(run_guest_relay(sys.argv[1], catalog_identity=identity, catalog_root
         str(socket_path),
         str(root),
         identity.definition_fingerprint,
-        identity.bundle_sha256,
+        identity.bundle_sha512,
         str(identity.bundle_byte_length),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -145,7 +155,7 @@ async def _run_catalog_connection(
 
 def test_real_helper_publishes_large_catalog_then_reuses_verified_cache(tmp_path: Path) -> None:
     async def scenario() -> None:
-        fingerprint = "a" * 64
+        fingerprint = "a" * 128
         content = _catalog_bundle(fingerprint, (600_000, 600_000))
         identity = _catalog_identity(content, fingerprint)
         read_offsets: list[int] = []
@@ -168,7 +178,7 @@ def test_real_helper_publishes_large_catalog_then_reuses_verified_cache(tmp_path
             return result
 
         source = GatewayPortalCatalogSource(offer_id="offer-exact", identity=identity, read=read, publication_root=tmp_path / "catalogs")
-        with TemporaryDirectory(prefix="catalog-relay-", dir="/tmp") as relay_root:
+        with TemporaryDirectory(prefix="s-") as relay_root:
             socket_path = Path(relay_root) / "first" / "p.sock"
             connection, pump, process = await _run_catalog_connection(socket_path=socket_path, root=tmp_path / "catalogs", source=source)
             assert socket_path.exists()
@@ -187,7 +197,7 @@ def test_real_helper_publishes_large_catalog_then_reuses_verified_cache(tmp_path
             read=reject_cache_read,
             publication_root=tmp_path / "catalogs",
         )
-        with TemporaryDirectory(prefix="catalog-relay-", dir="/tmp") as relay_root:
+        with TemporaryDirectory(prefix="s-") as relay_root:
             cached_socket_path = Path(relay_root) / "second" / "p.sock"
             cached_connection, cached_pump, cached_process = await _run_catalog_connection(
                 socket_path=cached_socket_path,
@@ -204,7 +214,7 @@ def test_real_helper_publishes_large_catalog_then_reuses_verified_cache(tmp_path
 
 def test_trusted_startup_reader_authenticates_the_complete_bundle() -> None:
     async def scenario() -> None:
-        fingerprint = "f" * 64
+        fingerprint = "f" * 128
         content = _catalog_bundle(fingerprint, (70_000,))
         identity = _catalog_identity(content, fingerprint)
         offsets: list[int] = []
@@ -236,7 +246,7 @@ def test_trusted_startup_reader_authenticates_the_complete_bundle() -> None:
 
         mismatched_source = GatewayPortalCatalogSource(
             offer_id="startup-offer",
-            identity=identity.model_copy(update={"bundle_sha256": f"sha256:{'0' * 64}"}),
+            identity=identity.model_copy(update={"bundle_sha512": f"sha512:{'0' * 128}"}),
             read=read,
         )
         with pytest.raises(PortalRelayProtocolError, match="selected digest"):
@@ -247,7 +257,7 @@ def test_trusted_startup_reader_authenticates_the_complete_bundle() -> None:
 
 def test_truncated_catalog_read_never_reaches_ready(tmp_path: Path) -> None:
     async def scenario() -> None:
-        fingerprint = "b" * 64
+        fingerprint = "b" * 128
         content = _catalog_bundle(fingerprint, (100,))
         identity = _catalog_identity(content, fingerprint)
 
@@ -277,7 +287,7 @@ def test_truncated_catalog_read_never_reaches_ready(tmp_path: Path) -> None:
         async def invoke(_operation: str, _request: Mapping[str, object]) -> BaseModel:
             raise AssertionError("Catalog startup must not dispatch a public Portal request.")
 
-        with TemporaryDirectory(prefix="catalog-relay-", dir="/tmp") as relay_root:
+        with TemporaryDirectory(prefix="s-") as relay_root:
             process = await _start_catalog_helper(Path(relay_root) / "relay" / "p.sock", tmp_path / "catalogs", identity)
             connection = PortalBridgeConnection(
                 process=_SubprocessPort(process),
@@ -296,7 +306,7 @@ def test_truncated_catalog_read_never_reaches_ready(tmp_path: Path) -> None:
 
 def test_catalog_startup_cancellation_closes_helper_without_publication(tmp_path: Path) -> None:
     async def scenario() -> None:
-        fingerprint = "e" * 64
+        fingerprint = "e" * 128
         content = _catalog_bundle(fingerprint, (100,))
         identity = _catalog_identity(content, fingerprint)
         read_started = asyncio.Event()
@@ -315,7 +325,7 @@ def test_catalog_startup_cancellation_closes_helper_without_publication(tmp_path
             read=blocked_read,
             publication_root=tmp_path / "catalogs",
         )
-        with TemporaryDirectory(prefix="catalog-relay-", dir="/tmp") as relay_root:
+        with TemporaryDirectory(prefix="s-") as relay_root:
             process = await _start_catalog_helper(Path(relay_root) / "relay" / "p.sock", tmp_path / "catalogs", identity)
             connection = PortalBridgeConnection(
                 process=_SubprocessPort(process),
@@ -334,7 +344,7 @@ def test_catalog_startup_cancellation_closes_helper_without_publication(tmp_path
 
 def test_corrupt_cached_catalog_stops_before_socket_admission(tmp_path: Path) -> None:
     async def scenario() -> None:
-        fingerprint = "f" * 64
+        fingerprint = "f" * 128
         content = _catalog_bundle(fingerprint, (100,))
         identity = _catalog_identity(content, fingerprint)
         publication_root = tmp_path / "catalogs"
@@ -350,7 +360,7 @@ def test_corrupt_cached_catalog_stops_before_socket_admission(tmp_path: Path) ->
             read=reject_read,
             publication_root=publication_root,
         )
-        with TemporaryDirectory(prefix="catalog-relay-", dir="/tmp") as relay_root:
+        with TemporaryDirectory(prefix="s-") as relay_root:
             socket_path = Path(relay_root) / "relay" / "p.sock"
             with pytest.raises(AssertionError, match="Catalog helper failed before readiness"):
                 await _run_catalog_connection(socket_path=socket_path, root=publication_root, source=source)

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from collections.abc import Mapping
 
 from agent_vm_agent_portal_sdk.managed_relay_process_port import ManagedRelayProcessPort
@@ -23,6 +24,7 @@ def test_stream_writer_advances_ack_only_after_matching_successful_response() ->
         port = ManagedRelayProcessPort(process={}, stdin={}, stdout={}, read_stream=unused, write_stream=write, cancel_process=unused)
         await port.write(b"first")
         await port.write(b"second")
+        assert [request["contentDigest"] for request in requests] == [f"sha512:{hashlib.sha512(data).hexdigest()}" for data in (b"first", b"second")]
         assert [request["sequence"] for request in requests] == [0, 1]
         assert [request["acknowledgedThrough"] for request in requests] == [-1, 0]
 

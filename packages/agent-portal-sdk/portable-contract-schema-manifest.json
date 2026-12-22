@@ -33,13 +33,13 @@
 						"exclusiveMinimum": 0,
 						"maximum": 16777216
 					},
-					"bundleSha256": {
+					"bundleSha512": {
 						"type": "string",
-						"pattern": "^sha256:[0-9a-f]{64}$"
+						"pattern": "^sha512:[0-9a-f]{128}$"
 					},
 					"definitionFingerprint": {
 						"type": "string",
-						"pattern": "^[a-f0-9]{64}$"
+						"pattern": "^[a-f0-9]{128}$"
 					},
 					"files": {
 						"readOnly": true,
@@ -62,12 +62,12 @@
 									"type": "string",
 									"maxLength": 1024
 								},
-								"sha256": {
+								"sha512": {
 									"type": "string",
-									"pattern": "^[a-f0-9]{64}$"
+									"pattern": "^[a-f0-9]{128}$"
 								}
 							},
-							"required": ["byteLength", "namespace", "path", "sha256"],
+							"required": ["byteLength", "namespace", "path", "sha512"],
 							"additionalProperties": false
 						}
 					},
@@ -110,7 +110,7 @@
 				},
 				"required": [
 					"bundleByteLength",
-					"bundleSha256",
+					"bundleSha512",
 					"definitionFingerprint",
 					"files",
 					"generatorVersion",
@@ -128,7 +128,7 @@
 				"properties": {
 					"definitionFingerprint": {
 						"type": "string",
-						"pattern": "^[a-f0-9]{64}$"
+						"pattern": "^[a-f0-9]{128}$"
 					}
 				},
 				"required": ["definitionFingerprint"],
@@ -155,13 +155,13 @@
 										"exclusiveMinimum": 0,
 										"maximum": 16777216
 									},
-									"bundleSha256": {
+									"bundleSha512": {
 										"type": "string",
-										"pattern": "^sha256:[0-9a-f]{64}$"
+										"pattern": "^sha512:[0-9a-f]{128}$"
 									},
 									"definitionFingerprint": {
 										"type": "string",
-										"pattern": "^[a-f0-9]{64}$"
+										"pattern": "^[a-f0-9]{128}$"
 									},
 									"files": {
 										"readOnly": true,
@@ -184,12 +184,12 @@
 													"type": "string",
 													"maxLength": 1024
 												},
-												"sha256": {
+												"sha512": {
 													"type": "string",
-													"pattern": "^[a-f0-9]{64}$"
+													"pattern": "^[a-f0-9]{128}$"
 												}
 											},
-											"required": ["byteLength", "namespace", "path", "sha256"],
+											"required": ["byteLength", "namespace", "path", "sha512"],
 											"additionalProperties": false
 										}
 									},
@@ -232,7 +232,7 @@
 								},
 								"required": [
 									"bundleByteLength",
-									"bundleSha256",
+									"bundleSha512",
 									"definitionFingerprint",
 									"files",
 									"generatorVersion",
@@ -301,13 +301,13 @@
 										"exclusiveMinimum": 0,
 										"maximum": 16777216
 									},
-									"bundleSha256": {
+									"bundleSha512": {
 										"type": "string",
-										"pattern": "^sha256:[0-9a-f]{64}$"
+										"pattern": "^sha512:[0-9a-f]{128}$"
 									},
 									"definitionFingerprint": {
 										"type": "string",
-										"pattern": "^[a-f0-9]{64}$"
+										"pattern": "^[a-f0-9]{128}$"
 									},
 									"files": {
 										"readOnly": true,
@@ -330,12 +330,12 @@
 													"type": "string",
 													"maxLength": 1024
 												},
-												"sha256": {
+												"sha512": {
 													"type": "string",
-													"pattern": "^[a-f0-9]{64}$"
+													"pattern": "^[a-f0-9]{128}$"
 												}
 											},
-											"required": ["byteLength", "namespace", "path", "sha256"],
+											"required": ["byteLength", "namespace", "path", "sha512"],
 											"additionalProperties": false
 										}
 									},
@@ -378,7 +378,7 @@
 								},
 								"required": [
 									"bundleByteLength",
-									"bundleSha256",
+									"bundleSha512",
 									"definitionFingerprint",
 									"files",
 									"generatorVersion",
@@ -461,7 +461,7 @@
 							},
 							"retainedDefinitionFingerprint": {
 								"type": "string",
-								"pattern": "^[a-f0-9]{64}$"
+								"pattern": "^[a-f0-9]{128}$"
 							}
 						},
 						"required": ["diagnostics", "kind", "reason"],
@@ -478,7 +478,7 @@
 				"properties": {
 					"definitionFingerprint": {
 						"type": "string",
-						"pattern": "^[a-f0-9]{64}$"
+						"pattern": "^[a-f0-9]{128}$"
 					},
 					"length": {
 						"type": "integer",
@@ -560,7 +560,7 @@
 				"properties": {
 					"definitionFingerprint": {
 						"type": "string",
-						"pattern": "^[a-f0-9]{64}$"
+						"pattern": "^[a-f0-9]{128}$"
 					},
 					"offerId": {
 						"type": "string",
@@ -638,7 +638,7 @@
 							},
 							"fingerprint": {
 								"type": "string",
-								"pattern": "^sha256:[0-9a-f]{64}$"
+								"pattern": "^sha512:[0-9a-f]{128}$"
 							},
 							"id": {
 								"type": "string",
@@ -688,7 +688,7 @@
 							},
 							"fingerprint": {
 								"type": "string",
-								"pattern": "^sha256:[0-9a-f]{64}$"
+								"pattern": "^sha512:[0-9a-f]{128}$"
 							},
 							"id": {
 								"type": "string",
@@ -728,7 +728,7 @@
 					},
 					"fingerprint": {
 						"type": "string",
-						"pattern": "^sha256:[0-9a-f]{64}$"
+						"pattern": "^sha512:[0-9a-f]{128}$"
 					},
 					"id": {
 						"type": "string",
@@ -767,7 +767,7 @@
 										},
 										"fingerprint": {
 											"type": "string",
-											"pattern": "^sha256:[0-9a-f]{64}$"
+											"pattern": "^sha512:[0-9a-f]{128}$"
 										},
 										"id": {
 											"type": "string",
@@ -914,7 +914,7 @@
 										},
 										"fingerprint": {
 											"type": "string",
-											"pattern": "^sha256:[0-9a-f]{64}$"
+											"pattern": "^sha512:[0-9a-f]{128}$"
 										},
 										"id": {
 											"type": "string",
@@ -1807,16 +1807,16 @@
 								"minimum": 0,
 								"maximum": 16777216
 							},
-							"sha256": {
+							"sha512": {
 								"type": "string",
-								"pattern": "^[a-f0-9]{64}$"
+								"pattern": "^[a-f0-9]{128}$"
 							},
 							"cleanup": {
 								"type": "string",
 								"enum": ["complete", "pending"]
 							}
 						},
-						"required": ["kind", "messageId", "fileName", "byteLength", "sha256", "cleanup"],
+						"required": ["kind", "messageId", "fileName", "byteLength", "sha512", "cleanup"],
 						"additionalProperties": false
 					},
 					{
@@ -1991,12 +1991,12 @@
 								"minimum": 0,
 								"maximum": 16777216
 							},
-							"sha256": {
+							"sha512": {
 								"type": "string",
-								"pattern": "^[a-f0-9]{64}$"
+								"pattern": "^[a-f0-9]{128}$"
 							}
 						},
-						"required": ["kind", "stagingId", "path", "byteLength", "sha256"],
+						"required": ["kind", "stagingId", "path", "byteLength", "sha512"],
 						"additionalProperties": false
 					},
 					{
@@ -2135,7 +2135,7 @@
 													},
 													"fingerprint": {
 														"type": "string",
-														"pattern": "^sha256:[0-9a-f]{64}$"
+														"pattern": "^sha512:[0-9a-f]{128}$"
 													},
 													"id": {
 														"type": "string",
@@ -2289,7 +2289,7 @@
 													},
 													"fingerprint": {
 														"type": "string",
-														"pattern": "^sha256:[0-9a-f]{64}$"
+														"pattern": "^sha512:[0-9a-f]{128}$"
 													},
 													"id": {
 														"type": "string",
@@ -3185,7 +3185,7 @@
 													},
 													"fingerprint": {
 														"type": "string",
-														"pattern": "^sha256:[0-9a-f]{64}$"
+														"pattern": "^sha512:[0-9a-f]{128}$"
 													},
 													"id": {
 														"type": "string",
@@ -4080,7 +4080,7 @@
 													},
 													"fingerprint": {
 														"type": "string",
-														"pattern": "^sha256:[0-9a-f]{64}$"
+														"pattern": "^sha512:[0-9a-f]{128}$"
 													},
 													"id": {
 														"type": "string",
@@ -4942,7 +4942,7 @@
 													},
 													"fingerprint": {
 														"type": "string",
-														"pattern": "^sha256:[0-9a-f]{64}$"
+														"pattern": "^sha512:[0-9a-f]{128}$"
 													},
 													"id": {
 														"type": "string",
@@ -8591,7 +8591,7 @@
 					},
 					"contentDigest": {
 						"type": "string",
-						"pattern": "^sha256:[0-9a-f]{64}$"
+						"pattern": "^sha512:[0-9a-f]{128}$"
 					},
 					"kind": {
 						"type": "string",
@@ -10222,7 +10222,7 @@
 					},
 					"contentDigest": {
 						"type": "string",
-						"pattern": "^sha256:[0-9a-f]{64}$"
+						"pattern": "^sha512:[0-9a-f]{128}$"
 					},
 					"sequence": {
 						"type": "integer",

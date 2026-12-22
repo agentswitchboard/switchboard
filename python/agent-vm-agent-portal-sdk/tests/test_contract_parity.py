@@ -167,6 +167,31 @@ def _portable_validation_error_codes(validation_error: ValidationError) -> froze
 
 PORTABLE_CONTRACT_FIXTURES = _load_portable_contract_fixtures()
 
+
+@pytest.mark.parametrize(
+    ("case_id", "field"),
+    [
+        ("artifact-reference-valid", "fingerprint"),
+        ("coverage-sandbox-stream-write-request", "contentDigest"),
+        ("coverage-sandbox-fs-write-result", "contentDigest"),
+        ("attachment-staged-result", "sha512"),
+        ("attachment-public-result", "sha512"),
+    ],
+)
+def test_generated_contract_rejects_legacy_digest_fields_and_widths(case_id: str, field: str) -> None:
+    fixture = next(value for _, value in PORTABLE_CONTRACT_FIXTURES if value["caseId"] == case_id)
+    adapter = PORTABLE_CONTRACT_ADAPTERS[_require_fixture_string(fixture["schemaId"], label="schemaId")]
+    valid = _require_fixture_object(fixture["input"], label="input")
+    adapter.validate_python(valid, strict=True)
+    if field == "sha512":
+        invalid = [{**valid, field: "a" * 64}, {**valid, "sha256": "a" * 64}]
+    else:
+        invalid = [{**valid, field: f"{prefix}:{'a' * 64}"} for prefix in ("sha256", "sha512")]
+    for payload in invalid:
+        with pytest.raises(ValidationError, match="sha512"):
+            adapter.validate_python(payload, strict=True)
+
+
 SANDBOX_ENVIRONMENT_HANDLE: FixtureObject = {
     "handleId": "environment-a",
     "kind": "environment",

@@ -1037,6 +1037,9 @@ importers:
       hono:
         specifier: 4.12.34
         version: 4.12.34
+      legacy-agent-portal-sdk:
+        specifier: npm:@agent-vm/agent-portal-sdk@0.0.153
+        version: '@agent-vm/agent-portal-sdk@0.0.153'
       legacy-mcp-portal:
         specifier: npm:@agent-vm/mcp-portal@0.0.153
         version: '@agent-vm/mcp-portal@0.0.153(hono-rate-limiter@0.5.3(hono@4.12.34))'

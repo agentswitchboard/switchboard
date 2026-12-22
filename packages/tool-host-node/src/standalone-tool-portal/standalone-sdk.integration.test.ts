@@ -134,7 +134,7 @@ describe('Portal SDK through the real standalone Node route', () => {
 			).rejects.toThrow('artifact read failed');
 			await expect(
 				client.artifacts.read({
-					reference: { ...fixture.reference, fingerprint: `sha256:${'b'.repeat(64)}` },
+					reference: { ...fixture.reference, fingerprint: `sha512:${'b'.repeat(128)}` },
 					maxBytes: 8,
 					offsetBytes: 0,
 				}),

@@ -10,10 +10,10 @@ import { createPortableContractSchemaManifest } from './portable-contracts/index
 import * as callSurface from './portal-call-surface/index.js';
 
 function fingerprint(value: unknown): string {
-	return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+	return createHash('sha512').update(JSON.stringify(value)).digest('hex');
 }
 
-/** The reviewed d25be046 oracle is immutable; changing a validator must change this observation. */
+/** The d25be046 surface is pinned with the PQ2 digest contracts and SHA-512 observations. */
 export function observeToolPortalSchemas(): Record<string, unknown> {
 	const surfaces = { artifactSurface, callSurface, capabilitySurface, primitiveSurface, sdkRoot };
 	const schemaBytes = Object.fromEntries(
@@ -82,7 +82,7 @@ export function observeToolPortalSchemas(): Record<string, unknown> {
 						reference: {
 							byteLength: 1,
 							expiresAt: '2026-10-21T00:00:00.000Z',
-							fingerprint: `sha256:${'a'.repeat(64)}`,
+							fingerprint: `sha512:${'a'.repeat(128)}`,
 							id: 'artifact',
 						},
 					},

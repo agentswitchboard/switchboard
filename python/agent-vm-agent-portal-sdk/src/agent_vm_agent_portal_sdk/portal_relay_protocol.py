@@ -87,13 +87,13 @@ class RelayCredit(_RelayModel):
 
 class RelayCatalogCacheStatus(_RelayModel):
     kind: t.Literal["catalog-cache-status"]
-    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{64}$")
+    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{128}$")
     disposition: t.Literal["cache-hit", "content-required"]
 
 
 class RelayCatalogBundleChunk(_RelayModel):
     kind: t.Literal["catalog-bundle-chunk"]
-    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{64}$")
+    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{128}$")
     offset: int = Field(ge=0, le=MAX_RELAY_CATALOG_BUNDLE_BYTES)
     byte_length: int = Field(alias="byteLength", gt=0, le=RELAY_STREAM_CHUNK_BYTES)
     content_base64: str = Field(alias="contentBase64", max_length=90_000)
@@ -101,14 +101,14 @@ class RelayCatalogBundleChunk(_RelayModel):
 
 class RelayCatalogBundleEnd(_RelayModel):
     kind: t.Literal["catalog-bundle-end"]
-    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{64}$")
-    bundle_sha256: str = Field(alias="bundleSha256", pattern=r"^sha256:[a-f0-9]{64}$")
+    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{128}$")
+    bundle_sha512: str = Field(alias="bundleSha512", pattern=r"^sha512:[a-f0-9]{128}$")
     bundle_byte_length: int = Field(alias="bundleByteLength", gt=0, le=MAX_RELAY_CATALOG_BUNDLE_BYTES)
 
 
 class RelayCatalogReady(_RelayModel):
     kind: t.Literal["catalog-ready"]
-    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{64}$")
+    definition_fingerprint: str = Field(alias="definitionFingerprint", pattern=r"^[a-f0-9]{128}$")
     manifest_path: str = Field(alias="manifestPath", min_length=1, max_length=1_024)
 
 
@@ -154,6 +154,10 @@ def _validate_message(value: object) -> dict[str, object]:
     try:
         return _MESSAGE_ADAPTER.validate_python(value).model_dump(mode="json", by_alias=True, exclude_none=True)
     except ValidationError as error:
+        if isinstance(value, dict) and value.get("kind") == "catalog-bundle-end":
+            raise PortalRelayProtocolError(
+                "Invalid catalog bundle end. Send 128 lowercase hex digits for definitionFingerprint and sha512: followed by 128 lowercase hex digits for bundleSha512.",
+            ) from error
         raise PortalRelayProtocolError("Invalid relay message.") from error
 
 

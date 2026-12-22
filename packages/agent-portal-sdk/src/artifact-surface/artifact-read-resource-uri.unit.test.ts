@@ -12,7 +12,7 @@ const artifactReadRequest = {
 	reference: {
 		byteLength: 512,
 		expiresAt: '2026-07-13T18:00:00.000Z',
-		fingerprint: `sha256:${'a'.repeat(64)}`,
+		fingerprint: `sha512:${'a'.repeat(128)}`,
 		id: 'artifact-correlation-a',
 		mediaType: 'application/octet-stream',
 	},
@@ -45,6 +45,19 @@ describe('Portal artifact MCP resource request', () => {
 			'/work/',
 		]) {
 			expect(resourceRequest.uri).not.toContain(forbiddenValue);
+		}
+	});
+
+	it('rejects SHA-256 and truncated artifact fingerprints', () => {
+		for (const fingerprint of [
+			'sha256:' + 'a'.repeat(64),
+			'sha256:' + 'a'.repeat(128),
+			'sha512:' + 'a'.repeat(64),
+		]) {
+			const reference = { ...artifactReadRequest.reference, fingerprint };
+			expect(() =>
+				createPortalArtifactReadResourceRequest({ ...artifactReadRequest, reference }),
+			).toThrow();
 		}
 	});
 

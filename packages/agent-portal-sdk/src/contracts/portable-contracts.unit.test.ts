@@ -14,6 +14,7 @@ import {
 	SandboxExecStartRequestSchema,
 	SandboxFsRenameRequestSchema,
 	SandboxFsStatRequestSchema,
+	SandboxFsWriteResultSchema,
 	SandboxOperationControlResultSchema,
 	SandboxBinaryChunkSchema,
 	SandboxProcessStartRequestSchema,
@@ -129,7 +130,7 @@ describe('canonical Agent Portal contracts', () => {
 		).toBe(false);
 	});
 
-	it('admits relay acknowledgments and bounded waits without requiring them for standard calls', () => {
+	it('requires full SHA-512 content digests on filesystem results and stream writes', () => {
 		const stream = {
 			channel: 'stdin' as const,
 			handleId: 'stream-1',
@@ -137,8 +138,42 @@ describe('canonical Agent Portal contracts', () => {
 			owningGeneration: 'generation-1',
 		};
 		const content = { byteLength: 0, contentBase64: '', encoding: 'base64' as const };
-		const contentDigest = `sha256:${'0'.repeat(64)}`;
+		const contentDigest = `sha512:${'0'.repeat(128)}`;
 
+		expect(
+			SandboxStreamWriteRequestSchema.safeParse({ content, contentDigest, sequence: 0, stream })
+				.success,
+		).toBe(true);
+		const written = { bytesWritten: 0, kind: 'written', path: 'file.txt', contentDigest };
+		expect(SandboxFsWriteResultSchema.parse(written)).toEqual(written);
+		for (const digest of [
+			'sha256:' + '0'.repeat(64),
+			'sha256:' + '0'.repeat(128),
+			'sha512:' + '0'.repeat(64),
+		]) {
+			expect(
+				SandboxFsWriteResultSchema.safeParse({ ...written, contentDigest: digest }).success,
+			).toBe(false);
+			expect(
+				SandboxStreamWriteRequestSchema.safeParse({
+					content,
+					contentDigest: digest,
+					sequence: 0,
+					stream,
+				}).success,
+			).toBe(false);
+		}
+	});
+
+	it('admits relay acknowledgments and bounded waits without requiring them for standard calls', () => {
+		const stream = {
+			channel: 'stdin',
+			handleId: 'stream-1',
+			kind: 'stream',
+			owningGeneration: 'generation-1',
+		};
+		const content = { byteLength: 0, contentBase64: '', encoding: 'base64' };
+		const contentDigest = 'sha512:' + '0'.repeat(128);
 		expect(
 			SandboxStreamWriteRequestSchema.parse({ content, contentDigest, sequence: 0, stream }),
 		).not.toHaveProperty('acknowledgedThrough');

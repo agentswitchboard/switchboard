@@ -8,7 +8,7 @@ import {
 	SANDBOX_MAXIMUM_OPERATION_MILLISECONDS,
 	SandboxBinaryChunkSchema,
 	SandboxStreamHandleSchema,
-	Sha256DigestSchema,
+	Sha512DigestSchema,
 } from './contract-foundations.js';
 
 export const SandboxStreamReadRequestSchema = z
@@ -35,7 +35,7 @@ export const SandboxStreamWriteRequestSchema = z
 	.object({
 		acknowledgedThrough: z.number().int().min(-1).max(PORTABLE_MAXIMUM_SAFE_INTEGER).optional(),
 		content: SandboxBinaryChunkSchema,
-		contentDigest: Sha256DigestSchema,
+		contentDigest: Sha512DigestSchema,
 		sequence: NonnegativeSafeIntegerSchema,
 		stream: SandboxStreamHandleSchema,
 	})

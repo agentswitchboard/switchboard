@@ -65,7 +65,7 @@ const TERMINAL = {
 } as const;
 const TERMINAL_SIZE = { columns: 100, rows: 30 } as const;
 const EMPTY_BINARY_CHUNK = { byteLength: 0, contentBase64: '', encoding: 'base64' } as const;
-const EMPTY_CONTENT_DIGEST = `sha256:${'0'.repeat(64)}`;
+const EMPTY_CONTENT_DIGEST = `sha512:${'0'.repeat(128)}`;
 const SUCCEEDED_OUTCOME = {
 	certainty: 'proven',
 	completion: 'succeeded',

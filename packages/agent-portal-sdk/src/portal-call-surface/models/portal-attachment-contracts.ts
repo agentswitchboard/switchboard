@@ -38,7 +38,7 @@ export const PortalAttachmentResultSchema = z.discriminatedUnion('kind', [
 				.int()
 				.nonnegative()
 				.max(16 * 1024 * 1024),
-			sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+			sha512: z.string().regex(/^[a-f0-9]{128}$/u),
 		})
 		.strict(),
 	z

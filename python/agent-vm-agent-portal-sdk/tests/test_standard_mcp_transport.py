@@ -42,7 +42,7 @@ TEST_ARTIFACT_READ_REQUEST: dict[str, object] = {
     "reference": {
         "byteLength": 11,
         "expiresAt": "2030-01-02T03:04:05.000Z",
-        "fingerprint": f"sha256:{'a' * 64}",
+        "fingerprint": f"sha512:{'a' * 128}",
         "id": "artifact-1",
         "mediaType": "text/plain",
     },

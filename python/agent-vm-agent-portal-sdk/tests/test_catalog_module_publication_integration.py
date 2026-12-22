@@ -15,7 +15,7 @@ from agent_vm_agent_portal_sdk.catalog_module_publication import (
 
 def encoded_bundle(paths: tuple[str, ...] = ("example-12345678.ts",), source: str = "export const value = 42;\n") -> tuple[bytes, CatalogPublicationIdentity]:
     encoded_source = source.encode()
-    fingerprint = "a" * 64
+    fingerprint = "a" * 128
     bundle = {
         "definitionFingerprint": fingerprint,
         "files": [
@@ -24,7 +24,7 @@ def encoded_bundle(paths: tuple[str, ...] = ("example-12345678.ts",), source: st
                 "namespace": f"example-{index}",
                 "source": source,
                 "byteLength": len(encoded_source),
-                "sha256": hashlib.sha256(encoded_source).hexdigest(),
+                "sha512": hashlib.sha512(encoded_source).hexdigest(),
             }
             for index, path in enumerate(paths)
         ],
@@ -34,7 +34,7 @@ def encoded_bundle(paths: tuple[str, ...] = ("example-12345678.ts",), source: st
     content = json.dumps(bundle, separators=(",", ":")).encode()
     return content, CatalogPublicationIdentity(
         definition_fingerprint=fingerprint,
-        bundle_sha256=f"sha256:{hashlib.sha256(content).hexdigest()}",
+        bundle_sha512=f"sha512:{hashlib.sha512(content).hexdigest()}",
         bundle_byte_length=len(content),
     )
 
@@ -66,14 +66,33 @@ class CatalogModulePublicationIntegrationTests(unittest.TestCase):
                 publish_catalog_bundle(unsafe_content, unsafe_identity, root=root)
             assert not (root / identity.definition_fingerprint).exists()
 
+    def test_rejects_old_or_wrong_file_checksums_even_with_a_valid_bundle_digest(self) -> None:
+        content, _identity = encoded_bundle()
+        for key, digest in (("sha256", "a" * 64), ("sha512", "a" * 64), ("sha512", "a" * 128)):
+            payload = json.loads(content)
+            file = payload["files"][0]
+            del file["sha512"]
+            file[key] = digest
+            modified = json.dumps(payload, separators=(",", ":")).encode()
+            identity = CatalogPublicationIdentity(
+                definition_fingerprint=payload["definitionFingerprint"],
+                bundle_sha512=f"sha512:{hashlib.sha512(modified).hexdigest()}",
+                bundle_byte_length=len(modified),
+            )
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                with pytest.raises(ValueError, match=r"sha512|declared size or digest"):
+                    publish_catalog_bundle(modified, identity, root=root)
+                assert not (root / identity.definition_fingerprint).exists()
+
     def test_rejects_an_incompatible_internal_bundle_version(self) -> None:
         content, _identity = encoded_bundle()
         payload = json.loads(content)
         payload["manifest"]["generatorVersion"] = "1"
         incompatible_content = json.dumps(payload, separators=(",", ":")).encode()
         incompatible_identity = CatalogPublicationIdentity(
-            definition_fingerprint="a" * 64,
-            bundle_sha256=f"sha256:{hashlib.sha256(incompatible_content).hexdigest()}",
+            definition_fingerprint="a" * 128,
+            bundle_sha512=f"sha512:{hashlib.sha512(incompatible_content).hexdigest()}",
             bundle_byte_length=len(incompatible_content),
         )
         with (
@@ -92,12 +111,12 @@ class CatalogModulePublicationIntegrationTests(unittest.TestCase):
             root = Path(directory)
             publication = publish_catalog_bundle(content, identity, root=root)
             module = publication.directory / "example-12345678.ts"
-            module.write_text("corrupted")
+            module.write_text("export const value = 43;\n")
             with pytest.raises(ValueError, match="modified"):
                 cached_catalog_publication(identity, root=root)
             with pytest.raises(ValueError, match="modified"):
                 publish_catalog_bundle(content, identity, root=root)
-            assert module.read_text() == "corrupted"
+            assert module.read_text() == "export const value = 43;\n"
 
     def test_rejects_symlinked_cached_module(self) -> None:
         content, identity = encoded_bundle()

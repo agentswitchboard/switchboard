@@ -56,7 +56,7 @@ def test_helper_process_carries_requests_on_stdout_and_results_on_stdin() -> Non
                 await process.wait()
         assert process.returncode == 0
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(f"{directory}/p.sock"))
 
 
@@ -122,5 +122,5 @@ def test_sdk_guest_helper_and_trusted_bridge_complete_a_portal_discovery() -> No
                 await process.wait()
         assert process.returncode == 0
 
-    with TemporaryDirectory(prefix="prb-", dir="/tmp") as directory:
+    with TemporaryDirectory(prefix="s-") as directory:
         asyncio.run(scenario(f"{directory}/p.sock"))

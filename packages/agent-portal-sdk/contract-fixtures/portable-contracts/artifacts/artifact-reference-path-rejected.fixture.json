@@ -5,7 +5,7 @@
 	"input": {
 		"byteLength": 4096,
 		"expiresAt": "2030-01-01T00:00:00.000Z",
-		"fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"fingerprint": "sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"id": "artifact-1",
 		"path": "/run/agent-vm/gateway-runtime/artifacts/epoch/artifact-1"
 	},

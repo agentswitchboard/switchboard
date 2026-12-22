@@ -8,7 +8,7 @@ import {
 	SandboxBinaryChunkSchema,
 	SandboxEnvironmentHandleSchema,
 	SandboxGuestPathSchema,
-	Sha256DigestSchema,
+	Sha512DigestSchema,
 } from './contract-foundations.js';
 
 const SandboxFilesystemPathRequestSchema = z
@@ -71,7 +71,7 @@ export const SandboxFsWriteRequestSchema = SandboxFilesystemPathRequestSchema.ex
 export const SandboxFsWriteResultSchema = z
 	.object({
 		bytesWritten: NonnegativeSafeIntegerSchema,
-		contentDigest: Sha256DigestSchema,
+		contentDigest: Sha512DigestSchema,
 		kind: z.literal('written'),
 		path: SandboxGuestPathSchema,
 	})

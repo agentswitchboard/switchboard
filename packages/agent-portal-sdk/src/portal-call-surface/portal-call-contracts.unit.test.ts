@@ -399,7 +399,7 @@ describe('portal call surface contracts', () => {
 				reference: {
 					byteLength: 4096,
 					expiresAt: '2026-07-13T20:00:00.000Z',
-					fingerprint: `sha256:${'a'.repeat(64)}`,
+					fingerprint: `sha512:${'a'.repeat(128)}`,
 					id: 'artifact-1',
 				},
 			}),
@@ -435,7 +435,7 @@ describe('portal call surface contracts', () => {
 		const reference = {
 			byteLength: 2053,
 			expiresAt: '2026-07-13T20:00:00.000Z',
-			fingerprint: `sha256:${'b'.repeat(64)}`,
+			fingerprint: `sha512:${'b'.repeat(128)}`,
 			id: 'artifact-1',
 		};
 		const readRequest = {

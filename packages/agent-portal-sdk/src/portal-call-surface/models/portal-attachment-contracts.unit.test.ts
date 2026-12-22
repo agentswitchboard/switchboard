@@ -32,10 +32,16 @@ describe('private native attachment metadata contracts', () => {
 			stagingId: '11111111-1111-4111-8111-111111111111',
 			path: '/home/hermes/.cache/agent-vm-native/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/portal-native-sun-11111111-1111-4111-8111-111111111111/report.pdf',
 			byteLength: 4,
-			sha256: 'a'.repeat(64),
+			sha512: 'a'.repeat(128),
 		};
 		// Act / Assert
 		expect(PortalAttachmentResultSchema.safeParse(result).success).toBe(true);
+		expect(
+			PortalAttachmentResultSchema.safeParse({ ...result, sha512: 'a'.repeat(64) }).success,
+		).toBe(false);
+		expect(
+			PortalAttachmentResultSchema.safeParse({ ...result, sha256: 'a'.repeat(64) }).success,
+		).toBe(false);
 		expect(PortalAttachmentResultSchema.safeParse({ ...result, contents: 'payload' }).success).toBe(
 			false,
 		);
