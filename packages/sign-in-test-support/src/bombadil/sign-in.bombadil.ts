@@ -82,7 +82,7 @@ export const signInActions = actions((): Tree<ActionTemplate> =>
 			4,
 			weightedClickTree({
 				targets: clickTargets.current,
-				weights: { passkey: 1 },
+				weights: { passkey: 6 },
 				view: viewport.current,
 			}),
 		],
