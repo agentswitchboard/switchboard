@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { switchboardSignOutPath } from '#sign-in-core/contracts/sign-in-navigation';
+import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 import { createWorkspaceMembershipClient } from '#sign-in-core/person-link/workspace-membership-client';
 
 import { openBrowserPersonLink } from './browser-person-link';
@@ -20,6 +21,7 @@ import {
 	workspaceEntry,
 	type ScriptedCentral,
 } from './organization-admin-test-harness';
+import { centralQueryKey } from './person-link-query-factories';
 import { createPersonLinkStore } from './person-link-store';
 import { createPersonLinkWorkspacePorts } from './person-link-workspace-ports';
 import { signedInAppStateSchema } from './sign-in-island-state';
@@ -71,6 +73,44 @@ function recordCorrelations(central: ScriptedCentral, ids: string[]): void {
 		return link;
 	});
 }
+
+it('evicts a cached session approval before the step-up prompt is answered', async () => {
+	const request = {
+		call: 'personSessionApproval',
+		body: { operation: 'readSessionApproval', approvalId: admissionApproval.approvalId },
+	} as const;
+	const answer = { result: 'approval', approval: admissionApproval } as const;
+	const central = scriptedCentral({
+		reply: () => (central.sent.length === 1 ? { kind: 'answer', body: answer } : challenge),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const { sessionGeneration } = store.getSnapshot();
+	const queryKey = centralQueryKey(sessionGeneration, organizationId, request.call, request.body);
+	const opened = Promise.withResolvers<(confirmed: boolean) => void>();
+	try {
+		await store.sendOnce(request);
+		await store.queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+		expect(store.queryClient.getQueryData(queryKey)).toEqual({ kind: 'answered', answer });
+
+		const reread = store.call(
+			request,
+			() =>
+				new Promise<boolean>((resolve) => {
+					opened.resolve(resolve);
+				}),
+		);
+		const finish = await opened.promise;
+		expect(store.getSnapshot().status).toBe('step-up-pending');
+		expect(store.queryClient.getQueryData(queryKey)).toBeUndefined();
+
+		finish(false);
+		expect(await reread).toEqual({ kind: 'not-confirmed' });
+		expect(store.queryClient.getQueryData(queryKey)).toBeUndefined();
+		expect(central.sent).toHaveLength(2);
+	} finally {
+		store.close();
+	}
+});
 
 it('shares one confirmation across a create and a membership send, draining reads during the prompt', async () => {
 	const central = scriptedCentral({

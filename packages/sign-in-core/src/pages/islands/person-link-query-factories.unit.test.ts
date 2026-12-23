@@ -25,6 +25,7 @@ import {
 	organizationId,
 	firstOperationId,
 	scriptedCentral,
+	secondFactorRequired,
 	workspaceEntry,
 	overviewDefaultReply,
 	creates,
@@ -675,6 +676,39 @@ it.each([
 			reason.kind === 'notPermitted' ? 'machines' : undefined,
 		);
 		expect(queryClient.getQueryData(other)).toBe('other');
+	} finally {
+		store.close();
+	}
+});
+
+it('evicts a cached session approval when sendOnce returns secondFactorRequired', async () => {
+	const request = {
+		call: 'personSessionApproval',
+		body: { operation: 'readSessionApproval', approvalId: admissionApproval.approvalId },
+	} as const;
+	const answer = { result: 'approval', approval: admissionApproval } as const;
+	const central = scriptedCentral({
+		reply: () => ({
+			kind: 'answer',
+			body: central.sent.length === 1 ? answer : secondFactorRequired,
+		}),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const { queryClient } = store;
+	const { sessionGeneration } = store.getSnapshot();
+	const queryKey = centralQueryKey(sessionGeneration, organizationId, request.call, request.body);
+	try {
+		await store.sendOnce(request);
+		expect(queryClient.getQueryData(queryKey)).toEqual({ kind: 'answered', answer });
+		await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+		expect(queryClient.getQueryData(queryKey)).toEqual({ kind: 'answered', answer });
+
+		expect(await store.sendOnce(request)).toEqual({
+			kind: 'answered',
+			answer: secondFactorRequired,
+		});
+		expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+		expect(central.sent).toHaveLength(2);
 	} finally {
 		store.close();
 	}
