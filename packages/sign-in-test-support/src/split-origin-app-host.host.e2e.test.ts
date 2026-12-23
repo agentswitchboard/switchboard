@@ -372,6 +372,7 @@ it('proves sibling-origin CSRF, host cookies, rotation, one SPA socket, real pas
 				crypto,
 			});
 			expect(handle).toMatchObject({ sid: runtime.sid, sub: runtime.sub, v: 1 });
+			await expect.poll(() => runtime.central.passages.length).toBe(1);
 			const owner = await page.evaluateHandle(() => window);
 			for (const path of ['/organization-admin', '/people', '/approvals']) {
 				await page

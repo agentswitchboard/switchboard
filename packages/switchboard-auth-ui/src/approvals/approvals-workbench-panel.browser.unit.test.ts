@@ -302,7 +302,7 @@ it('keeps waiting rows and reports unavailable history on Decided', async (): Pr
 		[...document.querySelectorAll('[role="tab"]')].map((tab: Element): string => tab.textContent),
 	).toEqual(['Waiting 9', 'Decided', 'All']);
 	await userEvent.click(page.getByRole('tab', { name: 'Decided', exact: true }));
-	expect(shown()).toEqual([]);
+	await expect.poll(() => shown()).toEqual([]);
 	expect(document.querySelector('[data-approvals-reader-header]')).toBeNull();
 	await expect
 		.element(page.getByText('Approval history could not be loaded right now.'))
@@ -445,7 +445,7 @@ it('fills the phone queue and preserves banner state through reader navigation',
 	await userEvent.click(page.getByRole('button', { name: 'Show waiting approvals' }));
 	await userEvent.click(page.getByRole('tab', { name: 'All 10' }));
 	await userEvent.fill(page.getByRole('searchbox', { name: 'Search approvals' }), 'publish');
-	expect(shown()).toEqual(['first', 'past']);
+	await expect.poll(() => shown()).toEqual(['first', 'past']);
 	const list = element('[data-wb-pane="list"]');
 	const grid = element('[data-sb-workbench-grid]');
 	expect(grid.contains(element('[data-wb-phone-banner]'))).toBe(true);
