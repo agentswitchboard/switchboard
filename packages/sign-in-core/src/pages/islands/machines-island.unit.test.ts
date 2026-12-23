@@ -439,6 +439,31 @@ it('starts both queries before the first reply, preserves socket order and toler
 	expect(document.querySelector('[data-machine-badges]')?.textContent).not.toContain('gen 1');
 });
 
+it('keeps loaded machine rows and shows the failure when Load more returns a central fault', async () => {
+	const central = scriptedCentral({
+		reply: ({ call, body }) => {
+			if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
+			if (body['after']) return { kind: 'refuse', reason: { kind: 'centralFault' } };
+			return { kind: 'answer', body: first };
+		},
+	});
+	await mount(central);
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+	expect(element('button[aria-label="Load more"]', HTMLButtonElement).disabled).toBe(false);
+
+	await click('Load more');
+
+	expect(
+		central.sent
+			.filter(({ call }) => call === 'listOrganizationMachines')
+			.map(({ body }) => body['after']),
+	).toEqual([undefined, machineId]);
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+	expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+		'Machines could not be loaded right now. Try again.',
+	);
+});
+
 it('hides machine rows when Refresh fails after a successful read', async () => {
 	let failedCall: 'listOrganizationMachines' | 'listOrganizationWorkspaces' | undefined;
 	const central = scriptedCentral({
