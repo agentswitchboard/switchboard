@@ -61,28 +61,24 @@ function admissionListing(): ScriptedReply {
 }
 
 it('shows approvals before machine labels arrive and updates the same row after both listings', async (): Promise<void> => {
-	const history = Promise.withResolvers<ScriptedReply>();
 	const machines = Promise.withResolvers<ScriptedReply>();
 	const central = standInCentral({
 		views: [providerApprovalView],
 		sessionApproval: admissionListing,
-		list: (body) =>
-			body['filter'] === 'all' ? { kind: 'held', release: history.promise } : undefined,
+
 		listMachines: () => ({ kind: 'held', release: machines.promise }),
 	});
 	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
 	expect(central.calls.map(({ call }) => call)).toEqual([
 		'listPersonApprovals',
-		'listPersonApprovals',
+		'listOrganizationMachines',
 	]);
 	expect(central.sessionCalls).toHaveLength(1);
-	await React.act(async () => {
-		history.resolve({ kind: 'answer', body: { kind: 'page', items: [], next: null } });
-	});
+
 	await React.act(async () => {
 		await vi.dynamicImportSettled();
 	});
-	expect(central.calls).toHaveLength(3);
+	expect(central.calls).toHaveLength(2);
 	expect(central.calls.at(-1)).toMatchObject({
 		call: 'listOrganizationMachines',
 		body: { limit: 50, stateFilter: 'all' },
@@ -104,22 +100,29 @@ it('shows approvals before machine labels arrive and updates the same row after 
 	expect(card(providerApprovalView.requestId)?.textContent).not.toContain('Build host A');
 });
 
-it('resolves the enrollment fallback and keeps a known label when refresh is refused', async (): Promise<void> => {
-	let permitted = true;
+it('resolves the enrollment fallback and keeps the label on a temporary fault and drops it on permission loss', async (): Promise<void> => {
+	let refusal: 'centralFault' | 'notPermitted' | null = null;
 	const central = standInCentral({
 		views: [],
 		sessionApproval: admissionListing,
 		listMachines: () =>
-			permitted
+			refusal === null
 				? machineListing('Workstation B', '019a3dce-2000-7000-8000-0000000000a2')
-				: { kind: 'refuse', reason: { kind: 'notPermitted' } },
+				: { kind: 'refuse', reason: { kind: refusal } },
 	});
 	await renderLiveApprovals({ ports: central.ports });
 	expect(card(admissionApproval.approvalId)?.textContent).toContain('Workstation B');
-	permitted = false;
+	refusal = 'centralFault';
 	await click(pageButton('Refresh'));
 	expect(central.calls.filter(({ call }) => call === 'listOrganizationMachines')).toHaveLength(2);
 	expect(card(admissionApproval.approvalId)?.textContent).toContain('Workstation B');
+	expect(statusWords()).toBe('');
+	refusal = 'notPermitted';
+	await click(pageButton('Refresh'));
+	expect(central.calls.filter(({ call }) => call === 'listOrganizationMachines')).toHaveLength(3);
+	const admission = card(admissionApproval.approvalId);
+	expect(admission?.textContent).not.toContain('Workstation B');
+	expect(admission?.querySelector('details')?.textContent).toContain(admissionApproval.machineId);
 	expect(statusWords()).toBe('');
 });
 
@@ -175,6 +178,25 @@ it('discards labels and ignores a late machine reply after switching organizatio
 	);
 });
 
+it('hides session approvals when Refresh fails after a successful read', async () => {
+	let failRefresh = false;
+	const central = standInCentral({
+		views: [],
+		sessionApproval: () => (failRefresh ? { kind: 'close' } : admissionListing()),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(cardButton(admissionApproval.approvalId, 'Approve admission')?.disabled).toBe(false);
+
+	failRefresh = true;
+	await click(pageButton('Refresh'));
+
+	expect(central.sessionCalls).toHaveLength(2);
+	expect(statusWords()).toBe('Session approvals are unavailable right now. Refresh to try again.');
+	expect(card(admissionApproval.approvalId)).toBeNull();
+	expect(document.querySelector('[data-approval-row]')).toBeNull();
+	expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
+});
+
 it('retries a failed continuation, appends new cards and keeps the settled decision', async () => {
 	const held = Promise.withResolvers<ScriptedReply>();
 	let pages = 0;
@@ -221,7 +243,8 @@ it('retries a failed continuation, appends new cards and keeps the settled decis
 	});
 	expect(pageButton('Load more session approvals')).toBeUndefined();
 	expect(statusWords()).toBe('');
-	await click(pageButton('All 3'));
+	await click(pageButton('All'));
+	expect(pageButton('All 3')).toBeDefined();
 	expect(cardStatus(admissionApproval.approvalId)).toBe('approved');
 	expect(cardStatus(createSessionApproval.approvalId)).toBe('waiting');
 });
@@ -405,7 +428,8 @@ it('arms the button, confirms with the passkey without any dialog, resends the s
 			vi.advanceTimersByTime(1);
 		});
 		expect(card(approvalId)).toBeNull();
-		await click(pageButton('Decided 1'));
+		await click(pageButton('Decided'));
+		expect(pageButton('Decided 1')).toBeDefined();
 		expect(card(approvalId)?.getAttribute('data-sb-approval-status')).toBe('approved');
 	} finally {
 		vi.useRealTimers();

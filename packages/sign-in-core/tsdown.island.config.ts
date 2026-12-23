@@ -11,6 +11,22 @@ export default defineConfig({
 		),
 	},
 	plugins: [
+		// Each Lucide module repeats the same attribution. Preserve every distinct
+		// notice once per delivered chunk, including separately served lazy chunks.
+		{
+			name: 'deduplicate-lucide-notices',
+			renderChunk(code: string): string {
+				const notices = new Set<string>();
+				return code.replace(
+					/^\/\*\*\n\* @license lucide-react [^\n]+\n(?:\*[^\n]*\n)*?\*\//gmu,
+					(notice: string): string => {
+						if (notices.has(notice)) return '';
+						notices.add(notice);
+						return notice;
+					},
+				);
+			},
+		},
 		// The island graph is built before the manifest that embeds it. The package build
 		// imports the generated path directly. Both use the same final stylesheet URL.
 		{
@@ -45,6 +61,35 @@ export default defineConfig({
 		codeSplitting: {
 			groups: [
 				{
+					name: 'island-schemas',
+					test: /node_modules\/zod\/v4\//u,
+					priority: 21,
+					minShareCount: 2,
+				},
+				{
+					name: 'island-runtime',
+					test: /src\/(?:contracts\/sign-in-platform|pages\/islands\/island-subscriptions)\.ts$/u,
+					priority: 18,
+					minShareCount: 2,
+				},
+				{
+					name: 'chunk-boundary',
+					test: /packages\/switchboard-ui\/dist\/chunk-error-boundary-[^/]+\.js$/u,
+					priority: 17,
+				},
+				{
+					name: 'person-link-transport',
+					test: /src\/pages\/islands\/browser-person-link(?:-ports)?\.tsx?$/u,
+					priority: 15,
+					minShareCount: 2,
+				},
+				{
+					name: 'signed-in-helpers',
+					test: /src\/pages\/islands\/(?:agent-surface\/(?:agent-surface-workbench-bridge|agent-working-glyph|agent-surface-slots|agent-surface-browser-storage)|compose-recipient-store|signed-in-route-search|approval-step-up-freshness|route-transition-skeleton)\.tsx?$/u,
+					minShareCount: 2,
+					priority: 14,
+				},
+				{
 					name: 'lucide-icons',
 					test: /node_modules\/.*lucide-react\/dist\/esm\/icons\/[^/]+\.mjs$/u,
 					minShareCount: 2,
@@ -58,9 +103,9 @@ export default defineConfig({
 				},
 				{
 					name: 'switchboard-ui-signed-in',
-					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:armed-action-button|confirm-action-button|destructive-confirm-dialog|search-input|skeleton|tooltip|use-armed-trigger)|workbench-tier)\.js$/u,
+					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:armed-action-button|confirm-action-button|destructive-confirm-dialog|search-input|skeleton|icon-tooltip|use-armed-trigger)|workbench-tier)\.js$/u,
 					minShareCount: 2,
-					priority: 18,
+					priority: 16,
 				},
 			],
 		},

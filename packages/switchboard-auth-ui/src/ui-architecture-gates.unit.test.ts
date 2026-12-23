@@ -257,6 +257,7 @@ describe('isolated machine topology renderer', () => {
 		);
 		expect(nonTopologyEntries.map(([name]) => name).toSorted()).toEqual([
 			'admin',
+			'approval-workbench',
 			'approvals',
 			'boards',
 			'catalog',

@@ -1,11 +1,15 @@
 // Initialize the browser schema policy before any runtime UI import.
 import '#sign-in-core/pages/islands/zod-without-jit';
-import { prefetchMarkdownText } from '@agent-collaboration/switchboard-auth-ui/markdown-text';
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import type {
 	ExtraNavDescriptor as ShellExtraNavDescriptor,
 	ExtraNavIcon,
 } from '@agent-collaboration/switchboard-ui';
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import {
+	useQueryErrorResetBoundary,
+	QueryClientProvider,
+	type QueryClient,
+} from '@tanstack/react-query';
 import {
 	createRootRoute,
 	createRoute,
@@ -17,7 +21,6 @@ import {
 } from '@tanstack/react-router';
 import {
 	createElement,
-	lazy,
 	Suspense,
 	useMemo,
 	useSyncExternalStore,
@@ -42,7 +45,6 @@ import {
 import { documentBootstrapAnchorMs } from './approval-step-up-freshness';
 import { markStartup } from './browser-person-link';
 import { hasPrebootTokenForOrganization } from './browser-person-link-ports';
-import { prefetchFloatingComposer } from './live-compose-nudge';
 import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
 import {
 	createSignedInQueryClient,
@@ -60,6 +62,8 @@ import {
 	type SignedInAppState,
 	type SignedInRouteAnswer,
 } from './sign-in-island-state';
+import SignedInAppRefusal from './signed-in-app-refusal';
+import { RouteSearch, validateRouteSearch } from './signed-in-route-search';
 import { createSignedInSession, SessionContext, type SignedInSession } from './signed-in-session';
 
 function ActiveSession({
@@ -140,10 +144,14 @@ function lazyRoute(load: () => Promise<RenderRoute>): {
 			});
 		return pending;
 	}
-	const LazyView = lazy(preload);
+	const LazyView = lazyChunk(preload);
 	function Route(props: RouteProps): ReactElement {
 		const [View] = useState(() => resolved ?? LazyView);
-		return createElement(View, props);
+		return createElement(
+			ChunkErrorBoundary,
+			{ onRetry: LazyView.retry },
+			createElement(View, props),
+		);
 	}
 	return { preload, view: Route };
 }
@@ -166,9 +174,7 @@ function preloadRouteChunks(path: string): void {
 		void import('./organization-workspaces-tabs')
 			.then((tabs) => tabs.prefetchWorkspaceBoards())
 			.catch(() => undefined);
-		prefetchFloatingComposer();
 	}
-	if (path === '/organization-admin' || path === '/approvals') prefetchMarkdownText();
 }
 
 const approvals = coreRoutePreloaders['/approvals'].view;
@@ -271,19 +277,13 @@ function isPrimaryClick(event: MouseEvent): boolean {
 	);
 }
 
-const LazyRefusal = lazy(() => import('./signed-in-app-refusal'));
-
 function refusalCard(navigate?: (href: string) => void): ReactElement {
 	const onClick = (event: ReactMouseEvent<HTMLAnchorElement>): void => {
 		if (!navigate || event.defaultPrevented || !isPrimaryClick(event.nativeEvent)) return;
 		event.preventDefault();
 		navigate('/me');
 	};
-	return createElement(
-		Suspense,
-		{ fallback: null },
-		createElement(LazyRefusal, navigate ? { onClick } : {}),
-	);
+	return createElement(SignedInAppRefusal, navigate ? { onClick } : {});
 }
 
 function refusal(): ReactElement {
@@ -310,6 +310,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	const authOrigin = initialState?.authOrigin;
 	const appOrigin = initialState?.appOrigin;
 	const stepUpAnchors = new WeakMap<object, number>();
+	let initialCode: Promise<unknown> | undefined;
 	if (initialState) {
 		stepUpAnchors.set(initialState, documentBootstrapAnchorMs(Date.now));
 		// Leave secondary chunks off the initial render path until their views need them.
@@ -318,7 +319,15 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			initialState.initialRouteContext?.kind !== 'contribution' &&
 			(isSignedInNavigationPath(page) || page === '/organization-admin')
 		) {
-			void coreRoutePreloaders[page].preload().catch(() => undefined);
+			const search =
+				history?.location.search ?? (typeof window === 'undefined' ? '' : window.location.search);
+			const tab = new URLSearchParams(search).get('tab');
+			initialCode = Promise.all([
+				coreRoutePreloaders[page].preload(),
+				page === '/organization-admin' && tab !== 'manage' && tab !== 'signing-keys'
+					? import('./organization-workspaces-tabs').then((tabs) => tabs.prefetchWorkspaceBoards())
+					: undefined,
+			]).catch(() => undefined);
 		}
 	}
 	const routes: { path: string; title: string; route: RouteView; id?: string }[] =
@@ -367,7 +376,31 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		if (options.reload) options.reload();
 		else location.reload();
 	}
+	let idleId: number | undefined;
+	let scheduled = false;
+	function cancelWarmup(): void {
+		if (idleId !== undefined) window.cancelIdleCallback(idleId);
+		idleId = undefined;
+		if (typeof document !== 'undefined')
+			document.removeEventListener('visibilitychange', cancelWarmup);
+	}
+	function canWarm(): boolean {
+		return (
+			!disposed &&
+			session?.store.isActive() === true &&
+			document.visibilityState === 'visible' &&
+			navigator.onLine &&
+			!(
+				'connection' in navigator &&
+				typeof navigator.connection === 'object' &&
+				navigator.connection !== null &&
+				'saveData' in navigator.connection &&
+				navigator.connection.saveData === true
+			)
+		);
+	}
 	function dispose(): void {
+		cancelWarmup();
 		if (disposed) return;
 		disposed = true;
 		if (typeof window !== 'undefined') window.removeEventListener('pageshow', revalidate);
@@ -395,8 +428,27 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	function Shell(): ReactElement {
 		useSyncExternalStore(subscribeShell, isDisposed, isDisposed);
 		const router = useRouter();
+		const { reset } = useQueryErrorResetBoundary();
 		const match = useRouterState({ select: (state) => state.matches.at(-1) });
-		const searchStr = useRouterState({ select: (state) => state.location.searchStr });
+		const search = useMemo(
+			() => validateRouteSearch(match?.routeId ?? '', match?.search ?? {}),
+			[match?.routeId, match?.search],
+		);
+		const searchControl = useMemo(
+			() => ({
+				...search,
+				replace: (patch: Record<string, string | undefined>): void => {
+					void router.navigate({
+						replace: true,
+						to: router.state.location.pathname,
+						search: { ...router.state.location.search, ...patch },
+						hash: router.state.location.hash,
+					});
+				},
+			}),
+			[router, search],
+		);
+
 		const data: unknown = match?.loaderData;
 		const answer = useMemo(() => signedInRouteAnswerSchema.safeParse(data).data, [data]);
 		const route = routes.find((entry) => entry.path === match?.routeId);
@@ -405,13 +457,13 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		);
 		const admitted =
 			match?.status === 'success' && route && answer?.kind === 'signed-in-app' ? answer : null;
-		const requestedTab = new URLSearchParams(searchStr).get('tab');
+		const requestedTab = search.tab;
 		const defaultFullBleed =
 			admitted !== null &&
 			route !== undefined &&
 			(route.path.startsWith('/approvals') ||
 				(route.path === '/organization-admin' &&
-					(requestedTab === null || requestedTab === 'boards')));
+					(requestedTab === undefined || requestedTab === 'boards')));
 		// Retain only shell navigation across a refusal. Never reuse the previous route view.
 		if (admitted && admitted.navigation !== lastValidNavigation)
 			setLastValidNavigation(admitted.navigation);
@@ -475,18 +527,27 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			},
 			admitted && route
 				? createElement(
-						Suspense,
-						{ fallback: createElement(RouteTransitionSkeleton) },
-						createElement(route.route, {
-							state: admitted,
-							key: match?.id,
-							...(route.path === '/organization-admin' || route.path.startsWith('/approvals')
-								? { documentEntry }
-								: {}),
-							...(route.path.startsWith('/approvals') && initialStepUpAnchorMs !== undefined
-								? { initialStepUpAnchorMs }
-								: {}),
-						}),
+						RouteSearch.Provider,
+						{ value: searchControl },
+
+						createElement(
+							ChunkErrorBoundary,
+							{ resetKey: match?.id, onRetry: reset },
+							createElement(
+								Suspense,
+								{ fallback: createElement(RouteTransitionSkeleton) },
+								createElement(route.route, {
+									state: admitted,
+									key: match?.id,
+									...(route.path === '/organization-admin' || route.path.startsWith('/approvals')
+										? { documentEntry }
+										: {}),
+									...(route.path.startsWith('/approvals') && initialStepUpAnchorMs !== undefined
+										? { initialStepUpAnchorMs }
+										: {}),
+								}),
+							),
+						),
 					)
 				: refusalCard(onNavigate),
 		);
@@ -505,6 +566,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		);
 	}
 
+	let lastLocation: { pathname: string; searchStr: string } | undefined;
 	let bootstrap = initialState;
 	const root = createRootRoute({
 		component: Shell,
@@ -515,14 +577,39 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		createRoute({
 			getParentRoute: () => root,
 			path: entry.path,
-			shouldReload: entry.path === '/me' ? ({ cause }) => cause !== 'stay' : true,
+			validateSearch: (search: Record<string, unknown>) => validateRouteSearch(entry.path, search),
+			shouldReload: ({ cause, location }) => {
+				if (cause !== 'stay') return true;
+				if (entry.path === '/me') return false;
+
+				const before = lastLocation;
+				if (
+					!before ||
+					before.pathname !== location.pathname ||
+					before.searchStr === location.searchStr
+				)
+					return true;
+				const key =
+					entry.path === '/organization-admin' ? 'tab' : entry.path === '/machines' ? 'view' : null;
+				if (!key) return true;
+				const previous = new URLSearchParams(before.searchStr);
+				const next = new URLSearchParams(location.searchStr);
+				previous.delete(key);
+				next.delete(key);
+				return previous.toString() !== next.toString();
+			},
 			loader: async ({ location: destination, abortController }): Promise<SignedInRouteAnswer> => {
 				if (disposed || session?.store.isActive() === false) return { kind: 'refused' };
 				const first = bootstrap;
 				bootstrap = undefined;
 				if (!first && entry.id === undefined)
 					preloadRouteChunks(entry.path === '/approvals/$requestId' ? '/approvals' : entry.path);
-				if (first && correspondsTo(first, destination.pathname, entry.id)) return first;
+				if (first && correspondsTo(first, destination.pathname, entry.id)) {
+					await initialCode;
+					return disposed || abortController.signal.aborted || session?.store.isActive() === false
+						? { kind: 'refused' }
+						: first;
+				}
 				const href = destination.pathname + destination.searchStr;
 				const generation = session?.store.getSnapshot().sessionGeneration ?? 0;
 				const key = signInQueryKey(generation, signedInRouteContextPath, { href });
@@ -571,10 +658,37 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		caseSensitive: true,
 		trailingSlash: 'preserve',
 	});
+	router.subscribe('onBeforeNavigate', cancelWarmup);
 	router.subscribe('onResolved', () => {
+		lastLocation = router.state.location;
 		if (typeof document === 'undefined') return;
 		const match = router.state.matches.at(-1);
 		document.title = routes.find((entry) => entry.path === match?.routeId)?.title ?? 'Switchboard';
+		if (
+			scheduled ||
+			typeof window === 'undefined' ||
+			!window.requestIdleCallback ||
+			!window.cancelIdleCallback ||
+			!canWarm() ||
+			match?.status !== 'success' ||
+			signedInRouteAnswerSchema.safeParse(match.loaderData).data?.kind !== 'signed-in-app'
+		)
+			return;
+		scheduled = true;
+		// Only warm the small Workspaces entry, without Boards or the editor.
+		if (match.routeId === '/organization-admin') return;
+		const sibling = '/organization-admin';
+		document.addEventListener('visibilitychange', cancelWarmup);
+		idleId = window.requestIdleCallback((deadline) => {
+			cancelWarmup();
+			if (
+				canWarm() &&
+				deadline.timeRemaining() > 0 &&
+				queryClient.isFetching() === 0 &&
+				(!navigator.userActivation || navigator.userActivation.hasBeenActive)
+			)
+				void coreRoutePreloaders[sibling].preload().catch(() => undefined);
+		});
 	});
 	const navItems = extraRoutes.flatMap((item): NavItem[] =>
 		item.nav === undefined

@@ -215,7 +215,12 @@ it.each([
 			},
 		);
 		expect(browserWindow).toEqual({
-			__switchboardPrebootWebToken: { organizationId, promise },
+			__switchboardPrebootPersonLink: {
+				organizationId,
+				tokenResponsePromise: promise,
+				socketAttemptPromise: expect.anything(),
+				abort: expect.any(Function),
+			},
 		});
 		expect(response.headers.get('content-security-policy')?.split('; ')).toContain(
 			`script-src 'nonce-${nonce}'`,

@@ -1,12 +1,12 @@
 import { z } from 'zod';
 
-import { personLinkCalls } from '#sign-in-core/person-link/person-link-calls';
+import { browserCodecs } from '#sign-in-core/person-link/browser-person-link-codecs';
 
 export const pendingStepUpSchema = z
 	.strictObject({
 		personId: z.string().min(1).optional(),
 		freshStepUpRequested: z.boolean().optional(),
-		call: z.string().refine((call) => Object.hasOwn(personLinkCalls, call)),
+		call: z.string().refine((call) => Object.hasOwn(browserCodecs, call)),
 		operationId: z.uuidv7(),
 		payloadDigest: z.string().regex(/^[a-f0-9]{64}$/u),
 		actionLabel: z.string(),

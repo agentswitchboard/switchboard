@@ -1,11 +1,6 @@
 import {
 	Badge,
 	Button,
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
-	DropdownMenuTrigger,
 	IconTooltip,
 	SearchInput,
 	Skeleton,
@@ -13,6 +8,13 @@ import {
 	TabsList,
 	TabsTrigger,
 } from '@agent-collaboration/switchboard-ui';
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
+	DropdownMenuTrigger,
+} from '@agent-collaboration/switchboard-ui/ui/deferred-dropdown-menu';
 import { cn } from 'cn';
 import {
 	CheckCircle2Icon,

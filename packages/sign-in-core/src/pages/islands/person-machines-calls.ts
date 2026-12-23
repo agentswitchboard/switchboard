@@ -11,6 +11,7 @@ import type {
 import { toOrganizationMachineSummary } from '#sign-in-core/person-link/person-machine-wire';
 
 import type { OrganizationAdminLink, ConfirmSecondFactor } from './organization-admin-calls';
+import { PersonLinkQueryFailure } from './person-link-query-factories';
 
 interface MachineClient {
 	readonly link: OrganizationAdminLink;
@@ -66,7 +67,8 @@ export async function loadOrganizationMachinesPage({
 			default:
 				return result satisfies never;
 		}
-	} catch {
+	} catch (error) {
+		if (error instanceof PersonLinkQueryFailure) throw error;
 		return unavailable;
 	}
 }
@@ -103,7 +105,8 @@ export async function loadMachinesKnownWorkspaces({
 						: [],
 				)
 			: [];
-	} catch {
+	} catch (error) {
+		if (error instanceof PersonLinkQueryFailure) throw error;
 		return [];
 	}
 }

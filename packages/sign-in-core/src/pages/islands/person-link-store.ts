@@ -24,6 +24,7 @@ import {
 	retainedWriteKey,
 	semanticParams,
 	createQueryLink,
+	evictProtectedReads,
 	createSignedInQueryClient,
 } from './person-link-query-factories';
 
@@ -42,6 +43,8 @@ export interface PersonLinkStore {
 	) => Promise<string | undefined>;
 	readonly preconnect: () => void;
 	readonly link: OrganizationAdminLink;
+	/** Checked transport for Query functions that already own their cache entry. */
+	readonly checked: OrganizationAdminLink;
 	readonly call: OrganizationAdminLink['call'];
 	readonly sendOnce: OrganizationAdminLink['sendOnce'];
 	readonly queryClient: QueryClient;
@@ -164,6 +167,8 @@ export function createPersonLinkStore(props: {
 	function requestStepUp(input: StepUpRequest): Promise<boolean> {
 		const { generation } = input;
 		if (!isActive() || generation < 1) return Promise.resolve(false);
+		if (input.request)
+			evictProtectedReads(queryClient, snapshot, input.request, 'secondFactorRequired');
 		const existing = pending.get(generation);
 		if (existing) return existing.result;
 		if (generation <= renewedThrough) return Promise.resolve(true);
@@ -316,6 +321,7 @@ export function createPersonLinkStore(props: {
 		takeFreshStepUpRequest,
 		preconnect: transport.preconnect,
 		link,
+		checked: link.checked,
 		call: link.call,
 		sendOnce: link.sendOnce,
 		queryClient,

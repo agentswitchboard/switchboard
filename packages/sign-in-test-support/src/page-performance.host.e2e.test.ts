@@ -178,8 +178,19 @@ function expectStructuralPerformance(
 	expect.soft(metrics.duplicateJsRequestCount, `${route} duplicate JS requests`).toBe(0);
 	expect.soft(metrics.firstContentfulPaintMs, `${route} first paint`).not.toBeNull();
 	expect.soft(metrics.timeToUsefulInteractionMs, `${route} useful interaction`).not.toBeNull();
-	if (route === '/approvals' || route === '/machines')
-		expect.soft(metrics.jsRequestCount).toBeLessThanOrEqual(55);
+	if (route !== signedOutRoute) {
+		expect.soft(metrics.jsRequestCount, route).toBeLessThanOrEqual(52);
+		expect.soft(metrics.jsDecodedBytes, route).toBeLessThanOrEqual(820_000);
+	}
+	if (
+		(route === '/approvals' || route === '/organization-admin' || route === '/machines') &&
+		metrics.wsMintStartOffsetMs !== null &&
+		metrics.shellMountedMs !== null
+	) {
+		expect
+			.soft(metrics.wsMintStartOffsetMs, `${host} ${route} preboot mint before shell`)
+			.toBeLessThan(metrics.shellMountedMs);
+	}
 	expect.soft(metrics.jsDecodedBytes, `${route} decoded JS bytes`).toBeGreaterThan(0);
 	const getSessionCount = expect.soft(metrics.getSessionCount, `${route} get-session requests`);
 	if (route === '/organization-admin') getSessionCount.toBe(0);
@@ -312,8 +323,23 @@ it.skipIf(selectedHost === 'node')(
 										routes: [{ route: '/approvals', sample }],
 									});
 									expectStructuralPerformance('cloudflare', { route: '/approvals', sample });
-									if (sample.kind === 'measured')
+									if (sample.kind === 'measured') {
 										expect(sample.metrics.largestContentfulPaintMs).not.toBeNull();
+										expect
+											.soft(sample.metrics.wsDialStartOffsetMs, 'mobile-wan ws dial before shell')
+											.not.toBeNull();
+										expect
+											.soft(sample.metrics.shellMountedMs, 'mobile-wan shell mount')
+											.not.toBeNull();
+										if (
+											sample.metrics.wsDialStartOffsetMs !== null &&
+											sample.metrics.shellMountedMs !== null
+										) {
+											expect
+												.soft(sample.metrics.wsDialStartOffsetMs, 'mobile-wan ws dial before shell')
+												.toBeLessThan(sample.metrics.shellMountedMs);
+										}
+									}
 								},
 								() => browser.close(),
 							);

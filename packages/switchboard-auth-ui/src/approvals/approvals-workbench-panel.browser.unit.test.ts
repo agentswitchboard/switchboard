@@ -166,6 +166,7 @@ it('keeps the implicit single card through grace but removes its row immediately
 	await page.viewport(1440, 900);
 	mountSessionJoins(false);
 	expect(shown()).toEqual(['first', 'second']);
+	await expect.element(page.getByRole('button', { name: 'Approve join' })).toBeVisible();
 	const card = element('[data-sb-approval-card="first"]');
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
 	try {
@@ -223,13 +224,14 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(context.textContent).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
 	checkWidth();
 	await userEvent.click(page.getByRole('tab', { name: 'Decided 1' }));
-	expect(shown()).toEqual(['past']);
+	await expect.poll(() => shown()).toEqual(['past']);
 	const past = element('[data-sb-approval-card="past"]');
 	expect(past.innerText.match(/Declined/gu)).toHaveLength(1);
 	expect(past.querySelector('[role="status"]')).toBeNull();
 	await userEvent.click(page.getByRole('tab', { name: 'All 10' }));
-	expect(shown()).toHaveLength(10);
+	await expect.poll(() => shown()).toHaveLength(10);
 	await userEvent.click(page.getByRole('tab', { name: 'Waiting 9' }));
+	await expect.poll(() => shown()).toHaveLength(9);
 	const search = page.getByRole('searchbox', { name: 'Search approvals' });
 	await userEvent.fill(search, 'Batch 3');
 	expect(shown()).toEqual(['row-3']);
@@ -300,7 +302,7 @@ it('keeps waiting rows and reports unavailable history on Decided', async (): Pr
 		[...document.querySelectorAll('[role="tab"]')].map((tab: Element): string => tab.textContent),
 	).toEqual(['Waiting 9', 'Decided', 'All']);
 	await userEvent.click(page.getByRole('tab', { name: 'Decided', exact: true }));
-	expect(shown()).toEqual([]);
+	await expect.poll(() => shown()).toEqual([]);
 	expect(document.querySelector('[data-approvals-reader-header]')).toBeNull();
 	await expect
 		.element(page.getByText('Approval history could not be loaded right now.'))
@@ -443,7 +445,7 @@ it('fills the phone queue and preserves banner state through reader navigation',
 	await userEvent.click(page.getByRole('button', { name: 'Show waiting approvals' }));
 	await userEvent.click(page.getByRole('tab', { name: 'All 10' }));
 	await userEvent.fill(page.getByRole('searchbox', { name: 'Search approvals' }), 'publish');
-	expect(shown()).toEqual(['first', 'past']);
+	await expect.poll(() => shown()).toEqual(['first', 'past']);
 	const list = element('[data-wb-pane="list"]');
 	const grid = element('[data-sb-workbench-grid]');
 	expect(grid.contains(element('[data-wb-phone-banner]'))).toBe(true);

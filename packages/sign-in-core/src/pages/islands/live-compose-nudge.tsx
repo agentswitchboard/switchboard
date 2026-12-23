@@ -1,3 +1,4 @@
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { Button, Skeleton, toast } from '@agent-collaboration/switchboard-ui';
 import {
 	createComposeDraft,
@@ -21,7 +22,6 @@ import type {
 } from '@agent-collaboration/switchboard-ui/composer';
 import { XIcon } from 'lucide-react';
 import {
-	lazy,
 	createContext,
 	useContext,
 	useState,
@@ -47,7 +47,7 @@ async function loadComposer(): Promise<{ default: typeof FloatingNudgeComposer }
 	void module.prefetchMarkdownComposer().catch(() => undefined);
 	return { default: loadedComposer };
 }
-const LazyFloatingNudgeComposer = lazy(loadComposer);
+const LazyFloatingNudgeComposer = lazyChunk(loadComposer);
 
 export function prefetchFloatingComposer(): void {
 	if (!loadedComposer) void loadComposer().catch(() => undefined);
@@ -99,13 +99,15 @@ function DraftComposer(props: FloatingNudgeComposerProps): ReactElement {
 	const [LoadedComposer] = useState(() => loadedComposer);
 	if (LoadedComposer) return <LoadedComposer {...props} />;
 	return (
-		<Suspense
-			fallback={
-				<FloatingComposerLoadingShell target={props.draft.target} onDiscard={props.onDiscard} />
-			}
-		>
-			<LazyFloatingNudgeComposer {...props} />
-		</Suspense>
+		<ChunkErrorBoundary onRetry={LazyFloatingNudgeComposer.retry}>
+			<Suspense
+				fallback={
+					<FloatingComposerLoadingShell target={props.draft.target} onDiscard={props.onDiscard} />
+				}
+			>
+				<LazyFloatingNudgeComposer {...props} />
+			</Suspense>
+		</ChunkErrorBoundary>
 	);
 }
 

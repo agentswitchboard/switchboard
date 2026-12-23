@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import * as React from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -8,6 +10,7 @@ import {
 	type PublishedAgentLocation,
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
+	organizationId,
 	allowDeclineId,
 	allowOptionId,
 	approvalId,
@@ -32,6 +35,9 @@ import {
 import { decisionOutcomeWords } from '#sign-in-core/pages/islands/live-approvals-view';
 import { maxPersonApprovalPages } from '#sign-in-core/pages/islands/person-approvals-calls';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
+
+import { LiveApprovalsView } from './live-approvals-view';
+import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
 
 useLiveApprovalsRoot();
 
@@ -93,6 +99,9 @@ it('accepts a decision while history is held, before the post-decision read', as
 		},
 	});
 	await renderLiveApprovals({ ports: central.ports });
+	expect(central.calls.map((sent) => sent.body['filter'])).toEqual(['waiting']);
+	expect(central.sessionCalls).toHaveLength(1);
+	await click(pageButton('All'));
 	expect(central.calls.at(-1)?.body['filter']).toBe('all');
 	const allow = cardButton(allowDeclineId, 'Allow');
 	expect(allow?.disabled).toBe(false);
@@ -127,6 +136,7 @@ it.each(['refusal', 'disconnect'])(
 						: { kind: 'close' },
 		});
 		await renderLiveApprovals({ ports: central.ports });
+		await click(pageButton('All'));
 		expect(statusWords()).toBe('Older approval history could not be loaded right now.');
 		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
 		await click(cardButton(allowDeclineId, 'Allow'));
@@ -154,7 +164,8 @@ it('shows machine logins in Waiting and reports only Central requests to the she
 	);
 	expect(card(endedAllowDeclineId)).toBeNull();
 	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
-	await click(pageButton('Decided 1'));
+	await click(pageButton('Decided'));
+	expect(pageButton('Decided 1')).toBeDefined();
 	expect(card(endedAllowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
 	expect(card(endedAllowDeclineId)?.querySelector('time')?.dateTime).toBe(
 		timedOutAllowDecline.window.deadline,
@@ -217,7 +228,8 @@ it('says more waiting requests remain when the waiting listing stops with centra
 	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')?.textContent?.trim()).toBe(
 		'Showing the newest waiting approvals; more waiting requests are available.',
 	);
-	await click(pageButton('Decided 1'));
+	await click(pageButton('Decided'));
+	expect(pageButton('Decided 1')).toBeDefined();
 	expect(card(endedAllowDeclineId)).not.toBeNull();
 	expect(statusWords()).toBe('');
 	expect(waitingCounts.at(-1)).toBe(1);
@@ -393,6 +405,10 @@ it('keeps the pending login above a compact loading row until approvals arrive',
 		held.resolve({ kind: 'answer', body: { kind: 'page', items: [], next: null } });
 	});
 	expect(document.querySelector('[aria-label="Loading approvals"]')).toBeNull();
+	expect(central.calls.map(({ call, body }) => [call, body['filter']])).toEqual([
+		['listPersonApprovals', 'waiting'],
+	]);
+	await click(pageButton('All'));
 	expect(central.calls.map(({ call }) => call)).toEqual([
 		'listPersonApprovals',
 		'listPersonApprovals',
@@ -423,7 +439,8 @@ it('withholds empty copy while loading and shows zero counts after a successful 
 	expect(document.body.textContent).toContain('Nothing is waiting on you.');
 	expect(document.body.textContent).toContain('Agent tool requests and questions');
 	expect(pageButton('Waiting 0')).toBeDefined();
-	await click(pageButton('Decided 0'));
+	await click(pageButton('Decided'));
+	expect(pageButton('Decided 0')).toBeDefined();
 	expect(document.body.textContent).toContain('No decided approvals yet.');
 	await click(pageButton('All 0'));
 	expect(document.body.textContent).toContain('No approvals yet.');
@@ -478,6 +495,8 @@ it('omits Decided and All totals when only provider history has more pages', asy
 
 	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
 
+	expect(historyPages).toBe(0);
+	await click(pageButton('Decided'));
 	expect(historyPages).toBe(maxPersonApprovalPages);
 	expect(statusWords()).toBe('');
 	expect(Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent)).toEqual([
@@ -503,6 +522,32 @@ it('keeps partial counts when the session listing is unavailable', async () => {
 	expect(
 		Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent?.trim()),
 	).toEqual(['Waiting 1+', 'Decided', 'All']);
+});
+
+it('hides waiting and focused approvals when Refresh fails after a successful read', async () => {
+	let failRefresh = false;
+	const central = standInCentral({
+		views: [waitingAllowDecline, providerApprovalView],
+		list: () => (failRefresh ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined),
+		read: () => (failRefresh ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined),
+	});
+	await renderLiveApprovals({
+		ports: central.ports,
+		focusedApprovalId: approvalId,
+		pendingLogins: [],
+	});
+	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+	expect(cardButton(approvalId, 'Allow once')?.disabled).toBe(false);
+
+	failRefresh = true;
+	await click(pageButton('Refresh'));
+
+	expect(statusWords()).toBe('Approvals are unavailable right now. Refresh to try again.');
+	expectUnavailableQueue();
+	expect(card(allowDeclineId)).toBeNull();
+	expect(card(approvalId)).toBeNull();
+	expect(document.querySelector('[data-approval-row]')).toBeNull();
+	expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
 });
 
 it('says approvals are unavailable when central does not answer, and Refresh loads them', async () => {
@@ -534,7 +579,8 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 		expect(card(allowDeclineId)).not.toBeNull();
 	});
 	expect(statusWords()).toBe('');
-	// The failed load stopped at its first listing; Refresh lists waiting, then all.
+	expect(listings).toBe(2);
+	await click(pageButton('All'));
 	expect(listings).toBe(3);
 	expect(pageButton('Waiting 1')).toBeDefined();
 	// With no machine login waiting, `/approvals` shows no machine-login card at all.
@@ -629,6 +675,8 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 	expect(pageButton('Reset')).toBeUndefined();
 	expect(card(approvalId)).not.toBeNull();
 	await setFilter('decided');
+	expect(central.calls.slice(sent).map((item) => item.body['filter'])).toEqual(['all']);
+	const afterHistory = central.calls.length;
 	expect(read()?.selection?.itemId).toBe(endedAllowDeclineId);
 	await setFilter('all');
 	expect(document.querySelectorAll('[data-approval-row]')).toHaveLength(4);
@@ -660,7 +708,7 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 			.querySelector('[data-approval-row][aria-pressed="true"]')
 			?.getAttribute('data-approval-row'),
 	).toBe(allowDeclineId);
-	expect(central.calls).toHaveLength(sent);
+	expect(central.calls).toHaveLength(afterHistory);
 });
 
 it('D150 keeps provider titles local before and after selecting the approval', async () => {
@@ -862,4 +910,51 @@ it('reserves ten distinct workspace slots ahead of a full queue', async () => {
 		).size,
 	).toBe(10);
 	expect(visibleItems.slice(10).every((item) => item.itemKind === 'approval')).toBe(true);
+});
+
+it('renders a warm Waiting row on the first commit and requests history only on demand', async () => {
+	const central = standInCentral({
+		views: [waitingAllowDecline, timedOutAllowDecline],
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	const view = React.createElement(
+		PersonLinkStoreProvider,
+		{ value: store },
+		React.createElement(LiveApprovalsView, {
+			organizationId,
+			organizationName: 'Research',
+			personLink: central.ports,
+			pendingLogins: [],
+		}),
+	);
+	try {
+		await React.act(async () => root.render(view));
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+		await React.act(async () => root.render(null));
+		await React.act(async () => {
+			flushSync(() => root.render(view));
+			expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+			expect(container.querySelector('[aria-label="Loading approvals"]')).toBeNull();
+		});
+		expect(central.calls.map((sent) => sent.body['filter'])).toEqual(['waiting']);
+		expect(central.sessionCalls).toHaveLength(1);
+		await click(pageButton('Decided'));
+		expect(card(endedAllowDeclineId)).not.toBeNull();
+		await click(pageButton('Waiting 1'));
+		await click(pageButton('Decided 1'));
+		expect(central.calls.map((sent) => sent.body['filter'])).toEqual(['waiting', 'all']);
+	} finally {
+		await React.act(async () => root.unmount());
+		store.close();
+		container.remove();
+	}
 });

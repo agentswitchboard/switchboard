@@ -215,7 +215,7 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 });
 
 describe('SwitchboardShell primitive', () => {
-	it('supports navigation and account menu sign-out with data-sb-frame marker', () => {
+	it('supports navigation and account menu sign-out with data-sb-frame marker', async () => {
 		const onSelectRoute = vi.fn();
 		const onSignOut = vi.fn();
 
@@ -242,8 +242,11 @@ describe('SwitchboardShell primitive', () => {
 		fireEvent.click(rail.getByRole('button', { name: 'Workspaces' }));
 		expect(onSelectRoute).toHaveBeenCalledWith('workspaces');
 
-		fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
-		fireEvent.click(screen.getByText('Sign out'));
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+			await vi.dynamicImportSettled();
+		});
+		fireEvent.click(await screen.findByText('Sign out'));
 		expect(onSignOut).toHaveBeenCalledOnce();
 	});
 

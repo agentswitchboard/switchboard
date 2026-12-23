@@ -1,6 +1,7 @@
 /// <reference lib="es2024.promise" />
 // @vitest-environment jsdom
-import * as approvals from '@agent-collaboration/switchboard-auth-ui/approvals';
+import * as approvals from '@agent-collaboration/switchboard-auth-ui/approval-workbench';
+import { notifyManager, defaultScheduler } from '@tanstack/react-query';
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +26,7 @@ import * as focusPanel from './focused-approval-panel';
 let root: Root;
 
 beforeEach(() => {
+	notifyManager.setScheduler(queueMicrotask);
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	document.body.replaceChildren();
 	const container = document.createElement('div');
@@ -36,6 +38,7 @@ afterEach(async () => {
 	await React.act(async (): Promise<void> => {
 		root.unmount();
 	});
+	notifyManager.setScheduler(defaultScheduler);
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -131,6 +134,9 @@ async function renderInbox(
 				...(sessionJoinApprovalPort === undefined ? {} : { sessionJoinApprovalPort }),
 			}),
 		);
+	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
 	});
 }
 

@@ -190,7 +190,29 @@ it.each(['me', 'people', 'approvals', 'organization-admin', 'machines'] as const
 			if (source === undefined) throw new Error('Missing embedded asset ' + path);
 			return total + encoder.encode(source).byteLength;
 		}, 0);
-		expect(bytes).toBeLessThanOrEqual(975_000);
+		expect(
+			[...paths].filter((path) =>
+				/^\/assets\/(?:dropdown-menu|drawer|provider-question-card|session-join-approval-card)-/u.test(
+					path,
+				),
+			),
+		).toEqual([]);
+		expect(bytes).toBeLessThanOrEqual(820_000);
+		expect(paths.size).toBeLessThan(50);
+		if (route === 'approvals') {
+			for (const marker of [
+				'workspaceManager',
+				'ticketSigningKeyStaged',
+				'managerApproved',
+				'directEnrollment',
+				'threadArchived',
+				'stagedKeyAlreadyExists',
+				'machineAllowanceChanged',
+			]) {
+				expect(assetsContaining(paths, marker), marker).toEqual([]);
+				expect(assetsContaining(reachable, marker).length, marker).toBeGreaterThan(0);
+			}
+		}
 	},
 );
 
@@ -281,9 +303,10 @@ it.each([...Object.values(signInRouteEntryPaths), signInPagesIslandPath])(
 	},
 );
 
-it('only loads the refusal view and compose sender on demand', () => {
+it('keeps the refusal view eager and the compose sender on demand', () => {
 	const initial = closure(signedInEntry, 'static');
-	for (const marker of ['This page is unavailable', 'You can’t nudge agents in this workspace.']) {
+	expect(assetsContaining(initial, 'This page is unavailable')).toHaveLength(1);
+	for (const marker of ['You can’t nudge agents in this workspace.']) {
 		expect(assetsContaining(reachable, marker).length).toBeGreaterThan(0);
 		expect(assetsContaining(initial, marker)).toEqual([]);
 	}

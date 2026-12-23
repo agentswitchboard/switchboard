@@ -1,3 +1,5 @@
+import { isQuestionNumberSpelling } from './question-number';
+export { isQuestionNumberSpelling };
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
@@ -54,16 +56,6 @@ const BOOLEAN_CHOICES: readonly QuestionChoiceButton[] = [
 	{ value: 'true', label: 'Yes' },
 	{ value: 'false', label: 'No' },
 ];
-
-/** Central's `QuestionNumber` spelling: optional `-`, no leading zero, optional fraction, no `-0`. */
-const questionNumberSpelling = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/u;
-const maxQuestionNumberLength = 40;
-
-export function isQuestionNumberSpelling(value: string): boolean {
-	return (
-		value.length <= maxQuestionNumberLength && value !== '-0' && questionNumberSpelling.test(value)
-	);
-}
 
 function assertNever(value: never): never {
 	throw new Error(`Unhandled provider question variant: ${JSON.stringify(value)}`);

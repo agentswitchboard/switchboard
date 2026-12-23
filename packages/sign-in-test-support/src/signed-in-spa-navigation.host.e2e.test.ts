@@ -205,7 +205,9 @@ async function openSecurity({ page, harness, central }: Journey): Promise<void> 
 	expect(response?.headers()['content-security-policy']?.split('; ')).toContain(
 		"connect-src 'self' " + central.webSocketOrigin,
 	);
-	expect(await response?.text()).not.toContain('__switchboardPrebootWebToken');
+	const html = await response?.text();
+	expect(html).not.toContain('__switchboardPrebootWebToken');
+	expect(html).not.toContain('__switchboardPrebootPersonLink');
 	await page.locator(frame + ' [data-sb-view="security"]').waitFor();
 }
 
@@ -577,6 +579,7 @@ for (const host of selectedHosts) {
 					);
 					expect(html).not.toContain('signed-in-app-island');
 					expect(html).not.toContain('__switchboardPrebootWebToken');
+					expect(html).not.toContain('__switchboardPrebootPersonLink');
 					if (path !== '/device')
 						expect(response?.headers()['content-security-policy']?.split('; ')).toContain(
 							path === '/sign-in'

@@ -221,7 +221,7 @@ it('hands the island the authenticated viewer and places pre-boot before the isl
 		['', fixedNonce],
 		['module', fixedNonce],
 	]);
-	expect(scripts[0]?.textContent).toContain('__switchboardPrebootWebToken');
+	expect(scripts[0]?.textContent).toContain('__switchboardPrebootPersonLink');
 	expect(scripts[1]?.textContent).toContain('mountSignInIslands(document)');
 	expect(page.querySelector('noscript')?.textContent).toBe('Enable JavaScript to use Switchboard.');
 });

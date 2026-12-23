@@ -31,10 +31,7 @@ import {
 	type DeferredTaskMemory,
 } from '#sign-in-core/pages/islands/agent-surface/deferred-agent-surface';
 import { AgentLocationProvider } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
-import {
-	mintBrowserUuidV7,
-	openBrowserPersonLink,
-} from '#sign-in-core/pages/islands/browser-person-link';
+import { mintBrowserUuidV7 } from '#sign-in-core/pages/islands/browser-person-link';
 import {
 	browserLocalStorage,
 	LiveComposeNudgeHost,
@@ -44,6 +41,7 @@ import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { personLinkCallPorts } from './browser-person-link-ports';
 import {
 	createPagePublication,
 	usePagePublication,
@@ -78,23 +76,7 @@ function lazyComposeSender(
 	};
 }
 
-export const signedInPersonLink: PersonLinkCallPorts = {
-	nextId: mintBrowserUuidV7,
-	openPersonLink: (organizationId) =>
-		openBrowserPersonLink({
-			organizationId,
-			ports: {
-				WebSocket,
-				fetch: (input, init) => fetch(input, { ...init, redirect: 'manual' }),
-				consumePrebootTokenResponse: (id) => {
-					const preboot = window['__switchboardPrebootWebToken'];
-					if (preboot?.organizationId !== id) return undefined;
-					delete window['__switchboardPrebootWebToken'];
-					return preboot.promise;
-				},
-			},
-		}),
-};
+export const signedInPersonLink: PersonLinkCallPorts = personLinkCallPorts;
 
 function routeForPage(page: SignedInNavigationState['page']): SwitchboardDestination {
 	switch (page) {

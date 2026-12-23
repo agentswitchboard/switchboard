@@ -4,12 +4,13 @@ import type {
 	KnownWorkspaceSummary,
 	WorkspaceMemberCandidateLookup,
 } from '@agent-collaboration/switchboard-auth-ui';
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { useRouter } from '@tanstack/react-router';
 import {
-	lazy,
 	useMemo,
+	useContext,
 	useState,
 	useRef,
 	useSyncExternalStore,
@@ -58,6 +59,7 @@ import {
 	PersonLinkStoreProvider,
 	usePersonLinkStore,
 } from './person-link-store';
+import { RouteSearch } from './signed-in-route-search';
 const viewerSessionSchema = z.object({
 	user: z.object({ id: z.string().min(1) }).optional(),
 });
@@ -78,7 +80,7 @@ export async function loadViewerPersonId(
 	}
 }
 
-const LazyOrganizationAdmin = lazy(async () => {
+const LazyOrganizationAdmin = lazyChunk(async () => {
 	const [{ OrganizationAdmin }, { verifySecondFactor }, { confirmBrowserPasskey }] =
 		await Promise.all([
 			import('#sign-in-core/pages/islands/organization-admin'),
@@ -260,7 +262,13 @@ function WorkspaceRoute(props: {
 		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
 	);
 	// Boards & Inbox is a multi-pane Workbench that uses the full width; Manage keeps the column.
-	const [activeSubTab, setActiveSubTab] = useState<WorkspacesSubTab>(initialSubTab);
+	const routeSearch = useContext(RouteSearch);
+	const [localTab, setActiveSubTab] = useState<WorkspacesSubTab>(initialSubTab);
+	const activeSubTab = routeSearch
+		? routeSearch.tab === 'manage'
+			? 'manage'
+			: 'boards'
+		: localTab;
 
 	const handleWorkspacesChanged = useCallback(
 		(
@@ -292,9 +300,10 @@ function WorkspaceRoute(props: {
 
 	const store = usePersonLinkStore();
 	const { redirectToSigningKeys } = props;
-	const legacySigningKeys =
-		typeof window !== 'undefined' &&
-		new URLSearchParams(window.location.search).get('tab') === 'signing-keys';
+	const legacySigningKeys = routeSearch
+		? routeSearch.tab === 'signing-keys'
+		: typeof window !== 'undefined' &&
+			new URLSearchParams(window.location.search).get('tab') === 'signing-keys';
 	const subscribeBoards = useCallback(
 		(notify: () => void) => {
 			const unsubscribe = directory.subscribe(notify);
@@ -304,11 +313,17 @@ function WorkspaceRoute(props: {
 				return unsubscribe;
 			}
 			if (initialDraft && readCreateWorkspaceDraftFromSearch(window.location.search) !== null) {
-				window.history.replaceState(
-					window.history.state,
-					'',
-					buildCleanedCreateWorkspaceUrl(window.location),
-				);
+				if (routeSearch)
+					routeSearch.replace({
+						createWorkspace: undefined,
+						createWorkspaceDescription: undefined,
+					});
+				else
+					window.history.replaceState(
+						window.history.state,
+						'',
+						buildCleanedCreateWorkspaceUrl(window.location),
+					);
 			}
 			if (activeSubTab !== 'boards' || boardWorkspaces !== null || !store) return unsubscribe;
 			let active = true;
@@ -347,6 +362,7 @@ function WorkspaceRoute(props: {
 			owner,
 			handleWorkspacesChanged,
 			initialDraft,
+			routeSearch,
 			directory,
 			legacySigningKeys,
 			redirectToSigningKeys,
@@ -357,15 +373,20 @@ function WorkspaceRoute(props: {
 		directory.getSnapshot,
 		directory.getSnapshot,
 	);
-	const handleSubTabChange = useCallback((tab: WorkspacesSubTab): void => {
-		setActiveSubTab(tab);
-		if (tab === 'manage') setManageOpened(true);
-		window.history.replaceState(
-			window.history.state,
-			'',
-			urlWithWorkspacesSubTab(window.location, tab),
-		);
-	}, []);
+	const handleSubTabChange = useCallback(
+		(tab: WorkspacesSubTab): void => {
+			if (routeSearch) routeSearch.replace({ tab: tab === 'boards' ? undefined : tab });
+			else setActiveSubTab(tab);
+			if (tab === 'manage') setManageOpened(true);
+			if (routeSearch) return;
+			window.history.replaceState(
+				window.history.state,
+				'',
+				urlWithWorkspacesSubTab(window.location, tab),
+			);
+		},
+		[routeSearch],
+	);
 
 	const lookupAddMemberCandidate = useCallback(
 		(email: string): Promise<WorkspaceMemberCandidateLookup> =>
@@ -373,35 +394,40 @@ function WorkspaceRoute(props: {
 		[state.organizationId],
 	);
 
-	const admin = manageOpened ? (
-		<Suspense fallback={<ManageLoading />}>
-			<LazyOrganizationAdmin
-				machines={props.machines}
-				organizationId={state.organizationId}
-				organizationName={state.organizationName}
-				{...(state.viewerPersonId === undefined ? {} : { viewerPersonId: state.viewerPersonId })}
-				operationId={state.operationId}
-				showPeopleLink={state.showPeopleLink && state.navigation === undefined}
-				// The shell supplies the visible page title and the tabs supply its accessible heading.
-				pageTitleFromHost={state.navigation !== undefined}
-				createDraft={{
-					open: createSheetOpen,
-					name: workspaceName,
-					description: workspaceDescription,
-					onOpenChange: setCreateSheetOpen,
-					onNameChange: setWorkspaceName,
-					onDescriptionChange: setWorkspaceDescription,
-				}}
-				onWorkspacesChanged={handleWorkspacesChanged}
-				canJoinWorkspacesAsOwner={owner}
-				lookupAddMemberCandidate={lookupAddMemberCandidate}
-			/>
-		</Suspense>
-	) : (
-		<div id="status" role="status" className="sr-only">
-			{directoryStatus}
-		</div>
-	);
+	const admin =
+		manageOpened || activeSubTab === 'manage' ? (
+			<ChunkErrorBoundary onRetry={LazyOrganizationAdmin.retry}>
+				<Suspense fallback={<ManageLoading />}>
+					<LazyOrganizationAdmin
+						machines={props.machines}
+						organizationId={state.organizationId}
+						organizationName={state.organizationName}
+						{...(state.viewerPersonId === undefined
+							? {}
+							: { viewerPersonId: state.viewerPersonId })}
+						operationId={state.operationId}
+						showPeopleLink={state.showPeopleLink && state.navigation === undefined}
+						// The shell supplies the visible page title and the tabs supply its accessible heading.
+						pageTitleFromHost={state.navigation !== undefined}
+						createDraft={{
+							open: createSheetOpen,
+							name: workspaceName,
+							description: workspaceDescription,
+							onOpenChange: setCreateSheetOpen,
+							onNameChange: setWorkspaceName,
+							onDescriptionChange: setWorkspaceDescription,
+						}}
+						onWorkspacesChanged={handleWorkspacesChanged}
+						canJoinWorkspacesAsOwner={owner}
+						lookupAddMemberCandidate={lookupAddMemberCandidate}
+					/>
+				</Suspense>
+			</ChunkErrorBoundary>
+		) : (
+			<div id="status" role="status" className="sr-only">
+				{directoryStatus}
+			</div>
+		);
 	if (legacySigningKeys) return <></>;
 	return state.navigation === undefined ? (
 		<CeremonyFrame wide>{admin}</CeremonyFrame>
@@ -430,7 +456,8 @@ function WorkspaceRoute(props: {
 			) : null}
 			<AgentBoardsActive.Provider value={activeSubTab === 'boards'}>
 				<OrganizationWorkspacesTabs
-					initialTab={initialSubTab}
+					initialTab={activeSubTab}
+					activeTab={activeSubTab}
 					topbarSlot={tabSlot}
 					manage={admin}
 					organizationId={state.organizationId}

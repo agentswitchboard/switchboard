@@ -1,12 +1,12 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
-import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
-} from '@agent-collaboration/switchboard-ui/ui/dropdown-menu';
+} from '@agent-collaboration/switchboard-ui/ui/deferred-dropdown-menu';
+import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import {
 	CheckIcon,
 	ChevronDownIcon,

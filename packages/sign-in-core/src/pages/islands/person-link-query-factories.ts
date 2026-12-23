@@ -312,11 +312,107 @@ export function retainedWriteKey(
 	}
 }
 
+class RefusedAnswer<Name extends PersonLinkCallName> extends PersonLinkQueryFailure<unknown> {
+	constructor(
+		readonly call: Name,
+		readonly outcome: Answered<Name>,
+		reason: unknown,
+	) {
+		super({ kind: 'call-refused', reason });
+	}
+}
+
+function matchesCall<Name extends PersonLinkCallName>(
+	error: unknown,
+	call: Name,
+): error is RefusedAnswer<Name> {
+	return error instanceof RefusedAnswer && error.call === call;
+}
+
+function protectedResource({ body }: OrganizationAdminCall<PersonLinkCallName>): object {
+	return Object.fromEntries(
+		Object.entries(body).filter(
+			([field, value]) =>
+				value !== null &&
+				['workspaceId', 'threadId', 'requestId', 'approvalId', 'filter', 'operation'].includes(
+					field,
+				),
+		),
+	);
+}
+function rejectsAuthority(reason: string): boolean {
+	return reason === 'authorityLapsed' || reason === 'sessionProofNotAccepted';
+}
+export function evictProtectedReads(
+	client: QueryClient,
+	scope: Scope,
+	request: OrganizationAdminCall<PersonLinkCallName>,
+	reason: string,
+): void {
+	const namespace = ['central', scope.sessionGeneration, scope.organizationId];
+	const all = rejectsAuthority(reason);
+	if (!all && reason !== 'notPermitted' && reason !== 'secondFactorRequired') return;
+	const { call } = request;
+	const key = all ? namespace : [...namespace, call, protectedResource(request)];
+	const cache = client.getQueryCache();
+	for (const query of cache.findAll({ queryKey: key })) {
+		// Removing the live fetch cancels its retryer and replaces the typed refusal
+		// with CancelledError for every joined reader. Erase data before notifying
+		// observers, then retire the entry when its rejection has been delivered.
+		if (query.state.fetchStatus === 'fetching' && query.queryKey[3] === call) {
+			query.setState({ data: undefined, dataUpdatedAt: 0 });
+			const unsubscribe = cache.subscribe((event) => {
+				if (event.query !== query) return;
+				if (event.type === 'removed') {
+					unsubscribe();
+					return;
+				}
+				if (event.type !== 'updated' || event.query.state.fetchStatus !== 'idle') return;
+				unsubscribe();
+				if (query.state.status === 'error' && !query.getObserversCount()) cache.remove(query);
+			});
+		} else {
+			query.setState({
+				data: undefined,
+				dataUpdatedAt: 0,
+				status: 'error',
+				error: new PersonLinkQueryFailure({ kind: 'unavailable' }),
+			});
+			cache.remove(query);
+		}
+	}
+}
+
 // Apply Query at the call boundary so pagination, visibility and the existing UI
 // outcome mappings stay with the domain clients. Only successful replies enter the cache.
-export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink {
+export function createQueryLink(
+	input: QueryLinkOptions,
+): OrganizationAdminLink & { readonly checked: OrganizationAdminLink } {
 	const { transport, scope, queryClient } = input;
+	// The transport drains replies in order. A page already queued at refusal
+	// must not publish under the authority that was just lost.
+	interface PendingRead {
+		readonly call: PersonLinkCallName;
+		readonly resource: string;
+		revoked: boolean;
+	}
+	const pendingReads = new Set<PendingRead>();
+	function refuse(request: OrganizationAdminCall<PersonLinkCallName>, reason: string): void {
+		if (!rejectsAuthority(reason) && reason !== 'notPermitted' && reason !== 'secondFactorRequired')
+			return;
+		const resource = hashKey([protectedResource(request)]);
+		for (const pending of pendingReads) {
+			if (
+				rejectsAuthority(reason) ||
+				(pending.call === request.call && pending.resource === resource)
+			)
+				pending.revoked = true;
+		}
+		evictProtectedReads(queryClient, scope, request, reason);
+	}
+
 	async function execute<Name extends PersonLinkCallName>(
+		cached: boolean,
 		request: OrganizationAdminCall<Name>,
 		send: (call: OrganizationAdminCall<Name>) => Promise<OrganizationAdminCallOutcome<Name>>,
 	): Promise<OrganizationAdminCallOutcome<Name>> {
@@ -341,12 +437,25 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 				outgoing = { call, body: { ...outgoing.body, operationId: restored } };
 			}
 		}
-		let original: OrganizationAdminCallOutcome<Name> | undefined;
+
 		async function run(): Promise<Answered<Name>> {
 			if (mutation && !startedOnline) throw new PersonLinkQueryFailure({ kind: 'unavailable' });
-			const outcome = await send(outgoing);
+			const pending: PendingRead = {
+				call,
+				resource: hashKey([protectedResource(request)]),
+				revoked: false,
+			};
+			if (!mutation) pendingReads.add(pending);
+			let outcome: OrganizationAdminCallOutcome<Name>;
+			try {
+				outcome = await send(outgoing);
+			} finally {
+				pendingReads.delete(pending);
+			}
+			if (pending.revoked) throw new PersonLinkQueryFailure({ kind: 'unavailable' });
 			if (!input.isActive()) throw new PersonLinkQueryFailure({ kind: 'signed-out' });
-			original = outcome;
+			if (outcome.kind === 'signed-out') queryClient.clear();
+			if (outcome.kind === 'link-refused') refuse(request, outcome.reason.kind);
 			const needsStepUp =
 				outcome.kind === 'answered' &&
 				'result' in outcome.answer &&
@@ -369,12 +478,9 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 			switch (outcome.kind) {
 				case 'answered': {
 					const answer = outcome.answer;
-					if (
-						'result' in answer &&
-						answer.result === 'refused' &&
-						call !== readOrganizationChangeRecords
-					) {
-						throw new PersonLinkQueryFailure({ kind: 'call-refused', reason: answer.reason });
+					if ('result' in answer && answer.result === 'refused') {
+						refuse(request, answer.reason.kind);
+						throw new RefusedAnswer(call, outcome, answer.reason);
 					}
 					return outcome;
 				}
@@ -389,10 +495,9 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 		}
 		try {
 			if (mutation) {
-				const result = await queryClient
-					.getMutationCache()
-					.build(queryClient, mutation(scope, run))
-					.execute();
+				const result = !cached
+					? await run()
+					: await queryClient.getMutationCache().build(queryClient, mutation(scope, run)).execute();
 				if (!input.isActive()) return { kind: 'signed-out' };
 				// Leave outstanding readers to drain. The domain clients refresh their
 				// affected lists after a write and retain terminal decisions over older pages.
@@ -407,12 +512,14 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 				});
 				return result;
 			}
+			if (!cached) return await run();
 			const read = reads[call];
 			if (!read) throw new Error('Missing query for ' + call);
 			return await queryClient.fetchQuery(read(scope, body, run));
 		} catch (error) {
 			if (!input.isActive()) return { kind: 'signed-out' };
-			if (original) return original;
+			if (!cached) throw error;
+			if (matchesCall(error, call)) return error.outcome;
 			if (error instanceof PersonLinkQueryFailure) {
 				const detail: PersonLinkQueryError<unknown> = error.detail;
 				switch (detail.kind) {
@@ -430,11 +537,16 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 			return { kind: 'unavailable' };
 		}
 	}
-	return {
-		...transport,
-		call: (request, confirm, shouldContinue) =>
-			execute(request, (current) => transport.call(current, confirm, shouldContinue)),
-		sendOnce: (request, shouldContinue, onGeneration) =>
-			execute(request, (current) => transport.sendOnce(current, shouldContinue, onGeneration)),
-	};
+	function adapter(cached: boolean): OrganizationAdminLink {
+		return {
+			...transport,
+			call: (request, confirm, shouldContinue) =>
+				execute(cached, request, (current) => transport.call(current, confirm, shouldContinue)),
+			sendOnce: (request, shouldContinue, onGeneration) =>
+				execute(cached, request, (current) =>
+					transport.sendOnce(current, shouldContinue, onGeneration),
+				),
+		};
+	}
+	return { ...adapter(true), checked: adapter(false) };
 }

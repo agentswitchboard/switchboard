@@ -4,6 +4,7 @@
  * by production code.
  */
 import type { PendingMachineLoginRow } from '@agent-collaboration/switchboard-auth-ui/approvals';
+import { notifyManager, defaultScheduler } from '@tanstack/react-query';
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
@@ -310,6 +311,7 @@ let root: Root | null = null;
 /** A fresh root per test in the calling file, unmounted after it. */
 export function useLiveApprovalsRoot(): void {
 	beforeEach(() => {
+		notifyManager.setScheduler(queueMicrotask);
 		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 		host = document.createElement('div');
 		document.body.append(host);
@@ -317,6 +319,7 @@ export function useLiveApprovalsRoot(): void {
 	});
 	afterEach(async () => {
 		await unmountLiveApprovals();
+		notifyManager.setScheduler(defaultScheduler);
 		host?.remove();
 		host = null;
 		vi.unstubAllGlobals();
@@ -335,7 +338,13 @@ function LocationReader(props: {
 }): null {
 	const read = useCurrentAgentLocation();
 	const { capture } = props;
-	React.useLayoutEffect(() => capture(read), [capture, read]);
+	React.useImperativeHandle(
+		(current: (() => PublishedAgentLocation | null) | null) => {
+			if (current) capture(current);
+		},
+		() => read,
+		[read],
+	);
 	return null;
 }
 
@@ -382,6 +391,9 @@ export async function renderLiveApprovals(props: {
 				}),
 			),
 		);
+	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
 	});
 }
 

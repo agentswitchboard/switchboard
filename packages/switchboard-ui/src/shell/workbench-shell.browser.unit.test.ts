@@ -5,7 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent, type Locator } from 'vitest/browser';
 
 import type { WorkbenchPaneSplit } from './workbench-layout-store';
-import { WorkbenchShell, type WorkbenchShellProps } from './workbench-shell';
+import {
+	InspectorSheetLoadingFallback,
+	WorkbenchShell,
+	type WorkbenchShellProps,
+} from './workbench-shell';
 
 const FULL_VIEWPORT = { width: 1280, height: 800 } as const;
 const MEDIUM_VIEWPORT = { width: 900, height: 800 } as const;
@@ -204,6 +208,57 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(paneWidth('reader')).toBeGreaterThan(paneWidth('list'));
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 	});
+
+	it.each([
+		{ tier: 'phone', viewport: PHONE_VIEWPORT },
+		{ tier: 'medium', viewport: MEDIUM_VIEWPORT },
+	] as const)(
+		'keeps the loading inspector outside main and on screen at $tier width',
+		async ({ tier, viewport }) => {
+			await page.viewport(viewport.width, viewport.height);
+			const onClose = vi.fn<() => void>();
+			mountInBrowser(
+				createElement(
+					'main',
+					{ 'data-sb-main': '' },
+					shell({ hasSelection: true, inspectorLabel: 'Context' }),
+					createElement(InspectorSheetLoadingFallback, {
+						tier,
+						inspectorLabel: 'Context',
+						onClose,
+					}),
+				),
+			);
+
+			const main = requireElement('main[data-sb-main]');
+			const dialog = page.getByRole('dialog', { name: 'Context' });
+			await expect.element(dialog).toBeVisible();
+			await expect.element(dialog).toHaveAttribute('aria-busy', 'true');
+			await expect.element(dialog.getByRole('status')).toHaveTextContent('Loading Context…');
+			expect(grid().dataset['sbWorkbenchTier']).toBe(tier);
+			expect(main.contains(dialog.element())).toBe(false);
+			expect(
+				[...main.querySelectorAll('*')].filter(
+					(element) => getComputedStyle(element).position === 'fixed',
+				),
+			).toHaveLength(0);
+
+			const rect = dialog.element().getBoundingClientRect();
+			expect(rect.width).toBeGreaterThan(0);
+			expect(rect.height).toBeGreaterThan(0);
+			expect(rect.top).toBeGreaterThanOrEqual(0);
+			expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
+			expect(rect.left).toBeGreaterThanOrEqual(0);
+			expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
+			if (tier === 'phone')
+				expect(Math.abs(rect.bottom - window.innerHeight)).toBeLessThanOrEqual(1);
+			else expect(Math.abs(rect.right - window.innerWidth)).toBeLessThanOrEqual(1);
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+
+			await userEvent.click(dialog.getByRole('button', { name: 'Close' }));
+			expect(onClose).toHaveBeenCalledOnce();
+		},
+	);
 
 	it('docks list and reader at medium width and opens the inspector as a right drawer', async () => {
 		await page.viewport(MEDIUM_VIEWPORT.width, MEDIUM_VIEWPORT.height);

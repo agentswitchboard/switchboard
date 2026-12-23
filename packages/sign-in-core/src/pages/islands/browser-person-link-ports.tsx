@@ -1,29 +1,24 @@
 import {
 	mintBrowserUuidV7,
 	openBrowserPersonLink,
+	type PrebootPersonLink,
 } from '#sign-in-core/pages/islands/browser-person-link';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
 declare global {
 	interface Window {
-		__switchboardPrebootWebToken?: {
-			readonly organizationId: string;
-			readonly promise: Promise<Response>;
-		};
+		__switchboardPrebootPersonLink?: PrebootPersonLink;
 	}
 }
-
-function consumePrebootTokenResponse(organizationId: string): Promise<Response> | undefined {
-	const preboot = window.__switchboardPrebootWebToken;
-	if (preboot?.organizationId !== organizationId) return undefined;
-	delete window.__switchboardPrebootWebToken;
-	return preboot.promise;
+function consumePreboot(): PrebootPersonLink | undefined {
+	const handoff = window['__switchboardPrebootPersonLink'];
+	delete window['__switchboardPrebootPersonLink'];
+	return handoff;
 }
-
 export function hasPrebootTokenForOrganization(organizationId: string): boolean {
 	return (
 		typeof window !== 'undefined' &&
-		window.__switchboardPrebootWebToken?.organizationId === organizationId
+		window['__switchboardPrebootPersonLink']?.organizationId === organizationId
 	);
 }
 
@@ -32,9 +27,9 @@ export const personLinkCallPorts: PersonLinkCallPorts = {
 		openBrowserPersonLink({
 			organizationId,
 			ports: {
-				fetch: (input, init) => fetch(input, init),
+				fetch: (input, init) => fetch(input, { ...init, redirect: 'manual' }),
 				WebSocket,
-				consumePrebootTokenResponse,
+				consumePreboot,
 			},
 		}),
 	nextId: mintBrowserUuidV7,

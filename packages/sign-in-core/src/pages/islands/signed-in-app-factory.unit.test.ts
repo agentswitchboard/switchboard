@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { useComposeNudge } from './live-compose-nudge';
+import { useComposeNudge, prefetchFloatingComposer } from './live-compose-nudge';
 import { LiveSwitchboardShell } from './live-switchboard-shell';
 import { signedInAppStateSchema, type SignedInAppState } from './sign-in-island-state';
 import { createSignedInApp } from './signed-in-app-factory';
@@ -53,6 +53,7 @@ function ReplyButton(): ReactElement {
 		'button',
 		{
 			id: 'open-board-draft',
+			onPointerEnter: prefetchFloatingComposer,
 			onClick: () =>
 				composer?.openComposer({
 					target: {
@@ -215,7 +216,7 @@ it('keeps the first request anchor when two SPA loaders share an in-flight appro
 	}
 });
 
-it('warms Boards and the editor on navigation intent without preauthorizing a refused visit', async () => {
+it('warms Boards on navigation intent and the editor only on reply intent without preauthorizing a refused visit', async () => {
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	vi.stubGlobal('scrollTo', vi.fn());
 	const admission = vi.fn(async () => Response.json({ kind: 'refused' }, { status: 403 }));
@@ -240,13 +241,20 @@ it('warms Boards and the editor on navigation intent without preauthorizing a re
 		await vi.waitFor(
 			() => {
 				expect(routeProbe.boards).toHaveBeenCalledOnce();
-				expect(routeProbe.editor).toHaveBeenCalledOnce();
+				expect(routeProbe.editor).not.toHaveBeenCalled();
 			},
 			{ timeout: 5_000 },
 		);
-		await routeProbe.editor.mock.calls[0]?.[0];
+
 		const reply = document.querySelector<HTMLButtonElement>('#open-board-draft');
 		if (!reply) throw new Error('Missing draft trigger');
+		await act(async () => {
+			reply.dispatchEvent(new Event('pointerover', { bubbles: true }));
+			await vi.dynamicImportSettled();
+		});
+		await vi.dynamicImportSettled();
+		await vi.waitFor(() => expect(routeProbe.editor).toHaveBeenCalledOnce());
+		await routeProbe.editor.mock.calls[0]?.[0];
 		await act(async () => {
 			flushSync(() => reply.click());
 			const editor = document.querySelector(
@@ -346,6 +354,32 @@ it.each([
 		ready.resolve();
 		await act(async () => root.unmount());
 		routeProbe.render.mockReset();
+		app.dispose();
+		history.destroy();
+	}
+});
+
+it('cancels the one idle warm-up on visibility loss without route admission', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	vi.stubGlobal('scrollTo', vi.fn());
+	const schedule = vi.fn(() => 37);
+	const cancel = vi.fn();
+	vi.stubGlobal('requestIdleCallback', schedule);
+	vi.stubGlobal('cancelIdleCallback', cancel);
+	vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+	const admission = vi.fn();
+	vi.stubGlobal('fetch', admission);
+	const history = createMemoryHistory({ initialEntries: ['/approvals'] });
+	const app = createSignedInApp({ initialState, history });
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		await act(async () => root.render(createElement(RouterProvider, { router: app.router })));
+		await vi.waitFor(() => expect(schedule).toHaveBeenCalledOnce());
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(cancel).toHaveBeenCalledExactlyOnceWith(37);
+		expect(admission).not.toHaveBeenCalled();
+	} finally {
+		await act(async () => root.unmount());
 		app.dispose();
 		history.destroy();
 	}

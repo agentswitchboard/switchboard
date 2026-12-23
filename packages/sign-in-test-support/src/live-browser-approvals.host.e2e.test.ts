@@ -481,7 +481,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				subprotocols: ['switchboard.v1', 'bearer.<token>'],
 				bearerClaims: { token_profile: 'person-ws-web', organization_id: organizationId },
 			});
-			// Waiting cards appear before history settles. Wait for the complete load before counting frames.
+			// Wait for both initial lists. History stays idle until a status tab requests it.
 			await proof.page
 				.getByRole('button', { name: 'Refresh', exact: true, disabled: false })
 				.first()
@@ -503,11 +503,6 @@ async function proveInbox(host: SignInHost): Promise<void> {
 						after: null,
 						limit: 100,
 					},
-				},
-				{
-					call: 'listPersonApprovals',
-					target: organizationId,
-					body: { filter: 'all', limit: 100 },
 				},
 			];
 			expect(central.calls.map(({ call, target, body }) => ({ call, target, body }))).toEqual(
@@ -539,7 +534,8 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			await proof.page
 				.locator(`[data-sb-approval-card="${questionId}"][data-sb-approval-status="decided"]`)
 				.waitFor();
-			await inbox.getByRole('tab', { name: 'All 3' }).click();
+			await inbox.getByRole('tab', { name: 'All', exact: true }).click();
+			await inbox.getByRole('tab', { name: 'All 3', selected: true }).waitFor();
 			expect(await inbox.locator('[data-sb-approval-status="waiting"]').count()).toBe(0);
 			expect(await inbox.locator('[data-sb-approval-status="decided"]').count()).toBe(3);
 
@@ -571,6 +567,11 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			const afterLoad = central.calls
 				.slice(loadCalls.length)
 				.map(({ call, body }) => ({ call, body }));
+			expect(central.calls.at(-1)).toMatchObject({
+				call: 'listPersonApprovals',
+				target: organizationId,
+				body: { filter: 'all', limit: 100 },
+			});
 			expect(afterLoad.map(({ call }) => call)).toEqual([
 				'decidePersonApproval',
 				'readPersonApproval',
@@ -578,6 +579,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				'readPersonApproval',
 				'decidePersonApproval',
 				'readPersonApproval',
+				'listPersonApprovals',
 			]);
 			for (const requestId of [allowDeclineId, approvalId, questionId])
 				expect(central.view(requestId)?.state.kind).toBe('ended');
@@ -617,6 +619,8 @@ it.each(hosts)('keeps waiting requests when history fails on %s', async (host) =
 	await withApprovalsBrowser(host, 'history-failure', async ({ proof, harness }) => {
 		const { page } = proof;
 		await page.goto(`${harness.issuer}/approvals`);
+		await page.getByRole('tab', { name: 'Waiting 3', selected: true }).waitFor();
+		await page.getByRole('tab', { name: 'All', exact: true }).click();
 		await page
 			.locator('[data-sb-live-approvals-status]')
 			.getByText(/Older approval history could not be loaded/u)

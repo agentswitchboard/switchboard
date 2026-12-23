@@ -1,5 +1,10 @@
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
-import { personLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
+import {
+	centralPersonLinkUrl,
+	isDialablePersonLinkUrl,
+	personLinkSubprotocols,
+	personLinkTokenPath,
+} from '#sign-in-core/contracts/person-link-mint';
 import { isSignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
 import { signInRouteBundleKey } from '#sign-in-core/contracts/sign-in-route-bundles';
 import {
@@ -122,14 +127,52 @@ function personLinkPrebootOrganization(state: SignInIslandState): string | undef
 	return undefined;
 }
 
-function personLinkPrebootScript(organizationId: string): string {
-	const path = JSON.stringify(personLinkTokenPath({ organizationId, client: 'web' })).replaceAll(
-		'<',
-		'\\u003c',
-	);
-	const serializedId = JSON.stringify(organizationId).replaceAll('<', '\\u003c');
-	// Attach a rejection handler while the module graph loads. The consumer still awaits the original promise.
-	return `<script>if(globalThis.fetch){const p=window.performance,m=n=>typeof p==='object'&&typeof p.mark==='function'&&p.mark('sb:preboot-token-'+n);m('start');const t=fetch(${path},{method:"POST",redirect:"manual",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});t.finally(()=>m('end')).catch(()=>{});window.__switchboardPrebootWebToken={organizationId:${serializedId},promise:t}}</script>`;
+export function personLinkPrebootScript(
+	organizationId: string,
+	centralWebSocketOrigin: string,
+): string {
+	const url = centralPersonLinkUrl({ centralWebSocketOrigin, organizationId, client: 'web' });
+	if (!isDialablePersonLinkUrl({ url, organizationId, client: 'web' })) return '';
+	const settings = JSON.stringify({
+		organizationId,
+		url,
+		path: personLinkTokenPath({ organizationId, client: 'web' }),
+		protocols: personLinkSubprotocols(''),
+	}).replaceAll('<', '\\u003c');
+	// The deadline owns the socket until the consumer synchronously replaces the
+	// buffering listeners. Keep the original response readable for schema validation.
+	return `<script>if(globalThis.fetch){
+ const {organizationId,url,path,protocols}=${settings};
+ const mark=name=>globalThis.performance?.mark?.('sb:'+name);
+ mark('preboot-token-start');
+ const tokenResponsePromise=fetch(path,{method:'POST',redirect:'manual',credentials:'same-origin',headers:{'content-type':'application/json'},body:'{}'});
+ let socket,timer,aborted=false;
+ const events=[];
+ const buffer=event=>{if(event.type==='open')mark('ws-open');events.push(event)};
+ const release=()=>{
+   window.removeEventListener?.('pagehide',abort);
+   if(timer!==undefined)clearTimeout(timer);
+   if(socket)for(const name of ['message','open','close'])socket.removeEventListener(name,buffer);
+   if(window.__switchboardPrebootPersonLink===handoff)delete window.__switchboardPrebootPersonLink;
+ };
+ const abort=()=>{if(aborted)return;aborted=true;release();socket?.close(1000)};
+ const socketAttemptPromise=tokenResponsePromise.finally(()=>mark('preboot-token-end')).then(async response=>{
+   if(response.status!==200)return 'invalid-answer';
+   const answer=await response.clone().json();
+   if(!answer||Object.keys(answer).length!==2||answer.url!==url||typeof answer.token!=='string'||!answer.token)return 'invalid-answer';
+   if(aborted)return null;
+   try{
+     mark('ws-dial-start');
+     socket=new WebSocket(url,[protocols[0],protocols[1]+answer.token]);
+     for(const name of ['message','open','close'])socket.addEventListener(name,buffer);
+     return {socket,take:()=>{release();return aborted?null:events}};
+   }catch{return 'dial-failed'}
+ }).catch(()=>'invalid-answer');
+ const handoff={organizationId,tokenResponsePromise,socketAttemptPromise,abort};
+ window.__switchboardPrebootPersonLink=handoff;
+ window.addEventListener?.('pagehide',abort,{once:true});
+ if(globalThis.setTimeout)timer=setTimeout(abort,15000);
+}</script>`;
 }
 
 export function escapeHtml(value: string): string {
@@ -224,7 +267,7 @@ export function pageDocument(props: {
 	if (centralWebSocketOrigin !== null && organizationId !== undefined) {
 		const httpOrigin = centralWebSocketOrigin.replace(/^ws/u, 'http');
 		preconnect = `<link rel="preconnect" href="${escapeHtml(httpOrigin)}" crossorigin />`;
-		preboot = personLinkPrebootScript(organizationId);
+		preboot = personLinkPrebootScript(organizationId, centralWebSocketOrigin);
 	}
 	const allScripts = `${preboot}${pageIslandScript(entryPath)}${props.scripts ?? ''}`.replaceAll(
 		'<script',
