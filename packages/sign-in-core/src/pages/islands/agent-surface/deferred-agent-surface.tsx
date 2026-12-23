@@ -2,7 +2,6 @@ import {
 	createAgentSurfacePlacementStore,
 	type AgentSurfacePlacement,
 } from '@agent-collaboration/switchboard-genui/agent-surface-placement';
-/** @jsxImportSource react */
 import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { useWorkbenchTier, type WorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import {

@@ -178,6 +178,25 @@ it('discards labels and ignores a late machine reply after switching organizatio
 	);
 });
 
+it('hides session approvals when Refresh fails after a successful read', async () => {
+	let failRefresh = false;
+	const central = standInCentral({
+		views: [],
+		sessionApproval: () => (failRefresh ? { kind: 'close' } : admissionListing()),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(cardButton(admissionApproval.approvalId, 'Approve admission')?.disabled).toBe(false);
+
+	failRefresh = true;
+	await click(pageButton('Refresh'));
+
+	expect(central.sessionCalls).toHaveLength(2);
+	expect(statusWords()).toBe('Session approvals are unavailable right now. Refresh to try again.');
+	expect(card(admissionApproval.approvalId)).toBeNull();
+	expect(document.querySelector('[data-approval-row]')).toBeNull();
+	expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
+});
+
 it('retries a failed continuation, appends new cards and keeps the settled decision', async () => {
 	const held = Promise.withResolvers<ScriptedReply>();
 	let pages = 0;

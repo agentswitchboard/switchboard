@@ -24,7 +24,8 @@ interface BufferedDial {
 export interface PrebootPersonLink {
 	readonly organizationId: string;
 	readonly tokenResponsePromise: Promise<Response>;
-	readonly socketAttemptPromise: Promise<BufferedDial | 'dial-failed' | null>;
+	/** Only a validated answer whose preboot attempt was aborted resolves to null. */
+	readonly socketAttemptPromise: Promise<BufferedDial | 'dial-failed' | 'invalid-answer' | null>;
 	readonly abort: () => void;
 }
 export interface BrowserPersonLinkPorts {
@@ -111,11 +112,11 @@ async function mintAndDial(
 	}
 	let attempt: BufferedDial | undefined;
 	if (handoff) {
-		if (buffered === 'dial-failed') {
+		if (buffered === null || buffered === 'dial-failed') {
 			handoff.abort();
 			return { kind: 'link-not-opened' };
 		}
-		if (!buffered || buffered.socket.url !== answer.url) {
+		if (buffered === 'invalid-answer' || !buffered || buffered.socket.url !== answer.url) {
 			handoff.abort();
 			return { kind: 'settled', connection: { kind: 'not-opened' } };
 		}

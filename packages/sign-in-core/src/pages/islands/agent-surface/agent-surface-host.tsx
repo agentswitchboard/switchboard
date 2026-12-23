@@ -15,7 +15,6 @@ import {
 	type AgentTaskMemory,
 	type TaskWriteOutcome,
 } from '@agent-collaboration/switchboard-genui';
-/** @jsxImportSource react */
 import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import {
 	Button,

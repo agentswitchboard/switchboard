@@ -453,7 +453,7 @@ it('a socket central closes 4104 in the same turn it opens still delivers the cl
 	expect(connection.isOpen()).toBe(false);
 });
 
-function startPreboot(response: Response): {
+function startPreboot(response: Response | Promise<Response>): {
 	readonly page: EventTarget & { __switchboardPrebootPersonLink?: PrebootPersonLink };
 	readonly mark: ReturnType<typeof vi.fn>;
 	readonly attempt: PrebootPersonLink;
@@ -484,8 +484,13 @@ function startPreboot(response: Response): {
 	const attempt = page['__switchboardPrebootPersonLink'];
 	if (!attempt) throw new Error('No preboot handoff');
 	const { ports, mints } = scriptedPorts([minted('recovered')]);
+	const consumePreboot = (): PrebootPersonLink | undefined => {
+		const handoff = page['__switchboardPrebootPersonLink'];
+		delete page['__switchboardPrebootPersonLink'];
+		return handoff;
+	};
 	const adopt = (): ReturnType<typeof openBrowserPersonLink> =>
-		openBrowserPersonLink({ organizationId, ports: { ...ports, consumePreboot: () => attempt } });
+		openBrowserPersonLink({ organizationId, ports: { ...ports, consumePreboot } });
 	return { page, mark, attempt, adopt, mints, expire: () => expire?.() };
 }
 
@@ -513,6 +518,25 @@ it.each([true, false])('adopts a preboot socket exactly once (early open %s)', a
 	expect(ScriptedWebSocket.constructed).toHaveLength(1);
 	expect(mints).toEqual([]);
 });
+it('recovers once when the preboot deadline expires after adoption but before mint resolves', async () => {
+	const token = Promise.withResolvers<Response>();
+	const { adopt, expire, mints, attempt, page } = startPreboot(token.promise);
+	const opening = adopt();
+	expect(page['__switchboardPrebootPersonLink']).toBeUndefined();
+	expire();
+	token.resolve(minted('expired'));
+
+	expect(await attempt.socketAttemptPromise).toBeNull();
+	const replacement = await socketNumber(0);
+	expect(replacement.protocols).toEqual(['switchboard.v1', 'bearer.recovered']);
+	replacement.open();
+	const connection = await opening;
+	expect(connection.kind).toBe('open');
+	expect(mints.map((mint) => mint.init.body)).toEqual(['{"previousAttempt":"not-opened"}']);
+	expect(ScriptedWebSocket.constructed).toHaveLength(1);
+	if (connection.kind === 'open') connection.close();
+});
+
 it('recovers a closed early dial with one replacement mint', async () => {
 	const { adopt, mints } = startPreboot(minted('boot'));
 	const first = await socketNumber(0);

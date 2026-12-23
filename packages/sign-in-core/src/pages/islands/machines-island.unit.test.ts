@@ -439,6 +439,32 @@ it('starts both queries before the first reply, preserves socket order and toler
 	expect(document.querySelector('[data-machine-badges]')?.textContent).not.toContain('gen 1');
 });
 
+it('hides machine rows when Refresh fails after a successful read', async () => {
+	let failedCall: 'listOrganizationMachines' | 'listOrganizationWorkspaces' | undefined;
+	const central = scriptedCentral({
+		reply: ({ call }) => {
+			if (call === failedCall) return { kind: 'refuse', reason: { kind: 'centralFault' } };
+			return { kind: 'answer', body: call === 'listOrganizationWorkspaces' ? catalog : first };
+		},
+	});
+	await mount(central);
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+	expect(document.querySelector('button[aria-label="Design"]')).not.toBeNull();
+
+	failedCall = 'listOrganizationMachines';
+	await click('Refresh');
+
+	expect(document.body.textContent).toContain('Machines could not be loaded right now. Try again.');
+	expect(document.querySelector('[data-machine-row]')).toBeNull();
+	expect(readLocation()?.visibleItems).toEqual([]);
+	expect(central.sent.filter((sent) => sent.call === 'listOrganizationMachines')).toHaveLength(2);
+
+	failedCall = 'listOrganizationWorkspaces';
+	await click('Retry');
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+	expect(document.querySelector('button[aria-label="Design"]')).toBeNull();
+});
+
 it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }] as const)(
 	'removes previously visible machine rows after a $kind refresh',
 	async (reason) => {

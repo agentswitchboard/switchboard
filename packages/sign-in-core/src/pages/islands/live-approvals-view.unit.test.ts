@@ -524,6 +524,32 @@ it('keeps partial counts when the session listing is unavailable', async () => {
 	).toEqual(['Waiting 1+', 'Decided', 'All']);
 });
 
+it('hides waiting and focused approvals when Refresh fails after a successful read', async () => {
+	let failRefresh = false;
+	const central = standInCentral({
+		views: [waitingAllowDecline, providerApprovalView],
+		list: () => (failRefresh ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined),
+		read: () => (failRefresh ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined),
+	});
+	await renderLiveApprovals({
+		ports: central.ports,
+		focusedApprovalId: approvalId,
+		pendingLogins: [],
+	});
+	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+	expect(cardButton(approvalId, 'Allow once')?.disabled).toBe(false);
+
+	failRefresh = true;
+	await click(pageButton('Refresh'));
+
+	expect(statusWords()).toBe('Approvals are unavailable right now. Refresh to try again.');
+	expectUnavailableQueue();
+	expect(card(allowDeclineId)).toBeNull();
+	expect(card(approvalId)).toBeNull();
+	expect(document.querySelector('[data-approval-row]')).toBeNull();
+	expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+});
+
 it('says approvals are unavailable when central does not answer, and Refresh loads them', async () => {
 	// Arrange: the first listing's link closes; later ones answer.
 	let listings = 0;

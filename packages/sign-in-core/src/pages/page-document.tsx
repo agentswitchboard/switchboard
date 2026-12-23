@@ -157,16 +157,17 @@ export function personLinkPrebootScript(
  };
  const abort=()=>{if(aborted)return;aborted=true;release();socket?.close(1000)};
  const socketAttemptPromise=tokenResponsePromise.finally(()=>mark('preboot-token-end')).then(async response=>{
-   if(response.status!==200||aborted)return null;
+   if(response.status!==200)return 'invalid-answer';
    const answer=await response.clone().json();
-   if(aborted||!answer||Object.keys(answer).length!==2||answer.url!==url||typeof answer.token!=='string'||!answer.token)return null;
+   if(!answer||Object.keys(answer).length!==2||answer.url!==url||typeof answer.token!=='string'||!answer.token)return 'invalid-answer';
+   if(aborted)return null;
    try{
      mark('ws-dial-start');
      socket=new WebSocket(url,[protocols[0],protocols[1]+answer.token]);
      for(const name of ['message','open','close'])socket.addEventListener(name,buffer);
      return {socket,take:()=>{release();return aborted?null:events}};
    }catch{return 'dial-failed'}
- }).catch(()=>null);
+ }).catch(()=>'invalid-answer');
  const handoff={organizationId,tokenResponsePromise,socketAttemptPromise,abort};
  window.__switchboardPrebootPersonLink=handoff;
  window.addEventListener?.('pagehide',abort,{once:true});

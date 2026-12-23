@@ -3,7 +3,6 @@ import {
 	type PasskeyListItem,
 	type TotpStatus,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
-/** @jsxImportSource react */
 import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { Alert, AlertDescription, toast } from '@agent-collaboration/switchboard-ui';
 import {
