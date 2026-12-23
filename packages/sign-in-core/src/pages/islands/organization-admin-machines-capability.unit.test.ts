@@ -51,6 +51,9 @@ async function mount(central: ScriptedCentral, onOpenMachines?: () => void): Pro
 			}),
 		),
 	);
+	await act(async () => {
+		await vi.dynamicImportSettled();
+	});
 }
 
 function button(label: string): HTMLButtonElement {

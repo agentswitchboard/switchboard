@@ -1,3 +1,4 @@
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { useWorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import {
@@ -7,7 +8,7 @@ import {
 	TabsTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { InboxIcon, SlidersHorizontalIcon } from 'lucide-react';
-import { lazy, useState, Suspense, type ReactNode, type ReactElement } from 'react';
+import { startTransition, useState, Suspense, type ReactNode, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
@@ -63,7 +64,7 @@ async function loadBoards(): Promise<{ default: BoardsTab }> {
 	loadedBoards = boards.WorkspaceBoardsTab;
 	return { default: loadedBoards };
 }
-const LazyWorkspaceBoardsTab = lazy(loadBoards);
+const LazyWorkspaceBoardsTab = lazyChunk(loadBoards);
 export async function prefetchWorkspaceBoards(): Promise<void> {
 	if (!loadedBoards) await loadBoards();
 }
@@ -72,9 +73,11 @@ function BoardsContent(props: Parameters<BoardsTab>[0]): ReactElement {
 	const [LoadedBoards] = useState(() => loadedBoards);
 	if (LoadedBoards) return <LoadedBoards {...props} />;
 	return (
-		<Suspense fallback={<BoardsLoading />}>
-			<LazyWorkspaceBoardsTab {...props} />
-		</Suspense>
+		<ChunkErrorBoundary onRetry={LazyWorkspaceBoardsTab.retry}>
+			<Suspense fallback={<BoardsLoading />}>
+				<LazyWorkspaceBoardsTab {...props} />
+			</Suspense>
+		</ChunkErrorBoundary>
 	);
 }
 
@@ -96,6 +99,7 @@ function BoardsLoading(): ReactElement {
  * switching back and forth.
  */
 export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(props: {
+	readonly activeTab?: WorkspacesSubTab | ExtraTabId;
 	readonly initialTab: WorkspacesSubTab | ExtraTabId;
 	readonly manage: ReactNode;
 	readonly topbarSlot?: HTMLElement | null;
@@ -108,7 +112,8 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	readonly onTabChange?: (tab: WorkspacesSubTab | ExtraTabId) => void;
 }): ReactElement {
 	const extraTabs = props.extraTabs ?? [];
-	const [tab, setTab] = useState<WorkspacesSubTab | ExtraTabId>(props.initialTab);
+	const [localTab, setTab] = useState<WorkspacesSubTab | ExtraTabId>(props.initialTab);
+	const tab = props.activeTab ?? localTab;
 	const [boardsOpened, setBoardsOpened] = useState(props.initialTab === 'boards');
 
 	function knownTab(value: unknown): WorkspacesSubTab | ExtraTabId | null {
@@ -148,9 +153,13 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 			onValueChange={(value): void => {
 				const next = knownTab(value);
 				if (next === null) return;
-				setTab(next);
-				if (next === 'boards') setBoardsOpened(true);
-				props.onTabChange?.(next);
+				const selectTab = (): void => {
+					setTab(next);
+					if (next === 'boards') setBoardsOpened(true);
+					props.onTabChange?.(next);
+				};
+				if (next === 'boards' && loadedBoards === null) startTransition(selectTab);
+				else selectTab();
 			}}
 		>
 			{inShell ? (
@@ -175,7 +184,7 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 				</div>
 			)}
 			<TabsContent value="boards" keepMounted data-workspaces-boards="">
-				{boardsOpened ? (
+				{boardsOpened || tab === 'boards' ? (
 					<BoardsContent
 						organizationId={props.organizationId}
 						workspaces={props.workspaces}

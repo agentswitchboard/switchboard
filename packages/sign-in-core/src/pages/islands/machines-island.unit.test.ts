@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { notifyManager, defaultScheduler } from '@tanstack/react-query';
 import { act, createElement, Suspense } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { it, expect, afterEach, vi } from 'vitest';
@@ -71,6 +72,7 @@ afterEach(async () => {
 	await act(async () => root?.unmount());
 	root = undefined;
 	for (const store of stores.splice(0)) store.close();
+	notifyManager.setScheduler(defaultScheduler);
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	document.body.replaceChildren();
@@ -78,6 +80,7 @@ afterEach(async () => {
 });
 
 async function mount(central: ScriptedCentral, id = organizationId): Promise<void> {
+	notifyManager.setScheduler(queueMicrotask);
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	const activeOrganization = {
 		organizationId: id,
@@ -120,6 +123,9 @@ async function mount(central: ScriptedCentral, id = organizationId): Promise<voi
 			),
 		),
 	);
+	await act(async () => {
+		await vi.dynamicImportSettled();
+	});
 }
 
 async function click(text: string): Promise<void> {
@@ -432,3 +438,25 @@ it('starts both queries before the first reply, preserves socket order and toler
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Enrollment gen 1');
 	expect(document.querySelector('[data-machine-badges]')?.textContent).not.toContain('gen 1');
 });
+
+it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }] as const)(
+	'removes previously visible machine rows after a $kind refresh',
+	async (reason) => {
+		let permitted = true;
+		const central = scriptedCentral({
+			reply: ({ call }) =>
+				call === 'listOrganizationWorkspaces'
+					? { kind: 'answer', body: catalog }
+					: permitted
+						? { kind: 'answer', body: first }
+						: { kind: 'refuse', reason },
+		});
+		await mount(central);
+		expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+		permitted = false;
+		await click('Refresh');
+		expect(document.querySelector('[data-machine-row]')).toBeNull();
+		expect(readLocation()?.visibleItems).toEqual([]);
+		expect(central.sent.filter((sent) => sent.call === 'listOrganizationMachines')).toHaveLength(2);
+	},
+);

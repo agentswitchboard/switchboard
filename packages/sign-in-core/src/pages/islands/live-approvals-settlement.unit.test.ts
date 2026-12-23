@@ -156,20 +156,18 @@ it.each(['unavailable', 'notVisible'])(
 		});
 		expect(pageButton('Refresh')?.disabled).toBe(false);
 		const waiting = { call: 'listPersonApprovals', body: { filter: 'waiting', limit: 100 } };
-		const all = { call: 'listPersonApprovals', body: { filter: 'all', limit: 100 } };
+
 		expect(
 			central.calls.map((sent) =>
 				sent.call === 'decidePersonApproval' ? { call: sent.call } : sent,
 			),
 		).toStrictEqual([
 			waiting,
-			all,
 			waiting,
 			{ call: 'decidePersonApproval' },
 			{ ...waiting, body: { ...waiting.body, cursor: allowDeclineId } },
 			{ call: 'readPersonApproval', body: { requestId: allowDeclineId } },
 			{ ...waiting, body: { ...waiting.body, cursor: approvalId } },
-			all,
 		]);
 		expect(cardStatus(allowDeclineId)).toBe(expected);
 		expect(cardButton(allowDeclineId, 'Allow')).toBeUndefined();

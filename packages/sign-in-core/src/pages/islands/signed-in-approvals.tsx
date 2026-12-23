@@ -1,10 +1,8 @@
-import {
-	ApprovalsHomeView,
-	type ApprovalsViewMode,
-} from '@agent-collaboration/switchboard-auth-ui/approvals';
+import { type ApprovalsViewMode } from '@agent-collaboration/switchboard-auth-ui/approvals';
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { ListIcon, SquareIcon } from 'lucide-react';
-import { useMemo, useState, type ReactElement } from 'react';
+import { Suspense, useMemo, useState, type ReactElement } from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
@@ -14,6 +12,11 @@ import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-se
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
+import { RouteTransitionSkeleton } from './route-transition-skeleton';
+
+const ApprovalsHomeView = lazyChunk(async () => ({
+	default: (await import('@agent-collaboration/switchboard-auth-ui/approvals')).ApprovalsHomeView,
+}));
 export function SignedInApprovals(props: {
 	readonly initialStepUpAnchorMs?: number;
 	readonly authOrigin?: string;
@@ -106,15 +109,19 @@ export function SignedInApprovals(props: {
 								: ['approvalDecision']
 						}
 					/>
-					<ApprovalsHomeView
-						organizationName={navigation.activeOrganization.organizationName}
-						canApproveMachines={navigation.showMachines === true}
-						pendingLogins={navigation.pendingDevices ?? []}
-						{...(props.authOrigin === undefined
-							? {}
-							: { deviceHref: props.authOrigin + '/device' })}
-						showCodeEntry={false}
-					/>
+					<ChunkErrorBoundary onRetry={ApprovalsHomeView.retry}>
+						<Suspense fallback={<RouteTransitionSkeleton label="Loading approvals…" />}>
+							<ApprovalsHomeView
+								organizationName={navigation.activeOrganization.organizationName}
+								canApproveMachines={navigation.showMachines === true}
+								pendingLogins={navigation.pendingDevices ?? []}
+								{...(props.authOrigin === undefined
+									? {}
+									: { deviceHref: props.authOrigin + '/device' })}
+								showCodeEntry={false}
+							/>
+						</Suspense>
+					</ChunkErrorBoundary>
 				</>
 			)}
 		</LiveSwitchboardShell>

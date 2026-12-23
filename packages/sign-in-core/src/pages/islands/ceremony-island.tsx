@@ -1,11 +1,12 @@
 // Disable Zod's JIT before constructing any browser schema.
 import '#sign-in-core/pages/islands/zod-without-jit';
 import type { SignInErrorState } from '@agent-collaboration/switchboard-auth-ui';
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { toast } from '@agent-collaboration/switchboard-ui';
 import { passkeyClient } from '@better-auth/passkey/client';
 import { twoFactorClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
-import { lazy, Suspense, type ReactElement } from 'react';
+import { Suspense, type ReactElement } from 'react';
 
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
 import { mountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
@@ -25,7 +26,7 @@ import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-isla
 import { OwnerReadyRouteView } from './owner-ready-route';
 import { confirmBrowserPasskey } from './passkey-step-up';
 
-const IsolatedPeople = lazy(async () => {
+const IsolatedPeople = lazyChunk(async () => {
 	const { renderPeopleIsland } = await import('./people-island');
 	return {
 		default: ({ state }: { readonly state: SignInIslandState }): ReactElement | null =>
@@ -119,9 +120,17 @@ export function renderCeremonyIsland(state: SignInIslandState): ReactElement | n
 			);
 		case 'organization-people':
 			return (
-				<Suspense fallback={null}>
-					<IsolatedPeople state={state} />
-				</Suspense>
+				<ChunkErrorBoundary onRetry={IsolatedPeople.retry}>
+					<Suspense
+						fallback={
+							<div role="status" aria-busy="true" className="min-h-64 p-4">
+								Loading people…
+							</div>
+						}
+					>
+						<IsolatedPeople state={state} />
+					</Suspense>
+				</ChunkErrorBoundary>
 			);
 		case 'signed-in-app':
 		case 'device-approval':

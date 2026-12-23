@@ -17,14 +17,25 @@ export function markStartup(name: string): void {
 }
 
 /** What the browser link needs from the page, injected so tests script sign-in and central. */
+interface BufferedDial {
+	readonly socket: BrowserLinkSocket & { readonly url: string };
+	readonly take: () => readonly Event[] | null;
+}
+export interface PrebootPersonLink {
+	readonly organizationId: string;
+	readonly tokenResponsePromise: Promise<Response>;
+	readonly socketAttemptPromise: Promise<BufferedDial | 'dial-failed' | null>;
+	readonly abort: () => void;
+}
 export interface BrowserPersonLinkPorts {
+	readonly consumePreboot?: (organizationId: string) => PrebootPersonLink | undefined;
 	readonly openTimeoutMs?: number;
 	readonly readTimeoutMs?: number;
 	readonly setTimeout?: typeof globalThis.setTimeout;
 	readonly clearTimeout?: typeof globalThis.clearTimeout;
 	/** The page's own `fetch`: a same-origin POST carries the session cookie and the page's Origin. */
 	readonly fetch: (input: string, init: RequestInit) => Promise<Response>;
-	readonly consumePrebootTokenResponse?: (organizationId: string) => Promise<Response> | undefined;
+
 	/** The page's `WebSocket` constructor. */
 	readonly WebSocket: new (url: string, protocols: string[]) => BrowserLinkSocket;
 }
@@ -75,7 +86,17 @@ async function mintAndDial(
 	props: { readonly organizationId: string; readonly ports: BrowserPersonLinkPorts },
 	request: PersonLinkTokenRequest,
 ): Promise<MintAndDial> {
-	const answer = await mintWebToken(props, request);
+	const pending =
+		request.previousAttempt === undefined
+			? props.ports.consumePreboot?.(props.organizationId)
+			: undefined;
+	const handoff = pending?.organizationId === props.organizationId ? pending : undefined;
+	if (!handoff) pending?.abort();
+	// The script clones the response for early validation. Wait for that clone
+	// before consuming the original body, even if React wins the mint race.
+	const buffered = await handoff?.socketAttemptPromise;
+	const answer = await mintWebToken(props, request, handoff?.tokenResponsePromise);
+	if (!answer || answer === 'signed-out') handoff?.abort();
 	if (answer === 'signed-out') return { kind: 'settled', connection: { kind: 'signed-out' } };
 	if (
 		answer === null ||
@@ -84,22 +105,33 @@ async function mintAndDial(
 			organizationId: props.organizationId,
 			client: 'web',
 		})
-	)
+	) {
+		handoff?.abort();
 		return { kind: 'settled', connection: { kind: 'not-opened' } };
-	const connection = await dialCentral(answer, props.ports);
+	}
+	let attempt: BufferedDial | undefined;
+	if (handoff) {
+		if (buffered === 'dial-failed') {
+			handoff.abort();
+			return { kind: 'link-not-opened' };
+		}
+		if (!buffered || buffered.socket.url !== answer.url) {
+			handoff.abort();
+			return { kind: 'settled', connection: { kind: 'not-opened' } };
+		}
+		attempt = buffered;
+	}
+	const connection = await dialCentral(answer, props.ports, attempt);
 	return connection.kind === 'open' ? { kind: 'settled', connection } : { kind: 'link-not-opened' };
 }
 
 async function mintWebToken(
 	props: { readonly organizationId: string; readonly ports: BrowserPersonLinkPorts },
 	request: PersonLinkTokenRequest,
+	early?: Promise<Response>,
 ): Promise<PersonLinkTokenAnswer | 'signed-out' | null> {
 	try {
-		const preboot =
-			request.previousAttempt === undefined
-				? props.ports.consumePrebootTokenResponse?.(props.organizationId)
-				: undefined;
-		const response = await (preboot ??
+		const response = await (early ??
 			props.ports.fetch(
 				personLinkTokenPath({ organizationId: props.organizationId, client: 'web' }),
 				{
@@ -127,11 +159,15 @@ async function mintWebToken(
 async function dialCentral(
 	answer: PersonLinkTokenAnswer,
 	ports: BrowserPersonLinkPorts,
+	attempt?: BufferedDial,
 ): Promise<PersonLinkConnection> {
 	let socket: BrowserLinkSocket;
 	try {
-		markStartup('ws-dial-start');
-		socket = new ports.WebSocket(answer.url, [...personLinkSubprotocols(answer.token)]);
+		if (attempt) socket = attempt.socket;
+		else {
+			markStartup('ws-dial-start');
+			socket = new ports.WebSocket(answer.url, [...personLinkSubprotocols(answer.token)]);
+		}
 	} catch {
 		return { kind: 'not-opened' };
 	}
@@ -164,11 +200,28 @@ async function dialCentral(
 		closeStalledSocket(1000);
 		opening.resolve(false);
 	}, ports.openTimeoutMs ?? 10_000);
-	socket.addEventListener('message', (message: Event): void => {
+	const receive = (message: Event): void => {
 		if (!(message instanceof MessageEvent)) return;
 		if (closedEvent === null && typeof message.data === 'string')
 			deliver({ kind: 'text', text: message.data });
-	});
+	};
+	const early = attempt?.take();
+	if (
+		early === null ||
+		early?.some((event) => event.type === 'close') ||
+		(attempt && socket.readyState > 1)
+	) {
+		cancel(openTimer);
+		return { kind: 'not-opened' };
+	}
+	socket.addEventListener('message', receive);
+	for (const event of early ?? []) {
+		if (event.type === 'message') receive(event);
+		if (event.type === 'open') {
+			cancel(openTimer);
+			opening.resolve(true);
+		}
+	}
 	socket.addEventListener(
 		'open',
 		(): void => {

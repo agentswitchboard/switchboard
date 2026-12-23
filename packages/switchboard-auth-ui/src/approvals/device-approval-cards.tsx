@@ -1,3 +1,5 @@
+import { buildDeviceCodeHref } from './device-code-href';
+export { buildDeviceCodeHref };
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button, buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
@@ -374,18 +376,6 @@ export interface PendingMachineLoginRow {
 export interface PendingMachineLoginsCardProps {
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
 	readonly deviceHref?: string;
-}
-
-export function buildDeviceCodeHref(baseHref: string, userCode: string): string {
-	const hashIndex = baseHref.indexOf('#');
-	const page = hashIndex < 0 ? baseHref : baseHref.slice(0, hashIndex);
-	const fragment = hashIndex < 0 ? '' : baseHref.slice(hashIndex);
-	const separator = page.includes('?')
-		? page.endsWith('?') || page.endsWith('&')
-			? ''
-			: '&'
-		: '?';
-	return `${page}${separator}user_code=${encodeURIComponent(userCode)}${fragment}`;
 }
 
 /** Pending machine logins, each with a `Review` link to its `/device` page. No heading or form. */

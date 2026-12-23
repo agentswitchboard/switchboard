@@ -86,7 +86,6 @@ export {
 	type SessionJoinApprovalStatus,
 } from './session-join-approval-schema';
 export {
-	isQuestionNumberSpelling,
 	ProviderQuestionCard,
 	readQuestionFieldAnswerState,
 	type ProviderQuestionAnswers,
@@ -134,3 +133,5 @@ export {
 	LoadMoreSessionApprovals,
 	RefreshApprovals,
 } from './approvals-workbench-controls';
+
+export { isQuestionNumberSpelling } from './question-number';

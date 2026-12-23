@@ -1,6 +1,7 @@
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import type { MarkdownView, MarkdownViewProps } from '@agent-collaboration/switchboard-ui/markdown';
 import { cn } from 'cn';
-import { lazy, Suspense, useState, type ReactElement } from 'react';
+import { Suspense, useState, type ReactElement } from 'react';
 
 let loadedView: typeof MarkdownView | null = null;
 async function loadMarkdown(): Promise<{ default: typeof MarkdownView }> {
@@ -8,7 +9,7 @@ async function loadMarkdown(): Promise<{ default: typeof MarkdownView }> {
 	loadedView = markdown.MarkdownView;
 	return { default: loadedView };
 }
-const LazyMarkdownView = lazy(loadMarkdown);
+const LazyMarkdownView = lazyChunk(loadMarkdown);
 export function prefetchMarkdownText(): void {
 	if (!loadedView) void loadMarkdown().catch(() => undefined);
 }
@@ -37,16 +38,18 @@ export function LazyMarkdownText({
 			<View markdown={markdown} profile={profile} className={cn('wrap-anywhere', typography)} />
 		);
 	return (
-		<Suspense
-			fallback={
-				<p className={cn('min-w-0 whitespace-pre-wrap wrap-anywhere', typography)}>{markdown}</p>
-			}
-		>
-			<LazyMarkdownView
-				markdown={markdown}
-				profile={profile}
-				className={cn('wrap-anywhere', typography)}
-			/>
-		</Suspense>
+		<ChunkErrorBoundary onRetry={LazyMarkdownView.retry}>
+			<Suspense
+				fallback={
+					<p className={cn('min-w-0 whitespace-pre-wrap wrap-anywhere', typography)}>{markdown}</p>
+				}
+			>
+				<LazyMarkdownView
+					markdown={markdown}
+					profile={profile}
+					className={cn('wrap-anywhere', typography)}
+				/>
+			</Suspense>
+		</ChunkErrorBoundary>
 	);
 }

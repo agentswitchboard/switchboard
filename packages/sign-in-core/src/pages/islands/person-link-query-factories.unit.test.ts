@@ -123,6 +123,9 @@ it('renders a restricted audit and the accessible directory on the shared ordere
 				),
 			);
 		});
+		await act(async () => {
+			await vi.dynamicImportSettled();
+		});
 		expect(store.queryClient.getQueryData(options.queryKey)).toMatchObject({
 			kind: 'loaded',
 			auditAccess: 'restricted',
@@ -130,6 +133,16 @@ it('renders a restricted audit and the accessible directory on the shared ordere
 			workspaceEntries: [entry],
 			workspaces: [{ name: 'Accessible' }],
 		});
+		expect(
+			store.queryClient.getQueryData(
+				centralQueryKey(
+					store.getSnapshot().sessionGeneration,
+					organizationId,
+					'readOrganizationChangeRecords',
+					{ after: null, limit: 100 },
+				),
+			),
+		).toBeUndefined();
 		expect(document.querySelector('#workspaces')?.textContent).toContain('Accessible');
 		expect(document.body.textContent).toContain(
 			'Organization change records require audit access.',
@@ -619,6 +632,97 @@ it('caches session reads by ID, never caches approvalNotFound and invalidates li
 			'readSessionApproval',
 			'listMyMachineSessionApprovals',
 		]);
+	} finally {
+		store.close();
+	}
+});
+
+it.each([
+	{ kind: 'notPermitted' },
+	{ kind: 'authorityLapsed', cause: 'expired' },
+	{ kind: 'sessionProofNotAccepted' },
+] as const)('evicts protected data after a successful read followed by $kind', async (reason) => {
+	const central = scriptedCentral({
+		reply: () =>
+			central.sent.length === 1
+				? { kind: 'answer', body: { workspaces: [], next: null } }
+				: { kind: 'refuse', reason },
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const { queryClient } = store;
+	const { sessionGeneration } = store.getSnapshot();
+	const request = {
+		call: 'listOrganizationWorkspaces',
+		body: { operationId: firstOperationId, limit: 100 },
+	} as const;
+	const queryKey = centralQueryKey(sessionGeneration, organizationId, request.call, request.body);
+	const machines = centralQueryKey(
+		sessionGeneration,
+		organizationId,
+		'listOrganizationMachines',
+		{},
+	);
+	const other = centralQueryKey(sessionGeneration + 1, organizationId, request.call, request.body);
+	try {
+		queryClient.setQueryData(machines, 'machines');
+		queryClient.setQueryData(other, 'other');
+		await store.sendOnce(request);
+		expect(queryClient.getQueryData(queryKey)).toMatchObject({ kind: 'answered' });
+		await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+		expect(await store.sendOnce(request)).toEqual({ kind: 'link-refused', reason });
+		expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+		expect(queryClient.getQueryData(machines)).toBe(
+			reason.kind === 'notPermitted' ? 'machines' : undefined,
+		);
+		expect(queryClient.getQueryData(other)).toBe('other');
+	} finally {
+		store.close();
+	}
+});
+
+it('returns the same refused answer to both readers of one workspace lookup', async () => {
+	const answer = { result: 'refused', reason: { kind: 'notPermitted' } } as const;
+	const central = scriptedCentral({ reply: () => ({ kind: 'answer', body: answer }) });
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const request = {
+		call: 'lookupOrganizationWorkspace',
+		body: { workspaceId: firstOperationId },
+	} as const;
+	try {
+		const results = await Promise.all([store.sendOnce(request), store.sendOnce(request)]);
+		expect(central.sent).toHaveLength(1);
+		expect(results).toEqual([
+			{ kind: 'answered', answer },
+			{ kind: 'answered', answer },
+		]);
+	} finally {
+		store.close();
+	}
+});
+
+it('a late page already queued when authority lapses cannot repopulate the namespace', async () => {
+	const central = scriptedCentral({
+		reply: ({ body }) =>
+			body['after']
+				? { kind: 'answer', body: { workspaces: [], next: null } }
+				: { kind: 'refuse', reason: { kind: 'authorityLapsed', cause: 'revoked' } },
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const queryKey = ['central', store.getSnapshot().sessionGeneration, organizationId];
+	try {
+		const request = {
+			call: 'listOrganizationWorkspaces',
+			body: { operationId: firstOperationId, limit: 100 },
+		} as const;
+		const [first, late] = await Promise.all([
+			store.sendOnce(request),
+			store.sendOnce({ ...request, body: { ...request.body, after: organizationId } }),
+		]);
+		expect(first).toMatchObject({ kind: 'link-refused', reason: { kind: 'authorityLapsed' } });
+		expect(late.kind).not.toBe('answered');
+		expect(
+			store.queryClient.getQueriesData({ queryKey }).filter(([, data]) => data !== undefined),
+		).toEqual([]);
 	} finally {
 		store.close();
 	}

@@ -8,7 +8,7 @@ import {
 	joinRequestResolutionSchema,
 	joinRequestStateSchema,
 	resolutionMismatch,
-} from '#sign-in-core/person-link/workspace-membership-wire';
+} from '#sign-in-core/person-link/request-resolution-wire';
 
 const uuidV7 = z.uuidv7().refine((value) => value === value.toLowerCase(), {
 	message: 'Expected a lowercase UUIDv7',

@@ -3,6 +3,7 @@ import type {
 	SessionActionApprovalDecision,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import type { StepUpMethodView } from '@agent-collaboration/switchboard-auth-ui/ceremony';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useState, useRef, useCallback, useMemo, type RefObject } from 'react';
 
 import type {
@@ -19,11 +20,14 @@ import {
 	type SessionApprovalDecisionOutcome,
 	type SessionApprovalsListing,
 } from '#sign-in-core/person-link/session-approvals-client';
+import type { SessionApprovalCursor } from '#sign-in-core/person-link/session-approvals-wire';
 import type {
 	PersonSessionApprovalRefusal,
 	SessionActionApprovalRecord,
 } from '#sign-in-core/person-link/session-approvals-wire';
 
+import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
+import type { PersonLinkStore } from './person-link-store';
 import { passkeyNotCompletedWords } from './step-up-notices';
 
 export type SessionApprovalFactors = Pick<
@@ -42,7 +46,6 @@ export function sessionApprovalsUnavailable(listing: SessionApprovalsState): boo
 	);
 }
 
-const unavailableRead = { kind: 'unavailable' } satisfies SessionApprovalsListing;
 const unavailableDecision = { kind: 'unavailable' } satisfies SessionApprovalDecisionOutcome;
 
 const refusalWords: Readonly<Record<PersonSessionApprovalRefusal['kind'], string>> = {
@@ -175,19 +178,8 @@ function mergeFocusedApproval(
 	);
 }
 
-function refreshedListing(
-	current: SessionApprovalsState,
-	loaded: SessionApprovalsListing,
-): SessionApprovalsListing {
-	if (loaded.kind !== 'loaded' || current.kind !== 'loaded') return loaded;
-	const previous = new Map(current.approvals.map((record) => [record.approvalId, record]));
-	return {
-		...loaded,
-		approvals: loaded.approvals.map((record) => {
-			const existing = previous.get(record.approvalId);
-			return existing === undefined ? record : preferLaterApproval(existing, record);
-		}),
-	};
+function firstSessionCursor(): SessionApprovalCursor | null {
+	return null;
 }
 
 const subjectWords: Readonly<Record<SessionActionApprovalCardRecord['subject']['kind'], string>> = {
@@ -218,7 +210,8 @@ interface SessionApprovalsController {
 	readonly pendingDecision: PendingSessionDecision | null;
 	readonly notice: string | null;
 	readonly confirmation: SessionDecisionConfirmation | null;
-	readonly reload: (link: OrganizationAdminLink) => Promise<readonly SessionActionApprovalRecord[]>;
+	readonly reload: () => void;
+	readonly refreshing: boolean;
 	readonly close: (link: OrganizationAdminLink) => void;
 	readonly decide: (approvalId: string, decision: SessionActionApprovalDecision) => Promise<void>;
 	readonly clearNotice: () => void;
@@ -227,6 +220,7 @@ interface SessionApprovalsController {
 /** Loads and settles Central's durable session approvals on the page's existing person link. */
 export function useLiveSessionApprovals(props: {
 	readonly scope: SessionApprovalScope;
+	readonly store: PersonLinkStore;
 	readonly linkRef: RefObject<OrganizationAdminLink | null>;
 	readonly deadlineTick: number;
 	readonly machineLabels?: ReadonlyMap<string, string>;
@@ -241,21 +235,104 @@ export function useLiveSessionApprovals(props: {
 	readonly onApprovalStepUpRenewed?: () => void;
 }): SessionApprovalsController {
 	const { scope, linkRef, focusedApprovalId, deadlineTick } = props;
-	const [{ listing, focusedRead }, setSnapshot] = useState<SessionApprovalSnapshot>({
-		listing: { kind: 'loading' },
-		focusedRead: { kind: 'idle' },
+	const { store } = props;
+	const { organizationId, sessionGeneration } = store.getSnapshot();
+	const sessionKey = (params: object): ReturnType<typeof centralQueryKey> =>
+		centralQueryKey(sessionGeneration, organizationId, 'personSessionApproval', params);
+	const focusKey = sessionKey({
+		operation: 'readSessionApproval',
+		approvalId: focusedApprovalId,
+		shape: 'focus',
 	});
-	const [focusedFor, setFocusedFor] = useState(focusedApprovalId);
-	const focusGeneration = useRef(0);
-	const [loadPhase, setLoadPhase] = useState<'idle' | 'refresh' | 'more'>('idle');
+	const listKey = sessionKey({
+		operation: 'listMyMachineSessionApprovals',
+		shape: 'infinite',
+		workspaceId: null,
+		kind: null,
+	});
+	// Register the direct read before the paginated listing on the ordered link.
+	const focus = useQuery(
+		{
+			queryKey: focusKey,
+			enabled: focusedApprovalId !== undefined,
+			staleTime: 15_000,
+			queryFn: async () => {
+				if (focusedApprovalId === undefined) throw new Error('Missing session approval');
+				const result = await readSessionApproval(store.checked, { approvalId: focusedApprovalId });
+				if (result.kind === 'unavailable') throw new PersonLinkQueryFailure(result);
+				const prior = store.queryClient.getQueryData<SessionApprovalRead>(focusKey);
+				if (result.kind === 'approval' && prior?.kind === 'approval')
+					return { ...result, approval: preferLaterApproval(prior.approval, result.approval) };
+				return result;
+			},
+		},
+		store.queryClient,
+	);
+	const sessions = useInfiniteQuery(
+		{
+			queryKey: listKey,
+			staleTime: 15_000,
+			initialPageParam: firstSessionCursor(),
+			queryFn: async ({ pageParam }) => {
+				const page = await listMyMachineSessionApprovals(store.checked, undefined, {
+					after: pageParam,
+				});
+				if (page.kind !== 'loaded') throw new Error('Session approvals unavailable');
+				return page;
+			},
+			getNextPageParam: (page) => page.nextCursor,
+		},
+		store.queryClient,
+	);
+	const listing = useMemo((): SessionApprovalsState => {
+		const pages = sessions.data?.pages;
+		const first = pages?.[0];
+		if (!first || !pages) {
+			if (!sessions.error) return { kind: 'loading' };
+			const failure = sessions.error;
+			if (
+				failure instanceof PersonLinkQueryFailure &&
+				(failure.detail.kind === 'link-refused' || failure.detail.kind === 'call-refused') &&
+				failure.detail.reason.kind === 'notPermitted'
+			)
+				return { kind: 'refused', reason: 'notPermitted' };
+			if (
+				failure instanceof PersonLinkQueryFailure &&
+				failure.detail.kind === 'call-refused' &&
+				failure.detail.reason.kind === 'notMember'
+			)
+				return { kind: 'refused', reason: 'notMember' };
+			return { kind: 'unavailable' };
+		}
+		return pages.slice(1).reduce<SessionApprovalsState>(mergeSessionPage, first);
+	}, [sessions.data, sessions.error]);
+	const focusedRead = useMemo((): FocusedSessionApprovalState => {
+		if (!focusedApprovalId) return { kind: 'idle' };
+		if (focus.data)
+			return settleFocusedRead(
+				{ listing, focusedRead: { kind: 'idle' } },
+				focusedApprovalId,
+				focus.data,
+			);
+		if (!focus.error) return { kind: 'loading', approvalId: focusedApprovalId };
+		const failure = focus.error;
+		return {
+			kind:
+				failure instanceof PersonLinkQueryFailure &&
+				(failure.detail.kind === 'call-refused' ||
+					(failure.detail.kind === 'link-refused' && failure.detail.reason.kind === 'notPermitted'))
+					? 'not-found'
+					: 'unavailable',
+			approvalId: focusedApprovalId,
+		};
+	}, [focusedApprovalId, listing, focus.data, focus.error]);
 	const [pageNotice, setPageNotice] = useState<string | null>(null);
-	const loading = useRef(false);
 	const [pendingDecision, setPendingDecision] = useState<PendingSessionDecision | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [confirmation, setConfirmation] = useState<SessionDecisionConfirmation | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [loadedFor, setLoadedFor] = useState(scope);
-	const loadGeneration = useRef(0);
+
 	const decisionLink = useRef<OrganizationAdminLink | null>(null);
 	const pendingConfirmation = useRef<((confirmed: boolean) => void) | null>(null);
 	const retainedDecisions = useRef(
@@ -270,22 +347,15 @@ export function useLiveSessionApprovals(props: {
 
 	if (loadedFor !== scope) {
 		setLoadedFor(scope);
-		setSnapshot({ listing: { kind: 'loading' }, focusedRead: { kind: 'idle' } });
-		setFocusedFor(focusedApprovalId);
-		setLoadPhase('idle');
+
 		setPageNotice(null);
 		setNotice(null);
 		setBusy(false);
 		setPendingDecision(null);
 		setConfirmation(null);
-	} else if (focusedFor !== focusedApprovalId) {
-		setFocusedFor(focusedApprovalId);
-		setSnapshot((current) => ({ ...current, focusedRead: { kind: 'idle' } }));
 	}
-
 	// A new focus or scope detaches the old inbox ref before starting its replacement load.
 	const close = useCallback((link: OrganizationAdminLink): void => {
-		focusGeneration.current += 1;
 		if (decisionLink.current === link) decisionLink.current = null;
 		pendingConfirmation.current?.(false);
 		pendingConfirmation.current = null;
@@ -294,83 +364,30 @@ export function useLiveSessionApprovals(props: {
 	}, []);
 
 	async function loadMore(): Promise<void> {
-		const link = linkRef.current;
-		if (link === null || loading.current || listing.kind !== 'loaded' || !listing.hasMore) return;
-		const generation = loadGeneration.current;
-		loading.current = true;
-		setLoadPhase('more');
+		if (!sessions.hasNextPage || sessions.isFetching) return;
 		setPageNotice(null);
-		const page = await listMyMachineSessionApprovals(link, undefined, {
-			after: listing.nextCursor,
-		}).catch(() => unavailableRead);
-		if (linkRef.current !== link || generation !== loadGeneration.current) return;
-		if (page.kind === 'loaded')
-			setSnapshot((current) => ({ ...current, listing: mergeSessionPage(current.listing, page) }));
-		else setPageNotice('More session approvals could not be loaded. Try again.');
-		loading.current = false;
-		setLoadPhase('idle');
+		const result = await sessions.fetchNextPage({ cancelRefetch: false });
+		if (result.isFetchNextPageError)
+			setPageNotice('More session approvals could not be loaded. Try again.');
 	}
-
-	const readFocus = useCallback(
-		async (link: OrganizationAdminLink, approvalId: string, generation: number): Promise<void> => {
-			const reply = await readSessionApproval(link, { approvalId }).catch(() => unavailableRead);
-			if (linkRef.current !== link || generation !== focusGeneration.current) return;
-			setSnapshot((current) => ({
-				...current,
-				focusedRead: settleFocusedRead(current, approvalId, reply),
-			}));
-		},
-		[linkRef],
-	);
-
 	function retryFocused(): void {
-		const link = linkRef.current;
-		if (link === null || focusedApprovalId === undefined) return;
-		const generation = ++focusGeneration.current;
-		setSnapshot((current) => ({
-			...current,
-			focusedRead: { kind: 'loading', approvalId: focusedApprovalId },
-		}));
-		void readFocus(link, focusedApprovalId, generation);
+		if (focusedApprovalId !== undefined) void focus.refetch();
 	}
-
-	const reload = useCallback(
-		async (link: OrganizationAdminLink): Promise<readonly SessionActionApprovalRecord[]> => {
-			const generation = ++loadGeneration.current;
-			const focusGen = ++focusGeneration.current;
-			loading.current = true;
-			setLoadPhase('refresh');
-			setPageNotice(null);
-			setSnapshot((current) => {
-				if (focusedApprovalId === undefined) return { ...current, focusedRead: { kind: 'idle' } };
-				if (
-					current.focusedRead.kind === 'approval' &&
-					current.focusedRead.approval.approvalId === focusedApprovalId
-				)
-					return current;
-				return { ...current, focusedRead: { kind: 'loading', approvalId: focusedApprovalId } };
-			});
-			// Enqueue the direct read first on the ordered link. Each result publishes independently.
-			const focus =
-				focusedApprovalId === undefined ? undefined : readFocus(link, focusedApprovalId, focusGen);
-			const list = listMyMachineSessionApprovals(link)
-				.catch(() => unavailableRead)
-				.then((loaded): readonly SessionActionApprovalRecord[] => {
-					if (linkRef.current !== link || generation !== loadGeneration.current) return [];
-					setSnapshot((current) => ({
-						...current,
-						listing: refreshedListing(current.listing, loaded),
-					}));
-					loading.current = false;
-					setLoadPhase('idle');
-					return loaded.kind === 'loaded' ? loaded.approvals : [];
-				});
-			const [, approvals] = await Promise.all([focus, list]);
-			return approvals;
-		},
-		[linkRef, focusedApprovalId, readFocus],
-	);
-
+	function reload(): void {
+		if (focus.isFetching)
+			void store.queryClient.cancelQueries({ queryKey: focusKey }, { silent: true });
+		retryFocused();
+		setPageNotice(null);
+		store.queryClient.setQueryData<typeof sessions.data>(
+			listKey,
+			(previous) =>
+				previous && {
+					pages: previous.pages.slice(0, 1),
+					pageParams: previous.pageParams.slice(0, 1),
+				},
+		);
+		void sessions.refetch({ cancelRefetch: true });
+	}
 	const mergedApprovals = useMemo(
 		() => mergeFocusedApproval(listing, focusedRead, focusedApprovalId),
 		[listing, focusedRead, focusedApprovalId],
@@ -472,33 +489,32 @@ export function useLiveSessionApprovals(props: {
 		if (outcome.kind !== 'unavailable') retainedDecisions.current.delete(approvalId);
 		switch (outcome.kind) {
 			case 'decided':
-				setSnapshot((current) => ({
-					listing:
-						current.listing.kind === 'loaded'
-							? {
-									...current.listing,
-									approvals: current.listing.approvals.map((record) =>
-										record.approvalId === approvalId
-											? preferLaterApproval(record, outcome.approval)
-											: record,
-									),
-								}
-							: current.listing,
-					focusedRead:
-						current.focusedRead.kind === 'approval' &&
-						current.focusedRead.approval.approvalId === approvalId
-							? {
-									kind: 'approval',
-									approval: preferLaterApproval(current.focusedRead.approval, outcome.approval),
-								}
-							: current.focusedRead,
-				}));
+				store.queryClient.setQueryData<typeof sessions.data>(
+					listKey,
+					(previous) =>
+						previous && {
+							...previous,
+							pages: previous.pages.map((page) => ({
+								...page,
+								approvals: page.approvals.map((record) =>
+									record.approvalId === approvalId
+										? preferLaterApproval(record, outcome.approval)
+										: record,
+								),
+							})),
+						},
+				);
+				if (approvalId === focusedApprovalId)
+					store.queryClient.setQueryData(focusKey, {
+						kind: 'approval',
+						approval: outcome.approval,
+					});
 				break;
 			case 'refused':
 				if (outcome.reason === 'secondFactorRequired') props.onApprovalStepUpLapsed?.();
 				setNotice(refusalWords[outcome.reason]);
 				if (outcome.reason !== 'secondFactorRequired' && outcome.reason !== 'operationConflict') {
-					await reload(link);
+					reload();
 				}
 				break;
 			case 'unavailable':
@@ -527,7 +543,8 @@ export function useLiveSessionApprovals(props: {
 		records,
 		listing,
 		hasMore: listing.kind === 'loaded' && listing.hasMore,
-		loadingMore: loadPhase !== 'idle',
+		loadingMore: sessions.isFetching,
+		refreshing: sessions.isFetching && !sessions.isFetchingNextPage,
 		focusedStatus,
 		retryFocused,
 		approvals: mergedApprovals,

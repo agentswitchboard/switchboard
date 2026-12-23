@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -179,8 +179,11 @@ describe('Switchboard auth-ui approval cards', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Abort turn' }));
 		expect(onSelectOption).toHaveBeenCalledWith('apr-01', 5, 'abort');
 
-		fireEvent.click(screen.getByRole('button', { name: 'More allow scopes' }));
-		fireEvent.click(screen.getByText('Always allow pnpm'));
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: 'More allow scopes' }));
+			await vi.dynamicImportSettled();
+		});
+		fireEvent.click(await screen.findByText('Always allow pnpm'));
 		expect(onSelectOption).not.toHaveBeenCalledWith('apr-01', 3, 'allow');
 		const persistentDialog = screen.getByRole('alertdialog');
 		expect(persistentDialog.textContent).toContain('Rules file');

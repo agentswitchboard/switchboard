@@ -173,7 +173,12 @@ describe('SwitchboardShell route links', (): void => {
 				'Admin',
 			);
 			if (phone) await openDrawer();
-			else await userEvent.click(page.getByRole('button', { name: 'Account menu' }));
+			else {
+				await userEvent.click(page.getByRole('button', { name: 'Account menu' }));
+				await expect
+					.element(page.getByRole('menuitem', { name: 'Account security' }))
+					.toBeVisible();
+			}
 			const link = requireLink(
 				phone ? '[data-sb-drawer-account] a' : '[role="menuitem"][href]',
 				href,

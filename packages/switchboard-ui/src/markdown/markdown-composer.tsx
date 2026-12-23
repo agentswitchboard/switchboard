@@ -1,6 +1,7 @@
 import { cn } from 'cn';
-import { lazy, Suspense, useState, type ReactElement } from 'react';
+import { Suspense, useState, type ReactElement } from 'react';
 
+import { ChunkErrorBoundary, lazyChunk } from '../primitives/chunk-error-boundary';
 import { Skeleton } from '../ui/skeleton';
 import type { MarkdownComposerProps } from './markdown-composer-props';
 import type { TipTapEditorInner } from './tiptap-editor-inner';
@@ -13,7 +14,7 @@ async function loadEditor(): Promise<{ default: typeof TipTapEditorInner }> {
 	loadedEditor = Editor;
 	return { default: Editor };
 }
-const LazyTipTapEditorInner = lazy(loadEditor);
+const LazyTipTapEditorInner = lazyChunk(loadEditor);
 
 export async function prefetchMarkdownComposer(): Promise<void> {
 	if (!loadedEditor) await loadEditor();
@@ -48,8 +49,10 @@ export function MarkdownComposer(props: MarkdownComposerProps): ReactElement {
 	if (LoadedEditor) return <LoadedEditor {...props} />;
 	const fallback = <MarkdownComposerLoading {...props} />;
 	return (
-		<Suspense fallback={fallback}>
-			<LazyTipTapEditorInner {...props} loadingFallback={fallback} />
-		</Suspense>
+		<ChunkErrorBoundary onRetry={LazyTipTapEditorInner.retry}>
+			<Suspense fallback={fallback}>
+				<LazyTipTapEditorInner {...props} loadingFallback={fallback} />
+			</Suspense>
+		</ChunkErrorBoundary>
 	);
 }

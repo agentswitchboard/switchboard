@@ -433,7 +433,7 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 			return response;
 		}
 		if (!path.startsWith('/api/fleet/signed-in-route-context')) return Response.json([]);
-		const page = new URL(path, location.origin).searchParams.get('route');
+		const page = new URL(path, location.origin).searchParams.get('route')?.split('?')[0];
 		return Response.json({
 			...initialState,
 			navigation: { ...initialState.navigation, page },
@@ -459,7 +459,11 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 		expect(central.linksOpened()).toBe(0);
 		await app.router.navigate({ to: '/approvals' });
 		await vi.waitFor(() =>
-			expect(central.sent.filter((item) => item.call === 'listPersonApprovals')).toHaveLength(2),
+			expect(
+				central.sent
+					.filter((item) => item.call === 'listPersonApprovals')
+					.map((item) => item.body['filter']),
+			).toEqual(['waiting']),
 		);
 		await app.router.navigate({ to: '/organization-admin' });
 		await vi.waitFor(() =>

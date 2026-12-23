@@ -18,6 +18,10 @@
 			"types": "./dist/admin.d.ts",
 			"import": "./dist/admin.js"
 		},
+		"./approval-workbench": {
+			"types": "./dist/approval-workbench.d.ts",
+			"import": "./dist/approval-workbench.js"
+		},
 		"./approvals": {
 			"types": "./dist/approvals.d.ts",
 			"import": "./dist/approvals.js"

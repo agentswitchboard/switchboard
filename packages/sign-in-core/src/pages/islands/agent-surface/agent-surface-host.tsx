@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { switchboardCardDeclarationRegistry } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import type {
 	KnownPasskeySummary,
@@ -16,6 +15,8 @@ import {
 	type AgentTaskMemory,
 	type TaskWriteOutcome,
 } from '@agent-collaboration/switchboard-genui';
+/** @jsxImportSource react */
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import {
 	Button,
 	useWorkbenchTier,
@@ -31,7 +32,6 @@ import {
 import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import { CheckCircle2Icon, Trash2Icon, FolderPlusIcon, ShieldIcon } from 'lucide-react';
 import {
-	lazy,
 	Suspense,
 	useState,
 	useRef,
@@ -79,7 +79,7 @@ import { usePublishedValue, noSnapshot } from '../island-subscriptions';
 import { useAgentCommit, type AgentCommitPorts } from './agent-surface-commit';
 import { usePublishedAgentLocation } from './use-agent-location';
 
-const DeferredAgentDetailDrawer = lazy(() => import('./deferred-agent-detail-drawer'));
+const DeferredAgentDetailDrawer = lazyChunk(() => import('./deferred-agent-detail-drawer'));
 
 export interface AgentSurfaceHostProps extends AgentCommitPorts {
 	readonly initialOpen?: boolean;
@@ -652,22 +652,54 @@ function AgentSurfaceHostScope(
 			) : null}
 			{portalNode === null ? null : createPortal(frame, portalNode)}
 			{exchange.detailDrawer !== null ? (
-				<Suspense fallback={null}>
-					<DeferredAgentDetailDrawer
-						activeItem={exchange.detailDrawer.open ? exchange.detailDrawer : null}
-						activeCardKind={activeCardKind}
-						onClose={exchange.closeDetailDrawer}
-						callbacks={agentSectionCallbacks({
-							...sectionContext,
-							onRevealTarget: () => {
-								exchange.closeDetailDrawer();
-								revealBoardTarget?.();
-							},
-						})}
-						detailsButtonRef={detailsButtonRef}
-						portalNode={portalNode}
-					/>
-				</Suspense>
+				<ChunkErrorBoundary
+					onRetry={DeferredAgentDetailDrawer.retry}
+					onClose={exchange.closeDetailDrawer}
+				>
+					<Suspense
+						fallback={
+							exchange.detailDrawer.open ? (
+								<aside
+									role="dialog"
+									aria-label="Agent details"
+									aria-busy="true"
+									className="fixed inset-y-0 right-0 z-50 w-full max-w-lg bg-card p-4"
+								>
+									<h2>Agent details</h2>
+									<span role="status">Loading details…</span>
+									<button
+										type="button"
+										onClick={() => {
+											exchange.closeDetailDrawer();
+											detailsButtonRef.current?.focus();
+										}}
+									>
+										Close
+									</button>
+								</aside>
+							) : (
+								<span className="sr-only" role="status">
+									Closing details…
+								</span>
+							)
+						}
+					>
+						<DeferredAgentDetailDrawer
+							activeItem={exchange.detailDrawer.open ? exchange.detailDrawer : null}
+							activeCardKind={activeCardKind}
+							onClose={exchange.closeDetailDrawer}
+							callbacks={agentSectionCallbacks({
+								...sectionContext,
+								onRevealTarget: () => {
+									exchange.closeDetailDrawer();
+									revealBoardTarget?.();
+								},
+							})}
+							detailsButtonRef={detailsButtonRef}
+							portalNode={portalNode}
+						/>
+					</Suspense>
+				</ChunkErrorBoundary>
 			) : null}
 			{commit.dialog}
 			<DestructiveConfirmDialog

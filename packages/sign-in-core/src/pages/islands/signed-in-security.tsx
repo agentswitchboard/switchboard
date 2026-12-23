@@ -2,11 +2,11 @@ import type {
 	KnownPasskeySummary,
 	PasskeyListItem,
 } from '@agent-collaboration/switchboard-auth-ui';
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { TopbarRefreshButton } from '@agent-collaboration/switchboard-ui/shell';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { ShieldCheckIcon, KeyRoundIcon } from 'lucide-react';
 import {
-	lazy,
 	Suspense,
 	useSyncExternalStore,
 	useState,
@@ -29,7 +29,7 @@ import { noSnapshot } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
 import { RouteTransitionSkeleton } from './route-transition-skeleton';
 
-const SecuritySigningKeys = lazy(() => import('./security-signing-keys'));
+const SecuritySigningKeys = lazyChunk(() => import('./security-signing-keys'));
 export type SecurityTab = 'personal' | 'signing-keys';
 
 export function SignedInSecurity(props: {
@@ -178,16 +178,18 @@ export function SignedInSecurity(props: {
 			{activeTab === 'signing-keys' && store ? (
 				<>
 					<h1 className="sr-only">Security</h1>
-					<Suspense fallback={<RouteTransitionSkeleton label="Loading signing keys…" />}>
-						<SecuritySigningKeys
-							store={store}
-							organizationName={navigation.activeOrganization.organizationName}
-							enrolled={hasEnrolledPasskey}
-							onOpenPasskeySetup={() => selectTab('personal')}
-							refreshSlot={refreshSlot}
-							phoneRefreshSlot={phoneRefreshSlot}
-						/>
-					</Suspense>
+					<ChunkErrorBoundary onRetry={SecuritySigningKeys.retry}>
+						<Suspense fallback={<RouteTransitionSkeleton label="Loading signing keys…" />}>
+							<SecuritySigningKeys
+								store={store}
+								organizationName={navigation.activeOrganization.organizationName}
+								enrolled={hasEnrolledPasskey}
+								onOpenPasskeySetup={() => selectTab('personal')}
+								refreshSlot={refreshSlot}
+								phoneRefreshSlot={phoneRefreshSlot}
+							/>
+						</Suspense>
+					</ChunkErrorBoundary>
 				</>
 			) : (
 				<LiveSecurityView

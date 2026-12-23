@@ -157,7 +157,8 @@ it.each([false, true])(
 			await act(async () => navigate('/me?tab=signing-keys'));
 			await vi.waitFor(() => expect(findControl('Open Personal tab')).toBeDefined());
 			expect(history.location.href).toBe('/me?tab=signing-keys');
-			expect(findControl('Create first key')?.disabled).toBe(true);
+			// The tab switch is available before the signing key codec and its listing settle.
+			await vi.waitFor(() => expect(findControl('Create first key')?.disabled).toBe(true));
 			expect(open).toHaveBeenCalledOnce();
 			await act(async () => findControl('Open Personal tab')?.click());
 			await vi.waitFor(() => expect(findControl('Add passkey')).toBeDefined());

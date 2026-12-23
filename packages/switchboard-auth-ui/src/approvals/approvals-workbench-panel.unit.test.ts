@@ -7,7 +7,7 @@ import { ApprovalsWorkbenchPanel } from './approvals-workbench-panel';
 import { formatQueueExpiryLabel } from './approvals-workbench-queue-pane';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
 
-it('keeps the implicit first receipt in the reader when the next refresh reorders the queue', () => {
+it('keeps the implicit first receipt in the reader when the next refresh reorders the queue', async () => {
 	const first: SessionJoinApprovalRecord = {
 		requestId: 'one',
 		status: 'waiting',
@@ -40,6 +40,9 @@ it('keeps the implicit first receipt in the reader when the next refresh reorder
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
 	try {
 		const { container, rerender } = render(panel([first, second]));
+		await act(async () => {
+			await vi.dynamicImportSettled();
+		});
 		const card = container.querySelector('[data-sb-approval-card="one"]');
 		expect(card).not.toBeNull();
 		const decided: SessionJoinApprovalRecord = { ...first, status: 'approved' };

@@ -1,3 +1,5 @@
+import { runInNewContext } from 'node:vm';
+
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
@@ -8,6 +10,9 @@ import {
 import { createOrganizationAdminLink } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { personLinkReconnectCloseCode } from '#sign-in-core/person-link/person-link-calls';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
+import { personLinkPrebootScript } from '../page-document';
+import type { PrebootPersonLink } from './browser-person-link';
 
 const organizationId = '019a3dce-2000-7000-8000-0000000000a1';
 const centralUrl = `ws://127.0.0.1:9/v1/organizations/${organizationId}/ws/web`;
@@ -242,19 +247,20 @@ it('queues text frames in order, then delivers the close code to every later rea
 it('dials with the pre-boot response without posting another mint', async () => {
 	// Arrange
 	const { ports, mints } = scriptedPorts([]);
-	const consumePrebootTokenResponse = vi.fn(async (): Promise<Response> => minted('preboot'));
+	const { attempt } = startPreboot(minted('preboot'));
+	const consumePreboot = vi.fn(() => attempt);
 
 	// Act
 	const opening = openBrowserPersonLink({
 		organizationId,
-		ports: { ...ports, consumePrebootTokenResponse },
+		ports: { ...ports, consumePreboot },
 	});
 	const socket = await socketNumber(0);
 	socket.open();
 
 	// Assert
 	expect((await opening).kind).toBe('open');
-	expect(consumePrebootTokenResponse.mock.calls).toEqual([[organizationId]]);
+	expect(consumePreboot.mock.calls).toEqual([[organizationId]]);
 	expect(mints).toEqual([]);
 	expect(socket.protocols).toEqual(['switchboard.v1', 'bearer.preboot']);
 });
@@ -262,12 +268,13 @@ it('dials with the pre-boot response without posting another mint', async () => 
 it('posts a recovery mint after the pre-boot token fails to open a socket', async () => {
 	// Arrange
 	const { ports, mints } = scriptedPorts([minted('retry')]);
-	const consumePrebootTokenResponse = vi.fn(async (): Promise<Response> => minted('preboot'));
+	const { attempt } = startPreboot(minted('preboot'));
+	const consumePreboot = vi.fn(() => attempt);
 
 	// Act
 	const opening = openBrowserPersonLink({
 		organizationId,
-		ports: { ...ports, consumePrebootTokenResponse },
+		ports: { ...ports, consumePreboot },
 	});
 	(await socketNumber(0)).closeFromCentral(1006);
 	const retried = await socketNumber(1);
@@ -275,7 +282,7 @@ it('posts a recovery mint after the pre-boot token fails to open a socket', asyn
 
 	// Assert
 	expect((await opening).kind).toBe('open');
-	expect(consumePrebootTokenResponse.mock.calls).toEqual([[organizationId]]);
+	expect(consumePreboot.mock.calls).toEqual([[organizationId]]);
 	expect(mints.map((mint) => mint.init.body)).toEqual(['{"previousAttempt":"not-opened"}']);
 	expect(retried.protocols).toEqual(['switchboard.v1', 'bearer.retry']);
 });
@@ -444,4 +451,114 @@ it('a socket central closes 4104 in the same turn it opens still delivers the cl
 		{ kind: 'closed', code: personLinkReconnectCloseCode },
 	]);
 	expect(connection.isOpen()).toBe(false);
+});
+
+function startPreboot(response: Response): {
+	readonly page: EventTarget & { __switchboardPrebootPersonLink?: PrebootPersonLink };
+	readonly mark: ReturnType<typeof vi.fn>;
+	readonly attempt: PrebootPersonLink;
+	readonly expire: () => void;
+	readonly adopt: () => ReturnType<typeof openBrowserPersonLink>;
+	readonly mints: RecordedMint[];
+} {
+	const page: EventTarget & { __switchboardPrebootPersonLink?: PrebootPersonLink } =
+		new EventTarget();
+	const mark = vi.fn();
+	let expire: (() => void) | undefined;
+	const script = personLinkPrebootScript(organizationId, new URL(centralUrl).origin);
+	runInNewContext(script.slice('<script>'.length, -'</script>'.length), {
+		window: page,
+		fetch: async () => response,
+		performance: { mark },
+		WebSocket: ScriptedWebSocket,
+		URL,
+		setTimeout: (callback: () => void, delay: number): number => {
+			expect(delay).toBe(15_000);
+			expire = callback;
+			return 1;
+		},
+		clearTimeout: (): void => {
+			expire = undefined;
+		},
+	});
+	const attempt = page['__switchboardPrebootPersonLink'];
+	if (!attempt) throw new Error('No preboot handoff');
+	const { ports, mints } = scriptedPorts([minted('recovered')]);
+	const adopt = (): ReturnType<typeof openBrowserPersonLink> =>
+		openBrowserPersonLink({ organizationId, ports: { ...ports, consumePreboot: () => attempt } });
+	return { page, mark, attempt, adopt, mints, expire: () => expire?.() };
+}
+
+it.each([true, false])('adopts a preboot socket exactly once (early open %s)', async (early) => {
+	const { adopt, mints, mark } = startPreboot(minted('boot'));
+	const socket = await socketNumber(0);
+	if (early) {
+		socket.open();
+		socket.receive('buffered');
+	}
+	const result = adopt();
+	if (!early) socket.open();
+	const connection = await result;
+	if (connection.kind !== 'open') throw new Error('Missing connection');
+	if (early) expect(await connection.socket.next()).toEqual({ kind: 'text', text: 'buffered' });
+	socket.closeFromCentral(4104);
+	expect(await connection.socket.next()).toEqual({ kind: 'closed', code: 4104 });
+	expect(socket.protocols).toEqual(['switchboard.v1', 'bearer.boot']);
+	expect(mark.mock.calls.flat()).toEqual([
+		'sb:preboot-token-start',
+		'sb:preboot-token-end',
+		'sb:ws-dial-start',
+		'sb:ws-open',
+	]);
+	expect(ScriptedWebSocket.constructed).toHaveLength(1);
+	expect(mints).toEqual([]);
+});
+it('recovers a closed early dial with one replacement mint', async () => {
+	const { adopt, mints } = startPreboot(minted('boot'));
+	const first = await socketNumber(0);
+	first.open();
+	first.closeFromCentral(4104);
+	const result = adopt();
+	(await socketNumber(1)).open();
+	expect((await result).kind).toBe('open');
+	expect(mints.map((item) => item.init.body)).toEqual(['{"previousAttempt":"not-opened"}']);
+});
+it.each([401, 303])('ends admission for preboot %i', async (status) => {
+	const { adopt, mints } = startPreboot(new Response(null, { status }));
+	expect(await adopt()).toEqual({ kind: 'signed-out' });
+	expect(mints).toEqual([]);
+	expect(ScriptedWebSocket.constructed).toEqual([]);
+});
+it.each([
+	centralUrl + '?',
+	centralUrl + '#',
+	centralUrl.replace('127.0.0.1', 'localhost'),
+	centralUrl.replace('/web', '/cli'),
+])('refuses preboot URL %s before dialing', async (url) => {
+	const { adopt, mints } = startPreboot(Response.json({ token: 'boot', url }));
+	expect(await adopt()).toEqual({ kind: 'not-opened' });
+	expect(mints).toEqual([]);
+	expect(ScriptedWebSocket.constructed).toEqual([]);
+});
+it.each(['pagehide', 'timeout'])('retires an unclaimed socket on %s', async (reason) => {
+	const { page, expire } = startPreboot(minted('boot'));
+	const socket = await socketNumber(0);
+	if (reason === 'pagehide') page.dispatchEvent(new Event('pagehide'));
+	else expire();
+	expect(socket.closedWith).toEqual([1000]);
+	expect(page['__switchboardPrebootPersonLink']).toBeUndefined();
+});
+
+it('aborts a mismatched organization before making a fresh request', async () => {
+	const { attempt } = startPreboot(minted('boot'));
+	const early = await socketNumber(0);
+	const { ports, mints } = scriptedPorts([minted('fresh')]);
+	const result = openBrowserPersonLink({
+		organizationId,
+		ports: { ...ports, consumePreboot: () => ({ ...attempt, organizationId: 'other' }) },
+	});
+	(await socketNumber(1)).open();
+	expect((await result).kind).toBe('open');
+	expect(early.closedWith).toEqual([1000]);
+	expect(mints).toHaveLength(1);
 });

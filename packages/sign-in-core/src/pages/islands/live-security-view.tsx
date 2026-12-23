@@ -1,12 +1,13 @@
-/** @jsxImportSource react */
 import {
 	SecurityPanel,
 	type PasskeyListItem,
 	type TotpStatus,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
+/** @jsxImportSource react */
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { Alert, AlertDescription, toast } from '@agent-collaboration/switchboard-ui';
 import {
-	lazy,
+	Suspense,
 	useState,
 	useContext,
 	useCallback,
@@ -31,10 +32,10 @@ import {
 } from './island-subscriptions';
 import { postSignOut, SessionContext } from './signed-in-session';
 
-const FactorSetupView = lazy(async () => ({
+const FactorSetupView = lazyChunk(async () => ({
 	default: (await import('@agent-collaboration/switchboard-auth-ui/ceremony')).FactorSetupView,
 }));
-const RecoveryCodesView = lazy(async () => ({
+const RecoveryCodesView = lazyChunk(async () => ({
 	default: (await import('@agent-collaboration/switchboard-auth-ui/ceremony')).RecoveryCodesView,
 }));
 export type PasskeyMutationResult = boolean | 'step-up-required';
@@ -434,42 +435,62 @@ export function LiveSecurityView(props: {
 
 	if (factorModal.kind === 'totp-setup') {
 		return (
-			<FactorSetupView
-				activeTab="totp"
-				onTabChange={(): void => undefined}
-				totpUri={factorModal.totpURI}
-				setupKey={factorModal.setupKey}
-				backupCodes={factorModal.backupCodes}
-				totpPending={factorModal.verifying}
-				errorMessage={factorModal.error}
-				onAddPasskey={(): void => {
-					void handleAddPasskey();
-				}}
-				onVerifyTotp={(code): void => {
-					void handleVerifyReplacementTotp(code);
-				}}
-				onCopySetupKey={(key): void => {
-					void navigator.clipboard?.writeText(key);
-					toast.success('Setup key copied');
-				}}
-				onDismiss={(): void => {
-					setFactorModal({ kind: 'none' });
-				}}
-			/>
+			<ChunkErrorBoundary onRetry={FactorSetupView.retry}>
+				<Suspense
+					fallback={
+						<div role="status" aria-busy="true">
+							Loading authenticator setup…
+						</div>
+					}
+				>
+					<FactorSetupView
+						activeTab="totp"
+						onTabChange={(): void => undefined}
+						totpUri={factorModal.totpURI}
+						setupKey={factorModal.setupKey}
+						backupCodes={factorModal.backupCodes}
+						totpPending={factorModal.verifying}
+						errorMessage={factorModal.error}
+						onAddPasskey={(): void => {
+							void handleAddPasskey();
+						}}
+						onVerifyTotp={(code): void => {
+							void handleVerifyReplacementTotp(code);
+						}}
+						onCopySetupKey={(key): void => {
+							void navigator.clipboard?.writeText(key);
+							toast.success('Setup key copied');
+						}}
+						onDismiss={(): void => {
+							setFactorModal({ kind: 'none' });
+						}}
+					/>
+				</Suspense>
+			</ChunkErrorBoundary>
 		);
 	}
 
 	if (factorModal.kind === 'recovery-codes') {
 		return (
-			<RecoveryCodesView
-				codes={factorModal.codes}
-				onContinue={(): void => {
-					setFactorModal({ kind: 'none' });
-				}}
-				onCopy={(): void => {
-					toast.success('Recovery codes copied');
-				}}
-			/>
+			<ChunkErrorBoundary onRetry={RecoveryCodesView.retry}>
+				<Suspense
+					fallback={
+						<div role="status" aria-busy="true">
+							Loading recovery codes…
+						</div>
+					}
+				>
+					<RecoveryCodesView
+						codes={factorModal.codes}
+						onContinue={(): void => {
+							setFactorModal({ kind: 'none' });
+						}}
+						onCopy={(): void => {
+							toast.success('Recovery codes copied');
+						}}
+					/>
+				</Suspense>
+			</ChunkErrorBoundary>
 		);
 	}
 

@@ -1,4 +1,11 @@
-import { Badge, Button, buttonVariants, Card } from '@agent-collaboration/switchboard-ui';
+import {
+	Badge,
+	Button,
+	buttonVariants,
+	Card,
+	ChunkErrorBoundary,
+	lazyChunk,
+} from '@agent-collaboration/switchboard-ui';
 import {
 	WorkbenchShell,
 	useWorkbenchTier,
@@ -7,7 +14,16 @@ import {
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { cn } from 'cn';
 import { ArrowRightIcon, CpuIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import {
+	Suspense,
+	startTransition,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactElement,
+	type ReactNode,
+} from 'react';
 
 import type { ApprovalDetailsInteraction } from './approval-card-details';
 import { ProviderApprovalCard } from './approval-cards';
@@ -26,16 +42,29 @@ import {
 	type ApprovalsViewMode,
 } from './approvals-workbench-model';
 import { ApprovalKindPill, ApprovalsWorkbenchQueuePane } from './approvals-workbench-queue-pane';
-import { buildDeviceCodeHref, type PendingMachineLoginRow } from './device-approval-cards';
+import type { PendingMachineLoginRow } from './device-approval-cards';
+import { buildDeviceCodeHref } from './device-code-href';
 import type { M2ApprovalsInboxViewProps, M2ApprovalsStatusFilter } from './m2-approvals-inbox-view';
-import { ProviderQuestionCard } from './provider-question-card';
 import { SessionActionApprovalCard } from './session-action-approval-card';
-import {
-	SessionJoinApprovalCard,
-	type SessionJoinApprovalCardProps,
-} from './session-join-approval-card';
+import type { SessionJoinApprovalCardProps } from './session-join-approval-card';
 import { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
+const ProviderQuestionCard = lazyChunk(async () => ({
+	default: (await import('./provider-question-card')).ProviderQuestionCard,
+}));
+const SessionJoinApprovalCard = lazyChunk(async () => ({
+	default: (await import('./session-join-approval-card')).SessionJoinApprovalCard,
+}));
+function LoadingApprovalCard(): ReactElement {
+	return (
+		<Card padding="md" aria-busy="true" role="status">
+			<span className="sr-only">Loading request…</span>
+			<Skeleton size="md" />
+			<Skeleton size="block" />
+			<Skeleton size="row" />
+		</Card>
+	);
+}
 export interface ApprovalWorkbenchLocation {
 	readonly items: readonly ApprovalWorkbenchItem[];
 	readonly selected: ApprovalWorkbenchItem | undefined;
@@ -97,6 +126,7 @@ export interface ApprovalsWorkbenchPanelProps
 	readonly waitingCountIncomplete?: boolean;
 	readonly historyCountIncomplete?: boolean;
 	readonly historyUnavailable?: boolean;
+	readonly onStatusChange?: (status: M2ApprovalsStatusFilter) => void;
 }
 
 function WorkbenchCard({
@@ -198,19 +228,23 @@ function WorkbenchCard({
 			);
 		case 'providerQuestion':
 			return (
-				<ProviderQuestionCard
-					{...shared}
-					metaLine={providerMetaLine}
-					request={item.request}
-					busy={busy}
-					onSubmit={(_id, values) =>
-						decide({ kind: 'providerQuestion', decision: 'submit', values })
-					}
-					onDecline={() => decide({ kind: 'providerQuestion', decision: 'decline' })}
-					{...(inbox.allowAbort === false
-						? {}
-						: { onAbort: (): void => decide({ kind: 'providerQuestion', decision: 'abort' }) })}
-				/>
+				<ChunkErrorBoundary resetKey={requestId} onRetry={ProviderQuestionCard.retry}>
+					<Suspense fallback={<LoadingApprovalCard />}>
+						<ProviderQuestionCard
+							{...shared}
+							metaLine={providerMetaLine}
+							request={item.request}
+							busy={busy}
+							onSubmit={(_id, values) =>
+								decide({ kind: 'providerQuestion', decision: 'submit', values })
+							}
+							onDecline={() => decide({ kind: 'providerQuestion', decision: 'decline' })}
+							{...(inbox.allowAbort === false
+								? {}
+								: { onAbort: (): void => decide({ kind: 'providerQuestion', decision: 'abort' }) })}
+						/>
+					</Suspense>
+				</ChunkErrorBoundary>
 			);
 		case 'sessionAction': {
 			const actions = inbox.sessionActions;
@@ -231,13 +265,17 @@ function WorkbenchCard({
 		}
 		case 'sessionJoin':
 			return inbox.sessionJoins === undefined ? null : (
-				<SessionJoinApprovalCard
-					{...shared}
-					request={item.request}
-					busy={busy}
-					onApprove={inbox.sessionJoins.onApprove}
-					onDecline={inbox.sessionJoins.onDecline}
-				/>
+				<ChunkErrorBoundary resetKey={requestId} onRetry={SessionJoinApprovalCard.retry}>
+					<Suspense fallback={<LoadingApprovalCard />}>
+						<SessionJoinApprovalCard
+							{...shared}
+							request={item.request}
+							busy={busy}
+							onApprove={inbox.sessionJoins.onApprove}
+							onDecline={inbox.sessionJoins.onDecline}
+						/>
+					</Suspense>
+				</ChunkErrorBoundary>
 			);
 		case 'external':
 			return item.request.renderCard({ focused: selected, isPhone: phone });
@@ -371,7 +409,10 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 		}
 	}
 	function filter(next: M2ApprovalsStatusFilter, kind = ''): void {
-		setStatus(next);
+		startTransition(() => {
+			setStatus(next);
+			props.onStatusChange?.(next);
+		});
 		setFilters({ ...emptyApprovalsQueueFilters, kind });
 		select(null);
 	}
@@ -457,7 +498,10 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						onFilter={changeFilters}
 						onStatusChange={(next) => {
 							onResetAgentFilter?.();
-							setStatus(next);
+							startTransition(() => {
+								setStatus(next);
+								props.onStatusChange?.(next);
+							});
 						}}
 						header={
 							<>

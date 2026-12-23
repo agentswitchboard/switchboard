@@ -5,6 +5,7 @@ export default defineConfig({
 		index: 'src/index.ts',
 		admin: 'src/admin/index.ts',
 		approvals: 'src/approvals/index.ts',
+		'approval-workbench': 'src/approvals/workbench-entry.ts',
 		// Its own entry: the Boards view renders Markdown, so pages load it only when it is shown.
 		boards: 'src/admin/boards-inbox-panel.tsx',
 		catalog: 'src/catalog/switchboard-catalog.ts',
@@ -23,6 +24,21 @@ export default defineConfig({
 		codeSplitting: {
 			includeDependenciesRecursively: false,
 			groups: [
+				{
+					name: 'device-code-href',
+					test: /[/\\]src[/\\]approvals[/\\]device-code-href\.ts$/u,
+					minSize: 0,
+				},
+				{
+					name: 'question-number',
+					test: /[/\\]src[/\\]approvals[/\\]question-number\.ts$/u,
+					minSize: 0,
+				},
+				{
+					name: 'device-approval-cards',
+					test: /[/\\]src[/\\]approvals[/\\]device-approval-cards\.tsx$/u,
+					minSize: 0,
+				},
 				{
 					name: 'admin-people-panel',
 					test: /[/\\]src[/\\]admin[/\\]people-panel\.tsx$/u,

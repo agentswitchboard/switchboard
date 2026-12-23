@@ -1,9 +1,9 @@
 import { cn } from 'cn';
 import { ArrowLeftIcon, InfoIcon, PanelRightIcon } from 'lucide-react';
-import { useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { Suspense, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
+import { ChunkErrorBoundary, lazyChunk } from '../primitives/chunk-error-boundary';
 import { Button } from '../ui/button';
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '../ui/drawer';
 import { IconTooltip } from '../ui/tooltip';
 import {
 	clampWorkbenchPaneSplit,
@@ -26,6 +26,12 @@ import { useWorkbenchTier, type WorkbenchTier } from './workbench-tier';
  * inspector toggle (null while there is nothing to toggle) and the phone back button (null
  * unless a phone shows the reader with a way back).
  */
+const loadInspector = (): Promise<typeof import('./inspector-drawer')> =>
+	import('./inspector-drawer');
+const InspectorDrawer = lazyChunk(loadInspector);
+function warmInspector(): void {
+	void loadInspector().catch(() => undefined);
+}
 export interface WorkbenchReaderControls {
 	readonly inspectorToggle: ReactNode;
 	readonly backButton: ReactNode;
@@ -174,6 +180,8 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 				type="button"
 				aria-label={inspectorLabel}
 				aria-expanded={inspectorShown}
+				onPointerEnter={hasInspectorSheet ? warmInspector : undefined}
+				onFocus={hasInspectorSheet ? warmInspector : undefined}
 				data-wb-inspector-toggle=""
 				className={cn(
 					'grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -294,6 +302,8 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 												size="xs"
 												className="ml-auto"
 												aria-expanded={inspectorOpen}
+												onPointerEnter={warmInspector}
+												onFocus={warmInspector}
 												onClick={(): void => {
 													changeInspectorOpen(true);
 												}}
@@ -350,24 +360,26 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 					)}
 				</>
 			) : null}
-			{hasInspectorSheet ? (
-				<Drawer
-					direction={tier === 'phone' ? 'bottom' : 'right'}
-					open={inspectorOpen}
-					onOpenChange={changeInspectorOpen}
+			{hasInspectorSheet && inspectorOpen ? (
+				<ChunkErrorBoundary
+					onRetry={InspectorDrawer.retry}
+					onClose={() => changeInspectorOpen(false)}
 				>
-					<DrawerContent>
-						<DrawerHeader>
-							<DrawerTitle>{inspectorLabel}</DrawerTitle>
-						</DrawerHeader>
-						<div
-							data-wb-surface={tier === 'medium' && hasDockOverride ? 'dock-override' : 'inspector'}
-							className="flex min-h-0 flex-1 flex-col overflow-y-auto"
-						>
-							{sheetContent}
-						</div>
-					</DrawerContent>
-				</Drawer>
+					<Suspense
+						fallback={
+							<div role="dialog" aria-label={inspectorLabel} aria-busy="true">
+								<span role="status">Loading {inspectorLabel}…</span>
+								<Button type="button" variant="ghost" onClick={() => changeInspectorOpen(false)}>
+									Close
+								</Button>
+							</div>
+						}
+					>
+						<InspectorDrawer
+							{...{ tier, inspectorLabel, changeInspectorOpen, hasDockOverride, sheetContent }}
+						/>
+					</Suspense>
+				</ChunkErrorBoundary>
 			) : null}
 		</div>
 	);

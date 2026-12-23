@@ -1,8 +1,9 @@
-/** @jsxImportSource react */
 import {
 	createAgentSurfacePlacementStore,
 	type AgentSurfacePlacement,
 } from '@agent-collaboration/switchboard-genui/agent-surface-placement';
+/** @jsxImportSource react */
+import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { useWorkbenchTier, type WorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import {
 	quantizeAgentSurfaceOriginPercent,
@@ -13,7 +14,6 @@ import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { ArrowUpIcon, SparklesIcon, XIcon, SquareMinusIcon } from 'lucide-react';
 import {
-	lazy,
 	useRef,
 	useState,
 	useCallback,
@@ -211,7 +211,7 @@ export function DeferredAgentSurface({
 	loadHost = loadAgentSurfaceHost,
 	...host
 }: DeferredAgentSurfaceProps): ReactElement {
-	const [LazyAgentSurfaceHost] = useState(() => lazy(loadHost));
+	const [LazyAgentSurfaceHost] = useState(() => lazyChunk(loadHost));
 	const tier = useWorkbenchTier(undefined);
 	const {
 		personId,
@@ -361,20 +361,28 @@ export function DeferredAgentSurface({
 				agentFloatingSlot: mergeSlot(hostSlots?.agentFloatingSlot, boot?.shell.agentFloatingSlot),
 			})}
 			{activation !== null ? (
-				<Suspense fallback={null}>
-					<LazyAgentSurfaceHost
-						{...host}
-						initialOpen={!activation.folded && !retired}
-						initialOpener={activation.opener}
-						initialInputText={retired ? '' : bootDraftText}
-						takeInitialSubmit={takeInitialSubmit}
-						bootInputRef={eagerInputRef}
-						onBootShellRetired={retireBootShell}
-						workbenchPageShowing={workbenchPages > 0}
-						onShellSlotsChange={publishShell}
-						onWorkbenchSlotsChange={setWorkbenchSlots}
-					/>
-				</Suspense>
+				<ChunkErrorBoundary onRetry={LazyAgentSurfaceHost.retry}>
+					<Suspense
+						fallback={
+							<span role="status" className="sr-only">
+								Loading agent…
+							</span>
+						}
+					>
+						<LazyAgentSurfaceHost
+							{...host}
+							initialOpen={!activation.folded && !retired}
+							initialOpener={activation.opener}
+							initialInputText={retired ? '' : bootDraftText}
+							takeInitialSubmit={takeInitialSubmit}
+							bootInputRef={eagerInputRef}
+							onBootShellRetired={retireBootShell}
+							workbenchPageShowing={workbenchPages > 0}
+							onShellSlotsChange={publishShell}
+							onWorkbenchSlotsChange={setWorkbenchSlots}
+						/>
+					</Suspense>
+				</ChunkErrorBoundary>
 			) : null}
 		</AgentSurfaceWorkbenchBridgeProvider>
 	);

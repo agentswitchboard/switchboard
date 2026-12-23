@@ -5,7 +5,7 @@ import {
 	type ApprovalRequestStatus,
 	type M2DecideAnswer,
 	type QuestionField,
-} from '@agent-collaboration/switchboard-auth-ui/approvals';
+} from '@agent-collaboration/switchboard-auth-ui/approval-workbench';
 
 import type {
 	ConfirmSecondFactor,

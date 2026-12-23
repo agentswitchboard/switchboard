@@ -1,6 +1,6 @@
 import type { DirectoryKeyRange } from '#sign-in-core/pages/islands/workspace-members-view-model';
+import { callBrowserPersonLink } from '#sign-in-core/person-link/browser-person-link-codecs';
 import {
-	callPersonLink,
 	type AuditRecord,
 	type LinkCallRefusal,
 	type OrganizationWorkspace,
@@ -202,7 +202,7 @@ export function createOrganizationAdminLink(props: {
 			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
 			let outcome: PersonLinkCallOutcome<Name>;
 			try {
-				outcome = await callPersonLink({
+				outcome = await callBrowserPersonLink({
 					socket,
 					call: request.call,
 					correlationId: props.ports.nextId(),

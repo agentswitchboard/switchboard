@@ -13,7 +13,7 @@ import {
 	DropdownMenuRadioItem,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
-} from '../ui/dropdown-menu';
+} from '../ui/deferred-dropdown-menu';
 import { IconTooltip } from '../ui/tooltip';
 import {
 	isUnmodifiedPrimaryClick,
