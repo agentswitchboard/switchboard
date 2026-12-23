@@ -4,7 +4,16 @@ import { chromium, type Browser, type Page, type CDPSession } from 'playwright';
 import { z } from 'zod';
 
 const nonnegative = z.number().nonnegative();
-const pagePerformanceMetricsSchema = z.object({
+const startupMetricsSchema = z.object({
+	serverTimingTotalMs: nonnegative.nullable().default(null),
+	serverTimingColdStart: z.boolean().nullable().default(null),
+	shellMountedMs: nonnegative.nullable().default(null),
+	wsDialStartOffsetMs: nonnegative.nullable().default(null),
+	wsOpenOffsetMs: nonnegative.nullable().default(null),
+	approvalsWaitingMs: nonnegative.nullable().default(null),
+	cumulativeLayoutShift: nonnegative.nullable().default(null),
+});
+const pagePerformanceMetricsSchema = startupMetricsSchema.extend({
 	htmlTtfbMs: nonnegative,
 	domContentLoadedMs: nonnegative,
 	loadMs: nonnegative,
@@ -31,7 +40,7 @@ const pagePerformanceMetricsSchema = z.object({
 export type PagePerformanceMetrics = Readonly<z.infer<typeof pagePerformanceMetricsSchema>>;
 export const pagePerformanceMetricNames = pagePerformanceMetricsSchema.keyof().options;
 
-const pagePerformanceSampleSchema = z.discriminatedUnion('kind', [
+export const pagePerformanceSampleSchema = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('measured'), metrics: pagePerformanceMetricsSchema }),
 	z.object({
 		kind: z.literal('unavailable'),
@@ -88,7 +97,7 @@ export interface ObservedWebSocket {
 	url(): string;
 }
 
-export interface ObservedNavigationTiming {
+export interface ObservedNavigationTiming extends z.infer<typeof startupMetricsSchema> {
 	readonly htmlTtfbMs: number;
 	readonly domContentLoadedMs: number;
 	readonly loadMs: number;
@@ -262,7 +271,8 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 		}
 		if (
 			request.method() === 'POST' &&
-			/^\/api\/fleet\/organizations\/[^/]+\/ws\/web-token$/u.test(address.pathname)
+			(address.pathname === '/ws/web-token' ||
+				/^\/api\/fleet\/organizations\/[^/]+\/ws\/web-token$/u.test(address.pathname))
 		) {
 			mintRequests.push(request);
 		}
@@ -352,6 +362,28 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 		});
 		const navigation = await page.evaluate(
 			async (paintTimeoutMs: number): Promise<ObservedNavigationTiming> => {
+				// Observe buffered browser marks without reading the harness clock.
+				const marks = new Map<string, number>();
+				const milestones = new PerformanceObserver((list) => {
+					for (const mark of list.getEntries())
+						if (!marks.has(mark.name)) marks.set(mark.name, mark.startTime);
+				});
+				milestones.observe({ type: 'mark', buffered: true });
+				const supportsLayoutShift =
+					PerformanceObserver.supportedEntryTypes?.includes('layout-shift');
+				let shiftSum = 0;
+				const shifts = new PerformanceObserver((list) => {
+					for (const shift of list.getEntries()) {
+						if (
+							'hadRecentInput' in shift &&
+							shift.hadRecentInput === false &&
+							'value' in shift &&
+							typeof shift.value === 'number'
+						)
+							shiftSum += shift.value;
+					}
+				});
+				if (supportsLayoutShift) shifts.observe({ type: 'layout-shift', buffered: true });
 				let firstContentfulPaintMs: number | null = null;
 				let largestContentfulPaintMs: number | null = null;
 				let frame: number | null = null;
@@ -384,6 +416,10 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 					cutoff.removeEventListener('abort', ready.resolve);
 					if (pendingFrame !== undefined) cancelAnimationFrame(pendingFrame);
 					largestPaint.disconnect();
+					shifts.disconnect();
+					for (const mark of milestones.takeRecords())
+						if (!marks.has(mark.name)) marks.set(mark.name, mark.startTime);
+					milestones.disconnect();
 					if (firstContentfulPaintMs === null) {
 						const queued = paint.takeRecords();
 						paint.disconnect();
@@ -399,7 +435,16 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 							reject(new Error('Navigation timing is missing'));
 							return;
 						}
+						const cold = entry.serverTiming?.find((timing) => timing.name === 'cold')?.description;
 						resolve({
+							serverTimingTotalMs:
+								entry.serverTiming?.find((timing) => timing.name === 'total')?.duration ?? null,
+							serverTimingColdStart: cold === '1' ? true : cold === '0' ? false : null,
+							shellMountedMs: marks.get('sb:shell-mounted') ?? null,
+							wsDialStartOffsetMs: marks.get('sb:ws-dial-start') ?? null,
+							wsOpenOffsetMs: marks.get('sb:ws-open') ?? null,
+							approvalsWaitingMs: marks.get('sb:approvals-waiting-loaded') ?? null,
+							cumulativeLayoutShift: supportsLayoutShift ? shiftSum : null,
 							firstContentfulPaintMs,
 							largestContentfulPaintMs,
 							timeToUsefulInteractionMs:

@@ -76,6 +76,7 @@ import {
 	unreadAfterDecisionNotice,
 } from './approval-decision-notices';
 import { useApprovalStepUpFreshness } from './approval-step-up-freshness';
+import { markStartup } from './browser-person-link';
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
 import { createIslandStore, usePublishedValue } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
@@ -129,6 +130,7 @@ const historyUnavailableWords = 'Older approval history could not be loaded righ
 export const moreWaitingWords =
 	'Showing the newest waiting approvals; more waiting requests are available.';
 
+let initialApprovals = true;
 const noopSubscribe = (): (() => void) => () => undefined;
 
 export { decisionOutcomeWords, unreadAfterDecisionNotice };
@@ -285,6 +287,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				link,
 				onWaiting: (waiting): void => {
 					if (!currentLoad()) return;
+					if (initialApprovals) markStartup('approvals-waiting-loaded');
 					setCentral({
 						kind: 'loaded',
 						views: waiting.views,
@@ -320,6 +323,10 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 			});
 			const sessions = await sessionListing;
 			if (!currentLoad()) return;
+			if (initialApprovals) {
+				initialApprovals = false;
+				markStartup('approvals-settled');
+			}
 			setRefreshing(false);
 
 			// Current provider views are unattributed. Never infer their machine from a session ID.

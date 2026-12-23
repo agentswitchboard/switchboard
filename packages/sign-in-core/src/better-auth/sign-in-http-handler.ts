@@ -385,6 +385,7 @@ export function createSignInHttpHandler(
 					: extra?.bootstrapAndCsp.navigationPage);
 			if (page !== undefined)
 				return await respondToSignedInNavigation({
+					tracer,
 					page,
 					contextOnly,
 					...(extra === undefined ? {} : { contribution: extra }),

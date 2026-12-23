@@ -8,9 +8,9 @@ import {
 	type OrganizationRosterBackfill,
 	type OrganizationRosterCompleteness,
 	runAuthorizationRevisionBackfill,
-	scrubSignInSpanRoute,
 } from '@agent-collaboration/sign-in-core';
 import {
+	pageAssetResponse,
 	createProviderRequestState,
 	createSignInProvider,
 	createSignInHttpHandler,
@@ -25,6 +25,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { workerClientAddressHeaders } from '#sign-in-host-cloudflare/worker-client-address';
 import { resolveWorkerComposeRateLimit } from '#sign-in-host-cloudflare/worker-compose-rate-limit';
 import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
+import { createWorkerRequestObserver } from '#sign-in-host-cloudflare/worker-request-observability';
 import { workerSignInTracer } from '#sign-in-host-cloudflare/worker-tracer';
 
 export { resolveWorkerComposeRateLimit };
@@ -185,12 +186,17 @@ function optionalVaultOAuthCallbackClient(
 	return { completeCallback: (request) => candidate.completeCallback(request) };
 }
 
+const observeRequest = createWorkerRequestObserver();
 export default {
 	async fetch(
 		request: Request,
 		bindings: AuthWorkerEnv,
 		context: Pick<ExecutionContext, 'waitUntil'>,
 	): Promise<Response> {
+		const asset = pageAssetResponse(request);
+		if (asset !== null) return asset;
+		const observation = observeRequest(request);
+		let response: Response;
 		try {
 			const composerProxy = optionalComposerProxyTarget(bindings);
 			const checkComposeRateLimit = resolveWorkerComposeRateLimit(bindings);
@@ -199,7 +205,7 @@ export default {
 				'sign-in.worker.setup',
 				{
 					'http.request.method': request.method,
-					'url.route': scrubSignInSpanRoute(new URL(request.url).pathname),
+					'url.route': observation.route,
 				},
 				async () =>
 					createSignInHttpHandler(signInWorkerConfiguration(bindings), {
@@ -211,11 +217,13 @@ export default {
 						tracer: workerSignInTracer,
 					}),
 			);
-			return await handler(
+			observation.handlerReady();
+			response = await handler(
 				new Request(request, { headers: workerClientAddressHeaders(request.headers) }),
 			);
 		} catch {
-			return signInUnavailableResponse();
+			response = signInUnavailableResponse();
 		}
+		return observation.finish(response);
 	},
 };

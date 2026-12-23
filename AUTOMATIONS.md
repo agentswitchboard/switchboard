@@ -13,6 +13,7 @@ failure diagnosis. Local dual-host verification still applies where [REVIEW.md](
 | [CI](.github/workflows/ci.yml) · `E2E (main smoke)` | Push to `main` | Runs `people-passkey-sign-in` and `management-boundaries` with the shared build on the default host. | Failed smoke job and `sign-in-browser-failures-main-smoke` when produced | [verify-auth](.agents/skills/verify-auth/SKILL.md), smoke logs |
 | [CI](.github/workflows/ci.yml) · `check` | PR targeting `main` or push to `main` | Requires `build-workspace` on both events. PRs also require `validation`, all five `e2e-host` shards and `e2e-host-node-parity`. Pushes also require `e2e-main-smoke`. Only lanes specific to the other event may skip. Any failure or cancellation fails the gate. | Failed `check` job with lane results | [review-switchboard](.agents/skills/review-switchboard/SKILL.md) |
 | [Nightly Node Parity](.github/workflows/nightly-node-parity.yml) · `E2E (node 1/3..3/3)` | Daily at 07:00 UTC and manual `workflow_dispatch` | Full `e2e-host` project across three shards with `SIGN_IN_TEST_HOST=node`. This is a scheduled fixture run. | Failed nightly run, `e2e-host-node-timings-*`, and `sign-in-browser-failures-node-*` when produced | [verify-auth](.agents/skills/verify-auth/SKILL.md), job logs for failure diagnosis, [review-switchboard](.agents/skills/review-switchboard/SKILL.md) for rubric changes |
+| [Nightly Page Performance](.github/workflows/nightly-page-performance.yml) | Daily at 08:00 UTC and manual `workflow_dispatch` | Chromium measurements on Cloudflare and Node fixtures, including populated mobile WAN Approvals on Cloudflare. Job summary and `nightly-page-performance-report` JSON for 30 days. | Failed measurement or report step | Check the host step and its report against [page performance assertions](packages/sign-in-test-support/src/page-performance.host.e2e.test.ts) |
 
 Tier 1 checks real Node sign-in, portal and Composer processes against controlled Central and provider peers. The optional Tier 3 step runs once on nightly shard 1 when the repository variable `SIGN_IN_PAIR_CENTRAL_BIN` points to a compatible executable already on the runner. See [loopback staging](RELEASE.md#self-hosted-loopback-staging) for prerequisites and limits. A companion workflow in `agent-collaboration` is planned to build Central on Ubuntu.
 
@@ -28,8 +29,7 @@ at the repository root, then checks that the Node sign-in CLI is executable.
 If the artifact has expired, rerun the whole workflow to produce a fresh build.
 
 PR jobs only restore the pnpm store and Playwright Chromium caches. On a push
-to `main`, only `build-workspace` saves these caches on a miss. The nightly
-workflow keeps its own three-shard schedule and workspace build cache.
+to `main`, only `build-workspace` saves these caches on a miss. Both nightly workflows use the workspace build cache. Node parity runs across three shards.
 
 ## Checking CI or triaging a failure
 

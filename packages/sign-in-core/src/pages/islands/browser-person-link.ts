@@ -12,6 +12,10 @@ import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-lin
 /** `WebSocket.OPEN`, fixed by the WHATWG standard; read here so an injected constructor needs no statics. */
 const webSocketOpenState = 1;
 
+export function markStartup(name: string): void {
+	if (typeof globalThis.performance?.mark === 'function') performance.mark('sb:' + name);
+}
+
 /** What the browser link needs from the page, injected so tests script sign-in and central. */
 export interface BrowserPersonLinkPorts {
 	readonly openTimeoutMs?: number;
@@ -126,6 +130,7 @@ async function dialCentral(
 ): Promise<PersonLinkConnection> {
 	let socket: BrowserLinkSocket;
 	try {
+		markStartup('ws-dial-start');
 		socket = new ports.WebSocket(answer.url, [...personLinkSubprotocols(answer.token)]);
 	} catch {
 		return { kind: 'not-opened' };
@@ -168,6 +173,7 @@ async function dialCentral(
 		'open',
 		(): void => {
 			cancel(openTimer);
+			markStartup('ws-open');
 			opening.resolve(true);
 		},
 		{ once: true },
