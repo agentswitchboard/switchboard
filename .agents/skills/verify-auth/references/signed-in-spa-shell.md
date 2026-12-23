@@ -22,11 +22,15 @@ SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --project e2e-host \
 
 Omitting `SIGN_IN_TEST_HOST` executes both `node` (SQLite) and `cloudflare` (`workerd` + D1) in one run. To isolate a single case during upkeep or diagnosis, pass `-t "<case title>"`.
 
-### 2. Private route composition, bundle hygiene & Layer 1/3A purity (`V2` and `V1` bundle scan)
+### 2. Private route composition, Preboot `2a`, bundle hygiene & Layer 1/3A purity (`V2` and `V1` bundle scan)
 
 ```sh
 pnpm exec vitest run --config vitest.config.ts --project unit \
   packages/sign-in-core/src/pages/islands/signed-in-app-composition.unit.test.ts \
+  packages/sign-in-core/src/pages/islands/signed-in-app-factory.unit.test.ts \
+  packages/sign-in-core/src/pages/islands/browser-person-link.unit.test.ts \
+  packages/sign-in-core/src/pages/page-document.unit.test.ts \
+  packages/switchboard-ui/src/primitives/chunk-error-boundary.unit.test.ts \
   packages/switchboard-auth-ui/src/ui-architecture-gates.unit.test.ts
 ```
 
@@ -50,12 +54,22 @@ SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --project e2e-host \
 
 Omitting `SIGN_IN_TEST_HOST` executes both `node` (SQLite) and `cloudflare` (`workerd` + D1) in one run. Pass `-t "<case title>"` to isolate a single case during diagnosis.
 
-### 4. Deterministic `PersonLinkStore` step-up concurrency, close `4104`, `operationId` retention & Query factories (`V4`, `V5`)
+### 4. Deterministic `PersonLinkStore` step-up concurrency, close `4104`, `operationId` retention, Query factories & reactive Approvals/Machines (`V4`, `V5`)
 
 ```sh
 pnpm exec vitest run --config vitest.config.ts --project unit \
   packages/sign-in-core/src/pages/islands/person-link-store.unit.test.ts \
-  packages/sign-in-core/src/pages/islands/person-link-query-factories.unit.test.ts
+  packages/sign-in-core/src/pages/islands/person-link-query-factories.unit.test.ts \
+  packages/sign-in-core/src/pages/islands/live-approvals-view.unit.test.ts \
+  packages/sign-in-core/src/pages/islands/live-session-approvals.unit.test.ts \
+  packages/sign-in-core/src/pages/islands/machines-island.unit.test.ts
+```
+
+For D118 focused approval priority (`readPersonApproval` first on `/approvals/<id>`), run the self-parameterized dual-host browser suite (it loops both `node` and `cloudflare` internally in one run):
+
+```sh
+pnpm exec vitest run --config vitest.config.ts --project e2e-host \
+  packages/sign-in-test-support/src/live-browser-approvals.host.e2e.test.ts
 ```
 
 ## Effect ban and architecture gates (V7)
@@ -76,7 +90,7 @@ Report exact commands, exit codes, pass/fail/skip counts, and every observation 
 
 - **Both hosts (`node` and `cloudflare`):** Confirm each leg runs on its declared host (`expect(harness.signInHost).toBe(host)`).
 - **Zero-reload navigation & surviving state (`V1`):** Starting on `/me` with a seeded open compose draft and an open `⌘K` Agent Surface prompt, navigating `/me` -> `/people` -> `/approvals` -> `/organization-admin` -> browser Back (and navigating from a `⌘K` command match) keeps `documentLoadCount === 1`, preserves strict `===` identity on `window`, `[data-sb-frame="switchboard-shell"]`, and `[data-sb-compose-state="open"]`, and retains both compose draft text and open in-memory Agent Surface prompt state.
-- **Unified strict CSP & selective Preboot `2a` (`V1`):** `/me` and `/people` serve `connect-src 'self' <centralWebSocketOrigin>`, omit `__switchboardPrebootPersonLink`, and trigger `0` `POST .../ws/web-token` requests; entering `/approvals`, `/organization-admin`, or `/machines` emits nonce'd `__switchboardPrebootPersonLink` (strict 2-key answer + exact URL validation, `personLinkSubprotocols` wire parity, 15s deadline + `pagehide` abort, synchronous `take()` handoff) and mints once (`1` token mint, `1` Central WebSocket passage) with `0` `securitypolicyviolation` events, `0` `pageerror` events, and `0` Central wire violations. Hovering Workspaces navigation warms only lightweight `workspace-boards-tab` code (never TipTap/Markdown composer or route-admission RPCs).
+- **Unified strict CSP & selective Preboot `2a` (`V1`):** Direct document loads of `/me` and `/people` serve `connect-src 'self' <centralWebSocketOrigin>`, omit `__switchboardPrebootPersonLink`, and trigger `0` `POST .../ws/web-token` requests; direct document loads of `/approvals`, `/organization-admin`, or `/machines` emit nonce'd `__switchboardPrebootPersonLink` (strict 2-key answer + exact URL validation, `personLinkSubprotocols` wire parity, 15s deadline + `pagehide` abort, synchronous `take()` handoff) and mint once (`1` token mint, `1` Central WebSocket passage) with `0` `securitypolicyviolation` events, `0` `pageerror` events, and `0` Central wire violations. Subsequent client-side SPA transitions reuse the mounted shell and shared `PersonLinkStore` socket without re-emitting a document script. Hovering Workspaces navigation warms only the route entry, tabs module, and `workspace-boards-tab` (never TipTap/Markdown composer or route-admission RPCs; direct reply/compose control hover warms the composer separately).
 - **Authoritative live route facts (`V1`):** Client navigation to `/approvals` calls `GET /api/fleet/signed-in-route-context?route=/approvals` (`200`, `cache-control: no-store`), returning seeded `pendingDevices` and `hasEnrolledPasskey: true` matching a direct `/approvals` load and visible Approvals badge count.
 - **Canonical vs malformed `/approvals/<requestId>` (`V1`):** Canonical lowercase UUIDv7 focuses the approval on both client and direct navigation; malformed segments (`/approvals/NOT-UUID`, uppercase UUIDv7, UUIDv4, trailing segments) return `404` directly and render the unavailable alert client-side before any `readPersonApproval` call reaches Central.
 - **Role demotion, missing membership, session revocation & org switch (`V1`):**
@@ -84,7 +98,7 @@ Report exact commands, exit codes, pass/fail/skip counts, and every observation 
   - Clearing `session.activeOrganizationId` returns `403` and performs full document navigation to `/owner-ready` (`documentLoadCount === 2`).
   - Revoking the session returns `401` on route-context or `/ws/web-token` preboot and performs full document navigation to `/sign-in` (preserving `?approval=<uuidv7>` on focused approval routes).
   - Switching active organization performs a full document reload to `/approvals` (`documentLoadCount === 2`) and updates `session.activeOrganizationId`.
-- **Isolated documents, tightened bundle closures & DevTools-free bundles (`V1`):** `/owner-ready`, `/api/auth/error`, `/consent`, `/api/auth/organization/people`, and `/sign-in` serve `ceremony-island-*.js` (`<= 620_000` B, zero person-link transport chunks) with self-only `connect-src` (plus Turnstile on `/sign-in` only); `/device` serves `device-island-*.js` (`<= 825_000` B); signed-in routes stay `<= 820_000` B decoded across `< 50` static files with `DropdownMenu`, `Drawer`, `IconTooltip` popup, `ProviderQuestionCard`, `SessionJoinApprovalCard`, TipTap/composer, and topology deferred off first load; none load `__switchboardPrebootPersonLink` on ceremony/`/device` pages. Embedded assets and manifests contain zero `@tanstack/*-devtools`, `react-query-devtools`, `eval(`, or `new Function`.
+- **Isolated documents, tightened bundle closures & DevTools-free bundles (`V1`):** `/owner-ready`, `/api/auth/error`, `/consent`, `/api/auth/organization/people`, and `/sign-in` serve `ceremony-island-*.js` (`<= 620_000` B) with self-only `connect-src` (plus Turnstile on `/sign-in` only); `/device` serves `device-island-*.js` (`<= 825_000` B); none load `signed-in-app-island-*.js` or `__switchboardPrebootPersonLink`. Signed-in SPA routes stay `<= 820_000` B decoded across `< 50` static files with `DropdownMenu`, `Drawer`, `ProviderQuestionCard`, `SessionJoinApprovalCard`, TipTap/composer, and topology deferred off first load. Embedded assets and manifests contain zero `@tanstack/*-devtools`, `react-query-devtools`, `eval(`, or `new Function`.
 - **Private route composition & Layer 1/3A purity (`V2`):**
   - Synthetic `extraSignedInRoutes` (`spa-route` + `document-link`) returns `200` with `cache-control: no-store`, unified CSP, and immutable custom asset on direct deep-link and reload through `createSignInHttpHandler()`, enforces `403` role refusal and `401`/redirect when signed out, and returns `404` when unregistered.
   - Unmodified primary clicks (`button: 0`, no modifiers) on `spa-route` intercept (`defaultPrevented === true`) and keep one mounted shell frame; modified/middle clicks (`metaKey`, `ctrlKey`, `shiftKey`, `altKey`, `button: 1`) and `document-link` clicks preserve native anchor behavior (`defaultPrevented === false`).
@@ -102,9 +116,9 @@ Report exact commands, exit codes, pass/fail/skip counts, and every observation 
   - `401`/`303` mint refusal transitions directly to `SignedOut` without looping.
 - **TanStack Query v5 factories, P0 refusal eviction & typed errors (`V5`):** In `person-link-query-factories.unit.test.ts` and `person-link-store.unit.test.ts`:
   - Central queries and mutations run with `retry: false`, `networkMode: 'always'`, `refetchOnWindowFocus: false`, and `refetchOnReconnect: false`; when `onlineManager.setOnline(false)` is active, a mutation settles immediately as `unavailable` and sends zero deferred frames when returning online (`onlineManager.setOnline(true)`).
-  - **P0 refusal eviction:** `evictProtectedReads` and `pendingReads` synchronously clear cached data (`queryClient.getQueryData(key) === undefined`) and revoke in-flight reads on `notPermitted`, `authorityLapsed`, `sessionProofNotAccepted`, and `secondFactorRequired` (including while confirmation is pending).
+  - **P0 refusal eviction:** `evictProtectedReads` synchronously clears cached data (`queryClient.getQueryData(key) === undefined`) on `notPermitted`, `authorityLapsed`, `sessionProofNotAccepted`, and `secondFactorRequired` (including while step-up confirmation is pending via `person-link-store.ts`). `createQueryLink.refuse` + `pendingReads` revokes in-flight queued reads on `notPermitted`, `authorityLapsed`, `sessionProofNotAccepted`, and standalone `sendOnce` `secondFactorRequired` (concurrent revocation of a second in-flight read while a `call()` confirmation prompt is pending remains an explicitly named open coverage boundary until observed).
   - Blocking transport and call refusals map to the closed `PersonLinkQueryError<TCallRefusal>` discriminated union with zero bare `reason: string` erasure, and query keys omit ephemeral `correlationId`/`operationId` values.
-  - `/approvals` (`live-approvals-view.unit.test.ts` + `live-browser-approvals.host.e2e.test.ts`) uses reactive `useQuery` with Option A lazy `Decided` tab (`filter: 'waiting'` only on cold load; `filter: 'all'` enabled when `Decided`/`All` is opened) while preserving D118 (`readPersonApproval` sent first on `/approvals/<id>`). `/machines` (`machines-island.unit.test.ts`) uses reactive `useInfiniteQuery` + `useQuery` and `startTransition` for List→Map.
+  - `/approvals` (`live-approvals-view.unit.test.ts` + `live-browser-approvals.host.e2e.test.ts`) uses reactive `useQuery` over `connection.checked` with Option A lazy `Decided` tab on inbox loads (`filter: 'waiting'` only on cold inbox load; `filter: 'all'` enabled when `Decided`/`All` is opened or on focused `/approvals/<id>` deeplinks) while preserving D118 (`readPersonApproval` sent first on `/approvals/<id>`) and transitioning to unavailable on failed Refresh. `/machines` (`machines-island.unit.test.ts`) uses reactive `useInfiniteQuery` + `useQuery`, `useTransition` for List→Map, and transitions to unavailable on failed Refresh.
   - When `readOrganizationChangeRecords` returns `notPermitted` while `listOrganizationWorkspaces` succeeds, the overview query resolves cleanly with `auditAccess: 'restricted'` instead of failing the route.
   - Per-mutation cache invalidation narrows post-mutation invalidation with `refetchType: 'none'` for the four single-domain mutations (`postToThread`, `sendPersonDirectNudge`, `decidePersonApproval`, `personSessionApproval`), leaving unrelated cached reads fresh in the same `sessionGeneration`, while all governance and machine-allowance mutations (`setMachineWorkspaceAllowance`, `createOrganizationWorkspace`, `revokeOrganizationMachineEnrollment`, `workspaceJoinRequest`, `workspaceMembership`) invalidate the full organization namespace with `refetchType: 'none'` via an exhaustive `switch`.
 - **Mechanical effect ban, post-shadcn override & allowlist ratchet (`V7`):**
