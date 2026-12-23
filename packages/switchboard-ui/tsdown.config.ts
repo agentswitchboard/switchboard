@@ -22,6 +22,7 @@ export default defineConfig({
 		tokens: 'src/tokens/semantic-tones.ts',
 		ceremony: 'src/ceremony/index.ts',
 		markdown: 'src/markdown/index.ts',
+		composer: 'src/markdown/composer-entry.ts',
 		// The draft store alone (zod only): a page can find a saved draft without loading Markdown.
 		'compose-draft': 'src/markdown/compose-draft-store.ts',
 		shell: 'src/shell/index.ts',

@@ -91,7 +91,7 @@ export function TabsTrigger({
 		<TabsPrimitive.Tab
 			data-slot="tabs-trigger"
 			className={cn(
-				'tabs-trigger',
+				'tabs-trigger transition duration-100 active:scale-98 active:text-foreground motion-reduce:active:scale-100',
 				phoneHitbox && 'sb-phone-hitbox min-w-0',
 				size === 'sm' ? 'h-full px-2' : 'h-full px-3',
 				className,

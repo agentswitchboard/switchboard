@@ -68,7 +68,11 @@ export interface BoardInboxItemView {
 /** A read the page made: still loading, answered, or failed with words for the person. */
 export type BoardLoadable<Value> =
 	| { readonly kind: 'loading' }
-	| { readonly kind: 'loaded'; readonly value: Value }
+	| {
+			readonly kind: 'loaded';
+			readonly value: Value;
+			readonly staleNotice?: { readonly message: string; readonly onRetry: () => void } | undefined;
+	  }
 	| { readonly kind: 'failed'; readonly message: string };
 
 /** A workspace whose Board read failed or was cut short by a lost link. */

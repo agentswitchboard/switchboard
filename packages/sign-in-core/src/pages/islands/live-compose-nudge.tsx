@@ -1,4 +1,4 @@
-import { toast } from '@agent-collaboration/switchboard-ui';
+import { Button, Skeleton, toast } from '@agent-collaboration/switchboard-ui';
 import {
 	createComposeDraft,
 	createComposeDraftStore,
@@ -13,10 +13,13 @@ import {
 	type ComposeSendRequest,
 } from '@agent-collaboration/switchboard-ui/compose-draft';
 import type {
+	FloatingNudgeComposer,
+	FloatingNudgeComposerProps,
 	ComposeSendStatus,
 	ComposeThreadOption,
 	NudgeRecipientLiveness,
-} from '@agent-collaboration/switchboard-ui/markdown';
+} from '@agent-collaboration/switchboard-ui/composer';
+import { XIcon } from 'lucide-react';
 import {
 	lazy,
 	createContext,
@@ -37,15 +40,74 @@ import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-li
 
 import { usableLocalStorage } from './browser-storage';
 
-/**
- * The Markdown entry (MarkdownView, the floating composer and, behind its own `lazy`, TipTap)
- * loads only once a draft exists: a page with no draft, such as a first visit to `/approvals`,
- * never fetches it.
- */
-const LazyFloatingNudgeComposer = lazy(async () => {
-	const markdown = await import('@agent-collaboration/switchboard-ui/markdown');
-	return { default: markdown.FloatingNudgeComposer };
-});
+let loadedComposer: typeof FloatingNudgeComposer | null = null;
+async function loadComposer(): Promise<{ default: typeof FloatingNudgeComposer }> {
+	const module = await import('@agent-collaboration/switchboard-ui/composer');
+	loadedComposer = module.FloatingNudgeComposer;
+	void module.prefetchMarkdownComposer().catch(() => undefined);
+	return { default: loadedComposer };
+}
+const LazyFloatingNudgeComposer = lazy(loadComposer);
+
+export function prefetchFloatingComposer(): void {
+	if (!loadedComposer) void loadComposer().catch(() => undefined);
+}
+
+function FloatingComposerLoadingShell({
+	target,
+	onDiscard,
+}: {
+	readonly target: ComposeDraftTarget;
+	readonly onDiscard: () => void;
+}): ReactElement {
+	const title =
+		target.kind === 'boardThread' ? 'Reply on Board' : `Nudge · ${target.recipientLabel}`;
+	const subtitle =
+		target.kind === 'boardThread'
+			? `${target.workspaceLabel} · ${target.threadLabel ?? 'Select a thread'}`
+			: `${target.machineLabel} · ${target.workspaceLabel}`;
+	return (
+		<section
+			data-sb-compose-loading=""
+			aria-label={title}
+			aria-busy="true"
+			className="fixed inset-x-0 bottom-0 sb-phone-sheet-safe-area sb-phone-sheet-max-h overflow-y-auto md:max-h-none z-40 flex flex-col gap-3 rounded-t-lg border border-border bg-card p-3 shadow-xl md:inset-x-auto md:right-4 md:bottom-4 md:w-md md:rounded-lg"
+		>
+			<header className="flex min-w-0 items-start gap-2">
+				<div className="min-w-0 flex-1">
+					<h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
+					<p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+				</div>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					aria-label="Discard draft"
+					onClick={onDiscard}
+				>
+					<XIcon aria-hidden="true" />
+				</Button>
+			</header>
+			<Skeleton size="block" />
+		</section>
+	);
+}
+
+function DraftComposer(props: FloatingNudgeComposerProps): ReactElement {
+	// Keep the same component type through edits. Switching from lazy to direct after
+	// the first keystroke would remount the editor and lose its selection.
+	const [LoadedComposer] = useState(() => loadedComposer);
+	if (LoadedComposer) return <LoadedComposer {...props} />;
+	return (
+		<Suspense
+			fallback={
+				<FloatingComposerLoadingShell target={props.draft.target} onDiscard={props.onDiscard} />
+			}
+		>
+			<LazyFloatingNudgeComposer {...props} />
+		</Suspense>
+	);
+}
 
 /** Opens (or refocuses) the shell's composer on a Board thread or an agent session. */
 export interface OpenComposeRequest {
@@ -256,22 +318,20 @@ export function LiveComposeNudgeHost(props: {
 		<ComposeNudgeContext.Provider value={controls}>
 			{props.children}
 			{draft === null ? null : (
-				<Suspense fallback={null}>
-					<LazyFloatingNudgeComposer
-						draft={draft}
-						onDraftChange={changeDraft}
-						onSend={send}
-						onDiscard={discard}
-						sendStatus={sendStatus}
-						createOperationId={createOperationId}
-						{...(recipient.recipientLiveness === undefined
-							? {}
-							: { recipientLiveness: recipient.recipientLiveness })}
-						{...(recipient.availableThreads === undefined
-							? {}
-							: { availableThreads: recipient.availableThreads })}
-					/>
-				</Suspense>
+				<DraftComposer
+					draft={draft}
+					onDraftChange={changeDraft}
+					onSend={send}
+					onDiscard={discard}
+					sendStatus={sendStatus}
+					createOperationId={createOperationId}
+					{...(recipient.recipientLiveness === undefined
+						? {}
+						: { recipientLiveness: recipient.recipientLiveness })}
+					{...(recipient.availableThreads === undefined
+						? {}
+						: { availableThreads: recipient.availableThreads })}
+				/>
 			)}
 		</ComposeNudgeContext.Provider>
 	);

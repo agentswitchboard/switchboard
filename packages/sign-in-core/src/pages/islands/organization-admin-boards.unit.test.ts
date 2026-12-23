@@ -100,6 +100,91 @@ it('publishes updates without an empty snapshot and ignores a late release after
 	unsubscribe();
 });
 
+function ReplyButton(): ReactElement {
+	const compose = composeNudge.useComposeNudge();
+	return createElement(
+		'button',
+		{
+			id: 'reply',
+			onClick: () =>
+				compose?.openComposer({
+					target: {
+						kind: 'boardThread',
+						workspaceId: firstOperationId,
+						workspaceLabel: 'Research',
+						threadId: firstOperationId,
+						threadLabel: 'Release',
+					},
+					markdown: 'hello',
+				}),
+		},
+		'Reply',
+	);
+}
+
+it('keeps a cold Board reply visible while loading, and focuses the editor synchronously on reopen', async () => {
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	mounted = root;
+	flushSync(() =>
+		root.render(
+			createElement(
+				composeNudge.LiveComposeNudgeHost,
+				{
+					personId: 'viewer',
+					organizationId,
+					storage: null,
+					sendComposeRequest: null,
+					createOperationId: () => firstOperationId,
+				},
+				createElement(ReplyButton),
+			),
+		),
+	);
+	const trigger = document.querySelector<HTMLButtonElement>('#reply');
+	if (!trigger) throw new Error('Missing reply button');
+	flushSync(() => trigger.click());
+	const loading = document.querySelector('[data-sb-compose-loading]');
+	expect(loading?.textContent).toContain('Reply on Board');
+	expect(loading?.textContent).toContain('Research · Release');
+	expect(loading?.querySelector('button[aria-label="Discard draft"]')).not.toBeNull();
+	await vi.dynamicImportSettled();
+	const first = await vi.waitFor(() => {
+		const editor = document.querySelector<HTMLElement>(
+			'[data-slot="markdown-composer-editor"] [role="textbox"]',
+		);
+		if (!editor) throw new Error('Waiting for composer');
+		return editor;
+	});
+	expect(first.textContent).toBe('hello');
+	expect(document.activeElement).toBe(first);
+	const textNode = first.querySelector('p')?.firstChild;
+	if (!textNode) throw new Error('Missing draft text');
+	document.getSelection()?.setBaseAndExtent(textNode, 0, textNode, 5);
+	document.dispatchEvent(new Event('selectionchange'));
+	flushSync(() => document.querySelector<HTMLButtonElement>('button[aria-label="Bold"]')?.click());
+	await Promise.resolve();
+	expect(
+		document.querySelector<HTMLElement>('[data-slot="markdown-composer-editor"] [role="textbox"]'),
+	).toBe(first);
+	expect(first.querySelector('strong')?.textContent).toBe('hello');
+	expect(document.querySelector('button[aria-label="Bold"]')?.getAttribute('aria-pressed')).toBe(
+		'true',
+	);
+	flushSync(() =>
+		document.querySelector<HTMLButtonElement>('button[aria-label="Discard draft"]')?.click(),
+	);
+	expect(
+		document.querySelector<HTMLElement>('[data-slot="markdown-composer-editor"] [role="textbox"]'),
+	).toBeNull();
+	flushSync(() => trigger.click());
+	const reopened = document.querySelector<HTMLElement>(
+		'[data-slot="markdown-composer-editor"] [role="textbox"]',
+	);
+	expect(reopened?.textContent).toBe('hello');
+	expect(document.activeElement).toBe(reopened);
+	expect(document.querySelector('[data-sb-compose-loading]')).toBeNull();
+});
+
 it('keeps the toolbar ref and Boards mounted when only the route content changes', async () => {
 	const { navigation } = workspaceState();
 	const attachments = vi.fn<(node: HTMLDivElement | null) => void>();

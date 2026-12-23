@@ -123,6 +123,21 @@ function ThreadPosts(props: {
 	const { thread, posts } = props;
 	if (posts === null || posts.kind === 'loading') return <LoadingRows label="Loading posts" />;
 	if (posts.kind === 'failed') return <FailedRead message={posts.message} />;
+	const notice =
+		posts.staleNotice === undefined ? null : (
+			<div className="mx-auto w-full max-w-2xl min-w-0 px-4.5 pt-4">
+				<div
+					role="status"
+					data-board-posts-stale=""
+					className="flex items-center justify-between gap-2 rounded-md border border-wb-border bg-wb-raised px-3 py-2 text-xs text-muted-foreground"
+				>
+					<span>{posts.staleNotice.message}</span>
+					<Button type="button" variant="outline" size="xs" onClick={posts.staleNotice.onRetry}>
+						Retry
+					</Button>
+				</div>
+			</div>
+		);
 	const footer = (
 		<LoadMoreFooter
 			pagination={props.postsPagination}
@@ -134,6 +149,7 @@ function ThreadPosts(props: {
 	if (posts.value.length === 0) {
 		return (
 			<>
+				{notice}
 				<p className="px-4.5 py-4 text-sm text-muted-foreground">No posts on this thread yet.</p>
 				{footer}
 			</>
@@ -142,6 +158,7 @@ function ThreadPosts(props: {
 	const [first, ...rest] = posts.value;
 	return (
 		<>
+			{notice}
 			<ol
 				aria-label={`Posts on ${thread.title}`}
 				className="mx-auto flex w-full max-w-2xl min-w-0 flex-col px-4.5 py-4"
@@ -172,6 +189,7 @@ export interface BoardsInboxReaderPaneProps {
 	readonly thread: BoardThreadView | undefined;
 	readonly posts: BoardLoadable<readonly BoardPostView[]> | null;
 	readonly postIdsNamingPerson: ReadonlySet<string>;
+	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	/** The Workbench's phone back button, drawn at the left of the header row. */
 	readonly backButton?: ReactNode;
@@ -226,6 +244,9 @@ export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactE
 				type="button"
 				size="sm"
 				{...(className === undefined ? {} : { className })}
+				onPointerEnter={props.onPrefetchComposer}
+				onFocus={props.onPrefetchComposer}
+				onTouchStart={props.onPrefetchComposer}
 				onClick={(): void => {
 					onReplyOnBoard({
 						workspaceId: thread.workspaceId,

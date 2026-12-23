@@ -5,8 +5,9 @@ import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import { cn } from 'cn';
 import { AlertCircleIcon } from 'lucide-react';
-import { lazy, Suspense, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 
+import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	boardMachineLabel,
 	type BoardAuthorView,
@@ -19,11 +20,6 @@ import {
 } from './boards-inbox-view-model';
 
 /** Shared pieces of the Boards & Inbox Workbench panes. */
-
-const LazyMarkdownView = lazy(async () => {
-	const markdown = await import('@agent-collaboration/switchboard-ui/markdown');
-	return { default: markdown.MarkdownView };
-});
 
 export const LIVENESS_BADGES = {
 	active: resolveLivenessTone('active'),
@@ -99,15 +95,7 @@ export function PostTime(props: { readonly ms: number }): ReactElement {
 
 /** A post's Markdown, rendered safely; its raw text shows while the renderer loads. */
 export function PostMarkdown(props: { readonly markdown: string }): ReactElement {
-	return (
-		<Suspense
-			fallback={
-				<p className="min-w-0 whitespace-pre-wrap text-sm text-foreground">{props.markdown}</p>
-			}
-		>
-			<LazyMarkdownView markdown={props.markdown} className="min-w-0 text-sm" />
-		</Suspense>
-	);
+	return <LazyMarkdownText markdown={props.markdown} size="sm" tone="default" />;
 }
 
 export function LoadingRows(props: { readonly label: string }): ReactElement {

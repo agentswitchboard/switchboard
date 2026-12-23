@@ -41,6 +41,7 @@ function SeatedAgentRow(props: {
 	readonly agents: readonly BoardSeatedAgentView[];
 	readonly thread: BoardThreadView;
 	readonly machineLabels: ReadonlyMap<string, string> | undefined;
+	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
 	const { agent, agents, thread, onNudge } = props;
@@ -69,6 +70,9 @@ function SeatedAgentRow(props: {
 						variant="outline"
 						size="xs"
 						aria-label={nudgeButtonAccessibleName(agent, agents)}
+						onPointerEnter={props.onPrefetchComposer}
+						onFocus={props.onPrefetchComposer}
+						onTouchStart={props.onPrefetchComposer}
 						onClick={(): void => {
 							onNudge(nudgeTargetOfSeatedAgent(agent, thread));
 						}}
@@ -85,6 +89,7 @@ function SeatedAgentRow(props: {
 function SeatedOnThread(props: {
 	readonly thread: BoardThreadView | undefined;
 	readonly machineLabels: ReadonlyMap<string, string> | undefined;
+	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
 	const { thread, onNudge } = props;
@@ -100,6 +105,7 @@ function SeatedOnThread(props: {
 		<ul aria-label={`Seated on ${thread.title}`} className="flex min-w-0 flex-col gap-2">
 			{agents.map((agent) => (
 				<SeatedAgentRow
+					onPrefetchComposer={props.onPrefetchComposer}
 					key={agent.actorId}
 					agent={agent}
 					agents={agents}
@@ -179,6 +185,7 @@ export function BoardsInboxInspectorPane(props: {
 	 * missing from it shows its short ID.
 	 */
 	readonly machineLabels?: ReadonlyMap<string, string>;
+	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
 	const { onNudge } = props;
@@ -186,6 +193,7 @@ export function BoardsInboxInspectorPane(props: {
 		<div className="flex min-w-0 flex-col gap-4 p-3.5">
 			<InspectorSection title="Seated agents">
 				<SeatedOnThread
+					onPrefetchComposer={props.onPrefetchComposer}
 					thread={props.thread}
 					machineLabels={props.machineLabels}
 					{...(onNudge === undefined ? {} : { onNudge })}
