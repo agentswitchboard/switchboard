@@ -127,16 +127,16 @@ function useInventory(
 		inventory.error.detail.reason.kind === 'notPermitted'
 			? 'You do not have permission to view machines.'
 			: 'Machines could not be loaded right now. Try again.';
-	const view: MachinesViewState = inventory.data
-		? {
-				kind: 'ready',
-				machines: distinctEnrollments(inventory.data.pages.flatMap((page) => page.machines)),
-				knownWorkspaces: workspaces.data ?? [],
-				hasMore: inventory.hasNextPage,
-				loadingMore: inventory.isFetching,
-			}
-		: inventory.isError
-			? { kind: 'unavailable', message: failure }
+	const view: MachinesViewState = inventory.isError
+		? { kind: 'unavailable', message: failure }
+		: inventory.data
+			? {
+					kind: 'ready',
+					machines: distinctEnrollments(inventory.data.pages.flatMap((page) => page.machines)),
+					knownWorkspaces: workspaces.isError ? [] : (workspaces.data ?? []),
+					hasMore: inventory.hasNextPage,
+					loadingMore: inventory.isFetching,
+				}
 			: { kind: 'loading' };
 	function refresh(): void {
 		if (!current() || refreshing || isMachinesOperationBusy(operation)) return;

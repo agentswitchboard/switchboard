@@ -285,10 +285,8 @@ export function useLiveSessionApprovals(props: {
 		store.queryClient,
 	);
 	const listing = useMemo((): SessionApprovalsState => {
-		const pages = sessions.data?.pages;
-		const first = pages?.[0];
-		if (!first || !pages) {
-			if (!sessions.error) return { kind: 'loading' };
+		// A failed continuation leaves the earlier pages valid and offers Load more again.
+		if (sessions.isError && (!sessions.isFetchNextPageError || !sessions.data)) {
 			const failure = sessions.error;
 			if (
 				failure instanceof PersonLinkQueryFailure &&
@@ -304,8 +302,11 @@ export function useLiveSessionApprovals(props: {
 				return { kind: 'refused', reason: 'notMember' };
 			return { kind: 'unavailable' };
 		}
+		const pages = sessions.data?.pages;
+		const first = pages?.[0];
+		if (!first || !pages) return { kind: 'loading' };
 		return pages.slice(1).reduce<SessionApprovalsState>(mergeSessionPage, first);
-	}, [sessions.data, sessions.error]);
+	}, [sessions.isError, sessions.isFetchNextPageError, sessions.error, sessions.data]);
 	const focusedRead = useMemo((): FocusedSessionApprovalState => {
 		if (!focusedApprovalId) return { kind: 'idle' };
 		if (focus.data)

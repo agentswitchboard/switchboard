@@ -302,8 +302,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 	const historyEnabled = activeStatusFilter !== 'waiting';
 	const history = useQuery({ ...listOptions('all'), enabled: historyEnabled }, queryClient);
 	const central = useMemo((): CentralApprovalsState => {
-		if (!waiting.data) {
-			if (!waiting.error) return { kind: 'loading' };
+		if (waiting.isError) {
 			const failure = waiting.error;
 			return {
 				kind:
@@ -314,17 +313,19 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 						: 'unavailable',
 			};
 		}
+		if (!waiting.data) return { kind: 'loading' };
+		const historyPage = history.isError ? undefined : history.data;
 		const rows = new Map(waiting.data.views.map((view) => [view.requestId, view]));
-		for (const view of history.data?.views ?? [])
+		for (const view of historyPage?.views ?? [])
 			if (!rows.has(view.requestId)) rows.set(view.requestId, view);
 		return {
 			kind: 'loaded',
 			views: [...rows.values()],
 			hasMoreWaiting: waiting.data.hasMore,
-			hasMoreHistory: history.data?.hasMore ?? true,
+			hasMoreHistory: historyPage?.hasMore ?? true,
 			historyFailed: history.isError,
 		};
-	}, [waiting.data, waiting.error, history.data, history.isError]);
+	}, [waiting.isError, waiting.error, waiting.data, history.data, history.isError]);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [busyRequestIds, setBusyRequestIds] = useState<ReadonlySet<string>>(new Set());
 	// Each request central answered a decision for: it never shows as waiting again, whatever order
@@ -451,7 +452,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 
 	const focusedRead = useMemo((): FocusedApprovalRead | null => {
 		if (!focusedApprovalId) return null;
-		if (focusedResult)
+		if (!focusedError && focusedResult)
 			return {
 				requestId: focusedApprovalId,
 				view: focusedResult.kind === 'visible' ? focusedResult.view : null,
@@ -477,7 +478,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 				latest?.data && !latest.isInvalidated && latest.fetchStatus === 'idle'
 					? latest
 					: await refetchFocused({ cancelRefetch: false });
-			if (!read) {
+			if (error || !read) {
 				if (
 					error instanceof PersonLinkQueryFailure &&
 					error.detail.kind === 'link-refused' &&
@@ -733,7 +734,11 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 					sessionApprovals.listing.kind === 'loading' ||
 					(historyEnabled && history.isPending)
 				}
-				unavailable={central.kind === 'not-permitted' || central.kind === 'unavailable'}
+				unavailable={
+					central.kind === 'not-permitted' ||
+					central.kind === 'unavailable' ||
+					(sessionsUnavailable && waitingCount === 0 && props.pendingLogins.length === 0)
+				}
 				nowMs={deadlineTick}
 				deadlineMsByRequestId={deadlines}
 				paneSplit={split}
