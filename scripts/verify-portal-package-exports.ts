@@ -515,6 +515,10 @@ async function main(): Promise<void> {
 		const { verifyToolAccessClosure } = await import('./verify-tool-access-closure.ts');
 		await verifyToolAccessClosure();
 	}
+	if (process.argv.includes('--packed-access') || process.argv.includes('--packed-apache-sdks')) {
+		const { verifyApacheSdkClosure } = await import('./verify-apache-sdk-closure.ts');
+		await verifyApacheSdkClosure();
+	}
 	await Promise.all(
 		requiredPortalPackageExports.map((specifier) => assertRequiredExportResolves(specifier)),
 	);
