@@ -1,3 +1,6 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+
 import { organizationIdSchema } from '@agent-collaboration/sign-in-core';
 import type { AuthBffRefusal, AuthBffService } from '@agent-collaboration/sign-in-core/better-auth';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
@@ -10,7 +13,9 @@ import {
 	sealAppSession,
 } from '#app-host-cloudflare/session-cookie';
 import type { AppWorkerBindings } from '#app-host-cloudflare/worker-configuration';
+import { createAppRequestObserver } from '#app-host-cloudflare/worker-tracer';
 
+vi.mock('cloudflare:workers', () => ({ tracing: undefined }));
 const now = 2_208_988_800_000;
 const appOrigin = 'https://app.example.invalid';
 const authOrigin = 'https://auth.example.invalid';
@@ -200,30 +205,29 @@ function verifiedAccount(): Awaited<ReturnType<AuthBffService['verifySession']>>
 	};
 }
 
-for (const stage of ['verifySession', 'readSignedInRouteContext'] as const) {
-	it.each(['session-revoked', 'session-expired', 'not-member'] as const)(
-		`recovers document load when ${stage} returns %s`,
-		async (kind) => {
-			const refusal: AuthBffRefusal = { kind };
-			const { bindings } = fixture({
-				verifySession: async () =>
-					stage === 'verifySession' ? { ok: false, refusal } : verifiedAccount(),
-				readSignedInRouteContext: async () => ({ ok: false, refusal }),
-			});
-			const response = await createAppRequestHandler(bindings, { crypto, now: () => now })(
-				new Request(appOrigin + '/approvals', { headers: { cookie: await validCookie() } }),
+it.each(['session-revoked', 'session-expired', 'not-member'] as const)(
+	'recovers document load when readSignedInRouteContext returns %s',
+	async (kind) => {
+		const refusal: AuthBffRefusal = { kind };
+		const verifySession = vi.fn(async () => verifiedAccount());
+		const { bindings } = fixture({
+			verifySession,
+			readSignedInRouteContext: async () => ({ ok: false, refusal }),
+		});
+		const response = await createAppRequestHandler(bindings, { crypto, now: () => now })(
+			new Request(appOrigin + '/approvals', { headers: { cookie: await validCookie() } }),
+		);
+		expect(verifySession).not.toHaveBeenCalled();
+		expect(response.status).toBe(303);
+		expect(response.headers.get('location')).toBe(
+			kind === 'not-member' ? authOrigin + '/owner-ready' : '/auth/login?returnTo=%2Fapprovals',
+		);
+		if (kind !== 'not-member')
+			expect(response.headers.get('set-cookie')).toContain(
+				'__Host-sb_app_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0',
 			);
-			expect(response.status).toBe(303);
-			expect(response.headers.get('location')).toBe(
-				kind === 'not-member' ? authOrigin + '/owner-ready' : '/auth/login?returnTo=%2Fapprovals',
-			);
-			if (kind !== 'not-member')
-				expect(response.headers.get('set-cookie')).toContain(
-					'__Host-sb_app_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0',
-				);
-		},
-	);
-}
+	},
+);
 
 for (const json of [true, false]) {
 	it.each(['session-revoked', 'session-expired'] as const)(
@@ -394,3 +398,139 @@ it.each([
 		else expect(response.headers.get('set-cookie')).not.toContain(appSessionCookieName);
 	},
 );
+
+it('preserves HTML and mint responses and samples only cold, slow or failed requests', async () => {
+	const verifySession = vi.fn(async () => verifiedAccount());
+	const choice = {
+		organizationId: organizationIdSchema.parse('019f0000-0000-7000-8000-00000000d242'),
+		organizationName: 'Synthetic',
+		role: 'owner' as const,
+	};
+	let elapsed = 0;
+	let delay = 10;
+	const { bindings } = fixture({
+		verifySession,
+		readSignedInRouteContext: async () => {
+			elapsed += delay;
+			return {
+				ok: true,
+				context: {
+					kind: 'signed-in-app',
+					centralWebSocketOrigin: null,
+					navigation: {
+						page: '/approvals',
+						activeOrganization: choice,
+						choices: [choice],
+						destinations: ['/approvals'],
+						showOrganizationAdmin: true,
+					},
+				},
+			};
+		},
+		mintPersonLinkWebToken: async () => {
+			elapsed += 5;
+			return { ok: true, token: 'synthetic', expiresAt: now + 1000 };
+		},
+	});
+	const runtime = {
+		crypto,
+		now: () => now,
+		highResNow: () => elapsed,
+		observeRequest: createAppRequestObserver(),
+	};
+	const handler = createAppRequestHandler(bindings, runtime);
+	const cookie = await validCookie();
+	const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+	try {
+		const load = (): Promise<Response> =>
+			handler(new Request(appOrigin + '/approvals?token=private', { headers: { cookie } }));
+		const cold = await load();
+		expect(cold.status).toBe(200);
+		expect(cold.headers.get('content-security-policy')).toContain("default-src 'none'");
+		expect(cold.headers.get('server-timing')).toBe(
+			'cold;desc="1", bff;dur=10.0, render;dur=0.0, total;dur=10.0',
+		);
+		expect(log).toHaveBeenCalledOnce();
+		expect(log).toHaveBeenCalledWith(
+			JSON.stringify({
+				kind: 'worker-request-timing',
+				worker: 'app-host-cloudflare',
+				route: '/approvals',
+				method: 'GET',
+				status: 200,
+				cold: true,
+				bffMs: 10,
+				renderMs: 0,
+				totalMs: 10,
+			}),
+		);
+		log.mockClear();
+		expect((await load()).headers.get('server-timing')).toContain('cold;desc="0"');
+		const mint = await handler(
+			new Request(
+				appOrigin + '/api/fleet/organizations/' + choice.organizationId + '/ws/web-token',
+				{
+					method: 'POST',
+					headers: { cookie, origin: appOrigin, 'sec-fetch-site': 'same-origin' },
+					body: '{}',
+				},
+			),
+		);
+		expect(mint.status).toBe(200);
+		expect(mint.headers.get('server-timing')).toContain('bff;dur=5.0');
+		expect(log).not.toHaveBeenCalled();
+		delay = 250;
+		await load();
+		expect(log).toHaveBeenCalledOnce();
+		expect(verifySession).not.toHaveBeenCalled();
+		const failure = createAppRequestHandler(
+			fixture({
+				readSignedInRouteContext: async () => ({ ok: false, refusal: { kind: 'unavailable' } }),
+			}).bindings,
+			runtime,
+		);
+		expect(
+			(
+				await failure(
+					new Request(appOrigin + '/approvals/' + choice.organizationId + '?token=private', {
+						headers: { cookie },
+					}),
+				)
+			).status,
+		).toBe(503);
+		expect(log).toHaveBeenCalledTimes(2);
+		expect(log).toHaveBeenLastCalledWith(
+			JSON.stringify({
+				kind: 'worker-request-timing',
+				worker: 'app-host-cloudflare',
+				route: '/approvals/:id',
+				method: 'GET',
+				status: 503,
+				cold: false,
+				bffMs: 0,
+				renderMs: 0,
+				totalMs: 0,
+			}),
+		);
+		expect(JSON.stringify(log.mock.calls)).not.toMatch(/private|019f0000|example.invalid/u);
+	} finally {
+		log.mockRestore();
+	}
+});
+it('enables persisted traces and invocation logs on the private app Worker template', () => {
+	const config: unknown = JSON.parse(
+		readFileSync('packages/app-host-cloudflare/wrangler.example.jsonc', 'utf8').replaceAll(
+			/,(\s*[}\]])/gu,
+			'$1',
+		),
+	);
+	expect(config).toMatchObject({
+		workers_dev: false,
+		preview_urls: false,
+		observability: {
+			enabled: true,
+			traces: { enabled: true, head_sampling_rate: 1, persist: true },
+			logs: { enabled: true, head_sampling_rate: 1, invocation_logs: true },
+		},
+	});
+});

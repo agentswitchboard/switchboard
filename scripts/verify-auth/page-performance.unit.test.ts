@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,13 +7,15 @@ import {
 	observePagePerformance,
 	type ObservedAssetRequest,
 	type ObservedAssetResponse,
-	type ObservedConsoleMessage,
 	type ObservedNavigationTiming,
 	type ObservedPage,
-	type ObservedWebSocket,
 	type PagePerformanceMetrics,
 } from '../../packages/sign-in-test-support/src/test-fixtures/page-performance-observation.js';
+import { collectSignInTestTimeViolations } from '../audit-portal-architecture.js';
+import { localPerformanceReports, formatPerformanceMarkdown } from './export-local-perf-report.js';
+import { exportPerformanceReports } from './page-performance-otlp.js';
 import {
+	samplingProfile,
 	buildPagePerformanceReport,
 	builtInRouteObservationOptions,
 	evaluatePerformanceBudgets,
@@ -23,7 +26,17 @@ import {
 
 const origin = 'https://switchboard.example.invalid';
 const timestamp = '2026-12-07T12:00:00.000Z';
+const startupMetrics = {
+	serverTimingTotalMs: null,
+	serverTimingColdStart: null,
+	shellMountedMs: null,
+	wsDialStartOffsetMs: null,
+	wsOpenOffsetMs: null,
+	approvalsWaitingMs: null,
+	cumulativeLayoutShift: null,
+};
 const measuredMetrics: PagePerformanceMetrics = {
+	...startupMetrics,
 	htmlTtfbMs: 20,
 	domContentLoadedMs: 50,
 	loadMs: 100,
@@ -53,6 +66,7 @@ describe('page performance arguments', () => {
 		expect(parsePagePerformanceArgs(['-h'])).toEqual({ kind: 'help' });
 		expect(parsePagePerformanceArgs(['--origin', `${origin}/`])).toEqual({
 			kind: 'run',
+			profile: 'desktop',
 			origin,
 			runs: 3,
 			timeoutMs: 30_000,
@@ -78,6 +92,7 @@ describe('page performance arguments', () => {
 			]),
 		).toEqual({
 			kind: 'run',
+			profile: 'desktop',
 			origin: 'http://localhost:4321',
 			runs: 4,
 			timeoutMs: 1234,
@@ -306,18 +321,10 @@ function createFakeObservedPage(options: {
 }): { readonly page: ObservedPage; readonly emitter: FakePageEmitter } {
 	const bus = new EventEmitter();
 	const emitter: FakePageEmitter = {
-		emitRequest: (request): void => {
-			bus.emit('request', request);
-		},
-		emitResponse: (response): void => {
-			bus.emit('response', response);
-		},
-		emitRequestFinished: (request): void => {
-			bus.emit('requestfinished', request);
-		},
-		emitRequestFailed: (request): void => {
-			bus.emit('requestfailed', request);
-		},
+		emitRequest: (request) => bus.emit('request', request),
+		emitResponse: (response) => bus.emit('response', response),
+		emitRequestFinished: (request) => bus.emit('requestfinished', request),
+		emitRequestFailed: (request) => bus.emit('requestfailed', request),
 	};
 	const documentAsset = createFakeAsset({
 		url: options.url,
@@ -332,24 +339,7 @@ function createFakeObservedPage(options: {
 		context: (): never => {
 			throw new Error('CDP is outside this event fixture');
 		},
-		on(
-			event:
-				| 'console'
-				| 'pageerror'
-				| 'request'
-				| 'response'
-				| 'requestfinished'
-				| 'requestfailed'
-				| 'websocket',
-			listener:
-				| ((message: ObservedConsoleMessage) => void)
-				| (() => void)
-				| ((request: ObservedAssetRequest) => void)
-				| ((response: ObservedAssetResponse) => void)
-				| ((socket: ObservedWebSocket) => void),
-		): void {
-			bus.on(event, listener);
-		},
+		on: bus.on.bind(bus),
 		goto: (): Promise<ObservedAssetResponse | null> => {
 			options.onGoto?.(emitter);
 			return Promise.resolve(documentAsset.response);
@@ -358,6 +348,7 @@ function createFakeObservedPage(options: {
 		waitForFunction: (): Promise<unknown> => Promise.resolve(true),
 		evaluate: (): Promise<ObservedNavigationTiming> =>
 			Promise.resolve({
+				...startupMetrics,
 				htmlTtfbMs: 12,
 				domContentLoadedMs: 25,
 				loadMs: 40,
@@ -386,11 +377,16 @@ describe('browser paint observation', () => {
 		const observing = Promise.withResolvers<Observer>();
 		const disconnected = vi.fn();
 		class NavigationTiming {
+			serverTiming = [
+				{ name: 'total', duration: 8 },
+				{ name: 'cold', description: '0' },
+			];
 			responseStart = 12;
 			domContentLoadedEventEnd = 25;
 			loadEventEnd = 40;
 		}
 		class Observer {
+			static readonly supportedEntryTypes = ['layout-shift'];
 			private active = true;
 			private type = '';
 			constructor(private readonly notify: (list: { getEntries(): readonly unknown[] }) => void) {}
@@ -398,6 +394,20 @@ describe('browser paint observation', () => {
 				this.type = type ?? '';
 				if (!buffered) return;
 				if (type === 'navigation') this.notify({ getEntries: () => [new NavigationTiming()] });
+				if (type === 'mark')
+					this.notify({
+						getEntries: () => [
+							{ name: 'sb:ws-open', startTime: 9 },
+							{ name: 'sb:ws-open', startTime: 99 },
+						],
+					});
+				if (type === 'layout-shift')
+					this.notify({
+						getEntries: () => [
+							{ hadRecentInput: false, value: 0.125 },
+							{ hadRecentInput: true, value: 2 },
+						],
+					});
 				if (type === 'paint') observing.resolve(this);
 			}
 			emit(name: string, startTime: number): void {
@@ -451,7 +461,14 @@ describe('browser paint observation', () => {
 		}
 		expect(await sample).toMatchObject({
 			kind: 'measured',
-			metrics: { firstContentfulPaintMs: expected, timeToUsefulInteractionMs: expectedFrame },
+			metrics: {
+				serverTimingColdStart: false,
+				serverTimingTotalMs: 8,
+				wsOpenOffsetMs: 9,
+				cumulativeLayoutShift: 0.125,
+				firstContentfulPaintMs: expected,
+				timeToUsefulInteractionMs: expectedFrame,
+			},
 		});
 		expect(disconnected).toHaveBeenCalledTimes(1);
 		expect(frames.size).toBe(0);
@@ -697,4 +714,183 @@ it('counts duplicate module fetches by URL while retaining both actual transfer 
 			modulePreloadCount: 1,
 		},
 	});
+});
+
+describe('performance profiles, reports and OTLP', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+	const staging = ['--staging-secret-env', 'TEST_STAGING_SECRET'];
+	const wan = ['--profile', 'mobile-wan'];
+	const endpoint = 'http://127.0.0.1:4318';
+	const metrics = {
+		...measuredMetrics,
+		serverTimingTotalMs: 8,
+		shellMountedMs: 43,
+		wsMintStartOffsetMs: 24,
+		wsMintDurationMs: 7,
+		wsDialStartOffsetMs: 35,
+		wsOpenOffsetMs: 50,
+		approvalsWaitingMs: 72,
+		cumulativeLayoutShift: 0.0125,
+	};
+	const sample = { kind: 'measured', metrics } as const;
+	const fixtureRoutes = [{ route: '/approvals', sample }];
+	const routes = [{ route: '/approvals', samples: [sample] }];
+	it('selects signed-in staging routes with the same mobile WAN profile as the host run', () => {
+		const args = ['--origin', 'https://preview.workers.dev', ...staging, ...wan];
+		expect(parsePagePerformanceArgs([...args, '--max-js-requests', '2'])).toMatchObject({
+			routes: ['/approvals', '/organization-admin', '/machines', '/people', '/me'],
+			maxJsRequests: 2,
+			profile: 'mobile-wan',
+		});
+		expect(samplingProfile('mobile-wan')).toEqual({
+			viewport: { width: 393, height: 852 },
+			networkProfile: {
+				latencyMs: 80,
+				downloadBytesPerSec: 1250000,
+				uploadBytesPerSec: 250000,
+				cpuThrottleRate: 4,
+			},
+		});
+		expect(samplingProfile('desktop')).toEqual({});
+	});
+	it.each([
+		'https://getagentswitchboard.com',
+		'https://auth.getagentswitchboard.dev',
+		origin,
+		'http://preview.workers.dev',
+		'http://127.1',
+	])('refuses staging access on %s', (target) => {
+		expect(() => parsePagePerformanceArgs(['--origin', target, ...staging])).toThrow('canonical');
+	});
+	it.each([
+		['--profile', 'wan'],
+		['--max-js-requests', '1.2'],
+		['--staging-secret-env', 'raw=canary'],
+		[...staging, '--routes', '/other'],
+		['--from-e2e-report', 'report'],
+	])('rejects invalid live options %s', (...flags) => {
+		expect(() => parsePagePerformanceArgs(['--origin', 'http://localhost', ...flags])).toThrow();
+	});
+	it('compares matching profiles and enforces the worst JS request count', () => {
+		const args = ['--from-e2e-report', 'after', '--markdown-summary', '--baseline', 'before'];
+		expect(parsePagePerformanceArgs([...args, '--otlp-endpoint', endpoint])).toEqual({
+			kind: 'local',
+			file: 'after',
+			baseline: 'before',
+			markdownSummary: true,
+			otlpEndpoint: endpoint,
+		});
+		const host = { host: 'cloudflare', profile: 'mobile-wan', routes: fixtureRoutes };
+		const reports = localPerformanceReports({ hosts: [host] }, timestamp, { maxJsRequests: 1 });
+		const current = reports[0];
+		if (!current) throw new Error('Missing report');
+		expect(current.verdict).toBe('FAIL');
+		expect(current.budgetFailures).toEqual([
+			{ route: '/approvals', observedJsRequests: 2, maxJsRequests: 1 },
+		]);
+		expect(evaluatePerformanceBudgets(routes, undefined, 2)).toEqual([]);
+		const before = { ...sample, metrics: { ...metrics, htmlTtfbMs: 15 } };
+		const prior = buildPagePerformanceReport({
+			origin,
+			timestamp,
+			profile: 'mobile-wan',
+			routes: [{ route: '/approvals', samples: [before] }],
+		});
+		expect(
+			formatPerformanceMarkdown(current, [
+				buildPagePerformanceReport({ origin, timestamp, routes }),
+				prior,
+			]),
+		).toContain('15.0 → 20.0 (+5.0)');
+		expect(() => localPerformanceReports({ hosts: [] }, timestamp)).toThrow();
+	});
+	it('exports all gauges and linked spans with report-relative timestamps and no private payload', async () => {
+		const secret = 'private-canary';
+		const id = '019f0000-0000-7000-8000-00000000d242';
+		const contaminated = {
+			...sample,
+			headers: { cookie: secret },
+			metrics: { ...metrics, token: secret, path: '/private/' + secret },
+		};
+		const report = buildPagePerformanceReport({
+			origin: 'https://private-canary.workers.dev',
+			timestamp,
+			mode: 'staging-authenticated',
+			routes: [{ route: '/approvals/' + id + '?token=' + secret, samples: [contaminated] }],
+		});
+		const post = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null));
+		vi.stubGlobal('fetch', post);
+		const timeout = vi.spyOn(AbortSignal, 'timeout');
+		await exportPerformanceReports([report], endpoint + '/');
+		expect(timeout).toHaveBeenCalledWith(3000);
+		expect(post.mock.calls.map(([url]) => url)).toEqual(
+			['metrics', 'traces', 'logs'].map((key) => endpoint + '/v1/' + key),
+		);
+		const bodies = post.mock.calls.map(([, init]) =>
+			typeof init?.body === 'string' ? init.body : '',
+		);
+		expect(JSON.stringify([report, bodies, formatPerformanceMarkdown(report)])).not.toMatch(
+			/private-canary|019f0000|cookie|token=|workers.dev/u,
+		);
+		expect(bodies[0]?.match(/switchboard_page_/gu)).toHaveLength(11);
+		expect(bodies[0]).toContain('/approvals/:id');
+		expect(bodies[0]).toContain('staging-authenticated');
+		for (const body of bodies)
+			expect(body).toContain('"key":"host","value":{"stringValue":"remote"}');
+		expect(bodies[1]?.match(/parentSpanId/gu)).toHaveLength(8);
+		expect(bodies[1]).toContain('ws.mint');
+		expect(bodies[1]).toContain(String(BigInt(Date.parse(timestamp) + 24) * 1000000n));
+		expect(bodies[2]).toContain('budget_failure_count');
+	});
+	it('requires host profiles and distinguishes fixtures from remote samples on all three signals', async () => {
+		const host = { host: 'node', routes: fixtureRoutes };
+		expect(() => localPerformanceReports({ hosts: [host] }, timestamp)).toThrow();
+		const hosts = [{ ...host, profile: 'desktop' }];
+		const reports = localPerformanceReports({ hosts }, timestamp);
+		const post = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null));
+		vi.stubGlobal('fetch', post);
+		await exportPerformanceReports(
+			[...reports, buildPagePerformanceReport({ origin, timestamp: 'unavailable', routes })],
+			endpoint,
+		);
+		expect(post).toHaveBeenCalledTimes(3);
+		for (const [, init] of post.mock.calls) {
+			expect(init?.body).toContain('"key":"host","value":{"stringValue":"node"}');
+			expect(init?.body).toContain(
+				'"key":"dev.target.mode","value":{"stringValue":"local-fixture"}',
+			);
+			expect(init?.body).not.toContain('remote');
+		}
+	});
+	it('skips reports without a timestamp before making any collector request', async () => {
+		const post = vi.fn();
+		vi.stubGlobal('fetch', post);
+		const note = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+		await exportPerformanceReports(
+			[buildPagePerformanceReport({ origin, timestamp: 'unavailable', routes })],
+			endpoint,
+		);
+		expect(note.mock.calls).toEqual([['OTLP export skipped (timestamp unavailable)\n']]);
+		expect(post).not.toHaveBeenCalled();
+	});
+	it('reports one failure across three unavailable collector paths without changing the verdict', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('private-canary')));
+		const note = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+		const report = buildPagePerformanceReport({ origin, timestamp, routes });
+		await exportPerformanceReports([report], endpoint);
+		expect(note.mock.calls).toEqual([['OTLP export skipped (collector unavailable)\n']]);
+		expect(report.verdict).toBe('PASS');
+	});
+	it.each(['page-performance', 'page-performance-otlp', 'export-local-perf-report'])(
+		'keeps %s inside S7',
+		(file) => {
+			const filePath = 'scripts/verify-auth/' + file + '.ts';
+			expect(
+				collectSignInTestTimeViolations({ filePath, sourceText: readFileSync(filePath, 'utf8') }),
+			).toEqual([]);
+		},
+	);
 });

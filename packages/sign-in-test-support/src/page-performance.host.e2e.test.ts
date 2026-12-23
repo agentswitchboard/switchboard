@@ -80,6 +80,7 @@ interface LocalRoutePerformance {
 
 const hostReports: {
 	readonly host: NavigationHost;
+	readonly profile: 'desktop' | 'mobile-wan';
 	readonly routes: readonly LocalRoutePerformance[];
 }[] = [];
 
@@ -153,10 +154,22 @@ async function measureLocalRoute(props: {
 	);
 }
 
-function expectStructuralPerformance({ route, sample }: LocalRoutePerformance): void {
+function expectStructuralPerformance(
+	host: NavigationHost,
+	{ route, sample }: LocalRoutePerformance,
+): void {
 	expect.soft(sample.kind, `${route} navigation and startup`).toBe('measured');
 	if (sample.kind !== 'measured') return;
 	const { metrics } = sample;
+	expect.soft(metrics.serverTimingTotalMs, `${host} ${route} total timing`).not.toBeNull();
+	expect.soft(metrics.serverTimingColdStart, `${host} ${route} cold flag`).not.toBeNull();
+	expect.soft(metrics.cumulativeLayoutShift, route).not.toBeNull();
+	if (route === '/approvals') expect.soft(metrics.approvalsWaitingMs, route).not.toBeNull();
+	if (route === '/approvals' || route === '/organization-admin') {
+		expect.soft(metrics.wsDialStartOffsetMs, route).not.toBeNull();
+		expect.soft(metrics.wsOpenOffsetMs, route).not.toBeNull();
+	}
+	if (route === '/approvals') expect.soft(metrics.shellMountedMs, route).not.toBeNull();
 	expect.soft(metrics.consoleErrors, `${route} console errors`).toBe(0);
 	expect.soft(metrics.pageErrors, `${route} page errors`).toBe(0);
 	expect.soft(metrics.failedAssetRequests, `${route} failed asset requests`).toBe(0);
@@ -189,7 +202,7 @@ it.each(selectedHosts)(
 				endedAt: '2030-01-01T00:00:00Z',
 			});
 			const observations: LocalRoutePerformance[] = [];
-			hostReports.push({ host, routes: observations });
+			hostReports.push({ host, profile: 'desktop', routes: observations });
 			await withNativeBrowserCleanup(
 				() =>
 					withNavigationHost({
@@ -216,7 +229,7 @@ it.each(selectedHosts)(
 					}),
 				central.close,
 			);
-			for (const observation of observations) expectStructuralPerformance(observation);
+			for (const observation of observations) expectStructuralPerformance(host, observation);
 		});
 	},
 );
@@ -294,10 +307,11 @@ it.skipIf(selectedHost === 'node')(
 										mobileWan: true,
 									});
 									hostReports.push({
+										profile: 'mobile-wan',
 										host: 'cloudflare',
 										routes: [{ route: '/approvals', sample }],
 									});
-									expectStructuralPerformance({ route: '/approvals', sample });
+									expectStructuralPerformance('cloudflare', { route: '/approvals', sample });
 									if (sample.kind === 'measured')
 										expect(sample.metrics.largestContentfulPaintMs).not.toBeNull();
 								},

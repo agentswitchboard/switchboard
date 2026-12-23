@@ -40,6 +40,7 @@ import {
 } from '#sign-in-core/contracts/sign-in-route-bundles';
 
 import { documentBootstrapAnchorMs } from './approval-step-up-freshness';
+import { markStartup } from './browser-person-link';
 import { hasPrebootTokenForOrganization } from './browser-person-link-ports';
 import { prefetchFloatingComposer } from './live-compose-nudge';
 import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
@@ -375,8 +376,13 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	}
 	// StrictMode detaches and immediately reattaches the same shell. Only the
 	// last subscriber leaving for good should retire this app's session.
+	let shellMounted = false;
 	let shellReaders = 0;
 	function subscribeShell(): () => void {
+		if (!shellMounted) {
+			shellMounted = true;
+			markStartup('shell-mounted');
+		}
 		shellReaders += 1;
 		return () => {
 			shellReaders -= 1;

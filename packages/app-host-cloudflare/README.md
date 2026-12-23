@@ -13,3 +13,9 @@ The three auth Service Bindings are distinct: `AUTH_HTTP` reaches the default to
 Login, callback and step-up keep their five-minute PKCE transaction in a sealed host-only cookie. The seven-day app handle contains only session/person IDs and timestamps and is capped by the canonical auth-session deadline. It confers no cached permission: BFF calls check current auth state, including before compose forwarding. Every mutation requires the exact app Origin, same-origin Fetch Metadata and no Authorization header.
 
 Run from the monorepo root with pinned pnpm and Node 24.7.0: `pnpm build`, `pnpm check`, `pnpm test:unit`, `pnpm test:integration`. Browser and sibling-origin workerd proofs live in sign-in-test-support; local fixture evidence does not establish custom-domain TLS or hosted identity acceptance.
+
+## Startup timing
+
+HTML and web-token responses include Server-Timing for the first non-asset request in an isolate (`cold`), route-context or mint RPC time (`bff`), document rendering and total handler time. The Worker emits one custom summary on cold requests, requests taking at least 250 ms and server errors. Custom spans and summaries use route templates and allowlisted methods. Assets produce neither timing headers nor custom request summaries.
+
+The example enables invocation logs and persisted traces at full sampling. Cloudflare's automatic telemetry can include raw request URLs such as callback query strings. Review access and retention before enabling it on a deployed Worker.

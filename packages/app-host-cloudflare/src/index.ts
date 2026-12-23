@@ -19,8 +19,9 @@ import {
 	appWorkerConfiguration,
 	type AppWorkerBindings,
 } from '#app-host-cloudflare/worker-configuration';
-
+import { createAppRequestObserver } from '#app-host-cloudflare/worker-tracer';
 export type { AppWorkerBindings };
+const observeRequest = createAppRequestObserver();
 let cachedConfiguration:
 	| {
 			readonly rawConfiguration: string;
@@ -66,7 +67,12 @@ function localNotFound(): Response {
 
 export function createAppRequestHandler(
 	bindings: AppWorkerBindings,
-	runtime: { readonly crypto: Crypto; readonly now: () => number } = { crypto, now: Date.now },
+	runtime: {
+		readonly crypto: Crypto;
+		readonly now: () => number;
+		readonly highResNow?: () => number;
+		readonly observeRequest?: typeof observeRequest;
+	} = { crypto, now: Date.now },
 ): (request: Request) => Promise<Response> {
 	const parsed = readAppConfiguration(bindings);
 	const context = { ...parsed, bindings, ...runtime };
@@ -90,7 +96,10 @@ export function createAppRequestHandler(
 				return refusal satisfies never;
 		}
 	}
-	return async (request): Promise<Response> => {
+	async function dispatch(
+		request: Request,
+		observation: ReturnType<typeof observeRequest>,
+	): Promise<Response> {
 		try {
 			const url = new URL(request.url);
 			if (url.origin !== configuration.appOrigin) return new Response(null, { status: 400 });
@@ -141,36 +150,55 @@ export function createAppRequestHandler(
 							clear,
 						]);
 			}
-			const proxied = await respondToBffProxy(request, session, context);
+			const bff = bindings.AUTH_BFF;
+			const timedBff: AppWorkerBindings['AUTH_BFF'] = {
+				readSignedInRouteContext: (input) =>
+					observation.measure('readSignedInRouteContext', () =>
+						bff.readSignedInRouteContext(input),
+					),
+				mintPersonLinkWebToken: (input) =>
+					observation.measure('mintPersonLinkWebToken', () => bff.mintPersonLinkWebToken(input)),
+				verifySession: (input) => bff.verifySession(input),
+				executeOrganizationAction: (input) => bff.executeOrganizationAction(input),
+				revokeSession: (input) => bff.revokeSession(input),
+			};
+			const proxied = await respondToBffProxy(request, session, {
+				...context,
+				bindings: { ...bindings, AUTH_BFF: timedBff },
+			});
 			if (proxied !== null) return proxied;
 			if (request.method !== 'GET' || !isSignedInAppDocument(url.pathname)) return localNotFound();
 			if (url.pathname === '/') return appRedirect('/approvals');
-			const live = await bindings.AUTH_BFF.verifySession({
-				sid: uuid7Schema.parse(session.sid),
-				sub: personIdSchema.parse(session.sub),
-			});
-			if (!live.ok) return documentRefusal(live.refusal, url);
-			const route = url.pathname === '/' ? '/approvals' : url.pathname + url.search;
-			const result = await bindings.AUTH_BFF.readSignedInRouteContext({
+			const route = url.pathname + url.search;
+			const result = await timedBff.readSignedInRouteContext({
 				sid: uuid7Schema.parse(session.sid),
 				sub: personIdSchema.parse(session.sub),
 				route,
 			});
 			if (!result.ok) return documentRefusal(result.refusal, url);
-			return renderSignedInAppContext({
-				nonce: mintPageNonce(runtime.crypto),
-				state: {
-					...result.context,
-					authOrigin: configuration.authOrigin,
-					centralWebSocketOrigin: configuration.centralWebSocketOrigin,
-				},
-			});
+			return await observation.measure('renderSignedInAppContext', async () =>
+				renderSignedInAppContext({
+					nonce: mintPageNonce(runtime.crypto),
+					state: {
+						...result.context,
+						authOrigin: configuration.authOrigin,
+						centralWebSocketOrigin: configuration.centralWebSocketOrigin,
+					},
+				}),
+			);
 		} catch {
 			return Response.json(
 				{ kind: 'unavailable' },
 				{ status: 503, headers: { 'cache-control': 'no-store' } },
 			);
 		}
+	}
+	return async (request): Promise<Response> => {
+		const observation = (runtime.observeRequest ?? observeRequest)(
+			request,
+			runtime.highResNow ?? (() => performance.now()),
+		);
+		return observation.finish(await dispatch(request, observation));
 	};
 }
 export default {

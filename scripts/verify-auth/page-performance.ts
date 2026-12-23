@@ -1,9 +1,6 @@
-/** Read-only Chromium performance verifier for public Switchboard sign-in pages. Use --help.
- * Input: --origin <https://...> [--runs <N>] [--evidence-dir <dir>] [--timeout-ms <ms>] [--routes <csv>] [--max-js-bytes <bytes>] [--help].
- * Run from the repository root: pnpm verify:sign-in:perf --origin <https://...>
- * Prints per-route median/p95, optionally writes a private page-performance-report.json, and exits 0 on PASS or 1 on FAIL.
- */
 import { mkdir, stat } from 'node:fs/promises';
+import { request as requestHttp } from 'node:http';
+import { request as requestHttps } from 'node:https';
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -11,29 +8,68 @@ import { pathToFileURL } from 'node:url';
 import type { Page } from 'playwright';
 
 import {
+	isProductionSignInIssuer,
+	isStagingVerificationIssuer,
+	parseStagingVerificationSecret,
+	stagingVerificationOwnerSessionPath,
+} from '../../packages/sign-in-core/dist/index.js';
+import {
 	launchPagePerformanceBrowser,
 	observePagePerformance,
-	pagePerformanceMetricNames,
-	projectPagePerformanceSample,
 	writePrivatePerformanceReport,
 	type PagePerformanceSample,
 } from '../../packages/sign-in-test-support/src/test-fixtures/page-performance-observation.js';
+import {
+	buildPagePerformanceReport,
+	formatPagePerformanceSummaryTable,
+	formatPerformanceMarkdown,
+	readPerformanceReports,
+	profileSchema,
+	type PagePerformanceRouteRuns,
+	type PagePerformanceReport,
+	type PerformanceProfile,
+	type Budgets,
+} from './export-local-perf-report.js';
+import { exportPerformanceReports } from './page-performance-otlp.js';
+
+export {
+	buildPagePerformanceReport,
+	summarizeSamples,
+	evaluatePerformanceBudgets,
+	formatPagePerformanceSummaryTable,
+} from './export-local-perf-report.js';
 
 const defaultRuns = 3;
 const maxRuns = 50;
 const defaultTimeoutMs = 30_000;
 const defaultRoutes = ['/sign-in', '/api/auth/error'] as const;
+const authenticatedRoutes = [
+	'/approvals',
+	'/organization-admin',
+	'/machines',
+	'/people',
+	'/me',
+] as const;
 const reportFileName = 'page-performance-report.json';
 
-const helpText = `Verify Switchboard sign-in: read-only Chromium page performance.
-Success: every run loads the requested public page and stays within the optional JavaScript transfer budget.
+const helpText = `Verify Switchboard sign-in: Chromium page performance.
+Success: every run loads the requested page and stays within the optional JavaScript budgets.
 
 Usage:
   pnpm verify:sign-in:perf --origin <https://...> [--runs <N>] [--evidence-dir <dir>]
                            [--timeout-ms <ms>] [--routes <csv>] [--max-js-bytes <bytes>] [--help]
 
+  pnpm verify:sign-in:perf --from-e2e-report <path> [--markdown-summary] [--baseline <path>]
+
 Options:
-  --origin <url>        Required http:// or https:// origin, without path, query, fragment, or credentials.
+  --profile <name>      desktop (default) or mobile-wan with 4x CPU slowdown and 80 ms latency.
+  --staging-secret-env <name>  Use a staging-only owner session for signed-in routes. Pass an environment variable name.
+  --max-js-requests <n> Maximum JS requests in any sample on each route.
+  --baseline <path>     Compare medians with a prior CLI or host report.
+  --markdown-summary    Print a Markdown table for each host and profile.
+  --from-e2e-report <path>  Process a saved host report without launching Chromium.
+  --otlp-endpoint <url> Export metrics, traces and logs (defaults to OTEL_EXPORTER_OTLP_ENDPOINT).
+  --origin <url>        Live runs require an http:// or https:// origin, without path, query, fragment, or credentials.
   --runs <N>            Cold Chromium samples per route, 1-${String(maxRuns)} (default: ${String(defaultRuns)}).
   --evidence-dir <dir>  Optional directory for ${reportFileName} (mode 0600).
   --timeout-ms <ms>     Browser launch, navigation and readiness timeout (default: ${String(defaultTimeoutMs)}).
@@ -42,22 +78,31 @@ Options:
   --help                Show this help text and exit 0.
 
 Output and safety:
-  - Uses a fresh, signed-out Chromium context for each navigation, with no supplied credentials.
+  - Each navigation uses a fresh Chromium context. By default all requests are signed out.
   - Prints median and nearest-rank p95. Evidence contains numeric observations and public route names.
   - Exits 0 on PASS and 1 on FAIL, invalid arguments, or a verifier error.
 `;
 
-type PagePerformanceRunArgs = {
+interface ReportOptions extends Budgets {
+	readonly baseline?: string;
+	readonly markdownSummary?: boolean;
+	readonly otlpEndpoint?: string;
+}
+type PagePerformanceRunArgs = ReportOptions & {
+	readonly profile: PerformanceProfile;
+	readonly stagingSecretEnv?: string;
 	readonly kind: 'run';
 	readonly origin: string;
 	readonly runs: number;
 	readonly evidenceDir?: string;
 	readonly timeoutMs: number;
 	readonly routes: readonly string[];
-	readonly maxJsBytes?: number;
 };
 
-export type ParsedPagePerformanceArgs = { readonly kind: 'help' } | PagePerformanceRunArgs;
+export type ParsedPagePerformanceArgs =
+	| { readonly kind: 'help' }
+	| PagePerformanceRunArgs
+	| (ReportOptions & { readonly kind: 'local'; readonly file: string });
 
 class PagePerformanceArgumentError extends Error {}
 
@@ -121,15 +166,29 @@ export function parsePagePerformanceArgs(argv: readonly string[]): ParsedPagePer
 	let timeoutMs = defaultTimeoutMs;
 	let routes: readonly string[] = defaultRoutes;
 	let maxJsBytes: number | undefined;
+	let maxJsRequests: number | undefined;
+	let rawOrigin: string | undefined;
+	let file: string | undefined;
+	let profile: PerformanceProfile | undefined;
+	let stagingSecretEnv: string | undefined;
+	let markdownSummary = false;
+	let baseline: string | undefined;
+	let otlpEndpoint: string | undefined;
 
-	for (let index = 0; index < argv.length; index += 2) {
+	for (let index = 0; index < argv.length; index += 1) {
 		const flag = argv[index];
-		const value = argv[index + 1];
+		if (flag === '--markdown-summary') {
+			markdownSummary = true;
+			continue;
+		}
+		index += 1;
+		const value = argv[index];
 		if (value === undefined || value.trim().length === 0 || value.startsWith('--')) {
 			throw new PagePerformanceArgumentError('Every option requires a value. See --help.');
 		}
 		switch (flag) {
 			case '--origin':
+				rawOrigin = value;
 				origin = parseOrigin(value);
 				break;
 			case '--runs':
@@ -144,6 +203,29 @@ export function parsePagePerformanceArgs(argv: readonly string[]): ParsedPagePer
 			case '--routes':
 				routes = parseRoutes(value);
 				break;
+			case '--profile': {
+				const selected = profileSchema.safeParse(value);
+				if (!selected.success) throw new PagePerformanceArgumentError('Invalid --profile');
+				profile = selected.data;
+				break;
+			}
+			case '--max-js-requests':
+				maxJsRequests = parseIntegerOption(flag, value, 0);
+				break;
+			case '--staging-secret-env':
+				if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/u.test(value))
+					throw new PagePerformanceArgumentError('Expected environment variable name');
+				stagingSecretEnv = value;
+				break;
+			case '--from-e2e-report':
+				file = value;
+				break;
+			case '--baseline':
+				baseline = value;
+				break;
+			case '--otlp-endpoint':
+				otlpEndpoint = value;
+				break;
 			case '--max-js-bytes':
 				maxJsBytes = parseIntegerOption(flag, value, 0);
 				break;
@@ -151,162 +233,52 @@ export function parsePagePerformanceArgs(argv: readonly string[]): ParsedPagePer
 				throw new PagePerformanceArgumentError('Unknown argument. See --help.');
 		}
 	}
+	const shared: ReportOptions = {
+		...(maxJsBytes === undefined ? {} : { maxJsBytes }),
+		...(maxJsRequests === undefined ? {} : { maxJsRequests }),
+		...(baseline ? { baseline } : {}),
+		...(otlpEndpoint ? { otlpEndpoint } : {}),
+		...(markdownSummary ? { markdownSummary } : {}),
+	};
+	if (file) {
+		if (
+			origin ||
+			stagingSecretEnv ||
+			profile ||
+			evidenceDir ||
+			argv.includes('--routes') ||
+			argv.includes('--runs') ||
+			argv.includes('--timeout-ms')
+		)
+			throw new PagePerformanceArgumentError('Live options cannot be used with --from-e2e-report');
+		return { kind: 'local', file, ...shared };
+	}
 	if (origin === undefined)
 		throw new PagePerformanceArgumentError('Missing required flag --origin <https://...>');
+	if (stagingSecretEnv) {
+		if (
+			rawOrigin !== origin ||
+			isProductionSignInIssuer(new URL(origin)) ||
+			!isStagingVerificationIssuer(origin)
+		)
+			throw new PagePerformanceArgumentError(
+				'Staging requires a canonical non-production staging origin',
+			);
+		if (routes === defaultRoutes) routes = authenticatedRoutes;
+		if (routes.some((route) => !authenticatedRoutes.some((allowed) => allowed === route)))
+			throw new PagePerformanceArgumentError('Staging requires signed-in routes');
+	}
 	return {
 		kind: 'run',
+		...shared,
+		profile: profile ?? 'desktop',
+		...(stagingSecretEnv ? { stagingSecretEnv } : {}),
 		origin,
 		runs,
 		timeoutMs,
 		routes,
 		...(evidenceDir === undefined ? {} : { evidenceDir }),
-		...(maxJsBytes === undefined ? {} : { maxJsBytes }),
 	};
-}
-
-interface SampleSummary {
-	readonly median: number;
-	readonly p95: number;
-	readonly min: number;
-	readonly max: number;
-}
-
-/** Even-length medians average the middle pair. p95 uses rank ceil(0.95 × N). */
-export function summarizeSamples(samples: readonly number[]): SampleSummary | null {
-	const sorted = samples.toSorted((left, right) => left - right);
-	const middle = Math.floor(sorted.length / 2);
-	const min = sorted[0];
-	const max = sorted.at(-1);
-	const upperMiddle = sorted[middle];
-	const p95 = sorted[Math.ceil(sorted.length * 0.95) - 1];
-	if (min === undefined || max === undefined || upperMiddle === undefined || p95 === undefined)
-		return null;
-	const lowerMiddle = sorted[middle - 1] ?? upperMiddle;
-	return {
-		median: sorted.length % 2 === 0 ? lowerMiddle + (upperMiddle - lowerMiddle) / 2 : upperMiddle,
-		p95,
-		min,
-		max,
-	};
-}
-
-interface PagePerformanceRouteRuns {
-	readonly route: string;
-	readonly samples: readonly PagePerformanceSample[];
-}
-
-interface PagePerformanceBudgetFailure {
-	readonly route: string;
-	readonly observedJsBytes: number;
-	readonly maxJsBytes: number;
-}
-
-export function evaluatePerformanceBudgets(
-	routes: readonly PagePerformanceRouteRuns[],
-	maxJsBytes?: number,
-): readonly PagePerformanceBudgetFailure[] {
-	if (maxJsBytes === undefined) return [];
-	return routes.flatMap(({ route, samples }) => {
-		const observedJsBytes = samples.reduce(
-			(largest, sample) =>
-				sample.kind === 'measured' ? Math.max(largest, sample.metrics.jsTransferBytes) : largest,
-			0,
-		);
-		return observedJsBytes > maxJsBytes ? [{ route, observedJsBytes, maxJsBytes }] : [];
-	});
-}
-
-type PagePerformanceMetricName = (typeof pagePerformanceMetricNames)[number];
-interface RoutePerformanceReport extends PagePerformanceRouteRuns {
-	readonly summaries: Readonly<Partial<Record<PagePerformanceMetricName, SampleSummary>>>;
-}
-
-interface PagePerformanceReport {
-	readonly origin: string;
-	readonly timestamp: string;
-	readonly verdict: 'PASS' | 'FAIL';
-	readonly maxJsBytes?: number;
-	readonly budgetFailures: readonly PagePerformanceBudgetFailure[];
-	readonly routes: readonly RoutePerformanceReport[];
-}
-
-export function buildPagePerformanceReport(options: {
-	readonly origin: string;
-	readonly timestamp: string;
-	readonly routes: readonly PagePerformanceRouteRuns[];
-	readonly maxJsBytes?: number;
-}): PagePerformanceReport {
-	const routes = options.routes.map(({ route, samples: rawSamples }): RoutePerformanceReport => {
-		const samples = rawSamples.map(projectPagePerformanceSample);
-		const summaries: Partial<Record<PagePerformanceMetricName, SampleSummary>> = {};
-		for (const metric of pagePerformanceMetricNames) {
-			const summary = summarizeSamples(
-				samples.flatMap((sample) => {
-					const value = sample.kind === 'measured' ? sample.metrics[metric] : null;
-					return value === null ? [] : [value];
-				}),
-			);
-			if (summary !== null) summaries[metric] = summary;
-		}
-		return { route, samples, summaries };
-	});
-	const budgetFailures = evaluatePerformanceBudgets(routes, options.maxJsBytes);
-	const allMeasured =
-		routes.length > 0 &&
-		routes.every(
-			({ samples }) => samples.length > 0 && samples.every((sample) => sample.kind === 'measured'),
-		);
-	return {
-		origin: options.origin,
-		timestamp: options.timestamp,
-		verdict: allMeasured && budgetFailures.length === 0 ? 'PASS' : 'FAIL',
-		...(options.maxJsBytes === undefined ? {} : { maxJsBytes: options.maxJsBytes }),
-		budgetFailures,
-		routes,
-	};
-}
-
-function formatMedianAndP95(summary: SampleSummary | undefined, digits: number): string {
-	return summary === undefined
-		? '-'
-		: `${summary.median.toFixed(digits)}/${summary.p95.toFixed(digits)}`;
-}
-
-export function formatPagePerformanceSummaryTable(report: PagePerformanceReport): string {
-	const width = report.routes.reduce(
-		(largest, { route }) => Math.max(largest, route.length),
-		'Route'.length,
-	);
-	const lines = [
-		`Page performance: ${report.verdict} (${report.origin})`,
-		`${'Route'.padEnd(width)}  Samples  TTFB ms (med/p95)  DCL ms (med/p95)   Load ms (med/p95)  JS bytes (med/p95)`,
-	];
-	for (const { route, samples, summaries } of report.routes) {
-		const measured = samples.filter((sample) => sample.kind === 'measured').length;
-		lines.push(
-			[
-				route.padEnd(width),
-				`${String(measured)}/${String(samples.length)}`.padEnd(7),
-				formatMedianAndP95(summaries.htmlTtfbMs, 1).padEnd(17),
-				formatMedianAndP95(summaries.domContentLoadedMs, 1).padEnd(17),
-				formatMedianAndP95(summaries.loadMs, 1).padEnd(17),
-				formatMedianAndP95(summaries.jsTransferBytes, 0),
-			].join('  '),
-		);
-		for (const sample of samples) {
-			if (sample.kind === 'unavailable') {
-				lines.push(
-					`  ${route}: ${sample.reason}${sample.status === null ? '' : ` (HTTP ${String(sample.status)})`}`,
-				);
-			}
-		}
-	}
-	for (const failure of report.budgetFailures) {
-		lines.push(
-			`  ${failure.route}: ${String(failure.observedJsBytes)} JS bytes exceeds ${String(failure.maxJsBytes)}`,
-		);
-	}
-	return `${lines.join('\n')}\n`;
 }
 
 function parseHttpDateHeader(rawDate: string | undefined): string | null {
@@ -354,7 +326,87 @@ export function builtInRouteObservationOptions(
 	}
 }
 
+// The staging entry rejects browser Fetch Metadata and redirects must never receive the bearer.
+async function stagingSessionCookie(
+	origin: string,
+	envName: string,
+): Promise<{ name: string; value: string; url: string; httpOnly: boolean; secure: boolean }> {
+	const parsed = parseStagingVerificationSecret(process.env[envName]);
+	if (
+		parsed.kind !== 'configured' ||
+		!isStagingVerificationIssuer(origin) ||
+		isProductionSignInIssuer(new URL(origin))
+	)
+		throw new PagePerformanceArgumentError('Invalid staging configuration');
+	const secure = origin.startsWith('https:');
+	const request = secure ? requestHttps : requestHttp;
+	return new Promise((resolve, reject) => {
+		const outgoing = request(
+			origin + stagingVerificationOwnerSessionPath,
+			{
+				method: 'POST',
+				agent: false,
+				signal: AbortSignal.timeout(5000),
+				headers: { authorization: 'Bearer ' + parsed.secret, 'content-type': 'application/json' },
+			},
+			(response) => {
+				response.resume();
+				const cookies = response.headers['set-cookie']?.filter((line) =>
+					/^(?:__Secure-)?better-auth[.-]session_token=/u.test(line),
+				);
+				const pair = cookies?.[0]?.split(';')[0];
+				const separator = pair?.indexOf('=') ?? -1;
+				if (
+					response.statusCode !== 200 ||
+					cookies?.length !== 1 ||
+					!pair ||
+					separator < 1 ||
+					!pair.slice(separator + 1)
+				) {
+					reject(new Error('Staging session unavailable'));
+					return;
+				}
+				resolve({
+					name: pair.slice(0, separator),
+					value: pair.slice(separator + 1),
+					url: origin,
+					httpOnly: true,
+					secure,
+				});
+			},
+		);
+		outgoing.once('error', reject);
+		outgoing.end('{}');
+	});
+}
+
+export function samplingProfile(profile: PerformanceProfile): {
+	readonly viewport?: { width: number; height: number };
+	readonly networkProfile?: {
+		latencyMs: number;
+		downloadBytesPerSec: number;
+		uploadBytesPerSec: number;
+		cpuThrottleRate: number;
+	};
+} {
+	return profile === 'mobile-wan'
+		? {
+				viewport: { width: 393, height: 852 },
+				networkProfile: {
+					latencyMs: 80,
+					downloadBytesPerSec: 1_250_000,
+					uploadBytesPerSec: 250_000,
+					cpuThrottleRate: 4,
+				},
+			}
+		: {};
+}
+
 async function runPagePerformance(options: PagePerformanceRunArgs): Promise<PagePerformanceReport> {
+	const cookie = options.stagingSecretEnv
+		? await stagingSessionCookie(options.origin, options.stagingSecretEnv)
+		: undefined;
+	const profile = samplingProfile(options.profile);
 	const browser = await launchPagePerformanceBrowser(options.timeoutMs);
 	let observedServerTimestamp: string | null = null;
 	let routes: readonly PagePerformanceRouteRuns[];
@@ -367,8 +419,12 @@ async function runPagePerformance(options: PagePerformanceRunArgs): Promise<Page
 				const samples = await runSequential(
 					runIndexes,
 					async (): Promise<PagePerformanceSample> => {
-						const context = await browser.newContext({ serviceWorkers: 'block' });
+						const context = await browser.newContext({
+							serviceWorkers: 'block',
+							...(profile.viewport ? { viewport: profile.viewport } : {}),
+						});
 						try {
+							if (cookie) await context.addCookies([cookie]);
 							const page = await context.newPage();
 							page.setDefaultTimeout(options.timeoutMs);
 							page.on('response', (response): void => {
@@ -382,6 +438,19 @@ async function runPagePerformance(options: PagePerformanceRunArgs): Promise<Page
 								route,
 								timeoutMs: options.timeoutMs,
 								...routeOptions,
+								...(profile.networkProfile ? { networkProfile: profile.networkProfile } : {}),
+								...(cookie
+									? {
+											minJsRequests: 1,
+											usefulSelector: '[data-sb-first-content]',
+											settlePage: async (): Promise<void> => {
+												await page
+													.locator('[data-sign-in-island-mounted] [data-sb-first-content]')
+													.first()
+													.waitFor({ state: 'attached', timeout: options.timeoutMs });
+											},
+										}
+									: {}),
 							});
 						} finally {
 							await context.close();
@@ -396,7 +465,14 @@ async function runPagePerformance(options: PagePerformanceRunArgs): Promise<Page
 	}
 	return buildPagePerformanceReport({
 		origin: options.origin,
-		timestamp: observedServerTimestamp ?? 'unavailable',
+		timestamp:
+			observedServerTimestamp ??
+			(options.evidenceDir
+				? new Date((await stat(options.evidenceDir)).mtimeMs).toISOString()
+				: 'unavailable'),
+		profile: options.profile,
+		mode: cookie ? 'staging-authenticated' : 'signed-out',
+		...(options.maxJsRequests === undefined ? {} : { maxJsRequests: options.maxJsRequests }),
 		routes,
 		...(options.maxJsBytes === undefined ? {} : { maxJsBytes: options.maxJsBytes }),
 	});
@@ -409,25 +485,30 @@ async function main(): Promise<void> {
 			process.stdout.write(helpText);
 			return;
 		}
-		const report = await runPagePerformance(options);
-		process.stdout.write(formatPagePerformanceSummaryTable(report));
-		if (options.evidenceDir !== undefined) {
+		if (options.kind === 'run' && options.evidenceDir)
 			await mkdir(options.evidenceDir, { recursive: true, mode: 0o700 });
-			let reportToWrite = report;
-			if (reportToWrite.timestamp === 'unavailable') {
-				const dirStats = await stat(options.evidenceDir);
-				reportToWrite = {
-					...reportToWrite,
-					timestamp: new Date(dirStats.mtimeMs).toISOString(),
-				};
-			}
+		const baseline = options.baseline
+			? await readPerformanceReports(options.baseline, 'baseline')
+			: undefined;
+		const reports =
+			options.kind === 'local'
+				? await readPerformanceReports(options.file, 'local', options)
+				: [await runPagePerformance(options)];
+		for (const report of reports) {
+			if (!options.markdownSummary) process.stdout.write(formatPagePerformanceSummaryTable(report));
+			if (options.markdownSummary || baseline)
+				process.stdout.write(formatPerformanceMarkdown(report, baseline));
+			if (report.verdict === 'FAIL') process.exitCode = 1;
+		}
+		if (options.kind === 'run' && options.evidenceDir) {
 			await writePrivatePerformanceReport(
 				path.join(options.evidenceDir, reportFileName),
-				`${JSON.stringify(reportToWrite, null, '\t')}\n`,
+				JSON.stringify(reports[0], null, '\t') + '\n',
 			);
-			process.stdout.write(`Evidence: ${reportFileName}\n`);
+			process.stdout.write('Evidence: ' + reportFileName + '\n');
 		}
-		if (report.verdict === 'FAIL') process.exitCode = 1;
+		const endpoint = options.otlpEndpoint ?? process.env['OTEL_EXPORTER_OTLP_ENDPOINT'];
+		if (endpoint) await exportPerformanceReports(reports, endpoint);
 	} catch (error) {
 		const detail =
 			error instanceof PagePerformanceArgumentError

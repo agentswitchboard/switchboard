@@ -63,7 +63,19 @@ const staticSpanRoutes: ReadonlySet<string> = new Set([
 	'/api/auth/sign-in/social',
 	'/api/fleet/signed-in-route-context',
 	'/api/ui/compose',
+	'/people',
+	'/auth-bff/verifySession',
+	'/auth-bff/readSignedInRouteContext',
+	'/auth-bff/mintPersonLinkWebToken',
+	'/auth-bff/executeOrganizationAction',
+	'/auth-bff/revokeSession',
 	'/approvals',
+	'/auth/login',
+	'/auth/callback',
+	'/auth/step-up',
+	'/auth/sign-out',
+	'/boards',
+	'/settings',
 	'/consent',
 	'/device',
 	'/machines',
@@ -85,4 +97,38 @@ export function scrubSignInSpanRoute(pathname: string): string {
 	if (/^\/api\/auth\/organization\/[^/]+\/.+$/u.test(path)) return '/api/auth/organization/:id/*';
 	if (/^\/api\/auth\/organization\/[^/]+$/u.test(path)) return '/api/auth/organization/:id';
 	return '/unknown';
+}
+
+export interface ServerTimingEntry {
+	readonly name: string;
+	readonly durMs?: number;
+	readonly desc?: string;
+}
+
+export function formatServerTimingHeader(entries: readonly ServerTimingEntry[]): string {
+	const values: string[] = [];
+	for (const { name, durMs, desc } of entries) {
+		if (!/^[a-z0-9_-]+$/u.test(name)) continue;
+		let value = name;
+		if (durMs !== undefined && Number.isFinite(durMs) && durMs >= 0)
+			value += ';dur=' + durMs.toFixed(1);
+		if (desc !== undefined && /^[a-zA-Z0-9._-]{1,32}$/u.test(desc)) value += ';desc="' + desc + '"';
+		values.push(value);
+	}
+	return values.join(', ');
+}
+
+export function appendServerTimingHeader(
+	response: Response,
+	entries: readonly ServerTimingEntry[],
+): Response {
+	const value = formatServerTimingHeader(entries);
+	if (!value) return response;
+	const headers = new Headers(response.headers);
+	headers.append('server-timing', value);
+	return new Response(response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+	});
 }

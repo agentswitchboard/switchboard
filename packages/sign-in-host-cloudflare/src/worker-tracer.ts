@@ -18,6 +18,10 @@ const tracedHttpMethods: ReadonlySet<string> = new Set([
 	'TRACE',
 ]);
 
+export function scrubWorkerMethod(method: string): string {
+	return tracedHttpMethods.has(method) ? method : '_OTHER';
+}
+
 export const workerSignInTracer: SignInTracer = {
 	withSpan<TResult>(
 		name: string,
@@ -31,10 +35,7 @@ export const workerSignInTracer: SignInTracer = {
 				if (typeof route === 'string') span.setAttribute('url.route', scrubSignInSpanRoute(route));
 				const method = attributes['http.request.method'];
 				if (typeof method === 'string')
-					span.setAttribute(
-						'http.request.method',
-						tracedHttpMethods.has(method) ? method : '_OTHER',
-					);
+					span.setAttribute('http.request.method', scrubWorkerMethod(method));
 				return runOnce();
 			});
 		});

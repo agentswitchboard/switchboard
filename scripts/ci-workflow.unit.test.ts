@@ -624,3 +624,42 @@ describe('Switchboard CI workflow topology', () => {
 		}
 	});
 });
+
+it('measures both hosts daily and retains only performance JSON with read-only permissions', async () => {
+	const workflow = await readRepositoryFile('.github/workflows/nightly-page-performance.yml');
+	expect(workflow).toContain("on:\n  schedule:\n    - cron: '0 8 * * *'\n  workflow_dispatch:\n");
+	expect(workflow).toContain(
+		'permissions:\n  contents: read\n\nconcurrency:\n  group: nightly-page-performance\n  cancel-in-progress: false',
+	);
+	expect(workflow).not.toMatch(/write|id-token|continue-on-error|publish|release/iu);
+	const job = sliceJobSection(workflow, 'page-performance');
+	assertE2eWaitSteps(job, 'page-performance');
+	const parity = sliceJobSection(await readRepositoryFile(nightlyWorkflowPath), 'e2e-host-node');
+	for (const name of [
+		'Restore Chromium',
+		'Install Chromium for Playwright',
+		'Restore workspace build',
+		'Build workspace',
+	])
+		expect(requireNamedStep(job, name)).toBe(requireNamedStep(parity, name));
+	const upload = requireNamedStep(job, 'Upload performance reports');
+	expect(upload).toContain('if: always()');
+	expect(upload).toContain('name: nightly-page-performance-report');
+	expect(upload).toContain('retention-days: 30');
+	expect(upload).toContain(
+		'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+	);
+	for (const host of ['cloudflare', 'node']) {
+		const run = requireNamedStep(job, 'Measure ' + host);
+		expect(run).toContain("SIGN_IN_TEST_HOST: '" + host + "'");
+		const file = 'page-performance-' + host + '.json';
+		expect(run).toContain('SWITCHBOARD_PERF_REPORT_PATH: ${{ runner.temp }}/' + file);
+		expect(run).toContain(
+			'--project e2e-host\n          packages/sign-in-test-support/src/page-performance.host.e2e.test.ts',
+		);
+		expect(requireNamedStep(job, 'Summarize ' + host)).toContain(
+			'--from-e2e-report "$RUNNER_TEMP/' + file + '" --markdown-summary >> "$GITHUB_STEP_SUMMARY"',
+		);
+		expect(upload).toContain('${{ runner.temp }}/' + file);
+	}
+});

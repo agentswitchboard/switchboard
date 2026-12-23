@@ -129,7 +129,7 @@ function personLinkPrebootScript(organizationId: string): string {
 	);
 	const serializedId = JSON.stringify(organizationId).replaceAll('<', '\\u003c');
 	// Attach a rejection handler while the module graph loads. The consumer still awaits the original promise.
-	return `<script>(()=>{if(typeof fetch==='function'){const promise=fetch(${path},{method:"POST",redirect:"manual",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});void promise.catch(()=>{});window.__switchboardPrebootWebToken={organizationId:${serializedId},promise};}})();</script>`;
+	return `<script>if(globalThis.fetch){const p=window.performance,m=n=>typeof p==='object'&&typeof p.mark==='function'&&p.mark('sb:preboot-token-'+n);m('start');const t=fetch(${path},{method:"POST",redirect:"manual",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});t.finally(()=>m('end')).catch(()=>{});window.__switchboardPrebootWebToken={organizationId:${serializedId},promise:t}}</script>`;
 }
 
 export function escapeHtml(value: string): string {
