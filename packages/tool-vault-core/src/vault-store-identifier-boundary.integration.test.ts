@@ -100,6 +100,8 @@ describe('store entry points refuse non-UUIDv7 entity ids before touching SQLite
 			nowMs,
 		});
 		const written = await store.writeRefreshedCredential({
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + 30_000,
 			accountId: accountLinear,
 			accountGeneration: 1,
 			refreshLeaseId: uuidV4,
@@ -107,6 +109,8 @@ describe('store entry points refuse non-UUIDv7 entity ids before touching SQLite
 			nowMs,
 		});
 		const failure = store.recordRefreshFailure({
+			expectedCredentialVersion: 1,
+			expectedLeaseExpiresAt: nowMs + 30_000,
 			accountId: uuidV4,
 			accountGeneration: 1,
 			refreshLeaseId: syntheticUuidV7(0x1ea0a),

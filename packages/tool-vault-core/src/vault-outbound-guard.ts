@@ -274,7 +274,7 @@ export function createVaultOutboundGuard(options: VaultOutboundGuardOptions): Va
 					resolvedAddresses: destination.resolvedAddresses,
 				});
 				if (isRedirect(response)) {
-					await response.body?.cancel();
+					void response.body?.cancel().catch(() => undefined);
 					return { outcome: 'blocked_redirect', targetHost, status: response.status };
 				}
 				const body = await readBoundedBody(response, maxResponseBytes, signal);

@@ -1,4 +1,4 @@
-import { and, count, eq, isNotNull } from 'drizzle-orm';
+import { and, count, eq, isNotNull, or, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 
 import {
@@ -115,6 +115,10 @@ export interface OrgKeyGenerationSummary {
 export type OrgKeyLifecycleInspection =
 	| { readonly state: 'uninitialized' }
 	| {
+			readonly state: 'inconsistent';
+			readonly reason: 'missing_key_catalog' | 'missing_owner_metadata';
+	  }
+	| {
 			readonly state: 'ready';
 			readonly activeGenerationId: string | null;
 			readonly generations: readonly OrgKeyGenerationSummary[];
@@ -135,7 +139,38 @@ export function inspectOrgKeyLifecycle(database: VaultSqliteDatabaseV2): OrgKeyL
 		.from(keys)
 		.orderBy(keys.orgKeyGeneration)
 		.all();
-	if (rows.length === 0) return { state: 'uninitialized' };
+	if (rows.length === 0) {
+		const retentionChecks = [
+			[metadata, undefined],
+			[
+				credentials,
+				or(isNotNull(credentials.sealedCredentialEnv), isNotNull(credentials.kekGeneration)),
+			],
+			[clients, or(isNotNull(clients.sealedClientSecretEnv), isNotNull(clients.kekGeneration))],
+			[
+				ceremonies,
+				or(
+					isNotNull(ceremonies.pkceKekGeneration),
+					isNotNull(ceremonies.sealedResultEnv),
+					isNotNull(ceremonies.resultKekGeneration),
+				),
+			],
+		] as const;
+		const hasMaterial = retentionChecks.some(
+			([table, predicate]) =>
+				database
+					.select({ present: sql<number>`1` })
+					.from(table)
+					.where(predicate)
+					.limit(1)
+					.get() !== undefined,
+		);
+		return hasMaterial
+			? { state: 'inconsistent', reason: 'missing_key_catalog' }
+			: { state: 'uninitialized' };
+	}
+	if (readVaultOwnerOrgId(database) === undefined)
+		return { state: 'inconsistent', reason: 'missing_owner_metadata' };
 	const generations = rows.map(({ keyState, ...row }): OrgKeyGenerationSummary => {
 		const counts = countGeneration(database, row.generationNumber);
 		const wrappedRecords = totalWrapped(counts);

@@ -1,12 +1,15 @@
 import type { McpPortalCallerTokenVerifier } from '@agent-collaboration/tool-access/contracts';
 import type { VaultDispatchPort } from '@agent-collaboration/tool-host-core';
-import { expect } from 'vitest';
+import { expect, vi, type MockInstance } from 'vitest';
 
 import { createCentralPortalRpcClient } from '#tool-vault-core/central-portal-rpc-contracts';
 import type { RootKekRing } from '#tool-vault-core/root-kek-ring';
 import { createOrgVaultSession, type OrgVaultAccess } from '#tool-vault-core/vault-org-session';
 import { createVaultOutboundGuard } from '#tool-vault-core/vault-outbound-guard';
-import { createVaultPortalDispatch } from '#tool-vault-core/vault-portal-dispatch';
+import {
+	createVaultPortalDispatch,
+	type VaultPortalDispatchProps,
+} from '#tool-vault-core/vault-portal-dispatch';
 import { seedCredentialThroughCeremony } from '#tool-vault-core/vault-portal-dispatch-test-fixture';
 import type {
 	ControlledCentral,
@@ -24,17 +27,19 @@ import {
 	type TemporaryVaultFile,
 } from '#tool-vault-core/vault-store-test-fixture';
 
-export function createTestDispatch(props: {
+interface TestDispatchOptions {
 	readonly rootKeyRing: RootKekRing;
 	readonly orgVaults?: OrgVaultAccess;
 	readonly callerTokenVerifier?: McpPortalCallerTokenVerifier;
 	readonly central: ControlledCentral;
 	readonly upstream: LocalUpstream;
-	readonly nowMs: number;
+	readonly nowMs: number | (() => number);
 	readonly vaultFile: TemporaryVaultFile;
 	readonly resolve: () => readonly string[];
 	readonly deadline: (timeoutMs: number) => AbortSignal;
-}): VaultDispatchPort {
+}
+
+function testDispatchPorts(props: TestDispatchOptions): VaultPortalDispatchProps {
 	const { rootKeyRing, callerTokenVerifier, central, upstream, nowMs, vaultFile } = props;
 	const { database } = vaultFile.open(rootKeyRing);
 	const session = createOrgVaultSession({
@@ -53,26 +58,57 @@ export function createTestDispatch(props: {
 			return await session.recordDispatchAudit(record);
 		},
 	};
-	return createVaultPortalDispatch({
+	const outbound = createVaultOutboundGuard({
+		fetch: async (url, init) =>
+			await fetch(`${upstream.origin}${new URL(url).pathname}`, {
+				method: init.method,
+				headers: init.headers,
+				body: init.body,
+				redirect: init.redirect,
+				signal: init.signal,
+			}),
+		resolveHostAddresses: async () => props.resolve(),
+		createDeadlineSignal: props.deadline,
+	});
+	return {
 		...(callerTokenVerifier === undefined ? {} : { callerTokenVerifier }),
 		rootKeyRing,
 		vaultEnvironment,
-		nowMs: () => nowMs,
+		nowMs: typeof nowMs === 'function' ? nowMs : () => nowMs,
 		central: createCentralPortalRpcClient(central.fetchCentral),
 		orgVaults,
-		outbound: createVaultOutboundGuard({
-			fetch: async (url, init) =>
-				await fetch(`${upstream.origin}${new URL(url).pathname}`, {
-					method: init.method,
-					headers: init.headers,
-					body: init.body,
-					redirect: init.redirect,
-					signal: init.signal,
-				}),
-			resolveHostAddresses: async () => props.resolve(),
-			createDeadlineSignal: props.deadline,
-		}),
-	});
+		outbound,
+	};
+}
+
+export function createTestDispatch(props: TestDispatchOptions): VaultDispatchPort {
+	return createVaultPortalDispatch(testDispatchPorts(props));
+}
+
+export interface ObservedDispatch extends VaultDispatchPort {
+	readonly unlock: MockInstance<OrgVaultAccess['unlockForArmedDispatch']>;
+	readonly outboundCall: MockInstance<VaultPortalDispatchProps['outbound']['dispatchMcpToolCall']>;
+	readonly recordAudit: MockInstance<OrgVaultAccess['recordDispatchAudit']>;
+}
+
+export function createObservedTestDispatch(
+	props: TestDispatchOptions,
+	afterUnlock?: () => void,
+): ObservedDispatch {
+	const ports = testDispatchPorts(props);
+	const { orgVaults, outbound } = ports;
+	const releaseCredential = orgVaults.unlockForArmedDispatch.bind(orgVaults);
+	const unlock = vi
+		.spyOn(orgVaults, 'unlockForArmedDispatch')
+		.mockImplementation(async (orgId, target) => {
+			const result = await releaseCredential(orgId, target);
+			expect(result.ok).toBe(true);
+			afterUnlock?.();
+			return result;
+		});
+	const outboundCall = vi.spyOn(outbound, 'dispatchMcpToolCall');
+	const recordAudit = vi.spyOn(orgVaults, 'recordDispatchAudit');
+	return { ...createVaultPortalDispatch(ports), unlock, outboundCall, recordAudit };
 }
 
 export async function seedTestDispatchVault(

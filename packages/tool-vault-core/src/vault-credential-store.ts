@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, ne, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 
 import { readVaultOwnerOrgId } from '#tool-vault-core/org-key-lifecycle-store';
 import { credentialBinding } from '#tool-vault-core/vault-ceremony-store';
@@ -36,7 +36,7 @@ import { writeExchangedTokens } from '#tool-vault-core/vault-token-write';
  *   generation is not newer; a held, older purge arriving after a reconnect is
  *   `superseded_no_op` and the newer credential is untouched (Sol N02).
  * - Refresh is single-flight through `refresh_lease_id`; every writeback is fenced by
- *   `account_id`, `account_generation`, `refresh_lease_id`, live expiry and `credential_version`, so a
+ *   `account_id`, `account_generation`, `refresh_lease_id`, the acquired expiry and `credential_version`, so a
  *   stalled or superseded refresher never writes old tokens back.
  * - Transient upstream failures project `degraded` and keep the tokens; `invalid_grant` purges
  *   them and projects `reauth_required`. Both stay `health_sync_state = 'pending'` until Central
@@ -104,10 +104,13 @@ export function purgeCredential(
 	});
 }
 
+export const MIN_REFRESH_LEASE_DURATION_MS = 15_000;
+export const DEFAULT_REFRESH_LEASE_DURATION_MS = 60_000;
 export const MAX_REFRESH_LEASE_DURATION_MS = 120_000;
 export type AcquireRefreshLeaseResult =
 	| 'acquired'
 	| 'busy'
+	| 'lease_id_reused'
 	| 'unavailable'
 	| 'invalid_identifier'
 	| 'invalid_lease_duration';
@@ -118,17 +121,30 @@ interface RefreshLeaseIdentity {
 	readonly refreshLeaseId: string;
 }
 
-function matchingLease(props: RefreshLeaseIdentity): SQL | undefined {
+interface RefreshCommitIdentity extends RefreshLeaseIdentity {
+	readonly expectedCredentialVersion: number;
+	readonly expectedLeaseExpiresAt: number;
+}
+
+type RefreshReleaseIdentity = RefreshLeaseIdentity & Partial<RefreshCommitIdentity>;
+
+function matchingLease(props: RefreshReleaseIdentity): SQL | undefined {
 	return and(
 		eq(vaultCredentialsV2.accountId, props.accountId),
 		eq(vaultCredentialsV2.accountGeneration, props.accountGeneration),
 		eq(vaultCredentialsV2.refreshLeaseId, props.refreshLeaseId),
+		props.expectedCredentialVersion === undefined
+			? undefined
+			: eq(vaultCredentialsV2.credentialVersion, props.expectedCredentialVersion),
+		props.expectedLeaseExpiresAt === undefined
+			? undefined
+			: eq(vaultCredentialsV2.refreshLeaseExpiresAt, props.expectedLeaseExpiresAt),
 	);
 }
 
 export function releaseRefreshLease(
 	context: VaultStoreContext,
-	props: RefreshLeaseIdentity,
+	props: RefreshReleaseIdentity,
 ): 'released' | 'not_held' | 'invalid_identifier' {
 	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId]))
 		return 'invalid_identifier';
@@ -158,8 +174,8 @@ export function acquireRefreshLease(
 	}
 	const expiresAt = props.nowMs + props.leaseDurationMs;
 	if (
-		!Number.isInteger(props.leaseDurationMs) ||
-		props.leaseDurationMs < 1 ||
+		!Number.isSafeInteger(props.leaseDurationMs) ||
+		props.leaseDurationMs < MIN_REFRESH_LEASE_DURATION_MS ||
 		props.leaseDurationMs > MAX_REFRESH_LEASE_DURATION_MS ||
 		!Number.isSafeInteger(expiresAt)
 	)
@@ -178,7 +194,10 @@ export function acquireRefreshLease(
 					isNotNull(vaultCredentialsV2.sealedCredentialEnv),
 					or(
 						isNull(vaultCredentialsV2.refreshLeaseId),
-						lte(vaultCredentialsV2.refreshLeaseExpiresAt, props.nowMs),
+						and(
+							lte(vaultCredentialsV2.refreshLeaseExpiresAt, props.nowMs),
+							ne(vaultCredentialsV2.refreshLeaseId, props.refreshLeaseId),
+						),
 					),
 				),
 			)
@@ -188,7 +207,7 @@ export function acquireRefreshLease(
 			return 'acquired';
 		}
 		const held = database
-			.select({ accountId: vaultCredentialsV2.accountId })
+			.select({ refreshLeaseId: vaultCredentialsV2.refreshLeaseId })
 			.from(vaultCredentialsV2)
 			.where(
 				and(
@@ -198,7 +217,8 @@ export function acquireRefreshLease(
 				),
 			)
 			.get();
-		return held === undefined ? 'unavailable' : 'busy';
+		if (!held) return 'unavailable';
+		return held.refreshLeaseId === props.refreshLeaseId ? 'lease_id_reused' : 'busy';
 	});
 }
 
@@ -213,13 +233,13 @@ export type WriteRefreshedCredentialResult =
 	| VaultWriterFailure
 	| { readonly ok: false; readonly reason: 'lease_lost' | 'credential_unreadable' };
 
-export interface WriteRefreshedCredentialProps extends RefreshLeaseIdentity {
+export interface WriteRefreshedCredentialProps extends RefreshCommitIdentity {
 	readonly refreshed: RefreshedTokens;
 	readonly liveNowMs?: () => number;
 	readonly nowMs: number;
 }
 
-/** Writes refreshed tokens as the next credential version, only while holding the live lease. */
+/** Writes refreshed tokens as the next credential version, only for the same acquisition. */
 export async function writeRefreshedCredential(
 	context: VaultStoreContext,
 	props: WriteRefreshedCredentialProps,
@@ -227,13 +247,8 @@ export async function writeRefreshedCredential(
 	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId])) {
 		return invalidEntityIdentifier;
 	}
-	const startNowMs = props.liveNowMs?.() ?? props.nowMs;
 	const row = context.transactions.runInTransaction((database) =>
-		database
-			.select()
-			.from(vaultCredentialsV2)
-			.where(and(matchingLease(props), gt(vaultCredentialsV2.refreshLeaseExpiresAt, startNowMs)))
-			.get(),
+		database.select().from(vaultCredentialsV2).where(matchingLease(props)).get(),
 	);
 	if (row === undefined || row.sealedCredentialEnv === null) {
 		return { ok: false, reason: 'lease_lost' };
@@ -292,7 +307,6 @@ export async function writeRefreshedCredential(
 				.where(
 					and(
 						matchingLease(props),
-						gt(vaultCredentialsV2.refreshLeaseExpiresAt, commitNowMs),
 						eq(vaultCredentialsV2.credentialVersion, row.credentialVersion),
 					),
 				)
@@ -315,13 +329,10 @@ export async function writeRefreshedCredential(
 
 export type RefreshFailureKind = 'transient_upstream_error' | 'invalid_grant';
 
-/** Records a failed refresh under the live lease; `lease_lost` when the lease moved on. */
+/** Records a failed refresh for the same acquisition; `lease_lost` when the lease moved on. */
 export function recordRefreshFailure(
 	context: VaultStoreContext,
-	props: {
-		readonly accountId: string;
-		readonly accountGeneration: number;
-		readonly refreshLeaseId: string;
+	props: RefreshCommitIdentity & {
 		readonly failure: RefreshFailureKind;
 		readonly nowMs: number;
 	},
@@ -351,7 +362,7 @@ export function recordRefreshFailure(
 				refreshLeaseExpiresAt: null,
 				updatedAt: vaultTimestamp(props.nowMs),
 			})
-			.where(and(matchingLease(props), gt(vaultCredentialsV2.refreshLeaseExpiresAt, props.nowMs)))
+			.where(matchingLease(props))
 			.returning({ accountId: vaultCredentialsV2.accountId })
 			.all(),
 	);

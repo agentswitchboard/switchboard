@@ -104,6 +104,7 @@ type PollResponder = (call: CentralPollCall) => CentralPollDecisionReply;
 
 /** digestOf permits a deliberately mismatched intent. */
 async function armedResponder(
+	nowMs: () => number,
 	intent: CanonicalIntent,
 	digestOf: CanonicalIntent = intent,
 ): Promise<PollResponder> {
@@ -115,7 +116,7 @@ async function armedResponder(
 			workspaceId: intent.workspaceId,
 			operationId: call.operationId,
 			dispatchLeaseId: leaseId,
-			armedDeadline: '2027-01-15T08:01:00Z',
+			armedDeadline: new Date(nowMs() + 60_000).toISOString(),
 			attachmentId: intent.attachmentId,
 			accountId: intent.accountId,
 			accountGeneration: intent.accountGeneration,
@@ -140,6 +141,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 	'MCP Portal on the %s host leg',
 	(legName) => {
 		let peers: ControlledPortalPeers;
+		const peerNowMs = (): number => peers.clock.nowMs();
 		let leg: PortalHostLeg;
 		let socketDirectory: string;
 		let stateDirectory: string;
@@ -241,7 +243,10 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 		beforeAll(async () => {
 			socketDirectory = await mkdtemp(path.join(tmpdir(), 'portal-peers-'));
 			stateDirectory = await mkdtemp(path.join(tmpdir(), `portal-${legName}-state-`));
-			peers = await startControlledPortalPeers({ clockStartMs: Date.now(), socketDirectory });
+			peers = await startControlledPortalPeers({
+				clockStartMs: Date.parse('2030-01-01T00:00:00Z'),
+				socketDirectory,
+			});
 			peers.dnsAnswers.set(pinnedHost, ['93.184.216.34']);
 			leg = await startPortalHostLeg(legName, {
 				peers,
@@ -395,7 +400,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 				await protocolEvent(peers.nextQuietSleep(), `${legName}: quiet after 360s`);
 				const pollsDuringWait = pollCount();
 				expect(pollsDuringWait).toBe(24);
-				peers.pollResponder = await armedResponder(intentFor('/mcp'));
+				peers.pollResponder = await armedResponder(peerNowMs, intentFor('/mcp'));
 				const finalFrame = await finishWait(frames, 'wait-360');
 				expect(finalFrame).toMatchObject({
 					id: 'wait-360',
@@ -440,7 +445,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			{
 				name: 'a one-byte altered argument (intent digest mismatch)',
 				answer: async () =>
-					await armedResponder(intentFor('/mcp', { title: 'Bug!' }), intentFor('/mcp')),
+					await armedResponder(peerNowMs, intentFor('/mcp', { title: 'Bug!' }), intentFor('/mcp')),
 				code: -32012,
 				reason: 'dispatch_refused:intent_digest_mismatch',
 				settled: 'portalDropped',
@@ -448,7 +453,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			},
 			{
 				name: 'an upstream redirect',
-				answer: async () => await armedResponder(intentFor('/redirect')),
+				answer: async () => await armedResponder(peerNowMs, intentFor('/redirect')),
 				code: -32011,
 				reason: 'blocked_redirect',
 				settled: 'networkError',
@@ -456,7 +461,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			},
 			{
 				name: 'an oversized upstream answer',
-				answer: async () => await armedResponder(intentFor('/oversized')),
+				answer: async () => await armedResponder(peerNowMs, intentFor('/oversized')),
 				code: -32011,
 				reason: 'response_too_large',
 				settled: 'networkError',
@@ -581,7 +586,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 					waitIntervalMs,
 				});
 				const operationId = await planPendingStart(50, wrongRing);
-				peers.pollResponder = await armedResponder(intentFor('/mcp'));
+				peers.pollResponder = await armedResponder(peerNowMs, intentFor('/mcp'));
 				const frames = await openWait('wrong-kek');
 				const finalFrame = await finishWait(frames, 'wrong-kek');
 				expect(finalFrame).toMatchObject({

@@ -73,6 +73,7 @@ it('uses live Sign-in keys, unlocks only armed calls and finishes approval over 
 	});
 	expect(await call(token, 'tools/list')).toContain(name);
 	expect(keyReads()).toBeGreaterThan(0);
+	const armedDeadline = (): string => new Date(nowMs() + 60_000).toISOString();
 	const arm = async (id: number): ReturnType<typeof armedDispatchFor> =>
 		armedDispatchFor(
 			{
@@ -89,6 +90,7 @@ it('uses live Sign-in keys, unlocks only armed calls and finishes approval over 
 				orgId,
 				operationId: syntheticUuidV7(id),
 				dispatchLeaseId: syntheticUuidV7(id + 100),
+				armedDeadline: armedDeadline(),
 				allowedHosts: [host],
 			},
 		);
@@ -105,7 +107,11 @@ it('uses live Sign-in keys, unlocks only armed calls and finishes approval over 
 		centralPollToken: 'private-poll',
 		expiresAt: expires,
 	});
-	central.pollResponder = () => approved;
+	// The approval wait advances the clock before Central arms this poll.
+	central.pollResponder = () => ({
+		...approved,
+		dispatch: { ...approved.dispatch, armedDeadline: armedDeadline() },
+	});
 	const events = await call(token, 'tools/call');
 	expect(events).toContain('notifications/progress');
 	expect(events).toContain('created LIN-7');
