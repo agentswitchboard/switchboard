@@ -1,6 +1,7 @@
 import { cn } from 'cn';
-import { ArrowLeftIcon, InfoIcon, PanelRightIcon } from 'lucide-react';
+import { ArrowLeftIcon, InfoIcon, PanelRightIcon, XIcon } from 'lucide-react';
 import { Suspense, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 import { ChunkErrorBoundary, lazyChunk } from '../primitives/chunk-error-boundary';
 import { Button } from '../ui/button';
@@ -98,6 +99,82 @@ export type WorkbenchDockOverrideMode = 'open' | 'folded';
 
 function isPresentNode(node: ReactNode): boolean {
 	return node !== undefined && node !== null && node !== false;
+}
+
+export interface InspectorSheetLoadingFallbackProps {
+	readonly tier: 'phone' | 'medium';
+	readonly inspectorLabel: string;
+	readonly onClose: () => void;
+}
+
+export function InspectorSheetLoadingFallback({
+	tier,
+	inspectorLabel,
+	onClose,
+}: InspectorSheetLoadingFallbackProps): ReactElement | null {
+	if (typeof document === 'undefined') return null;
+	const direction = tier === 'phone' ? 'bottom' : 'right';
+	return createPortal(
+		<>
+			<div
+				aria-hidden="true"
+				data-slot="drawer-overlay"
+				className="fixed inset-0 z-50 bg-backdrop backdrop-blur-xs"
+				onClick={onClose}
+			/>
+			<div
+				data-slot="drawer-viewport"
+				data-direction={direction}
+				className={cn(
+					'fixed inset-0 z-50 flex pointer-events-none',
+					direction === 'bottom' ? 'items-end justify-center' : 'items-stretch justify-end',
+				)}
+			>
+				<div
+					role="dialog"
+					aria-modal="true"
+					aria-label={inspectorLabel}
+					aria-busy="true"
+					data-slot="drawer-content"
+					data-direction={direction}
+					className={cn(
+						'pointer-events-auto relative flex w-full flex-col bg-rail text-foreground shadow-2xl outline-none',
+						direction === 'bottom'
+							? 'max-h-dvh min-h-48 rounded-t-xl border-t border-border'
+							: 'h-dvh max-w-lg border-l border-border',
+					)}
+				>
+					{direction === 'bottom' ? (
+						<div
+							aria-hidden="true"
+							data-slot="drawer-handle"
+							className="mx-auto mt-3 mb-1 h-1.5 w-12 shrink-0 rounded-full bg-border-strong"
+						/>
+					) : null}
+					<div
+						data-slot="drawer-header"
+						className="flex shrink-0 flex-col gap-1 border-b border-border-subtle px-6 pt-5 pr-12 pb-4"
+					>
+						<h2 data-slot="drawer-title" className="text-base font-semibold text-foreground">
+							{inspectorLabel}
+						</h2>
+					</div>
+					<div data-slot="drawer-body" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+						<span role="status" className="text-sm text-muted-foreground">
+							Loading {inspectorLabel}…
+						</span>
+					</div>
+					<div className="absolute top-4 right-4 flex">
+						<Button type="button" variant="ghost" size="icon" onClick={onClose}>
+							<XIcon aria-hidden="true" />
+							<span className="sr-only">Close</span>
+						</Button>
+					</div>
+				</div>
+			</div>
+		</>,
+		document.body,
+	);
 }
 
 /**
@@ -367,12 +444,11 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 				>
 					<Suspense
 						fallback={
-							<div role="dialog" aria-label={inspectorLabel} aria-busy="true">
-								<span role="status">Loading {inspectorLabel}…</span>
-								<Button type="button" variant="ghost" onClick={() => changeInspectorOpen(false)}>
-									Close
-								</Button>
-							</div>
+							<InspectorSheetLoadingFallback
+								tier={tier}
+								inspectorLabel={inspectorLabel}
+								onClose={() => changeInspectorOpen(false)}
+							/>
 						}
 					>
 						<InspectorDrawer
