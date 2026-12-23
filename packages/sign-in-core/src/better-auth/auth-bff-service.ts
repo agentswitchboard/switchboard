@@ -17,6 +17,7 @@ import { createOrganizationRevisionDrainTarget } from '#sign-in-core/better-auth
 import {
 	createSignInHttpHandler,
 	type SignInHttpConfiguration,
+	type SignInHttpHandlerOptions,
 } from '#sign-in-core/better-auth/sign-in-http-handler';
 import {
 	readSignedInNavigationAccount,
@@ -47,7 +48,7 @@ const unavailable = (): { readonly ok: false; readonly refusal: AuthBffRefusal }
 /** Private BFF calls accept domain operations; the auth host retains all identity and mutation owners. */
 export function createAuthBffService(
 	configuration: SignInHttpConfiguration,
-	options?: { readonly deferAfterResponse?: (work: Promise<unknown>) => void },
+	options?: Pick<SignInHttpHandlerOptions, 'deferAfterResponse' | 'tracer'>,
 ): {
 	verifySession: (
 		input: SessionInput & { readonly activeOrganizationId?: OrganizationId },

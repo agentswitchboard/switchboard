@@ -10,6 +10,12 @@ import {
 const organizationId = '019a3dce-2000-7000-8000-000000000001';
 
 it.each([
+	['/boards?tab=fixture', '/boards'],
+	['/settings#fixture', '/settings'],
+	['/auth/login?returnTo=fixture', '/auth/login'],
+	['/auth/callback?code=fixture&state=fixture', '/auth/callback'],
+	['/auth/step-up?acr_values=fixture', '/auth/step-up'],
+	['/auth/sign-out?fixture', '/auth/sign-out'],
 	['/organization-admin?email=fixture@example.invalid#session-cookie', '/organization-admin'],
 	[
 		`/api/fleet/organizations/${organizationId}/ws/web-token?token=fixture`,

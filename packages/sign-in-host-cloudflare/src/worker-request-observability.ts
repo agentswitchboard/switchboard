@@ -2,13 +2,21 @@ import { appendServerTimingHeader, scrubSignInSpanRoute } from '@agent-collabora
 
 import { scrubWorkerMethod } from '#sign-in-host-cloudflare/worker-tracer';
 
-export function createWorkerRequestObserver(now: () => number = () => performance.now()) {
-	let warmed = false;
+const sharedIsolateState = { warmed: false };
+
+export function markSignInIsolateWarmed(): void {
+	sharedIsolateState.warmed = true;
+}
+
+export function createWorkerRequestObserver(
+	now: () => number = () => performance.now(),
+	state = sharedIsolateState,
+) {
 	return (request: Request) => {
 		const pathname = new URL(request.url).pathname;
 		const asset = pathname.startsWith('/assets/');
-		const cold = !warmed;
-		if (!asset) warmed = true;
+		const cold = !state.warmed;
+		if (!asset) state.warmed = true;
 		const start = now();
 		let ready: number | undefined;
 		const route = scrubSignInSpanRoute(pathname);

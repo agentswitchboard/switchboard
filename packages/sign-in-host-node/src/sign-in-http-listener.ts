@@ -17,6 +17,7 @@ import {
 	createSocketCloseRegistry,
 	watchClientDisconnect,
 } from '#sign-in-host-node/client-disconnect-watch';
+import { createNodeRequestObserver } from '#sign-in-host-node/node-request-observability';
 import type { NodeSignInLogging } from '#sign-in-host-node/sign-in-logging';
 import {
 	isLoopbackSocketAddress,
@@ -444,6 +445,7 @@ export async function startNodeSignInListener(props: {
 	// method === 'CONNECT' || shouldUpgradeCallback(req)`), so every `Upgrade` request reaches the
 	// shared handler as an ordinary request and gets its HTTP answer, never a 101.
 	const registerSocketClose = createSocketCloseRegistry();
+	const observeRequest = createNodeRequestObserver();
 	const server = createServer(
 		{ shouldUpgradeCallback: (): boolean => false },
 		(request, outgoing): void => {
@@ -470,10 +472,13 @@ export async function startNodeSignInListener(props: {
 						props.logging.log({ kind: 'request-completed', status: incoming.refusal.status });
 						return;
 					}
-					const response =
-						incoming.kind === 'invalid'
-							? Response.json({ error: 'invalid-request' }, { status: 400 })
-							: await props.handle(incoming.request);
+					let response: Response;
+					if (incoming.kind === 'received') {
+						const observation = observeRequest(incoming.request);
+						response = observation.finish(await props.handle(incoming.request));
+					} else {
+						response = Response.json({ error: 'invalid-request' }, { status: 400 });
+					}
 					await sendResponse(response, outgoing, requestAbort.signal);
 					props.logging.log({ kind: 'request-completed', status: response.status });
 				} catch {

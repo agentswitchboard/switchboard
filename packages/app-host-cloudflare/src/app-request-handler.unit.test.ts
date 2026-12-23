@@ -432,12 +432,13 @@ it('preserves HTML and mint responses and samples only cold, slow or failed requ
 			return { ok: true, token: 'synthetic', expiresAt: now + 1000 };
 		},
 	});
-	const handler = createAppRequestHandler(bindings, {
+	const runtime = {
 		crypto,
 		now: () => now,
 		highResNow: () => elapsed,
 		observeRequest: createAppRequestObserver(),
-	});
+	};
+	const handler = createAppRequestHandler(bindings, runtime);
 	const cookie = await validCookie();
 	const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 	try {
@@ -486,7 +487,7 @@ it('preserves HTML and mint responses and samples only cold, slow or failed requ
 			fixture({
 				readSignedInRouteContext: async () => ({ ok: false, refusal: { kind: 'unavailable' } }),
 			}).bindings,
-			{ crypto, now: () => now },
+			runtime,
 		);
 		expect(
 			(
@@ -498,6 +499,19 @@ it('preserves HTML and mint responses and samples only cold, slow or failed requ
 			).status,
 		).toBe(503);
 		expect(log).toHaveBeenCalledTimes(2);
+		expect(log).toHaveBeenLastCalledWith(
+			JSON.stringify({
+				kind: 'worker-request-timing',
+				worker: 'app-host-cloudflare',
+				route: '/approvals/:id',
+				method: 'GET',
+				status: 503,
+				cold: false,
+				bffMs: 0,
+				renderMs: 0,
+				totalMs: 0,
+			}),
+		);
 		expect(JSON.stringify(log.mock.calls)).not.toMatch(/private|019f0000|example.invalid/u);
 	} finally {
 		log.mockRestore();

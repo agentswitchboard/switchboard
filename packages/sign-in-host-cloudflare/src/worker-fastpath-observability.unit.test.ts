@@ -2,7 +2,10 @@ import { createSignInHttpHandler } from '@agent-collaboration/sign-in-core/bette
 import { expect, it, vi, afterEach } from 'vitest';
 
 import worker from '#sign-in-host-cloudflare/index';
-import { createWorkerRequestObserver } from '#sign-in-host-cloudflare/worker-request-observability';
+import {
+	createWorkerRequestObserver,
+	markSignInIsolateWarmed,
+} from '#sign-in-host-cloudflare/worker-request-observability';
 
 import {
 	interFontPath,
@@ -69,7 +72,7 @@ it.each([
 });
 it('counts the first non-asset once and emits only templated cold, slow and failed summaries', () => {
 	let time = 0;
-	const observe = createWorkerRequestObserver(() => time);
+	const observe = createWorkerRequestObserver(() => time, { warmed: false });
 	const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 	function finish(path: string, elapsed: number, status = 200): Response {
 		const timer = observe(
@@ -123,4 +126,12 @@ it('counts the first non-asset once and emits only templated cold, slow and fail
 			.finish(Response.json({}, { status: 503 }))
 			.headers.has('server-timing'),
 	).toBe(true);
+});
+
+it('reports a warm fetch when an AuthBff RPC warmed the same isolate first', () => {
+	const observe = createWorkerRequestObserver(() => 0);
+	markSignInIsolateWarmed();
+	const request = observe(new Request(origin + '/approvals'));
+	const response = request.finish(new Response(null, { headers: { 'content-type': 'text/html' } }));
+	expect(response.headers.get('server-timing')).toContain('cold;desc="0"');
 });

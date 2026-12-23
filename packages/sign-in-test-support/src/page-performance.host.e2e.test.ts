@@ -161,10 +161,8 @@ function expectStructuralPerformance(
 	expect.soft(sample.kind, `${route} navigation and startup`).toBe('measured');
 	if (sample.kind !== 'measured') return;
 	const { metrics } = sample;
-	if (host === 'cloudflare') {
-		expect.soft(metrics.serverTimingTotalMs, route).not.toBeNull();
-		expect.soft(metrics.serverTimingColdStart, route).not.toBeNull();
-	}
+	expect.soft(metrics.serverTimingTotalMs, `${host} ${route} total timing`).not.toBeNull();
+	expect.soft(metrics.serverTimingColdStart, `${host} ${route} cold flag`).not.toBeNull();
 	expect.soft(metrics.cumulativeLayoutShift, route).not.toBeNull();
 	if (route === '/approvals') expect.soft(metrics.approvalsWaitingMs, route).not.toBeNull();
 	if (route === '/approvals' || route === '/organization-admin') {

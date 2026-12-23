@@ -6,12 +6,14 @@ import {
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
 import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
+import { markSignInIsolateWarmed } from '#sign-in-host-cloudflare/worker-request-observability';
 import { workerSignInTracer } from '#sign-in-host-cloudflare/worker-tracer';
 
 function workerBff(
 	env: AuthWorkerEnv,
 	context: Pick<ExecutionContext, 'waitUntil'>,
 ): AuthBffService {
+	markSignInIsolateWarmed();
 	const options = {
 		deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work),
 		tracer: workerSignInTracer,

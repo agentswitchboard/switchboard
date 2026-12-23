@@ -736,18 +736,11 @@ describe('performance profiles, reports and OTLP', () => {
 		cumulativeLayoutShift: 0.0125,
 	};
 	const sample = { kind: 'measured', metrics } as const;
+	const fixtureRoutes = [{ route: '/approvals', sample }];
 	const routes = [{ route: '/approvals', samples: [sample] }];
 	it('selects signed-in staging routes with the same mobile WAN profile as the host run', () => {
-		expect(
-			parsePagePerformanceArgs([
-				'--origin',
-				'https://preview.workers.dev',
-				...staging,
-				...wan,
-				'--max-js-requests',
-				'2',
-			]),
-		).toMatchObject({
+		const args = ['--origin', 'https://preview.workers.dev', ...staging, ...wan];
+		expect(parsePagePerformanceArgs([...args, '--max-js-requests', '2'])).toMatchObject({
 			routes: ['/approvals', '/organization-admin', '/machines', '/people', '/me'],
 			maxJsRequests: 2,
 			profile: 'mobile-wan',
@@ -782,32 +775,16 @@ describe('performance profiles, reports and OTLP', () => {
 		expect(() => parsePagePerformanceArgs(['--origin', 'http://localhost', ...flags])).toThrow();
 	});
 	it('compares matching profiles and enforces the worst JS request count', () => {
-		expect(
-			parsePagePerformanceArgs([
-				'--from-e2e-report',
-				'after',
-				'--markdown-summary',
-				'--baseline',
-				'before',
-				'--otlp-endpoint',
-				endpoint,
-			]),
-		).toEqual({
+		const args = ['--from-e2e-report', 'after', '--markdown-summary', '--baseline', 'before'];
+		expect(parsePagePerformanceArgs([...args, '--otlp-endpoint', endpoint])).toEqual({
 			kind: 'local',
 			file: 'after',
 			baseline: 'before',
 			markdownSummary: true,
 			otlpEndpoint: endpoint,
 		});
-		const reports = localPerformanceReports(
-			{
-				hosts: [
-					{ host: 'cloudflare', profile: 'mobile-wan', routes: [{ route: '/approvals', sample }] },
-				],
-			},
-			timestamp,
-			{ maxJsRequests: 1 },
-		);
+		const host = { host: 'cloudflare', profile: 'mobile-wan', routes: fixtureRoutes };
+		const reports = localPerformanceReports({ hosts: [host] }, timestamp, { maxJsRequests: 1 });
 		const current = reports[0];
 		if (!current) throw new Error('Missing report');
 		expect(current.verdict).toBe('FAIL');
@@ -815,16 +792,12 @@ describe('performance profiles, reports and OTLP', () => {
 			{ route: '/approvals', observedJsRequests: 2, maxJsRequests: 1 },
 		]);
 		expect(evaluatePerformanceBudgets(routes, undefined, 2)).toEqual([]);
+		const before = { ...sample, metrics: { ...metrics, htmlTtfbMs: 15 } };
 		const prior = buildPagePerformanceReport({
 			origin,
 			timestamp,
 			profile: 'mobile-wan',
-			routes: [
-				{
-					route: '/approvals',
-					samples: [{ kind: 'measured', metrics: { ...metrics, htmlTtfbMs: 15 } }],
-				},
-			],
+			routes: [{ route: '/approvals', samples: [before] }],
 		});
 		expect(
 			formatPerformanceMarkdown(current, [
@@ -865,10 +838,43 @@ describe('performance profiles, reports and OTLP', () => {
 		expect(bodies[0]?.match(/switchboard_page_/gu)).toHaveLength(11);
 		expect(bodies[0]).toContain('/approvals/:id');
 		expect(bodies[0]).toContain('staging-authenticated');
+		for (const body of bodies)
+			expect(body).toContain('"key":"host","value":{"stringValue":"remote"}');
 		expect(bodies[1]?.match(/parentSpanId/gu)).toHaveLength(8);
 		expect(bodies[1]).toContain('ws.mint');
 		expect(bodies[1]).toContain(String(BigInt(Date.parse(timestamp) + 24) * 1000000n));
 		expect(bodies[2]).toContain('budget_failure_count');
+	});
+	it('requires host profiles and distinguishes fixtures from remote samples on all three signals', async () => {
+		const host = { host: 'node', routes: fixtureRoutes };
+		expect(() => localPerformanceReports({ hosts: [host] }, timestamp)).toThrow();
+		const hosts = [{ ...host, profile: 'desktop' }];
+		const reports = localPerformanceReports({ hosts }, timestamp);
+		const post = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null));
+		vi.stubGlobal('fetch', post);
+		await exportPerformanceReports(
+			[...reports, buildPagePerformanceReport({ origin, timestamp: 'unavailable', routes })],
+			endpoint,
+		);
+		expect(post).toHaveBeenCalledTimes(3);
+		for (const [, init] of post.mock.calls) {
+			expect(init?.body).toContain('"key":"host","value":{"stringValue":"node"}');
+			expect(init?.body).toContain(
+				'"key":"dev.target.mode","value":{"stringValue":"local-fixture"}',
+			);
+			expect(init?.body).not.toContain('remote');
+		}
+	});
+	it('skips reports without a timestamp before making any collector request', async () => {
+		const post = vi.fn();
+		vi.stubGlobal('fetch', post);
+		const note = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+		await exportPerformanceReports(
+			[buildPagePerformanceReport({ origin, timestamp: 'unavailable', routes })],
+			endpoint,
+		);
+		expect(note.mock.calls).toEqual([['OTLP export skipped (timestamp unavailable)\n']]);
+		expect(post).not.toHaveBeenCalled();
 	});
 	it('reports one failure across three unavailable collector paths without changing the verdict', async () => {
 		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('private-canary')));

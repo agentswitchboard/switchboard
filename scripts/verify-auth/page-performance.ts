@@ -467,7 +467,9 @@ async function runPagePerformance(options: PagePerformanceRunArgs): Promise<Page
 		origin: options.origin,
 		timestamp:
 			observedServerTimestamp ??
-			new Date((await stat(options.evidenceDir ?? '.')).mtimeMs).toISOString(),
+			(options.evidenceDir
+				? new Date((await stat(options.evidenceDir)).mtimeMs).toISOString()
+				: 'unavailable'),
 		profile: options.profile,
 		mode: cookie ? 'staging-authenticated' : 'signed-out',
 		...(options.maxJsRequests === undefined ? {} : { maxJsRequests: options.maxJsRequests }),

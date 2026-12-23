@@ -107,6 +107,7 @@ function signals(
 	const base = BigInt(Date.parse(report.timestamp)) * 1_000_000n;
 	const at = (offset: number): string => String(base + BigInt(Math.round(offset * 1_000_000)));
 	const { profile, verdict } = report;
+	const host = report.host ?? 'remote';
 	const resource = {
 		attributes: attributes({
 			'service.name': 'switchboard-page-perf',
@@ -117,7 +118,7 @@ function signals(
 	};
 	const scope = { name: 'switchboard-page-perf' };
 	const measured = report.routes.flatMap(({ route, samples }) => {
-		const labels = attributes({ route: reportRoute(route), profile, verdict });
+		const labels = attributes({ route: reportRoute(route), profile, verdict, host });
 		return samples.flatMap((sample) =>
 			sample.kind === 'measured' ? [{ labels, metrics: sample.metrics }] : [],
 		);
@@ -141,6 +142,7 @@ function signals(
 			attributes: attributes({
 				verdict,
 				profile,
+				host,
 				route_count: report.routes.length,
 				budget_failure_count: report.budgetFailures.length,
 			}),
@@ -158,6 +160,11 @@ export async function exportPerformanceReports(
 	endpoint: string,
 ): Promise<void> {
 	try {
+		const timestamped = reports.filter((report) => !Number.isNaN(Date.parse(report.timestamp)));
+		if (timestamped.length === 0) {
+			process.stderr.write('OTLP export skipped (timestamp unavailable)\n');
+			return;
+		}
 		const url = new URL(endpoint);
 		if (
 			!['http:', 'https:'].includes(url.protocol) ||
@@ -171,7 +178,7 @@ export async function exportPerformanceReports(
 			await readFile(new URL('../../package.json', import.meta.url), 'utf8'),
 		);
 		const { version } = z.object({ version: z.string() }).parse(manifest);
-		const payloads = reports.map((report) => signals(report, version));
+		const payloads = timestamped.map((report) => signals(report, version));
 		const bodies = {
 			metrics: { resourceMetrics: payloads.map((item) => item.metrics) },
 			traces: { resourceSpans: payloads.map((item) => item.traces) },

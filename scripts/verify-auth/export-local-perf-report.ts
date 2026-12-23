@@ -12,7 +12,7 @@ import {
 
 export const profileSchema = z.enum(['desktop', 'mobile-wan']);
 export type PerformanceProfile = z.infer<typeof profileSchema>;
-export type TargetMode = 'signed-out' | 'staging-authenticated';
+export type TargetMode = 'signed-out' | 'local-fixture' | 'staging-authenticated';
 export interface Budgets {
 	readonly maxJsBytes?: number;
 	readonly maxJsRequests?: number;
@@ -118,7 +118,10 @@ export function buildPagePerformanceReport(
 			if (summary !== null) summaries[metric] = summary;
 		}
 		return {
-			route: options.mode === 'staging-authenticated' || options.host ? reportRoute(route) : route,
+			route:
+				options.mode === 'staging-authenticated' || options.mode === 'local-fixture' || options.host
+					? reportRoute(route)
+					: route,
 			samples,
 			summaries,
 		};
@@ -206,7 +209,7 @@ const hostReportSchema = z.object({
 		.array(
 			z.object({
 				host: z.enum(['cloudflare', 'node']),
-				profile: profileSchema.optional(),
+				profile: profileSchema,
 				routes: z
 					.array(z.object({ route: z.string(), sample: pagePerformanceSampleSchema }))
 					.min(1),
@@ -227,26 +230,20 @@ export function localPerformanceReports(
 	budgets: Budgets = {},
 ): readonly PagePerformanceReport[] {
 	const { hosts } = hostReportSchema.parse(input);
-	return hosts.map(({ host, profile, routes }, index) => {
-		// Before profile labels, the populated WAN case followed the complete Cloudflare route set.
-		const legacyWan =
-			host === 'cloudflare' &&
-			index > 0 &&
-			routes.length === 1 &&
-			routes[0]?.route === '/approvals';
-		return buildPagePerformanceReport({
+	return hosts.map(({ host, profile, routes }) =>
+		buildPagePerformanceReport({
 			origin: host,
 			host,
 			timestamp,
-			profile: profile ?? (legacyWan ? 'mobile-wan' : 'desktop'),
+			profile,
 			mode: routes.some(({ route }) => route !== '/sign-in' && route !== '/api/auth/error')
-				? 'staging-authenticated'
+				? 'local-fixture'
 				: 'signed-out',
 			routes: routes.map(({ route, sample }) => ({ route, samples: [sample] })),
 			...(budgets.maxJsBytes === undefined ? {} : { maxJsBytes: budgets.maxJsBytes }),
 			...(budgets.maxJsRequests === undefined ? {} : { maxJsRequests: budgets.maxJsRequests }),
-		});
-	});
+		}),
+	);
 }
 
 export async function readPerformanceReports(
