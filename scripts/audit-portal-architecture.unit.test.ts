@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+	collectApacheSdkLicenseBoundaryViolations,
 	collectPortalArchitectureViolations,
 	loadRepositorySourceFiles,
 } from './audit-portal-architecture.ts';
@@ -687,6 +688,135 @@ describe('config-contracts package boundary', () => {
 	});
 });
 
+describe('Apache-2.0 SDK license boundary', () => {
+	const apachePackages = [
+		'agent-portal-sdk',
+		'config-contracts',
+		'oauth-broker-contracts',
+		'tool-access',
+	] as const;
+	const fslPackages = [
+		'app-host-cloudflare',
+		'composer-proxy',
+		'oauth-approval-ui',
+		'oauth-broker',
+		'sign-in-core',
+		'sign-in-host-cloudflare',
+		'sign-in-host-node',
+		'sign-in-owner-cli',
+		'sign-in-platform-web',
+		'sign-in-test-support',
+		'state-machine-core',
+		'switchboard-auth-ui',
+		'switchboard-genui',
+		'switchboard-ui',
+		'switchboard-ui-demo',
+		'tool-access-ui',
+		'tool-engine',
+		'tool-host-cloudflare',
+		'tool-host-core',
+		'tool-host-node',
+		'tool-vault-core',
+	] as const;
+
+	it.each(apachePackages)('rejects every form of FSL import in %s', (packageName: string) => {
+		const filePath = `packages/${packageName}/src/nested/planted-boundary-slip.ts`;
+		const specifiers = [
+			'@agent-collaboration/sign-in-core',
+			'../../../tool-engine/src/index',
+			'@agent-collaboration/tool-host-core/contracts',
+			'@agent-collaboration/tool-vault-core',
+			'@agent-collaboration/oauth-broker',
+			'@agent-collaboration/state-machine-core',
+			'#sign-in-core/pages/page-document',
+			'#worker-host/index',
+			'../../../../scripts/jsonc-comments',
+		];
+		const sourceText = [
+			"import { user } from '@agent-collaboration/sign-in-core';",
+			"export * from '../../../tool-engine/src/index';",
+			"import type { Host } from '@agent-collaboration/tool-host-core/contracts';",
+			"export type Vault = import('@agent-collaboration/tool-vault-core').Vault;",
+			"const broker = await import('@agent-collaboration/oauth-broker');",
+			"const machines = require('@agent-collaboration/state-machine-core');",
+			"import page = require('#sign-in-core/pages/page-document');",
+			"import '#worker-host/index';",
+			"import { stripJsonComments } from '../../../../scripts/jsonc-comments';",
+		].join('\n');
+
+		expect(collectApacheSdkLicenseBoundaryViolations({ filePath, sourceText })).toEqual(
+			specifiers.map((specifier) => `${filePath}: ${packageName} forbidden import ${specifier}`),
+		);
+		expect(auditOne(filePath, "import '../../../tool-vault-core/src/index';")).toEqual([
+			`${filePath}: ${packageName} forbidden import ../../../tool-vault-core/src/index`,
+		]);
+	});
+
+	it.each(apachePackages.flatMap((name) => fslPackages.map((fslName) => [name, fslName] as const)))(
+		'rejects %s declaring %s in any dependency field',
+		(packageName: string, fslName: string) => {
+			const filePath = `packages/${packageName}/package.json`;
+			const fields = [
+				'dependencies',
+				'peerDependencies',
+				'optionalDependencies',
+				'devDependencies',
+			];
+			const dependencies = { [`@agent-collaboration/${fslName}`]: 'workspace:*' };
+			const sourceText = JSON.stringify(
+				Object.fromEntries(fields.map((field) => [field, dependencies])),
+			);
+
+			expect(collectApacheSdkLicenseBoundaryViolations({ filePath, sourceText })).toEqual(
+				fields.map(
+					(field) =>
+						`${filePath}: ${packageName} must not declare @agent-collaboration/${fslName} in ${field}`,
+				),
+			);
+		},
+	);
+
+	it('rejects an FSL package hidden behind a renamed dependency or an import alias', () => {
+		const filePath = 'packages/tool-access/package.json';
+		const sourceText = JSON.stringify({
+			imports: { '#tool-access/*': './src/*.ts', '#engine': '../tool-engine/src/index.ts' },
+			dependencies: {
+				'renamed-engine': 'workspace:@agent-collaboration/tool-engine@*',
+				'linked-engine': 'link:../tool-engine',
+				'renamed-contracts': 'workspace:@agent-collaboration/oauth-broker-contracts@*',
+			},
+		});
+
+		expect(auditOne(filePath, sourceText)).toEqual([
+			`${filePath}: tool-access must not alias ../tool-engine/src/index.ts in imports`,
+			`${filePath}: tool-access must not declare linked-engine in dependencies`,
+			`${filePath}: tool-access must not declare renamed-engine in dependencies`,
+		]);
+	});
+
+	it('allows Apache-2.0 packages, third-party modules, tests and FSL importers', () => {
+		const filePath = 'packages/tool-access/src/contracts/portable-contract.ts';
+		const sourceText = [
+			"import { grant } from '@agent-collaboration/oauth-broker-contracts';",
+			"import { digest } from '#tool-access/contracts/call-argument-digest';",
+			"import { request } from '../../../agent-portal-sdk/src/index';",
+			"import { z } from 'zod';",
+			"import { sibling } from './sibling-contract';",
+			"// import '@agent-collaboration/tool-engine';",
+		].join('\n');
+		const fslImport = "import '@agent-collaboration/tool-engine';";
+
+		expect(collectApacheSdkLicenseBoundaryViolations({ filePath, sourceText })).toEqual([]);
+		for (const allowedPath of [
+			'packages/tool-access/src/contracts/portable-contract.unit.test.ts',
+			'packages/tool-host-core/src/index.ts',
+		])
+			expect(
+				collectApacheSdkLicenseBoundaryViolations({ filePath: allowedPath, sourceText: fslImport }),
+			).toEqual([]);
+	});
+});
+
 describe('sign-in core runtime globals (S6, R30)', () => {
 	it.each([
 		{
@@ -1250,6 +1380,34 @@ describe('UUIDv7 only in the sign-in packages (S12, R32)', () => {
 });
 
 describe('portal source discovery', () => {
+	it.each(['agent-portal-sdk', 'config-contracts', 'oauth-broker-contracts', 'tool-access'])(
+		'collects every source extension in %s',
+		async (packageName: string) => {
+			const root = await mkdtemp(path.join(tmpdir(), 'apache-sdk-discovery-'));
+			const directory = `packages/${packageName}/src/nested`;
+			await mkdir(path.join(root, directory), { recursive: true });
+			const sources = ['ts', 'tsx', 'mts', 'cts', 'js', 'mjs', 'cjs'].map(
+				(extension) => `${directory}/planted-source.${extension}`,
+			);
+			await Promise.all(
+				sources.map((source) =>
+					writeFile(path.join(root, source), "import '@agent-collaboration/tool-engine';\n"),
+				),
+			);
+			// Act
+			const files = await loadRepositorySourceFiles(root);
+			// Assert
+			expect(new Set(files.flatMap(collectApacheSdkLicenseBoundaryViolations))).toEqual(
+				new Set(
+					sources.map(
+						(source) =>
+							`${source}: ${packageName} forbidden import @agent-collaboration/tool-engine`,
+					),
+				),
+			);
+		},
+	);
+
 	it('collects .tsx in sign-in test support and config-contracts while skipping unrelated pages', async () => {
 		const root = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-discovery-'));
 		const helper = 'packages/sign-in-test-support/src/test-fixtures/clock-helper.tsx';

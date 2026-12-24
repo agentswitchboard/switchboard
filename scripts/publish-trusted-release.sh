@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
-# Publishes the synchronized npm and Python release through GitHub OIDC.
-# Safe to rerun for the same commit: npm versions and PyPI files that already
-# exist are skipped, and final success requires all 21 registry versions.
+# Publishes the synchronized npm release through GitHub OIDC.
+# Reruns skip existing versions and verify every package on npm.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,7 +12,7 @@ if [[ "${GITHUB_ACTIONS-}" != "true" || -z "${ACTIONS_ID_TOKEN_REQUEST_URL-}" ]]
 	exit 1
 fi
 
-for required_command in curl docker jq node npm pnpm uv; do
+for required_command in curl docker jq node npm pnpm; do
 	if ! command -v "$required_command" >/dev/null 2>&1; then
 		echo "[trusted-release] error: required command is unavailable: $required_command" >&2
 		exit 1
@@ -95,9 +94,6 @@ while IFS= read -r package_name; do
 	fi
 done < "$NPM_PACKAGE_NAMES_PATH"
 
-echo "[trusted-release] publishing missing Python artifacts through OIDC"
-scripts/publish-python-local.sh --trusted-publishing
-
 echo "[trusted-release] publishing missing npm versions through OIDC"
 while IFS= read -r package_name; do
 	if [[ "$(npm view "$package_name@$release_version" version 2>/dev/null || true)" == "$release_version" ]]; then
@@ -118,20 +114,13 @@ verify_published_release() {
 		fi
 	done < "$NPM_PACKAGE_NAMES_PATH"
 
-	local python_package
-	for python_package in agent-vm-agent-portal-sdk agent-vm-hermes-adapter; do
-		if [[ "$(curl -fsS "https://pypi.org/pypi/${python_package}/${release_version}/json" 2>/dev/null | jq -r '.urls | length' 2>/dev/null || true)" != "2" ]]; then
-			echo "[trusted-release] waiting for ${python_package}==${release_version} on PyPI"
-			verification_failed="true"
-		fi
-	done
 	[[ "$verification_failed" == "false" ]]
 }
 
-echo "[trusted-release] verifying complete npm and PyPI release"
+echo "[trusted-release] verifying complete npm release"
 for verification_attempt in {1..12}; do
 	if verify_published_release; then
-		echo "[trusted-release] verified $npm_package_count npm and 2 Python packages at $release_version"
+		echo "[trusted-release] verified $npm_package_count npm packages at $release_version"
 		exit 0
 	fi
 	if [[ "$verification_attempt" -lt 12 ]]; then

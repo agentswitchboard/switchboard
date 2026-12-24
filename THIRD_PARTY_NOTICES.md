@@ -1,6 +1,6 @@
 # Third-party notices
 
-This inventory covers copied material in the repository source. The root [LICENSE](LICENSE) applies to original Switchboard material; the third-party licenses below continue to apply to their respective material. Inclusion of a dependency or an import does not mean its complete source is copied into this repository.
+This inventory covers copied material in the repository source. Original Switchboard material is licensed under the root FSL-1.1-ALv2 [LICENSE](LICENSE), except the public SDK and contract packages, which are licensed under Apache-2.0 (see [LICENSES/README.md](LICENSES/README.md)). The third-party licenses below continue to apply to their respective material. Inclusion of a dependency or an import does not mean its complete source is copied into this repository.
 
 ## Better Auth UI
 
@@ -73,11 +73,11 @@ Both families use the [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt). See als
 
 ## Agent Studio app icon
 
-`SwitchboardBrandIcon` adapts `Sources/AgentStudio/Resources/AppIcon.svg` from AgentStudio at `bb6fe6735a72176c83b4e66eb6bb23e5bf0e1dd6` (2026-04-01), copyright 2025 Shravan Sunder, doing business as AskLuna, AGPL-3.0. See the root [LICENSE](LICENSE). `packages/switchboard-ui/src/ui/brand-mark.tsx` draws the SVG geometry inline. The `.sb-brand-icon-*` rules in `packages/switchboard-ui/src/tokens/theme.css` supply the gradient stops, fills, strokes and shadow colors.
+`SwitchboardBrandIcon` adapts `Sources/AgentStudio/Resources/AppIcon.svg` from AgentStudio at `bb6fe6735a72176c83b4e66eb6bb23e5bf0e1dd6` (2026-04-01). It is owner-origin material, copyright 2025 Shravan Sunder, doing business as AskLuna, originally extracted under AGPL-3.0 and distributed in Switchboard under the root FSL-1.1-ALv2 [LICENSE](LICENSE). `packages/switchboard-ui/src/ui/brand-mark.tsx` draws the SVG geometry inline. The `.sb-brand-icon-*` rules in `packages/switchboard-ui/src/tokens/theme.css` supply the gradient stops, fills, strokes and shadow colors.
 
 ## BridgeWeb theme
 
-`packages/tool-access-ui/src/panel-theme.css`, the token mirrors `packages/tool-access-ui/src/design-tokens/bridge-design-palette.ts` and `bridge-design-row-metrics.ts`, the associated `bridge-design-tokens.unit.test.ts`, and the synced UI primitives listed in `packages/tool-access-ui/BRIDGE_SYNC.md` derive from AgentStudio BridgeWeb at `d77e97bb320e1788b475f72aaf1ee042a0b61f14`, copyright 2025 Shravan Sunder, doing business as AskLuna, AGPL-3.0; see the root [LICENSE](LICENSE). The panel theme adjusts source paths and omits application-shell styles; the primitives adapt package imports. `packages/sign-in-core/src/pages/sign-in-theme.css` composes the shared theme and auth styles for the sign-in page. BridgeWeb's theme includes the Pierre-related values described below and imports Tailwind CSS, tw-animate-css and shadcn CSS. These imports reference dependencies rather than copying their full source here.
+`packages/tool-access-ui/src/panel-theme.css`, the token mirrors `packages/tool-access-ui/src/design-tokens/bridge-design-palette.ts` and `bridge-design-row-metrics.ts`, the associated `bridge-design-tokens.unit.test.ts`, and the synced UI primitives listed in `packages/tool-access-ui/BRIDGE_SYNC.md` derive from AgentStudio BridgeWeb at `d77e97bb320e1788b475f72aaf1ee042a0b61f14`. BridgeWeb's own material is owner-origin, copyright 2025 Shravan Sunder, doing business as AskLuna, originally extracted under AGPL-3.0 and distributed in Switchboard under the root FSL-1.1-ALv2 [LICENSE](LICENSE). The panel theme adjusts source paths and omits application-shell styles; the primitives adapt package imports. `packages/sign-in-core/src/pages/sign-in-theme.css` composes the shared theme and auth styles for the sign-in page. BridgeWeb's theme includes the Pierre-related values described below and imports Tailwind CSS, tw-animate-css and shadcn CSS. These imports reference dependencies rather than copying their full source here.
 
 `packages/switchboard-ui/src/tokens/theme.css` also imports `tailwindcss`, `tw-animate-css` and `shadcn/tailwind.css` directly. The OAuth approval page loads them through the shared theme by importing `@agent-collaboration/switchboard-ui/theme.css` in `packages/oauth-approval-ui/src/styles/oauth.css`.
 

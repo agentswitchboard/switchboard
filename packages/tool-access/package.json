@@ -3,7 +3,7 @@
 	"version": "0.0.153",
 	"private": false,
 	"description": "Portable Tool Portal contracts and effect-free access assessment.",
-	"license": "AGPL-3.0-only",
+	"license": "Apache-2.0",
 	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
@@ -11,6 +11,7 @@
 		"directory": "packages/tool-access"
 	},
 	"files": [
+		"LICENSE",
 		"dist"
 	],
 	"type": "module",

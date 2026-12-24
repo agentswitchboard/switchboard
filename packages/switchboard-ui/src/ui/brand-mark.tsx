@@ -1,6 +1,7 @@
 // SwitchboardBrandIcon adapts AgentStudio's Sources/AgentStudio/Resources/AppIcon.svg at
-// bb6fe6735a72176c83b4e66eb6bb23e5bf0e1dd6. Copyright 2025 Shravan Sunder, AGPL-3.0.
-// See THIRD_PARTY_NOTICES.md#agent-studio-app-icon.
+// bb6fe6735a72176c83b4e66eb6bb23e5bf0e1dd6. Owner-origin material, copyright 2025 Shravan
+// Sunder, doing business as AskLuna (distributed here under FSL-1.1-ALv2; see LICENSE and
+// THIRD_PARTY_NOTICES.md#agent-studio-app-icon).
 import { cn } from 'cn';
 import { useId, type ReactElement, type ReactNode } from 'react';
 
