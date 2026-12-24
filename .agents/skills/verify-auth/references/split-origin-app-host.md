@@ -98,21 +98,9 @@ Report the tested commit SHA, exact commands, exit codes, pass/fail/skip counts,
   - `worker-configuration.unit.test.ts` proves `binding.withSession()` runs once per request (reused across `openDatabase()` calls in the same request, fresh on the next request) and immutable parsed configuration is frozen and cached per isolate.
   - `person-link-query-factories.unit.test.ts` proves Central read queries reuse cache within `staleTime: 15_000` / `gcTime: 300_000` (1 call for 2 fetches) while `signInQueryOptions` route-context admission keeps `staleTime: 0` (2 calls for 2 fetches).
 
-## Mutation sensitivity probes (isolated APFS copy)
+## Guard coverage note
 
-When verifying guard sensitivity on a candidate commit, clone an isolated APFS copy (leaving the candidate worktree untouched), confirm baseline green, apply each single-line mutant in turn, confirm the named test fails red, and restore clean state:
-
-| Probe | Check | Mutant in isolated copy | Expected red test |
-| --- | --- | --- | --- |
-| `M-V8a` | `V8` | Relax `alg: 'HS256'` / `typ` pin in `packages/sign-in-core/src/better-auth/end-session-proof.ts` or skip incoming `sid` match on end-session | `first-party-web-oauth.integration.test.ts` & `split-origin-app-host.host.e2e.test.ts` (EdDSA confusion / mismatched `sid`) |
-| `M-V8b` | `V8` | Allow `totp` / `app` to satisfy `urn:switchboard:2fa:passkey` in `sign-in-core` step-up check | `first-party-web-oauth.integration.test.ts` & `split-origin-app-host.host.e2e.test.ts` |
-| `M-V9a` | `V9` | Accept `sec-fetch-site === 'same-site'` in `packages/app-host-cloudflare/src/csrf-wall.ts` or skip `AUTH_BFF.verifySession` on `/api/ui/compose` in `bff-proxy.ts` | `csrf-wall.unit.test.ts` & `split-origin-app-host.host.e2e.test.ts` (sibling `POST` `403` / revoked compose `401`) |
-| `M-V9b` | `V9` | Append `; Domain=.switchboard.test` to `__Host-sb_app_session` in `packages/app-host-cloudflare/src/session-cookie.ts` | `session-cookie.unit.test.ts` & `split-origin-app-host.host.e2e.test.ts` (Chromium rejects `__Host-` with `Domain=`) |
-| `M-V9c` | `V9` | Neutralize the `fresh=1` admission guard or the `/auth/callback` `minAuthTime` guard in `packages/app-host-cloudflare/src/oauth-routes.ts` | `app-request-handler.unit.test.ts` |
-| `M-V10a` | `V10` | Preserve `url.search` on split-origin `auth.` `303` redirect or bypass canonical UUIDv7 check on `/approvals/<seg>` in `sign-in-http-handler.ts` | `split-origin-routing.integration.test.ts` |
-| `M-V10b` | `V10` | Plant `<a href="/device">Device</a>` in a `packages/switchboard-auth-ui/src/` TSX view | `packages/switchboard-auth-ui/src/ui-architecture-gates.unit.test.ts` |
-| `M-V12a` | `V12` | Drop one clean-start D1 index (for example `deviceCode_approver_pending_idx` or `person_pending_organization_revision_idx`) from the migration SQL | `d167-query-plan.integration.test.ts` (`EXPLAIN QUERY PLAN` catches missing index `SEARCH`, `SCAN`, or disallowed `USE TEMP B-TREE`) |
-| `M-V12b` | `V12` | Change `signInQueryOptions` `staleTime` from `0` to `15_000` (or Central `staleTime` from `15_000` to `0`) in `person-link-query-factories.ts` | `person-link-query-factories.unit.test.ts` |
+All `V8`, `V9`, `V10`, and `V12` security and hygiene guards (end-session proof algorithm/SID pin, passkey-only step-up, `fresh=1`/`minAuthTime`, same-origin CSRF wall, `__Host-` cookie attributes, split-origin redirect/UUIDv7 checks, Layer 3A href gates, clean-start D1 indexes, and Query `staleTime` separation) are verified directly through the permanent behavioral positive and negative-control test suites listed above. Do not clone isolated APFS copies or manually mutate production code during verification (`sunstack-dev:practices-verification` Step 5; `initiative/D192`).
 
 ## Known limits & open boundaries
 

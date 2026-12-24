@@ -62,10 +62,19 @@ The [verify-auth recipe](.agents/skills/verify-auth/SKILL.md) describes local si
 
 Before judging any diff, every reviewer (Claude, OpenAI, Gemini or human) must load `AGENTS.md`, [REVIEW.md](REVIEW.md) and the entire [review-switchboard](.agents/skills/review-switchboard/SKILL.md) skill, including its references, from the destination commit before the change's own commits (`<policy-revision>`). Follow “Where the rules are read from” in that copy of `REVIEW.md`.
 
+- Read [VERIFICATION.md](VERIFICATION.md) to match changed paths to mandatory verification checks and their recipes in [verify-auth](.agents/skills/verify-auth/SKILL.md).
 - Read [REVIEW.md](REVIEW.md) before opening a PR, preparing proof, or reviewing a diff. It defines the merge bar, blocking invariants, and changed-path routing to the checklists in [review-switchboard](.agents/skills/review-switchboard/SKILL.md). For PR review, follow REVIEW.md "Where the rules are read from".
-- Read [AUTOMATIONS.md](AUTOMATIONS.md) when checking CI, investigating a PR or nightly failure, editing `.github/workflows/`, or deciding which evidence PR CI supplies and which behavior still needs local dual-host proof.
 - Read [RELEASE.md](RELEASE.md) before any staging cutover, production Cloudflare deploy, cross-repo wire-parity audit, GitHub release tag, or Homebrew publication.
-- Keep these indexes brief. Follow [verify-auth](.agents/skills/verify-auth/SKILL.md) and [review-switchboard](.agents/skills/review-switchboard/SKILL.md) for verification and review procedures. Start failure diagnosis with the failing job logs.
+- Read [AUTOMATIONS.md](AUTOMATIONS.md) when checking CI, investigating a PR or nightly failure, editing `.github/workflows/`, or deciding which evidence PR CI supplies and which behavior still needs local dual-host proof.
+- Keep `AGENTS.md`, `VERIFICATION.md`, `RELEASE.md`, and `AUTOMATIONS.md` brief. Follow [verify-auth](.agents/skills/verify-auth/SKILL.md) and [review-switchboard](.agents/skills/review-switchboard/SKILL.md) for verification and review procedures, and `sunstack-dev:debug-investigation` for root-cause investigation. Start failure diagnosis with the failing job logs.
+
+## Hotfixes
+
+- **Classify severity first:** Distinguish active production emergencies (**P0**) and urgent broken-path regressions (**P1**) from ordinary feature work.
+- **Contain blast radius on P0:** Pause unrelated work that depends on the broken surface before building the fix so active work does not compound the failure.
+- **Ground truth before edits:** Inspect live runtime state, logs, and the owning code path, and capture a minimal reproduction of the failing behavior before changing code.
+- **Surgical scope with real proof:** Keep the change bounded to the root cause without greenfield ceremony or unrelated cleanup. Preserve independent review ([REVIEW.md](REVIEW.md)) and real-path verification of the failing reproduction ([VERIFICATION.md](VERIFICATION.md), [verify-auth](.agents/skills/verify-auth/SKILL.md)).
+- **Coordinated rollout:** Follow [RELEASE.md](RELEASE.md) for cross-repo wire parity, staging Chromium proof, and ordered production cutover, and verify the reproduction passes on the deployed runtime before closing.
 
 ## Contributions
 
