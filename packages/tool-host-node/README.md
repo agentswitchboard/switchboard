@@ -80,7 +80,7 @@ fallback. Its HTTP request cancellation uses native stream closure, with an
 effective canonical-result grace of zero; the existing grace-expired error and
 uncertain/no-replay semantics remain. This is provisional A, pending owner
 question 9 (B would hold the HTTP stream through grace). Stdio keeps its existing
-canonical-result grace. Python and private UDS clients are unchanged.
+canonical-result grace. Private UDS clients are unchanged.
 
 If a provider is down during startup discovery, healthy providers remain available
 on the plain address and discovery diagnostics identify the failed namespace.

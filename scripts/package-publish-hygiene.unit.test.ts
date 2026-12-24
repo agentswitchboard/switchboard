@@ -20,7 +20,6 @@ const publicPackages = new Map([
 	['packages/oauth-broker-contracts/package.json', '@agent-collaboration/oauth-broker-contracts'],
 	['packages/tool-access/package.json', '@agent-collaboration/tool-access'],
 ]);
-const pythonSdk = 'python/agent-vm-agent-portal-sdk/pyproject.toml';
 const licenseIndex = 'LICENSES/README.md';
 const fslSha512 =
 	'd33dbf8df8836b79cd0e9cb5c6b6d7b3b83aea19f249a9bcacc7b9d8592e5f20bf6e731f72a9ec6092f8cd9d55ad4f2e489595d6107fedccaa5b60b73a1281d9';
@@ -38,14 +37,8 @@ const licenseTextDigests = new Map([
 	['packages/config-contracts/LICENSE', apacheSha512],
 	['packages/oauth-broker-contracts/LICENSE', apacheSha512],
 	['packages/tool-access/LICENSE', apacheSha512],
-	['python/agent-vm-agent-portal-sdk/LICENSE', apacheSha512],
 ]);
-const licenseIndexEntries = [
-	...publicPackages.values(),
-	'agent-vm-agent-portal-sdk',
-	'FSL-1.1-ALv2.txt',
-	'Apache-2.0.txt',
-];
+const licenseIndexEntries = [...publicPackages.values(), 'FSL-1.1-ALv2.txt', 'Apache-2.0.txt'];
 const pullRequestTemplate = '.github/PULL_REQUEST_TEMPLATE.md';
 const recipientScope = `Recipients of software distributed by ${author}, receive rights to your contributions strictly under the license applicable to the relevant repository or package.`;
 const patentGrant = `You grant to ${author}, and to recipients of software distributed under the applicable repository license, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer your contributions, where such license applies only to patents you own or have the right to license.`;
@@ -83,17 +76,6 @@ function collectNpmManifestViolations(path: string, source: string): readonly st
 	return violations;
 }
 
-function collectPythonManifestViolations(source: string): readonly string[] {
-	const violations: string[] = [];
-	const project = source.split(/^\[project\]$/mu)[1]?.split(/^\[/mu)[0];
-	const authors = project?.match(/^authors\s*=\s*\[([^\]]*)\]/mu)?.[1];
-	const lines = project?.split('\n') ?? [];
-	if (!authors?.includes(`{ name = "${author}"`)) violations.push('authors');
-	if (!lines.includes('license = "Apache-2.0"')) violations.push('license');
-	if (!lines.includes('license-files = ["LICENSE"]')) violations.push('license-files');
-	return violations;
-}
-
 export function collectPackagePublishHygieneViolations(
 	path: string,
 	source: string,
@@ -106,11 +88,14 @@ export function collectPackagePublishHygieneViolations(
 }
 
 function collectProseHygieneViolations(path: string, source: string): readonly string[] {
-	if (path === pythonSdk) return collectPythonManifestViolations(source);
-	if (path === licenseIndex)
-		return licenseIndexEntries
+	if (path === licenseIndex) {
+		const indexViolations = licenseIndexEntries
 			.filter((entry) => !source.includes(entry))
 			.map((entry) => `license index: ${entry}`);
+		if (/agent-vm-agent-portal-sdk|python\//iu.test(source))
+			indexViolations.push('retired Python SDK reference');
+		return indexViolations;
+	}
 	const violations: string[] = [];
 	if (path === 'CLA.md') {
 		if (
@@ -135,10 +120,19 @@ it('limits public packages to the four SDKs and contracts and checks repository 
 	);
 	expect(packages).toHaveLength(25);
 	expect(packages).toEqual(expect.arrayContaining([...publicPackages.keys()]));
+	for (const retiredPath of [
+		'python',
+		'pyproject.toml',
+		'uv.lock',
+		'ruff.toml',
+		'.github/actions/setup-python-workspace',
+		'scripts/publish-python-local.sh',
+	]) {
+		expect(existsSync(join(repositoryRoot, retiredPath)), retiredPath).toBe(false);
+	}
 	const paths = [
 		'package.json',
 		...packages,
-		pythonSdk,
 		...licenseTextDigests.keys(),
 		licenseIndex,
 		'CLA.md',
@@ -219,9 +213,6 @@ it.each([
 	expect(collectPackagePublishHygieneViolations(path, JSON.stringify(manifest))).toEqual([issue]);
 });
 
-const pythonProject = `[project]\nauthors = [{ name = "${author}" }]`;
-const pythonLicenseFiles = 'license-files = ["LICENSE"]';
-
 function repositoryText(path: string): string {
 	return readFileSync(join(repositoryRoot, path), 'utf8');
 }
@@ -240,19 +231,6 @@ ${patentGrant}
 ${dualLicensingNotice}`;
 
 it.each([
-	[
-		pythonSdk,
-		`[project]\nname = "${author}"\nauthors = [{ name = "Shravan Sunder" }]\nlicense = "Apache-2.0"\n${pythonLicenseFiles}`,
-		'authors',
-	],
-	[
-		pythonSdk,
-		`${pythonProject}\n${pythonLicenseFiles}\n[tool.example]\nlicense = "Apache-2.0"`,
-		'license',
-	],
-	[pythonSdk, `${pythonProject}\n${pythonLicenseFiles}\nlicense = "AGPL-3.0-only"`, 'license'],
-	[pythonSdk, `${pythonProject}\n${pythonLicenseFiles}\nlicense = "FSL-1.1-ALv2"`, 'license'],
-	[pythonSdk, `${pythonProject}\nlicense = "Apache-2.0"`, 'license-files'],
 	['CLA.md', claFixture.replace(recipientScope, ''), 'recipient scope'],
 	[
 		'CLA.md',
@@ -280,6 +258,16 @@ it.each([
 		'CLA assent',
 	],
 	[licenseIndex, licenseIndexEntries.slice(1).join('\n'), `license index: ${sdkIndexGap}`],
+	[
+		licenseIndex,
+		[...licenseIndexEntries, 'agent-vm-agent-portal-sdk'].join('\n'),
+		'retired Python SDK reference',
+	],
+	[
+		licenseIndex,
+		[...licenseIndexEntries, '[SDK](../python/)'].join('\n'),
+		'retired Python SDK reference',
+	],
 	['LICENSES/OFL-1.1.txt', 'SIL OPEN FONT LICENSE Version 1.0', 'license text'],
 	['LICENSE', '', 'license text'],
 	['LICENSE', fslText.replace('2025-2026', '2025-2027'), 'license text'],
@@ -290,7 +278,6 @@ it.each([
 	['LICENSES/FSL-1.1-ALv2.txt', fslText.trimEnd(), 'license text'],
 	['packages/tool-access/LICENSE', '', 'license text'],
 	['packages/tool-access/LICENSE', fslText, 'license text'],
-	['python/agent-vm-agent-portal-sdk/LICENSE', `${apacheText} `, 'license text'],
 ])('rejects invalid wording in %s (%#)', (path: string, source: string, issue: string): void => {
 	expect(collectPackagePublishHygieneViolations(path, source)).toEqual([issue]);
 });

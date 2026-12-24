@@ -18,7 +18,6 @@ The public SDK and contract packages are licensed under the Apache License, Vers
 | `@agent-collaboration/config-contracts`       | [packages/config-contracts](../packages/config-contracts/)             |
 | `@agent-collaboration/oauth-broker-contracts` | [packages/oauth-broker-contracts](../packages/oauth-broker-contracts/) |
 | `@agent-collaboration/tool-access`            | [packages/tool-access](../packages/tool-access/)                       |
-| `agent-vm-agent-portal-sdk` (Python)          | [python/agent-vm-agent-portal-sdk](../python/agent-vm-agent-portal-sdk/) |
 
 These packages never depend on an FSL-1.1-ALv2 package. The repository checks enforce that for their source, manifests and packed npm artifacts.
 
