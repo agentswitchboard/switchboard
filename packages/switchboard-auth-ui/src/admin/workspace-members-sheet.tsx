@@ -524,12 +524,12 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 								</TableHead>
 								<TableHead
 									density="compact"
-									className={props.canManageMembers ? 'w-5/12' : 'w-2/5'}
+									className={props.canManageMembers ? 'w-6/12 sm:w-5/12' : 'w-2/5'}
 								>
 									Role
 								</TableHead>
 								{props.canManageMembers ? (
-									<TableHead density="compact" className="w-3/12">
+									<TableHead density="compact" className="w-2/12 sm:w-3/12">
 										<span className="sr-only">Actions</span>
 									</TableHead>
 								) : null}

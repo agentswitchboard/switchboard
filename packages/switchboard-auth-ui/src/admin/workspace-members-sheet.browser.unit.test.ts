@@ -77,19 +77,28 @@ it.each([
 		expect(select.scrollWidth).toBeLessThanOrEqual(select.clientWidth);
 		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 
-		if (width === 1440) {
-			expect(select.getBoundingClientRect().width).toBeGreaterThanOrEqual(155);
-			const remove = sheet.getByRole('button', { name: 'Remove', exact: true });
-			await expect.element(remove).toBeVisible();
-			const button = remove.element();
-			expect(button.scrollWidth).toBeLessThanOrEqual(button.clientWidth);
-			expect(button.scrollHeight).toBeLessThanOrEqual(button.clientHeight);
-			const bounds = button.getBoundingClientRect();
-			const sheetBounds = sheet.element().getBoundingClientRect();
-			expect(bounds.left).toBeGreaterThanOrEqual(sheetBounds.left);
-			expect(bounds.right).toBeLessThanOrEqual(sheetBounds.right);
-			expect(bounds.top).toBeGreaterThanOrEqual(sheetBounds.top);
-			expect(bounds.bottom).toBeLessThanOrEqual(sheetBounds.bottom);
-		}
+		expect(select.getBoundingClientRect().width).toBeGreaterThanOrEqual(155);
+		// Native selects can report no scroll overflow even when the arrow covers the label.
+		const label = select.selectedOptions[0]?.text ?? '';
+		expect(label).toBe('Workspace Manager');
+		const style = getComputedStyle(select);
+		const context = document.createElement('canvas').getContext('2d');
+		if (!context) throw new Error('Expected a 2D canvas context');
+		context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+		const labelWidth = context.measureText(label).width;
+		const paddingX = Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight);
+		expect(select.clientWidth - paddingX - labelWidth).toBeGreaterThanOrEqual(24);
+
+		const remove = sheet.getByRole('button', { name: 'Remove', exact: true });
+		await expect.element(remove).toBeVisible();
+		const button = remove.element();
+		expect(button.scrollWidth).toBeLessThanOrEqual(button.clientWidth);
+		expect(button.scrollHeight).toBeLessThanOrEqual(button.clientHeight);
+		const bounds = button.getBoundingClientRect();
+		const sheetBounds = sheet.element().getBoundingClientRect();
+		expect(bounds.left).toBeGreaterThanOrEqual(sheetBounds.left);
+		expect(bounds.right).toBeLessThanOrEqual(sheetBounds.right);
+		expect(bounds.top).toBeGreaterThanOrEqual(sheetBounds.top);
+		expect(bounds.bottom).toBeLessThanOrEqual(sheetBounds.bottom);
 	},
 );
