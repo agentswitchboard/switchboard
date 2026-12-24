@@ -3,6 +3,7 @@ import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, it, expect, vi } from 'vitest';
 
+import { describeReset } from '../shared/harness-countdown';
 import {
 	describeHarnessErrorCode,
 	formatCountdownMs,
@@ -78,7 +79,6 @@ const snapshot: MachineHarnessSnapshotView = {
 					remainingPercent: 12,
 					remainingBps: 1200,
 					resetsAtMs: 187200042,
-					timeUntilResetMs: 187200000,
 				},
 			],
 			ineligibilityReason: 'belowWeeklyQuotaFloor',
@@ -94,7 +94,6 @@ const snapshot: MachineHarnessSnapshotView = {
 	exhaustion: {
 		exhaustionEpisodeState: 'opening',
 		earliestResetAtMs: null,
-		timeUntilEarliestResetMs: 60000,
 		usableCount: 0,
 		blockedCount: 1,
 		blockedWithCreditsCount: 1,
@@ -225,6 +224,15 @@ it('separates written state from live discovery and identifies the owner mismatc
 		expect(details?.querySelector('summary')?.textContent).toBe('Technical details');
 	}
 });
+it('describes only future resets when the page time is known', (): void => {
+	expect(describeReset(120042, 42)).toBe('2m');
+	expect(describeReset(42, 42)).toBeNull();
+	expect(describeReset(41, 42)).toBeNull();
+	expect(describeReset(null, 42)).toBe('Reset time unavailable');
+	expect(describeReset(null, undefined)).toBe('Reset time unavailable');
+	expect(describeReset(120042, undefined)).toBeNull();
+});
+
 it('formats supplied durations, balances and basis points without a clock', (): void => {
 	expect(
 		[null, -1, 0, 59000, 60000, 60001, 3600000, 3660000, 86400000, 187200000].map(
@@ -275,6 +283,7 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 					},
 				],
 			},
+			nowMs: 42,
 			harnessSnapshotsByMachineId: { mac: [cursor, snapshot] },
 			onSetProfilePolicy,
 			onOpenOnboardHarness,
@@ -292,7 +301,9 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 			.getByRole('progressbar', { name: 'Weekly quota remaining for Team' })
 			.getAttribute('aria-valuenow'),
 	).toBe('12');
-	expect(screen.getByText(/^Updated /u).getAttribute('datetime')).toBe('1970-01-01T00:00:00.042Z');
+	expect(screen.getByText('Last changed 1970-01-01 00:00:00 UTC').getAttribute('datetime')).toBe(
+		'1970-01-01T00:00:00.042Z',
+	);
 	expect(screen.getByTitle('Account health').textContent).toContain('Healthy');
 	expect(screen.getByTitle('Harness program on this Mac').textContent).toBe('Harness · Ready');
 	expect(screen.getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual(
@@ -482,15 +493,39 @@ it('withholds stale profiles across re-enrollment and updates a known reset', ()
 	);
 	expect(screen.getByRole('alert').textContent).toContain('unavailable for this enrollment');
 	expect(screen.queryByText('Team')).toBeNull();
-	rerender(
+	const snapshots = [
+		{ ...snapshot, exhaustion: { ...snapshot.exhaustion, earliestResetAtMs: 60042 } },
+	];
+	rerender(createElement(MachineHarnessesStrip, { ...props, snapshots, nowMs: 42 }));
+	expect(screen.getByText('Earliest reset: 1m')).toBeTruthy();
+	expect(screen.getByText('Weekly · 12% left · 2d 4h')).toBeTruthy();
+	rerender(createElement(MachineHarnessesStrip, { ...props, snapshots, nowMs: 3600042 }));
+	expect(screen.queryByText(/reset/iu)).toBeNull();
+	expect(screen.getByText('Weekly · 12% left · 2d 3h')).toBeTruthy();
+	rerender(createElement(MachineHarnessesStrip, { ...props, snapshots, nowMs: 187200043 }));
+	expect(screen.getByText('Weekly · 12% left')).toBeTruthy();
+	expect(screen.queryByText(/reset/iu)).toBeNull();
+	expect(screen.getByText('Last changed 1970-01-01 00:00:00 UTC')).toBeTruthy();
+});
+
+it('omits the reset for a full window and handles an unknown change time', (): void => {
+	const profiles = snapshot.profiles.map((profile) => ({
+		...profile,
+		windows: profile.windows.map((window) => ({
+			...window,
+			remainingPercent: 100,
+			remainingBps: 10000,
+		})),
+	}));
+	render(
 		createElement(MachineHarnessesStrip, {
 			...props,
-			snapshots: [
-				{ ...snapshot, exhaustion: { ...snapshot.exhaustion, earliestResetAtMs: 60042 } },
-			],
+			nowMs: 42,
+			snapshots: [{ ...snapshot, profiles, observedAtMs: NaN }],
 		}),
 	);
-	expect(screen.getByText('Earliest reset: 1m')).toBeTruthy();
+	expect(screen.getByText('Weekly · 100% left')).toBeTruthy();
+	expect(screen.getByText('Last change unknown')).toBeTruthy();
 });
 
 it('keeps pending stages read-only and returns to a clean form after expiry', (): void => {

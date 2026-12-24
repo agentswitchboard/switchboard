@@ -7,11 +7,12 @@ import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { cn } from 'cn';
 import type { MouseEvent, ReactElement } from 'react';
 
-import { formatCountdownMs } from '../shared/harness-countdown';
+import { describeReset } from '../shared/harness-countdown';
 import { HARNESS_DISPLAY_LABELS } from '../shared/harness-labels';
 import type { WorkspaceHarnessUsageSummary } from './workspace-harnesses-schema';
 
 export interface WorkspaceUsageCreditsSummaryProps {
+	readonly nowMs?: number | undefined;
 	readonly machinesHref?: string | undefined;
 	readonly onOpenMachines?: (() => void) | undefined;
 	readonly view:
@@ -20,7 +21,22 @@ export interface WorkspaceUsageCreditsSummaryProps {
 		| { readonly kind: 'ready'; readonly summary: WorkspaceHarnessUsageSummary };
 }
 
-function UsageCounts({ view }: WorkspaceUsageCreditsSummaryProps): ReactElement {
+function workspaceResetLabel(
+	{ resetTimesMs, blockedProfiles }: WorkspaceHarnessUsageSummary,
+	nowMs: number | undefined,
+): string | null {
+	if (resetTimesMs.length === 0) return blockedProfiles > 0 ? describeReset(null, nowMs) : null;
+	if (nowMs === undefined) return null;
+	let nextReset: number | undefined;
+	for (const time of resetTimesMs) {
+		if (time > nowMs && (nextReset === undefined || time < nextReset)) nextReset = time;
+	}
+	if (nextReset === undefined) return null;
+	const reset = describeReset(nextReset, nowMs);
+	return reset === null ? null : `Earliest reset · ${reset}`;
+}
+
+function UsageCounts({ view, nowMs }: WorkspaceUsageCreditsSummaryProps): ReactElement {
 	switch (view.kind) {
 		case 'loading':
 			return (
@@ -32,8 +48,7 @@ function UsageCounts({ view }: WorkspaceUsageCreditsSummaryProps): ReactElement 
 			return <Alert variant="warning">{view.message}</Alert>;
 		case 'ready': {
 			const { summary } = view;
-			const resetInMs =
-				summary.earliestResetAtMs === null ? null : (summary.timeUntilEarliestResetMs ?? null);
+			const reset = workspaceResetLabel(summary, nowMs);
 			if (summary.totalProfiles === 0)
 				return (
 					<p className="text-xs text-muted-foreground">
@@ -48,14 +63,7 @@ function UsageCounts({ view }: WorkspaceUsageCreditsSummaryProps): ReactElement 
 						<Badge variant={summary.creditsBlockedProfiles > 0 ? 'warning' : 'neutral'}>
 							Credits turned off {summary.creditsBlockedProfiles}
 						</Badge>
-						{summary.earliestResetAtMs !== undefined &&
-						(resetInMs !== null || summary.blockedProfiles > 0) ? (
-							<Badge>
-								{resetInMs === null
-									? formatCountdownMs(null)
-									: `Earliest reset · ${formatCountdownMs(resetInMs)}`}
-							</Badge>
-						) : null}
+						{reset !== null ? <Badge>{reset}</Badge> : null}
 						{summary.floorProtectedProfiles !== undefined ? (
 							<Badge>With a weekly reserve · {summary.floorProtectedProfiles}</Badge>
 						) : null}

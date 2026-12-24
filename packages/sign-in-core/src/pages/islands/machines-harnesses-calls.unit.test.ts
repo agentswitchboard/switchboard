@@ -187,15 +187,51 @@ it('loads all pages and retries only the requested policy field with the same op
 		observedAtMs: 1,
 		routerRunId: organizationId,
 		handoffKey: null,
-		profiles: [],
+		profiles: [
+			{
+				profileId: firstOperationId,
+				principalSlotId: null,
+				principalState: 'authenticated',
+				label: 'Team',
+				harness: cursor.harness,
+				ownerPersonId: organizationId,
+				authMethod: 'oauth',
+				extensionDiscoveries: [],
+				adminStatus: 'enabled',
+				healthState: 'healthy',
+				runtimeState: 'ready',
+				creditPolicy: 'allow',
+				creditsSummary: { kind: 'none' },
+				creditsBlockedByPolicy: false,
+				weeklyQuotaFloorBps: null,
+				windows: [
+					{
+						kind: 'weekly',
+						windowMinutes: 10080,
+						remainingBps: 1200,
+						remainingPercent: 12,
+						resetsAtMs: 60001,
+						timeUntilResetMs: 60000,
+					},
+				],
+				ineligibilityReason: null,
+				load: {
+					activeSessions: 0,
+					inFlightReservations: 0,
+					fiveMinLoadUnits: 0,
+					runRateBpsPerHour: null,
+					confidence: 'unknown',
+				},
+			},
+		],
 		snapshotRevision: '1',
 		exhaustion: {
 			exhaustionEpisodeStateTag: 'available',
-			usableCount: 0,
+			usableCount: 1,
 			blockedCount: 0,
 			blockedWithCreditsCount: 0,
-			earliestResetAtMs: null,
-			timeUntilEarliestResetMs: null,
+			earliestResetAtMs: 60001,
+			timeUntilEarliestResetMs: 60000,
 			reasons: [],
 		},
 	};
@@ -216,9 +252,15 @@ it('loads all pages and retries only the requested policy field with the same op
 	};
 	const result = await loadMachineHarnessSnapshots(client);
 	if (result.kind !== 'loaded') throw new Error(result.message);
-	expect(result.snapshotsByMachineId[organizationId]?.[0]?.exhaustion.exhaustionEpisodeState).toBe(
-		'available',
-	);
+	const snapshot = result.snapshotsByMachineId[organizationId]?.[0];
+	expect(snapshot?.exhaustion).toMatchObject({
+		exhaustionEpisodeState: 'available',
+		earliestResetAtMs: 60001,
+	});
+	expect(snapshot?.exhaustion).not.toHaveProperty('timeUntilEarliestResetMs');
+	const window = snapshot?.profiles[0]?.windows[0];
+	expect(window?.resetsAtMs).toBe(60001);
+	expect(window).not.toHaveProperty('timeUntilResetMs');
 	const confirmSecondFactor = vi.fn(async () => true);
 	expect(
 		await setMachineProfilePolicyWithStepUp({

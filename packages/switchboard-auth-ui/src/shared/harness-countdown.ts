@@ -9,3 +9,9 @@ export function formatCountdownMs(ms: number | null): string {
 	const days = Math.floor(hours / 24);
 	return hours % 24 ? `${days}d ${hours % 24}h` : `${days}d`;
 }
+
+export function describeReset(resetsAtMs: number | null, nowMs: number | undefined): string | null {
+	if (resetsAtMs === null) return formatCountdownMs(null);
+	if (nowMs === undefined || resetsAtMs <= nowMs) return null;
+	return formatCountdownMs(resetsAtMs - nowMs);
+}

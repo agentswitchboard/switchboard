@@ -79,7 +79,7 @@ import {
 import { useApprovalStepUpFreshness } from './approval-step-up-freshness';
 import { markStartup } from './browser-person-link';
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
-import { createIslandStore, usePublishedValue } from './island-subscriptions';
+import { createPageClock, usePublishedValue } from './island-subscriptions';
 import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
 import { createPersonLinkStore, usePersonLinkStore } from './person-link-store';
 
@@ -230,21 +230,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		() => shared?.getSnapshot().stepUpLapsedGeneration ?? 0,
 		() => 0,
 	);
-	const ticker = useMemo(
-		() =>
-			createIslandStore(now(), (publish) => {
-				const timer = window.setInterval(() => publish(now()), approvalDeadlineTickIntervalMs);
-				const onVisibility = (): void => {
-					if (document.visibilityState === 'visible') publish(now());
-				};
-				document.addEventListener('visibilitychange', onVisibility);
-				return (): void => {
-					window.clearInterval(timer);
-					document.removeEventListener('visibilitychange', onVisibility);
-				};
-			}),
-		[now],
-	);
+	const ticker = useMemo(() => createPageClock(now, approvalDeadlineTickIntervalMs), [now]);
 	const deadlineTick = useSyncExternalStore(
 		ticker.subscribe,
 		ticker.getSnapshot,

@@ -24,14 +24,21 @@ export function toMachineHarnessSnapshotView(
 	wire: MachineHarnessSnapshotWire,
 ): MachineHarnessSnapshotView {
 	const { machineId, enrollmentId, harness, snapshotRevision, observedAtMs } = wire;
-	const { exhaustionEpisodeStateTag, ...counts } = wire.exhaustion;
+	const {
+		exhaustionEpisodeStateTag,
+		timeUntilEarliestResetMs: _remaining,
+		...counts
+	} = wire.exhaustion;
 	return {
 		machineId,
 		enrollmentId,
 		harness,
 		snapshotRevision,
 		observedAtMs,
-		profiles: wire.profiles,
+		profiles: wire.profiles.map((profile) => ({
+			...profile,
+			windows: profile.windows.map(({ timeUntilResetMs: _duration, ...window }) => window),
+		})),
 		exhaustion: { ...counts, exhaustionEpisodeState: exhaustionEpisodeStateTag },
 	};
 }

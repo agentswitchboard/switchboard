@@ -53,6 +53,22 @@ export function createIslandStore<Value>(
 	};
 }
 
+export function createPageClock(now: () => number, intervalMs: number): IslandStore<number> {
+	return createIslandStore(now(), (publish) => {
+		const tick = (): void => publish(now());
+		const onVisibility = (): void => {
+			if (document.visibilityState === 'visible') tick();
+		};
+		tick();
+		const timer = window.setInterval(tick, intervalMs);
+		document.addEventListener('visibilitychange', onVisibility);
+		return (): void => {
+			window.clearInterval(timer);
+			document.removeEventListener('visibilitychange', onVisibility);
+		};
+	});
+}
+
 /** Publish the committed handle. Replacing the value must never withdraw the previous one first. */
 export function usePublishedValue<Value>(
 	value: Value,

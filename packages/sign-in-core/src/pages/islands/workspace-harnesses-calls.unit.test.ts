@@ -62,6 +62,7 @@ const row = {
 };
 const blockedRow = {
 	...row,
+	machineId: '019a3dce-2000-7000-8000-0000000000b2',
 	harness: 'grok',
 	profiles: [
 		{
@@ -109,12 +110,23 @@ const workspace = {
 };
 
 it('totals profile usage across pages in harness order and drops partial reads', async (): Promise<void> => {
+	const noReset = {
+		...row,
+		machineId: '019a3dce-2000-7000-8000-0000000000b3',
+		profiles: [],
+		exhaustion: {
+			...row.exhaustion,
+			earliestResetAtMs: null,
+			timeUntilEarliestResetMs: null,
+			usableCount: 0,
+		},
+	};
 	const central = scriptedCentral({
 		reply: ({ body }) => ({
 			kind: 'answer',
 			body: {
 				result: 'page',
-				snapshots: body.after ? [row] : [blockedRow],
+				snapshots: body.after ? [row, noReset] : [blockedRow],
 				next: body.after ? null : cursor,
 			},
 		}),
@@ -126,8 +138,7 @@ it('totals profile usage across pages in harness order and drops partial reads',
 		summary: {
 			workspaceId,
 			totalProfiles: 2,
-			earliestResetAtMs: 60010,
-			timeUntilEarliestResetMs: 60000,
+			resetTimesMs: [60010, 90010],
 			floorProtectedProfiles: 2,
 			usableProfiles: 1,
 			blockedProfiles: 1,

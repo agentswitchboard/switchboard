@@ -7,6 +7,7 @@ import { ToggleChip } from '@agent-collaboration/switchboard-ui/ui/toggle-chip';
 import { useState, type ReactElement, type ChangeEvent } from 'react';
 
 import { formatShortId } from '../admin/format-short-id';
+import { describeReset } from '../shared/harness-countdown';
 import {
 	describeHarnessErrorCode,
 	skillCopyStatus,
@@ -17,7 +18,6 @@ import {
 	HARNESS_DISPLAY_LABELS,
 	WEEKLY_QUOTA_FLOOR_OPTIONS,
 	formatWeeklyQuotaFloor,
-	formatCountdownMs,
 	formatCreditsSummary,
 	formatIneligibilityReason,
 	isPoolExhausted,
@@ -48,6 +48,7 @@ export interface OpenOnboardHarnessInput extends MachineEnrollment {
 }
 
 export interface MachineHarnessesStripProps extends MachineEnrollment {
+	readonly nowMs?: number | undefined;
 	readonly workspaceNamesById?: ReadonlyMap<string, string> | undefined;
 	readonly machineLabel: string;
 	readonly machineActive: boolean;
@@ -185,15 +186,22 @@ function SkillDiscovery({
 	);
 }
 
-function UpdatedTime({ observedAtMs }: { readonly observedAtMs: number }): ReactElement {
+function LastChangedTime({ observedAtMs }: { readonly observedAtMs: number }): ReactElement {
 	const observed = new Date(observedAtMs);
-	if (!Number.isFinite(observed.getTime())) return <span>Update time unavailable</span>;
+	if (!Number.isFinite(observed.getTime())) return <span>Last change unknown</span>;
 	const iso = observed.toISOString();
 	return (
 		<time dateTime={iso} className="text-xs text-muted-foreground">
-			Updated {iso.slice(0, 19).replace('T', ' ')} UTC
+			Last changed {iso.slice(0, 19).replace('T', ' ')} UTC
 		</time>
 	);
+}
+
+function quotaWindowLabel(window: WindowExhaustionSummaryView, nowMs: number | undefined): string {
+	const label = `${windowLabels[window.kind]} · ${window.remainingPercent}% left`;
+	if (window.remainingPercent === 100) return label;
+	const reset = describeReset(window.resetsAtMs, nowMs);
+	return reset === null ? label : `${label} · ${reset}`;
 }
 
 function ProfileRow({
@@ -271,7 +279,7 @@ function ProfileRow({
 							className="flex min-w-0 flex-1 basis-44 flex-col gap-1 text-xs"
 							key={`${window.kind}-${window.windowMinutes}`}
 						>
-							<span className="whitespace-normal">{`${windowLabels[window.kind]} · ${window.remainingPercent}% left · ${formatCountdownMs(window.resetsAtMs === null ? null : window.timeUntilResetMs)}`}</span>
+							<span className="whitespace-normal">{quotaWindowLabel(window, strip.nowMs)}</span>
 							<svg
 								role="progressbar"
 								aria-label={`${windowLabels[window.kind]} quota remaining for ${profile.label}`}
@@ -320,13 +328,14 @@ function ProfileRow({
 
 function ExhaustionBanner({
 	snapshot,
+	nowMs,
 }: {
+	readonly nowMs: number | undefined;
 	readonly snapshot: MachineHarnessSnapshotView;
 }): ReactElement {
 	const { exhaustion, harness } = snapshot;
 	const count = exhaustion.blockedWithCreditsCount;
-	const resetInMs =
-		exhaustion.earliestResetAtMs === null ? null : exhaustion.timeUntilEarliestResetMs;
+	const reset = describeReset(exhaustion.earliestResetAtMs, nowMs);
 	return (
 		<Alert variant="warning" data-machine-pool-exhausted="">
 			<div>
@@ -336,11 +345,9 @@ function ExhaustionBanner({
 						: `No ${HARNESS_DISPLAY_LABELS[harness]} accounts can be used right now`}
 				</AlertTitle>
 				<AlertDescription>
-					<p>
-						{resetInMs === null
-							? formatCountdownMs(null)
-							: `Earliest reset: ${formatCountdownMs(resetInMs)}`}
-					</p>
+					{reset !== null ? (
+						<p>{exhaustion.earliestResetAtMs === null ? reset : `Earliest reset: ${reset}`}</p>
+					) : null}
 					{count > 0 ? (
 						<p>
 							{count === 1
@@ -456,8 +463,10 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 							);
 						})}
 					</div>
-					<UpdatedTime observedAtMs={active.observedAtMs} />
-					{hasNoUsableAccounts(active.exhaustion) ? <ExhaustionBanner snapshot={active} /> : null}
+					<LastChangedTime observedAtMs={active.observedAtMs} />
+					{hasNoUsableAccounts(active.exhaustion) ? (
+						<ExhaustionBanner snapshot={active} nowMs={props.nowMs} />
+					) : null}
 					{active.profiles.length ? (
 						<ul className="flex min-w-0 flex-col gap-2">
 							{active.profiles.map((profile: ProfilePoolStatusEntryView): ReactElement => (

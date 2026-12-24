@@ -4,8 +4,7 @@ import type {
 } from '../machines/machine-harnesses-schema';
 export interface WorkspaceHarnessUsageSummary {
 	workspaceId: string;
-	earliestResetAtMs?: number | null;
-	timeUntilEarliestResetMs?: number | null;
+	readonly resetTimesMs: readonly number[];
 	floorProtectedProfiles?: number;
 	totalProfiles: number;
 	usableProfiles: number;

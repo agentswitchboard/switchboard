@@ -141,7 +141,6 @@ export interface WindowExhaustionSummaryView {
 	remainingPercent: number;
 	remainingBps: number;
 	resetsAtMs: number | null;
-	timeUntilResetMs: number | null;
 }
 export interface ProfileLoadSnapshotView {
 	activeSessions: number;
@@ -173,7 +172,6 @@ export interface ProfilePoolStatusEntryView {
 export interface PoolExhaustionSummaryView {
 	exhaustionEpisodeState: ExhaustionEpisodeState;
 	earliestResetAtMs: number | null;
-	timeUntilEarliestResetMs: number | null;
 	usableCount: number;
 	blockedCount: number;
 	blockedWithCreditsCount: number;

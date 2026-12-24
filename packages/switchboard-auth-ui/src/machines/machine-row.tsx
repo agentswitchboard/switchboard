@@ -47,6 +47,7 @@ export interface MachineAllowanceChange {
 
 export interface MachineRowProps {
 	readonly machine: OrganizationMachineSummary;
+	readonly nowMs?: number | undefined;
 	readonly canManageHarnesses?: boolean | undefined;
 	readonly harnessSnapshots?: readonly MachineHarnessSnapshotView[] | undefined;
 	readonly harnessesLoading?: boolean | undefined;
@@ -266,6 +267,7 @@ export function MachineRow(props: MachineRowProps): ReactElement {
 			<WorkspaceAccess {...props} />
 			{props.harnessSnapshots !== undefined ? (
 				<MachineHarnessesStrip
+					nowMs={props.nowMs}
 					workspaceNamesById={
 						props.knownWorkspaces
 							? new Map(props.knownWorkspaces.map((ws) => [ws.workspaceId, ws.workspaceName]))

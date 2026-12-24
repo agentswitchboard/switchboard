@@ -48,8 +48,7 @@ const bundle: WorkspaceExtensionBundleView = {
 const summary: WorkspaceHarnessUsageSummary = {
 	workspaceId: 'lab',
 	totalProfiles: 4,
-	earliestResetAtMs: 90042,
-	timeUntilEarliestResetMs: 90000,
+	resetTimesMs: [90042],
 	floorProtectedProfiles: 2,
 	usableProfiles: 2,
 	blockedProfiles: 2,
@@ -76,6 +75,7 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 			audit: [],
 			extensionsBundle,
 			harnessUsageSummary: {
+				nowMs: 42,
 				machinesHref: '/machines',
 				onOpenMachines,
 				view: { kind: 'ready', summary },
@@ -182,7 +182,7 @@ it('explains unknown copy errors and keeps the code in closed details', (): void
 });
 
 it('omits an unknown reset unless an account is blocked and shows a known countdown', (): void => {
-	const unknown = { ...summary, earliestResetAtMs: null, timeUntilEarliestResetMs: null };
+	const unknown = { ...summary, resetTimesMs: [] };
 	const { rerender } = render(
 		createElement(WorkspaceUsageCreditsSummary, {
 			view: {
@@ -197,8 +197,25 @@ it('omits an unknown reset unless an account is blocked and shows a known countd
 	);
 	expect(screen.getByText('Reset time unavailable')).toBeTruthy();
 	expect(screen.queryByText(/Earliest reset/u)).toBeNull();
-	rerender(createElement(WorkspaceUsageCreditsSummary, { view: { kind: 'ready', summary } }));
+	rerender(
+		createElement(WorkspaceUsageCreditsSummary, { nowMs: 42, view: { kind: 'ready', summary } }),
+	);
 	expect(screen.getByText('Earliest reset · 2m')).toBeTruthy();
+});
+
+it('advances to the next future Mac reset without receiving another summary', (): void => {
+	const view = {
+		kind: 'ready',
+		summary: { ...summary, resetTimesMs: [30, 270042, 90042] },
+	} as const;
+	const { rerender } = render(createElement(WorkspaceUsageCreditsSummary, { view }));
+	expect(screen.queryByText(/reset/iu)).toBeNull();
+	rerender(createElement(WorkspaceUsageCreditsSummary, { view, nowMs: 42 }));
+	expect(screen.getByText('Earliest reset · 2m')).toBeTruthy();
+	rerender(createElement(WorkspaceUsageCreditsSummary, { view, nowMs: 90042 }));
+	expect(screen.getByText('Earliest reset · 3m')).toBeTruthy();
+	rerender(createElement(WorkspaceUsageCreditsSummary, { view, nowMs: 270043 }));
+	expect(screen.queryByText(/reset/iu)).toBeNull();
 });
 
 it('distinguishes loading, unavailable and known zero profiles', (): void => {

@@ -24,6 +24,7 @@ import {
 	useContext,
 	useCallback,
 	useState,
+	useSyncExternalStore,
 	useTransition,
 	type ReactElement,
 } from 'react';
@@ -31,7 +32,7 @@ import {
 import { AgentPageLocation } from './agent-surface/use-agent-location';
 import { verifySecondFactor } from './browser-second-factor';
 import { DeferredStepUpConfirmation } from './deferred-step-up';
-import { useMountedRef, useConfirmationQueue } from './island-subscriptions';
+import { createPageClock, useMountedRef, useConfirmationQueue } from './island-subscriptions';
 import { LiveSwitchboardShell, signedInPersonLink } from './live-switchboard-shell';
 import {
 	loadMachineHarnessSnapshots,
@@ -82,6 +83,7 @@ function useInventory(
 	readonly harnessesStale: boolean;
 	readonly harnesses: Pick<
 		MachinesPanelProps,
+		| 'nowMs'
 		| 'harnessSnapshotsByMachineId'
 		| 'harnessesLoading'
 		| 'harnessesUnavailableMessage'
@@ -95,6 +97,8 @@ function useInventory(
 	Pick<MachinesPanelProps, 'onRefresh' | 'onLoadMore' | 'onRevoke' | 'onToggleWorkspaceAllowance'>
 > {
 	const mounted = useMountedRef();
+	const [clock] = useState(() => createPageClock(Date.now, 60_000));
+	const nowMs = useSyncExternalStore(clock.subscribe, clock.getSnapshot, clock.getSnapshot);
 	const current = (): boolean => mounted.current && store.isActive();
 	const link: OrganizationAdminLink = {
 		...store.link,
@@ -311,6 +315,7 @@ function useInventory(
 	return {
 		harnessesStale: harnesses.isRefetchError && data !== undefined,
 		harnesses: {
+			nowMs,
 			harnessSnapshotsByMachineId: data?.snapshotsByMachineId,
 			harnessesLoading: harnesses.isPending,
 			harnessesUnavailableMessage:

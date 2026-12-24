@@ -9,12 +9,12 @@ import type {
 	AccountHarnessKind,
 } from '@agent-collaboration/switchboard-auth-ui/machines';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-import { useMountedRef } from './island-subscriptions';
+import { createPageClock, useMountedRef } from './island-subscriptions';
 import type { OrganizationAdminLink, ConfirmSecondFactor } from './organization-admin-calls';
 import { centralQueryKey, createSignedInQueryClient } from './person-link-query-factories';
 import { usePersonLinkStore } from './person-link-store';
@@ -58,6 +58,8 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 	} = input;
 	const store = usePersonLinkStore();
 	const mounted = useMountedRef();
+	const [clock] = useState(() => createPageClock(Date.now, 60_000));
+	const nowMs = useSyncExternalStore(clock.subscribe, clock.getSnapshot, clock.getSnapshot);
 	const [client] = useState(() => store?.queryClient ?? createSignedInQueryClient());
 	const generation = store?.getSnapshot().sessionGeneration ?? 0;
 	const [selected, setSelectedWorkspaceId] = useState<string>();
@@ -178,6 +180,7 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 		selectedWorkspaceId: workspaceId,
 		setSelectedWorkspaceId,
 		harnessUsageSummary: {
+			nowMs,
 			machinesHref: input.machinesHref,
 			onOpenMachines: input.onOpenMachines,
 			view: usage.isError

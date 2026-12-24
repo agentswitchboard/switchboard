@@ -56,6 +56,7 @@ export interface MachinesPanelProps extends Pick<
 	| 'armDelayMs'
 	| 'onCopyId'
 	| 'onToggleWorkspaceAllowance'
+	| 'nowMs'
 	| 'canManageHarnesses'
 	| 'harnessesLoading'
 	| 'harnessesUnavailableMessage'
@@ -335,6 +336,7 @@ function MachineList(props: PanelActions): ReactElement {
 					onRequestRevoke={props.onRequestRevoke}
 					onToggleWorkspaceAllowance={props.onToggleWorkspaceAllowance}
 					onCopyId={props.onCopyId}
+					nowMs={props.nowMs}
 					canManageHarnesses={props.canManageHarnesses}
 					harnessSnapshots={
 						props.harnessSnapshotsByMachineId?.[machine.machineId] ??

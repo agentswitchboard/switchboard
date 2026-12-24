@@ -33,10 +33,10 @@ export function summarizeWorkspaceHarnessUsage(
 	snapshots: readonly MachineHarnessSnapshotWire[],
 ): WorkspaceHarnessUsageSummary {
 	let floorProtectedProfiles = 0;
-	let earliestResetAtMs: number | null = null;
-	let timeUntilEarliestResetMs: number | null = null;
+	const resetTimesMs: number[] = [];
 	const summary: WorkspaceHarnessUsageSummary = {
 		workspaceId,
+		resetTimesMs,
 		totalProfiles: 0,
 		usableProfiles: 0,
 		blockedProfiles: 0,
@@ -53,10 +53,7 @@ export function summarizeWorkspaceHarnessUsage(
 			counts.creditsBlockedCount += exhaustion.blockedWithCreditsCount;
 			summary.blockedProfiles += exhaustion.blockedCount;
 			const reset = exhaustion.earliestResetAtMs;
-			if (reset !== null && (earliestResetAtMs === null || reset < earliestResetAtMs)) {
-				earliestResetAtMs = reset;
-				timeUntilEarliestResetMs = exhaustion.timeUntilEarliestResetMs;
-			}
+			if (reset !== null) resetTimesMs.push(reset);
 			for (const profile of profiles) {
 				if ((profile.weeklyQuotaFloorBps ?? 0) > 0) floorProtectedProfiles++;
 			}
@@ -66,7 +63,7 @@ export function summarizeWorkspaceHarnessUsage(
 		summary.creditsBlockedProfiles += counts.creditsBlockedCount;
 		summary.harnesses.push(counts);
 	}
-	return { ...summary, earliestResetAtMs, timeUntilEarliestResetMs, floorProtectedProfiles };
+	return { ...summary, floorProtectedProfiles };
 }
 
 export async function loadWorkspaceHarnessUsage(

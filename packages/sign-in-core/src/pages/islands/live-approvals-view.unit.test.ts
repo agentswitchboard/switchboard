@@ -36,10 +36,58 @@ import { decisionOutcomeWords } from '#sign-in-core/pages/islands/live-approvals
 import { maxPersonApprovalPages } from '#sign-in-core/pages/islands/person-approvals-calls';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
+import { createPageClock } from './island-subscriptions';
 import { LiveApprovalsView } from './live-approvals-view';
 import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
 
 useLiveApprovalsRoot();
+
+it('refreshes the page clock on connection, ticks and visibility until the last reader leaves', (): void => {
+	vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+	const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+	let time = 10;
+	const now = vi.fn(() => time);
+	const clock = createPageClock(now, 60_000);
+	const readings: number[] = [];
+	const listen = (): void => {
+		readings.push(clock.getSnapshot());
+	};
+	try {
+		expect(clock.getSnapshot()).toBe(10);
+		time = 20;
+		const leave = clock.subscribe(listen);
+		expect(readings).toEqual([20]);
+		const other = vi.fn();
+		const leaveOther = clock.subscribe(other);
+		expect(vi.getTimerCount()).toBe(1);
+		time = 60_020;
+		vi.advanceTimersByTime(60_000);
+		expect(readings).toEqual([20, 60_020]);
+		expect(other).toHaveBeenCalledTimes(1);
+		leaveOther();
+		time = 90_020;
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(clock.getSnapshot()).toBe(60_020);
+		visibility.mockReturnValue('visible');
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(readings).toEqual([20, 60_020, 90_020]);
+		expect(other).toHaveBeenCalledTimes(1);
+		leave();
+		expect(vi.getTimerCount()).toBe(0);
+		now.mockClear();
+		time = 180_020;
+		vi.advanceTimersByTime(90_000);
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(now).not.toHaveBeenCalled();
+		const disconnect = clock.subscribe(listen);
+		expect(readings.at(-1)).toBe(180_020);
+		disconnect();
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		visibility.mockRestore();
+		vi.useRealTimers();
+	}
+});
 
 it('refreshes both deadlines every 30 seconds without fetching again and stops on unmount', async () => {
 	vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });

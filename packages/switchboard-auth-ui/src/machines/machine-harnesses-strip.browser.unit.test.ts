@@ -85,7 +85,6 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 							exhaustion: {
 								exhaustionEpisodeState: 'available',
 								earliestResetAtMs: null,
-								timeUntilEarliestResetMs: null,
 								usableCount: 1,
 								blockedCount: 0,
 								blockedWithCreditsCount: 0,
