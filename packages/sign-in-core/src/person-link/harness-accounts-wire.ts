@@ -270,16 +270,14 @@ const signedFields = {
 	mlDsa65SignatureB64: base64(3309),
 };
 const challenge = z.discriminatedUnion('kind', [
-	z
-		.strictObject({
-			kind: z.literal('sealedMachineHandoff'),
-			...signedFields,
-			method,
-			authorizationUri: z.string().nullable(),
-			algorithm,
-			ephemeralMlKem768EkB64: base64(1184),
-		})
-		.refine((value) => isValidHandoffAuthorizationUri(value.method, value.authorizationUri)),
+	z.strictObject({
+		kind: z.literal('sealedMachineHandoff'),
+		...signedFields,
+		method,
+		authorizationUri: z.string().nullable(),
+		algorithm,
+		ephemeralMlKem768EkB64: base64(1184),
+	}),
 	z.strictObject({
 		kind: z.literal('signedDeviceCode'),
 		...signedFields,

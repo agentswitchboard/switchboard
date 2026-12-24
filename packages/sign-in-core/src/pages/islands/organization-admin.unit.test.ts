@@ -37,7 +37,7 @@ async function expectOverviewOnOneLink(central: ScriptedCentral): Promise<void> 
 		'workspace usage and skills loaded',
 		() =>
 			document.body.textContent.includes('No harness accounts linked to this workspace yet.') &&
-			document.querySelector('[aria-label="Skills projections"]') !== null,
+			document.querySelector('[aria-label="Skill copies"]') !== null,
 	);
 	expect(central.sent.map(({ link, call }) => [link, call])).toEqual([
 		[1, 'readOrganizationChangeRecords'],

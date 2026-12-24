@@ -68,16 +68,16 @@ export async function loadMachineHarnessSnapshots(
 	}
 }
 const refusalWords = {
-	notPermitted: 'You cannot change policies on this Mac.',
+	notPermitted: 'You cannot change account settings on this Mac.',
 	authorityLapsed: 'Your access changed. Sign in again.',
-	notMachineOwner: 'Only the machine owner can change harness policies on this Mac.',
-	secondFactorRequired: 'Confirm your identity to change this policy.',
+	notMachineOwner: 'Only the Mac owner can change account settings on this Mac.',
+	secondFactorRequired: 'Confirm your identity to change this setting.',
 	machineNotFound: 'Mac not found. Refresh the list.',
-	machineOffline: 'This Mac is offline. Reconnect it to update harness policies.',
-	machineCapabilityUnsupported: 'This Mac does not support harness policy changes.',
-	invalidWeeklyQuotaFloor: 'Choose a weekly quota floor from 0% to 15%.',
-	cursorFloorUnsupported: 'Cursor does not support a weekly quota floor.',
-	profileNotFound: 'Profile not found. Refresh the list.',
+	machineOffline: 'This Mac is offline. Reconnect it to change account settings.',
+	machineCapabilityUnsupported: 'This Mac does not support changing account settings.',
+	invalidWeeklyQuotaFloor: 'Choose a weekly reserve from 0% to 15%.',
+	cursorFloorUnsupported: 'Cursor does not support a weekly reserve.',
+	profileNotFound: 'Account not found. Refresh the list.',
 } satisfies Record<SetMachineProfilePolicyRefusal['kind'], string>;
 export async function setMachineProfilePolicyWithStepUp(
 	input: HarnessReader &
@@ -89,7 +89,7 @@ export async function setMachineProfilePolicyWithStepUp(
 	const { machineId, harness, profileId, weeklyQuotaFloorBps, creditPolicy } = input;
 	const failure = {
 		kind: 'failed',
-		message: 'Could not confirm the policy change. Refresh the list.',
+		message: 'Could not confirm the change. Refresh the list.',
 	} as const;
 	try {
 		const result = await input.link.call(

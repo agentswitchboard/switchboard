@@ -10,6 +10,7 @@ import {
 	SheetTitle,
 } from '@agent-collaboration/switchboard-ui/ui/sheet';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { cn } from 'cn';
 import { useState, type ReactNode, type ReactElement, type FormEvent } from 'react';
 
 import {
@@ -225,7 +226,7 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 						<>
 							<p>Sign in on the page below, then paste the code it gives you.</p>
 							<a
-								className={buttonVariants({ variant: 'secondary' })}
+								className={cn(buttonVariants({ variant: 'secondary' }))}
 								href={ceremony.authorizationUri}
 								target="_blank"
 								rel="noopener noreferrer"
@@ -238,6 +239,13 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 						</>
 					) : null}
 					{expiry}
+					{ceremony.method === 'setupToken' && !expired ? (
+						<p>
+							On a computer with Claude Code, run{' '}
+							<code className="font-mono">claude setup-token</code>, then paste the token it prints.
+							This needs a Claude subscription.
+						</p>
+					) : null}
 					<label className="flex flex-col gap-1.5">
 						{secretLabels[ceremony.method]}
 						<Input

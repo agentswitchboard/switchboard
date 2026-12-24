@@ -5,6 +5,7 @@ import { page } from 'vitest/browser';
 
 import { WorkspaceExtensionsPanel } from './workspace-extensions-panel';
 import type { WorkspaceExtensionProjection } from './workspace-harnesses-schema';
+import { WorkspaceUsageCreditsSummary } from './workspace-usage-credits-summary';
 
 function expectInsidePhone(element: Element): void {
 	const box = element.getBoundingClientRect();
@@ -27,7 +28,7 @@ it('shows complete projection errors, revisions and sync actions without sideway
 		state: 'failed',
 		harness: 'grok',
 		revision: 7,
-		lastErrorCode: 'projectionWriteFailed',
+		lastErrorCode: 'profile_sync_failed',
 		observedDigest: null,
 	};
 	try {
@@ -49,13 +50,17 @@ it('shows complete projection errors, revisions and sync actions without sideway
 				onSyncMachine,
 			}),
 		);
-		const list = page.getByRole('list', { name: 'Skills projections' });
+		const list = page.getByRole('list', { name: 'Skill copies' });
 		await expect.element(list).toBeVisible();
 		await document.fonts.ready;
 		expect(window.innerWidth).toBe(390);
 		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 		expectInsidePhone(list.element());
-		const error = list.getByText('projectionWriteFailed', { exact: true });
+		await expect
+			.element(list.getByText('The skills could not be copied to this Mac. Try syncing again.'))
+			.toBeVisible();
+		await list.getByText('Technical details').click();
+		const error = list.getByText('profile_sync_failed', { exact: true });
 		await expect.element(error).toBeVisible();
 		expectInsidePhone(error.element());
 		const text = document.createRange();
@@ -68,11 +73,13 @@ it('shows complete projection errors, revisions and sync actions without sideway
 			expect(line.right).toBeLessThanOrEqual(bounds.right + 0.5);
 		}
 		await Promise.all(
-			['Rev 7', 'Rev 8', 'Grok Build', 'Claude Code'].map(async (label: string): Promise<void> => {
-				const badge = list.getByText(label, { exact: true });
-				await expect.element(badge).toBeVisible();
-				expectInsidePhone(badge.element());
-			}),
+			['Version 7', 'Version 8', 'Grok Build', 'Claude Code'].map(
+				async (label: string): Promise<void> => {
+					const badge = list.getByText(label, { exact: true });
+					await expect.element(badge).toBeVisible();
+					expectInsidePhone(badge.element());
+				},
+			),
 		);
 		const buttons = page.getByRole('button', { name: 'Sync to Mac', exact: true }).elements();
 		expect(buttons).toHaveLength(2);
@@ -88,6 +95,25 @@ it('shows complete projection errors, revisions and sync actions without sideway
 		root.unmount();
 		container.remove();
 		await page.viewport(1280, 800);
+	}
+});
+
+it('shows a visible border on the link to Machines', async (): Promise<void> => {
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		root.render(
+			createElement(WorkspaceUsageCreditsSummary, {
+				machinesHref: '/machines',
+				view: { kind: 'loading' },
+			}),
+		);
+		const link = page.getByRole('link', { name: 'Manage on Machines' });
+		await expect.element(link).toBeVisible();
+		expect(getComputedStyle(link.element()).borderTopColor).not.toBe('rgba(0, 0, 0, 0)');
+	} finally {
+		root.unmount();
+		container.remove();
 	}
 });
 

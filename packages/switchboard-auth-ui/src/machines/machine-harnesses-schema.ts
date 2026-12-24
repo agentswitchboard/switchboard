@@ -35,6 +35,46 @@ export type ExtensionProjectionState =
 	| 'projected'
 	| 'drifted'
 	| 'failed';
+export const skillCopyStatus = {
+	unprojected: { label: 'Not copied yet', variant: 'neutral' },
+	syncing: { label: 'Copying', variant: 'info' },
+	projected: { label: 'Copied to Mac', variant: 'positive' },
+	drifted: { label: 'Needs sync', variant: 'warning' },
+	failed: { label: 'Copy failed', variant: 'destructive' },
+} as const satisfies Record<ExtensionProjectionState, { label: string; variant: string }>;
+
+const harnessErrorDescriptions = new Map<string, string>([
+	['harness_not_supported', 'This Mac does not support this harness yet.'],
+	['method_not_supported', 'This Mac does not support this way of signing in.'],
+	['profile_not_found', 'This account is no longer on the Mac.'],
+	['profile_method_mismatch', 'This account was set up with a different way of signing in.'],
+	['profile_retired', 'This account has been retired.'],
+	['profile_busy', 'This account was busy. Try again in a moment.'],
+	[
+		'label_in_use',
+		'Another account on this Mac already has this label. Start again with a different one.',
+	],
+	['sign_in_start_failed', 'The Mac could not start the sign-in. Try again.'],
+	['sign_in_rejected', 'The sign-in did not go through. Start again and check what you enter.'],
+	['sign_in_not_confirmed', 'The Mac could not confirm the sign-in. Start again.'],
+	['principal_mismatch', 'You signed in to a different account than the one saved on this Mac.'],
+	[
+		'credential_store_unavailable',
+		'The Mac could not use its secure storage. Check the Mac, then try again.',
+	],
+	['profile_save_failed', 'The Mac could not save this account. Try again.'],
+	['profile_sync_failed', 'The skills could not be copied to this Mac. Try syncing again.'],
+	['dispatch_failed', 'Switchboard could not reach this Mac. Sync again when it is online.'],
+	['begin_refused', 'The Mac did not accept the request to sign in. Try again.'],
+	['envelope_refused', 'The Mac did not accept what you sent. Start again.'],
+]);
+
+export function describeHarnessErrorCode(code: string): string | null {
+	return harnessErrorDescriptions.get(code) ?? null;
+}
+
+export const unknownSkillCopyError = 'Something went wrong with this copy. Try syncing again.';
+
 export type ExtensionDiscoveryStatus = 'unchecked' | 'matched' | 'partial' | 'failed';
 export interface ProfileExtensionDiscoveryView {
 	readonly workspaceId: string;
@@ -203,21 +243,21 @@ const ineligibilityLabels = {
 	disabled: 'Disabled',
 	draining: 'Draining',
 	retired: 'Retired',
-	principalMismatch: 'Account identity mismatch',
+	principalMismatch: 'Signed in to a different account',
 	signedOut: 'Signed out',
 	reauthRequired: 'Sign in again',
-	authUnavailable: 'Authentication unavailable',
+	authUnavailable: 'Sign-in status unknown',
 	quotaUnavailable: 'Quota unavailable',
 	ordinaryUsageDisallowed: 'Standard usage disabled',
 	spendControlReached: 'Spending limit reached',
 	rateLimitReached: 'Rate limit reached',
-	bucketExhausted: 'Quota exhausted',
+	bucketExhausted: 'Quota used up',
 	cooldownActive: 'Cooldown active',
 	ownerMismatch: 'Account belongs to another user',
-	belowWeeklyQuotaFloor: 'Reserved by weekly quota floor',
-	creditsBlockedByPolicy: 'Credits blocked by policy',
+	belowWeeklyQuotaFloor: 'Kept in reserve this week',
+	creditsBlockedByPolicy: 'Credits are turned off',
 	harnessMismatch: 'Harness mismatch',
-	runtimeUnhealthy: 'Runtime unhealthy',
+	runtimeUnhealthy: 'Harness unhealthy',
 } satisfies Record<ProfileIneligibilityReason, string>;
 
 export function formatIneligibilityReason(reason: ProfileIneligibilityReason): string {

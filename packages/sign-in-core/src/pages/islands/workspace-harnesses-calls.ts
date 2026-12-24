@@ -89,10 +89,10 @@ const refusalWords = {
 	machineNotAllowed: 'This Mac has no access to the workspace.',
 	machineOffline: 'Reconnect the Mac to sync skills.',
 	machineCapabilityUnsupported: 'This Mac does not support skills sync.',
-	revisionConflict: 'The bundle changed. Reload the latest revision before editing.',
+	revisionConflict: 'The skills changed. Reload the latest version before editing.',
 	bundleNotFound: 'No skills bundle exists for this workspace.',
 	invalidSkillBundle: 'Check skill names, file paths, and bundle size (512 KiB max).',
-	invalidCursor: 'The projections changed. Reload them.',
+	invalidCursor: 'The list of skill copies changed. Reload it.',
 } satisfies Record<WorkspaceExtensionsRefusal['kind'], string>;
 type ExtensionResult = OrganizationAdminCallOutcome<'workspaceExtensions'>;
 type Unavailable = { kind: 'unavailable'; message: string };

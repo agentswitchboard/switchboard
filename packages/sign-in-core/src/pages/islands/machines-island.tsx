@@ -284,7 +284,7 @@ function useInventory(
 		});
 		if (!current()) return;
 		if (result.kind === 'applied') {
-			finishWrite({ kind: 'succeeded', summary: 'Harness policy updated.' });
+			finishWrite({ kind: 'succeeded', summary: 'Account setting saved.' });
 			await harnesses.refetch();
 		} else finishWrite(result);
 		if (current())

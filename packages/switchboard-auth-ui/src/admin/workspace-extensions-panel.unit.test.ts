@@ -18,7 +18,7 @@ const projection = {
 	state: 'drifted',
 	revision: 3,
 	observedDigest: 'previous',
-	lastErrorCode: 'revisionChanged',
+	lastErrorCode: 'dispatch_failed',
 } as const;
 const skill = { name: 'Review', description: 'Read the changes' };
 const bundle: WorkspaceExtensionBundleView = {
@@ -34,7 +34,7 @@ const bundle: WorkspaceExtensionBundleView = {
 			machineId: 'other',
 			machineLabel: 'Shared',
 			state: 'failed',
-			lastErrorCode: 'syncFailed',
+			lastErrorCode: 'profile_sync_failed',
 		},
 		{
 			...projection,
@@ -84,31 +84,42 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 	);
 	for (const label of [
 		'Codex 2/2',
-		'Claude Code 0/2 · credits blocked',
+		'Claude Code 0/2 · credits turned off',
 		'Usable 2',
 		'Earliest reset · 2m',
-		'Floor protected · 2',
+		'With a weekly reserve · 2',
 		'Blocked 2',
-		'Credits blocked 1',
+		'Credits turned off 1',
 		'Workspace skills bundle',
 		'Workspace Manager role with passkey step-up required to edit skills.',
 		'Syncs workspace skills (including executable helper scripts) to your Macs. Workspace MCP servers remain managed under Workspace MCP attachments.',
-		'Rev 4',
+		'Version 4',
 		'Review',
 		'Read the changes',
 	])
 		expect(screen.getByText(label)).toBeTruthy();
 	fireEvent.click(screen.getByRole('link', { name: 'Manage on Machines' }));
 	expect(onOpenMachines).toHaveBeenCalledTimes(1);
-	const cards = screen.getByRole('list', { name: 'Skills projections' });
-	const table = screen.getByRole('table', { name: 'Skills projections' });
-	expect(within(table).getByRole('columnheader', { name: 'Written' })).toBeTruthy();
+	const cards = screen.getByRole('list', { name: 'Skill copies' });
+	const table = screen.getByRole('table', { name: 'Skill copies' });
+	expect(within(table).getByRole('columnheader', { name: 'Status' })).toBeTruthy();
+	expect(within(table).getByRole('columnheader', { name: 'Version' })).toBeTruthy();
+	expect(within(cards).getAllByText('Version 3')).toHaveLength(3);
 	expect(cards.hasAttribute('data-extensions-projections-phone')).toBe(true);
 	for (const card of within(cards).getAllByRole('listitem'))
-		expect(within(card).getByText('Written')).toBeTruthy();
+		expect(within(card).getByText('Status')).toBeTruthy();
 	for (const region of [cards, table]) {
-		for (const text of ['Drifted', 'Failed', 'Syncing', 'syncFailed'])
+		for (const text of [
+			'Needs sync',
+			'Copy failed',
+			'Copying',
+			'The skills could not be copied to this Mac. Try syncing again.',
+			'Switchboard could not reach this Mac. Sync again when it is online.',
+		])
 			expect(within(region).getByText(text)).toBeTruthy();
+		const details = within(region).getByText('profile_sync_failed').closest('details');
+		expect(details?.open).toBe(false);
+		expect(details?.querySelector('summary')?.textContent).toBe('Technical details');
 		expect(
 			within(region)
 				.getAllByRole('button', { name: 'Sync to Mac' })
@@ -150,6 +161,46 @@ it('permits manager editing without machine ownership and requires callbacks', (
 	for (const button of screen.getAllByRole('button', { name: 'Sync to Mac' }))
 		expect(button.matches(':disabled')).toBe(true);
 });
+it('explains unknown copy errors and keeps the code in closed details', (): void => {
+	render(
+		createElement(WorkspaceExtensionsPanel, {
+			bundle: {
+				...bundle,
+				projections: [{ ...projection, state: 'failed', lastErrorCode: 'future_failure' }],
+			},
+			canManageBundle: false,
+			ownedMachineIds: [],
+		}),
+	);
+	for (const role of ['table', 'list']) {
+		const region = within(screen.getByRole(role, { name: 'Skill copies' }));
+		expect(
+			region.getByText('Something went wrong with this copy. Try syncing again.'),
+		).toBeTruthy();
+		expect(region.getByText('future_failure').closest('details')?.open).toBe(false);
+	}
+});
+
+it('omits an unknown reset unless an account is blocked and shows a known countdown', (): void => {
+	const unknown = { ...summary, earliestResetAtMs: null, timeUntilEarliestResetMs: null };
+	const { rerender } = render(
+		createElement(WorkspaceUsageCreditsSummary, {
+			view: {
+				kind: 'ready',
+				summary: { ...unknown, blockedProfiles: 0, creditsBlockedProfiles: 0, usableProfiles: 4 },
+			},
+		}),
+	);
+	expect(screen.queryByText(/reset/iu)).toBeNull();
+	rerender(
+		createElement(WorkspaceUsageCreditsSummary, { view: { kind: 'ready', summary: unknown } }),
+	);
+	expect(screen.getByText('Reset time unavailable')).toBeTruthy();
+	expect(screen.queryByText(/Earliest reset/u)).toBeNull();
+	rerender(createElement(WorkspaceUsageCreditsSummary, { view: { kind: 'ready', summary } }));
+	expect(screen.getByText('Earliest reset · 2m')).toBeTruthy();
+});
+
 it('distinguishes loading, unavailable and known zero profiles', (): void => {
 	const { rerender } = render(
 		createElement(WorkspaceUsageCreditsSummary, { view: { kind: 'loading' } }),

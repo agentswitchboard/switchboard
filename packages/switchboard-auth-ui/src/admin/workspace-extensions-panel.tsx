@@ -14,11 +14,15 @@ import {
 import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
 import { useRef, useState, type ReactElement } from 'react';
 
+import {
+	describeHarnessErrorCode,
+	skillCopyStatus,
+	unknownSkillCopyError,
+} from '../machines/machine-harnesses-schema';
 import { HARNESS_DISPLAY_LABELS, type AccountHarnessKind } from '../shared/harness-labels';
 import type {
 	WorkspaceExtensionBundleView,
 	WorkspaceExtensionProjection,
-	WorkspaceExtensionProjectionState,
 	WorkspaceExtensionSkill,
 } from './workspace-harnesses-schema';
 
@@ -46,14 +50,6 @@ export interface WorkspaceExtensionsPanelProps {
 		| ((machineId: string, harness: AccountHarnessKind | null) => void)
 		| undefined;
 }
-
-const projectionStatus = {
-	unprojected: { label: 'Unprojected', variant: 'neutral' },
-	syncing: { label: 'Syncing', variant: 'info' },
-	projected: { label: 'Projected', variant: 'positive' },
-	drifted: { label: 'Drifted', variant: 'warning' },
-	failed: { label: 'Failed', variant: 'destructive' },
-} as const satisfies Record<WorkspaceExtensionProjectionState, { label: string; variant: string }>;
 
 function ShortDigest({ value }: { readonly value: string }): ReactElement {
 	return (
@@ -319,7 +315,7 @@ function SkillsProjections({
 			revision,
 			lastErrorCode,
 		}: WorkspaceExtensionProjection) => {
-			const { label, variant } = projectionStatus[state];
+			const { label, variant } = skillCopyStatus[state];
 			const key = machineId + ':' + (harness ?? 'all');
 			const canSync =
 				!syncingMachineKey &&
@@ -341,9 +337,15 @@ function SkillsProjections({
 							{label}
 						</Badge>
 						{lastErrorCode ? (
-							<code className="block min-w-0 font-mono text-xs break-all text-muted-foreground">
-								{lastErrorCode}
-							</code>
+							<>
+								<p>{describeHarnessErrorCode(lastErrorCode) ?? unknownSkillCopyError}</p>
+								<details className="text-xs text-muted-foreground">
+									<summary className="cursor-pointer py-1">Technical details</summary>
+									<div className="flex flex-col gap-2 py-2 tabular-nums">
+										<code className="min-w-0 font-mono break-all">{lastErrorCode}</code>
+									</div>
+								</details>
+							</>
 						) : null}
 					</>
 				),
@@ -366,7 +368,7 @@ function SkillsProjections({
 	return (
 		<>
 			<ul
-				aria-label="Skills projections"
+				aria-label="Skill copies"
 				data-extensions-projections-phone=""
 				className="flex min-w-0 flex-col gap-2 sm:hidden"
 			>
@@ -377,10 +379,10 @@ function SkillsProjections({
 					>
 						<div className="flex min-w-0 flex-wrap items-center gap-2 font-medium">
 							{row.machine}
-							<Badge>Rev {row.revision}</Badge>
+							<Badge>Version {row.revision}</Badge>
 						</div>
 						<div className="flex min-w-0 flex-wrap items-center gap-2">
-							<span className="text-xs text-muted-foreground">Written</span>
+							<span className="text-xs text-muted-foreground">Status</span>
 							{row.status}
 						</div>
 						<div>{row.action}</div>
@@ -388,17 +390,17 @@ function SkillsProjections({
 				))}
 			</ul>
 			<div className="hidden sm:block">
-				<Table layout="fixed" aria-label="Skills projections">
+				<Table layout="fixed" aria-label="Skill copies">
 					<TableHeader>
 						<TableRow>
 							<TableHead density="compact" className="w-3/12">
 								Machine
 							</TableHead>
 							<TableHead density="compact" className="w-4/12">
-								Written
+								Status
 							</TableHead>
 							<TableHead density="compact" className="w-2/12">
-								Revision
+								Version
 							</TableHead>
 							<TableHead density="compact" className="w-3/12">
 								Action
@@ -476,7 +478,7 @@ export function WorkspaceExtensionsPanel({
 				) : null}
 				<div className="flex flex-wrap items-center gap-2">
 					<span className="font-medium">{bundle.workspaceName}</span>
-					<Badge>Rev {bundle.revision}</Badge>
+					<Badge>Version {bundle.revision}</Badge>
 					{bundle.sha512Digest ? <ShortDigest value={bundle.sha512Digest} /> : null}
 				</div>
 				{editing ? (

@@ -8,6 +8,9 @@ import { useState, type ReactElement, type ChangeEvent } from 'react';
 
 import { formatShortId } from '../admin/format-short-id';
 import {
+	describeHarnessErrorCode,
+	skillCopyStatus,
+	unknownSkillCopyError,
 	formatAuthMethod,
 	isPhase1OnboardingHarness,
 	type ProfileExtensionDiscoveryView,
@@ -87,12 +90,12 @@ function ProfileControls({
 				}
 			/>
 			<label className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-				Weekly quota floor
+				Keep in reserve each week
 				<span className="w-28">
 					<Select
 						selectSize="sm"
 						surface="elevated"
-						aria-label={`Weekly quota floor for ${profile.label}`}
+						aria-label={`Keep in reserve each week for ${profile.label}`}
 						disabled={disabled || !supported}
 						value={floor}
 						onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
@@ -126,19 +129,12 @@ function ProfileControls({
 const windowLabels = { short: 'Short', weekly: 'Weekly', rolling: 'Rolling' };
 
 const principalLabels = {
-	authenticated: 'Authenticated',
-	principalMismatch: 'Identity mismatch',
+	authenticated: 'Signed in',
+	principalMismatch: 'Signed in to a different account',
 	signedOut: 'Signed out',
 	reauthRequired: 'Sign in again',
-	unavailable: 'Unavailable',
+	unavailable: 'Sign-in status unknown',
 } satisfies Record<NonNullable<ProfilePoolStatusEntryView['principalState']>, string>;
-const writtenStates = {
-	unprojected: ['Unprojected', 'neutral'],
-	syncing: ['Syncing', 'info'],
-	projected: ['Projected', 'positive'],
-	drifted: ['Drifted', 'warning'],
-	failed: ['Failed', 'destructive'],
-} as const;
 function SkillDiscovery({
 	entry,
 	workspaceName,
@@ -146,29 +142,44 @@ function SkillDiscovery({
 	readonly entry: ProfileExtensionDiscoveryView;
 	readonly workspaceName: string;
 }): ReactElement {
-	const [written, variant] = writtenStates[entry.writtenState];
-	const count = `(${entry.discoveredSkillNames.length}/${entry.expectedSkillNames.length})`;
+	const { label, variant } = skillCopyStatus[entry.writtenState];
+	const found = `Harness found ${entry.discoveredSkillNames.length} of ${entry.expectedSkillNames.length}`;
 	const [discovered, tone] = (
 		{
-			unchecked: ['Unchecked', 'neutral'],
-			matched: [`Matched ${count}`, 'positive'],
-			partial: [`Partial ${count}`, 'warning'],
-			failed: ['Failed', 'destructive'],
+			unchecked: ['Not checked yet', 'neutral'],
+			matched: [found, 'positive'],
+			partial: [found, 'warning'],
+			failed: [
+				entry.writtenState === 'failed'
+					? 'Not checked: copy failed'
+					: entry.errorCode !== null
+						? 'Check failed'
+						: 'No skills found',
+				'destructive',
+			],
 		} as const
 	)[entry.discoveryStatus];
 	return (
 		<div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
 			<div className="flex min-w-0 flex-wrap items-center gap-1.5">
 				<span title={entry.workspaceId}>{workspaceName}</span>
-				<Badge>Rev {entry.bundleRevision}</Badge>
-				<Badge variant={variant}>Written · {written}</Badge>
-				<Badge variant={tone}>Discovered · {discovered}</Badge>
+				<Badge>Version {entry.bundleRevision}</Badge>
+				<Badge variant={variant}>{label}</Badge>
+				<Badge variant={tone}>{discovered}</Badge>
 			</div>
 			{entry.discoveryStatus !== 'unchecked' && entry.missingSkillNames.length > 0 ? (
 				<p className="text-warning wrap-anywhere">Missing: {entry.missingSkillNames.join(', ')}</p>
 			) : null}
 			{entry.errorCode !== null ? (
-				<code className="font-mono text-muted-foreground break-all">{entry.errorCode}</code>
+				<>
+					<p>{describeHarnessErrorCode(entry.errorCode) ?? unknownSkillCopyError}</p>
+					<details className="text-xs text-muted-foreground">
+						<summary className="cursor-pointer py-1">Technical details</summary>
+						<div className="flex flex-col gap-2 py-2 tabular-nums">
+							<code className="min-w-0 font-mono break-all">{entry.errorCode}</code>
+						</div>
+					</details>
+				</>
 			) : null}
 		</div>
 	);
@@ -226,18 +237,13 @@ function ProfileRow({
 								: 'neutral'
 					}
 				>
-					<span title="Profile runtime">
-						Runtime · {profile.runtimeState.charAt(0).toUpperCase() + profile.runtimeState.slice(1)}
+					<span title="Harness program on this Mac">
+						Harness · {profile.runtimeState.charAt(0).toUpperCase() + profile.runtimeState.slice(1)}
 					</span>
 				</Badge>
 				{profile.principalState ? (
 					<Badge variant={profile.principalState === 'authenticated' ? 'positive' : 'warning'}>
-						Principal · {principalLabels[profile.principalState]}
-					</Badge>
-				) : null}
-				{profile.principalSlotId !== null ? (
-					<Badge mono title={profile.principalSlotId}>
-						Slot …{profile.principalSlotId.slice(-4)}
+						{principalLabels[profile.principalState]}
 					</Badge>
 				) : null}
 			</div>
@@ -292,7 +298,7 @@ function ProfileRow({
 				<p
 					data-profile-credits-blocked=""
 					className="text-xs text-warning"
-				>{`${profile.creditsSummary.kind === 'availableUnknownBalance' ? credits : `${credits} available`} — blocked by credit policy`}</p>
+				>{`${profile.creditsSummary.kind === 'availableUnknownBalance' ? credits : `${credits} available`}, but turned off`}</p>
 			) : null}
 			{reason && reason !== 'creditsBlockedByPolicy' ? (
 				<Badge variant="warning">
@@ -319,23 +325,28 @@ function ExhaustionBanner({
 }): ReactElement {
 	const { exhaustion, harness } = snapshot;
 	const count = exhaustion.blockedWithCreditsCount;
+	const resetInMs =
+		exhaustion.earliestResetAtMs === null ? null : exhaustion.timeUntilEarliestResetMs;
 	return (
 		<Alert variant="warning" data-machine-pool-exhausted="">
 			<div>
 				<AlertTitle>
 					{isPoolExhausted(exhaustion)
-						? `All ${HARNESS_DISPLAY_LABELS[harness]} accounts exhausted`
-						: `No ${HARNESS_DISPLAY_LABELS[harness]} accounts currently usable`}
+						? `All ${HARNESS_DISPLAY_LABELS[harness]} accounts are used up`
+						: `No ${HARNESS_DISPLAY_LABELS[harness]} accounts can be used right now`}
 				</AlertTitle>
 				<AlertDescription>
 					<p>
-						Earliest reset:{' '}
-						{formatCountdownMs(
-							exhaustion.earliestResetAtMs === null ? null : exhaustion.timeUntilEarliestResetMs,
-						)}
+						{resetInMs === null
+							? formatCountdownMs(null)
+							: `Earliest reset: ${formatCountdownMs(resetInMs)}`}
 					</p>
 					{count > 0 ? (
-						<p>{`${count} ${count === 1 ? 'profile has' : 'profiles have'} credits blocked by policy — allow credits below to resume immediately.`}</p>
+						<p>
+							{count === 1
+								? '1 account has credits turned off. Allow credits below to use it now.'
+								: `${count} accounts have credits turned off. Allow credits below to use them now.`}
+						</p>
 					) : null}
 				</AlertDescription>
 			</div>
@@ -455,7 +466,7 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 						</ul>
 					) : (
 						<p className="text-xs text-muted-foreground">
-							No {HARNESS_DISPLAY_LABELS[active.harness]} profiles onboarded on this Mac.
+							No {HARNESS_DISPLAY_LABELS[active.harness]} accounts on this Mac yet.
 						</p>
 					)}
 				</>

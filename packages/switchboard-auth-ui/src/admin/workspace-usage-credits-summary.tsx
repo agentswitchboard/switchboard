@@ -4,6 +4,7 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button, buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { cn } from 'cn';
 import type { MouseEvent, ReactElement } from 'react';
 
 import { formatCountdownMs } from '../shared/harness-countdown';
@@ -31,6 +32,8 @@ function UsageCounts({ view }: WorkspaceUsageCreditsSummaryProps): ReactElement 
 			return <Alert variant="warning">{view.message}</Alert>;
 		case 'ready': {
 			const { summary } = view;
+			const resetInMs =
+				summary.earliestResetAtMs === null ? null : (summary.timeUntilEarliestResetMs ?? null);
 			if (summary.totalProfiles === 0)
 				return (
 					<p className="text-xs text-muted-foreground">
@@ -43,20 +46,18 @@ function UsageCounts({ view }: WorkspaceUsageCreditsSummaryProps): ReactElement 
 						<Badge variant="positive">Usable {summary.usableProfiles}</Badge>
 						<Badge>Blocked {summary.blockedProfiles}</Badge>
 						<Badge variant={summary.creditsBlockedProfiles > 0 ? 'warning' : 'neutral'}>
-							Credits blocked {summary.creditsBlockedProfiles}
+							Credits turned off {summary.creditsBlockedProfiles}
 						</Badge>
-						{summary.earliestResetAtMs !== undefined ? (
+						{summary.earliestResetAtMs !== undefined &&
+						(resetInMs !== null || summary.blockedProfiles > 0) ? (
 							<Badge>
-								Earliest reset ·{' '}
-								{formatCountdownMs(
-									summary.earliestResetAtMs === null
-										? null
-										: (summary.timeUntilEarliestResetMs ?? null),
-								)}
+								{resetInMs === null
+									? formatCountdownMs(null)
+									: `Earliest reset · ${formatCountdownMs(resetInMs)}`}
 							</Badge>
 						) : null}
 						{summary.floorProtectedProfiles !== undefined ? (
-							<Badge>Floor protected · {summary.floorProtectedProfiles}</Badge>
+							<Badge>With a weekly reserve · {summary.floorProtectedProfiles}</Badge>
 						) : null}
 					</div>
 					<div className="flex flex-wrap gap-2">
@@ -72,7 +73,7 @@ function UsageCounts({ view }: WorkspaceUsageCreditsSummaryProps): ReactElement 
 
 									variant={creditsBlockedCount > 0 ? 'warning' : 'neutral'}
 								>
-									<span className="whitespace-normal">{`${HARNESS_DISPLAY_LABELS[harness]} ${usableCount}/${totalCount}${creditsBlockedCount > 0 ? ' · credits blocked' : ''}`}</span>
+									<span className="whitespace-normal">{`${HARNESS_DISPLAY_LABELS[harness]} ${usableCount}/${totalCount}${creditsBlockedCount > 0 ? ' · credits turned off' : ''}`}</span>
 								</Badge>
 							),
 						)}
@@ -95,7 +96,7 @@ export function WorkspaceUsageCreditsSummary(
 					{props.machinesHref ? (
 						<a
 							href={props.machinesHref}
-							className={buttonVariants({ variant: 'secondary', size: 'xs' })}
+							className={cn(buttonVariants({ variant: 'secondary', size: 'xs' }))}
 							onClick={(event: MouseEvent<HTMLAnchorElement>): void => {
 								if (!props.onOpenMachines || !isUnmodifiedPrimaryClick(event)) return;
 								event.preventDefault();

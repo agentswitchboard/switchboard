@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { afterEach, it, expect, vi } from 'vitest';
 
 import {
+	describeHarnessErrorCode,
 	formatCountdownMs,
 	formatWeeklyQuotaFloor,
 	formatCreditsSummary,
@@ -16,6 +17,36 @@ import { MachinesPanel } from './machines-panel';
 import { OnboardHarnessDrawer, type OnboardHarnessDrawerProps } from './onboard-harness-drawer';
 
 afterEach(cleanup);
+
+it.each([
+	['harness_not_supported', 'This Mac does not support this harness yet.'],
+	['method_not_supported', 'This Mac does not support this way of signing in.'],
+	['profile_not_found', 'This account is no longer on the Mac.'],
+	['profile_method_mismatch', 'This account was set up with a different way of signing in.'],
+	['profile_retired', 'This account has been retired.'],
+	['profile_busy', 'This account was busy. Try again in a moment.'],
+	[
+		'label_in_use',
+		'Another account on this Mac already has this label. Start again with a different one.',
+	],
+	['sign_in_start_failed', 'The Mac could not start the sign-in. Try again.'],
+	['sign_in_rejected', 'The sign-in did not go through. Start again and check what you enter.'],
+	['sign_in_not_confirmed', 'The Mac could not confirm the sign-in. Start again.'],
+	['principal_mismatch', 'You signed in to a different account than the one saved on this Mac.'],
+	[
+		'credential_store_unavailable',
+		'The Mac could not use its secure storage. Check the Mac, then try again.',
+	],
+	['profile_save_failed', 'The Mac could not save this account. Try again.'],
+	['profile_sync_failed', 'The skills could not be copied to this Mac. Try syncing again.'],
+	['dispatch_failed', 'Switchboard could not reach this Mac. Sync again when it is online.'],
+	['begin_refused', 'The Mac did not accept the request to sign in. Try again.'],
+	['envelope_refused', 'The Mac did not accept what you sent. Start again.'],
+	['constructor', null],
+	['future_failure', null],
+] as const)('describes harness error %s', (code, sentence): void => {
+	expect(describeHarnessErrorCode(code)).toBe(sentence);
+});
 const identity = { machineId: 'mac', enrollmentId: 'enrolled' };
 const props = { ...identity, machineLabel: 'Studio', machineActive: true, canManagePolicy: true };
 const snapshot: MachineHarnessSnapshotView = {
@@ -133,7 +164,24 @@ it('separates written state from live discovery and identifies the owner mismatc
 				expectedSkillNames: ['absent'],
 				discoveredSkillNames: [],
 				missingSkillNames: ['absent'],
-				errorCode: 'probeFailed',
+				errorCode: 'future_failure',
+			},
+			{
+				...entry,
+				workspaceId: 'fifth',
+				writtenState: 'failed',
+				discoveryStatus: 'failed',
+				discoveredSkillNames: [],
+				missingSkillNames: [],
+				errorCode: 'profile_sync_failed',
+			},
+			{
+				...entry,
+				workspaceId: 'sixth',
+				writtenState: 'unprojected',
+				discoveryStatus: 'failed',
+				discoveredSkillNames: [],
+				missingSkillNames: [],
 			},
 		],
 	}));
@@ -149,20 +197,33 @@ it('separates written state from live discovery and identifies the owner mismatc
 		'Workspace skills',
 		'Setup token',
 		'Account belongs to another user',
-		'Written · Syncing',
-		'Discovered · Unchecked',
-		'Discovered · Partial (1/2)',
-
-		'Discovered · Matched (2/2)',
-		'Discovered · Failed',
-		'probeFailed',
+		'Copying',
+		'Copy failed',
+		'Not copied yet',
+		'Version 3',
+		'The skills could not be copied to this Mac. Try syncing again.',
+		'Something went wrong with this copy. Try syncing again.',
 	])
 		expect(screen.getAllByText(label).length).toBeGreaterThan(0);
 	expect(screen.getAllByText(/^Missing:/u).map((line) => line.textContent)).toEqual([
 		'Missing: two',
 		'Missing: absent',
 	]);
-	expect(screen.getAllByText('Written · Projected')).toHaveLength(3);
+	expect(screen.getAllByText('Copied to Mac')).toHaveLength(3);
+	for (const [workspaceId, label] of [
+		['lab', 'Harness found 1 of 2'],
+		['other', 'Harness found 2 of 2'],
+		['third', 'Not checked yet'],
+		['fourth', 'Check failed'],
+		['fifth', 'Not checked: copy failed'],
+		['sixth', 'No skills found'],
+	] as const)
+		expect(screen.getByTitle(workspaceId).parentElement?.textContent).toContain(label);
+	for (const code of ['profile_sync_failed', 'future_failure']) {
+		const details = screen.getByText(code).closest('details');
+		expect(details?.open).toBe(false);
+		expect(details?.querySelector('summary')?.textContent).toBe('Technical details');
+	}
 });
 it('formats supplied durations, balances and basis points without a clock', (): void => {
 	expect(
@@ -221,8 +282,9 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 		}),
 	);
 	expect(screen.getByText('Drawer slot')).toBeTruthy();
-	expect(screen.getByText('Principal · Authenticated')).toBeTruthy();
-	expect(screen.getByText('Slot …1234')).toBeTruthy();
+	expect(screen.getByText('Signed in')).toBeTruthy();
+	expect(screen.queryByTitle('abcd1234')).toBeNull();
+	expect(screen.queryByText(/^Slot /u)).toBeNull();
 	expect(screen.getByText('OAuth')).toBeTruthy();
 	expect(screen.queryByText('Workspace skills')).toBeNull();
 	expect(
@@ -232,19 +294,21 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 	).toBe('12');
 	expect(screen.getByText(/^Updated /u).getAttribute('datetime')).toBe('1970-01-01T00:00:00.042Z');
 	expect(screen.getByTitle('Account health').textContent).toContain('Healthy');
-	expect(screen.getByTitle('Profile runtime').textContent).toContain('Ready');
+	expect(screen.getByTitle('Harness program on this Mac').textContent).toBe('Harness · Ready');
 	expect(screen.getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual(
 		Array.from({ length: 16 }, (_, index) => String(index * 100)),
 	);
 	for (const text of [
-		'No Claude Code accounts currently usable',
-		'Earliest reset: Reset time unavailable',
+		'No Claude Code accounts can be used right now',
+		'Reset time unavailable',
 		'Weekly · 12% left · 2d 4h',
-		'32 credits available — blocked by credit policy',
-		'Reserved by weekly quota floor',
+		'32 credits available, but turned off',
+		'Kept in reserve this week',
 	])
 		expect(screen.getByText(text)).toBeTruthy();
-	expect(screen.getByText(/credits blocked by policy — allow credits below/u)).toBeTruthy();
+	expect(
+		screen.getByText('1 account has credits turned off. Allow credits below to use it now.'),
+	).toBeTruthy();
 	fireEvent.click(screen.getByRole('button', { name: 'Onboard harness' }));
 	expect(onOpenOnboardHarness).toHaveBeenCalledExactlyOnceWith({
 		...identity,
@@ -252,12 +316,14 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 		initialHarness: 'claude',
 	});
 	fireEvent.click(screen.getByRole('button', { name: 'Allow credits' }));
-	fireEvent.change(screen.getByLabelText('Weekly quota floor for Team'), {
+	fireEvent.change(screen.getByLabelText('Keep in reserve each week for Team'), {
 		target: { value: '1500' },
 	});
 	fireEvent.click(screen.getByRole('button', { name: /Cursor/u }));
-	expect(screen.queryByText('No Claude Code accounts currently usable')).toBeNull();
-	expect(screen.getByLabelText('Weekly quota floor for Team').matches(':disabled')).toBe(true);
+	expect(screen.queryByText('No Claude Code accounts can be used right now')).toBeNull();
+	expect(screen.getByLabelText('Keep in reserve each week for Team').matches(':disabled')).toBe(
+		true,
+	);
 	expect(screen.getByText('Not supported on Cursor')).toBeTruthy();
 	fireEvent.click(screen.getByRole('button', { name: 'Credits allowed' }));
 	expect(onSetProfilePolicy.mock.calls).toEqual([
@@ -266,6 +332,32 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 		[{ ...identity, harness: 'cursor', profileId: 'work', creditPolicy: 'disallow' }],
 	]);
 });
+it('describes multiple accounts with credits turned off even without a balance', (): void => {
+	const profiles = snapshot.profiles.flatMap((profile) =>
+		['work', 'other'].map((profileId): ProfilePoolStatusEntryView => ({
+			...profile,
+			profileId,
+			creditsSummary: { kind: 'availableUnknownBalance' },
+		})),
+	);
+	render(
+		createElement(MachineHarnessesStrip, {
+			...props,
+			snapshots: [
+				{
+					...snapshot,
+					profiles,
+					exhaustion: { ...snapshot.exhaustion, blockedCount: 2, blockedWithCreditsCount: 2 },
+				},
+			],
+		}),
+	);
+	expect(screen.getAllByText('Credits available, but turned off')).toHaveLength(2);
+	expect(
+		screen.getByText('2 accounts have credits turned off. Allow credits below to use them now.'),
+	).toBeTruthy();
+});
+
 it('never equates an unavailable inventory with an empty inventory', (): void => {
 	const { rerender } = render(
 		createElement(MachineHarnessesStrip, { ...props, snapshots: [], loading: true }),
@@ -282,6 +374,15 @@ it('never equates an unavailable inventory with an empty inventory', (): void =>
 	expect(screen.queryByText(/No harnesses configured/u)).toBeNull();
 	rerender(createElement(MachineHarnessesStrip, { ...props, snapshots: [] }));
 	expect(screen.getByText('No harnesses configured on this Mac yet.')).toBeTruthy();
+	rerender(
+		createElement(MachineHarnessesStrip, {
+			...props,
+			snapshots: [
+				{ ...cursor, profiles: [], exhaustion: { ...cursor.exhaustion, usableCount: 0 } },
+			],
+		}),
+	);
+	expect(screen.getByText('No Cursor accounts on this Mac yet.')).toBeTruthy();
 });
 it.each([
 	{ machineActive: false },
@@ -358,6 +459,10 @@ it('begins a Mac handoff and clears plaintext before the host callback', (): voi
 	const input = screen.getByLabelText('Setup token');
 	if (!(input instanceof HTMLInputElement)) throw new Error('Secret input missing');
 	expect(input.type).toBe('password');
+	const command = screen.getByText('claude setup-token', { selector: 'code' });
+	expect(command.closest('p')?.textContent).toBe(
+		'On a computer with Claude Code, run claude setup-token, then paste the token it prints. This needs a Claude subscription.',
+	);
 	expect(screen.getByRole('alert').textContent).toBe(
 		'Sealed end-to-end in your browser for Studio. Switchboard Central never sees this secret.',
 	);
@@ -495,7 +600,7 @@ it('allows harness changes independently of organization administration only on 
 		createElement(MachinesPanel, { ...options, view }),
 	);
 	const onboard = (): HTMLElement => getByRole('button', { name: 'Onboard harness' });
-	const floor = (): HTMLElement => getByLabelText('Weekly quota floor for Team');
+	const floor = (): HTMLElement => getByLabelText('Keep in reserve each week for Team');
 	expect(onboard().matches(':disabled')).toBe(true);
 	expect(floor().matches(':disabled')).toBe(true);
 	rerender(createElement(MachinesPanel, { ...options, view, canManageHarnesses: true }));
@@ -545,6 +650,24 @@ it.each([
 	expect(screen.queryByRole('link')).toBeNull();
 });
 
+it('hides the setup instructions after expiry', (): void => {
+	render(
+		createElement(OnboardHarnessDrawer, {
+			...drawer,
+			ceremony: {
+				kind: 'awaitingSecretInput',
+				method: 'setupToken',
+				ceremonyId: 'expired',
+				kid: 'key',
+				algorithm: 'PQ',
+				expiresInMs: 0,
+			},
+		}),
+	);
+	expect(screen.getByText('Challenge expired')).toBeTruthy();
+	expect(screen.queryByText('claude setup-token')).toBeNull();
+});
+
 it('shows the signed link and its host only while the browser code is current', (): void => {
 	const authorizationUri = 'https://Sign-In.example:443/auth?state=%2f';
 	const ceremony = {
@@ -590,5 +713,5 @@ it('calls the pool exhausted only during an explicit exhaustion episode', (): vo
 			],
 		}),
 	);
-	expect(screen.getByText('All Claude Code accounts exhausted')).toBeTruthy();
+	expect(screen.getByText('All Claude Code accounts are used up')).toBeTruthy();
 });

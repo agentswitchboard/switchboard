@@ -1,7 +1,10 @@
 import { it, expect } from 'vitest';
 
 import { browserCodecs } from './browser-person-link-codecs';
-import { harnessAccountsCalls as calls } from './harness-accounts-wire';
+import {
+	harnessAccountsCalls as calls,
+	isValidHandoffAuthorizationUri,
+} from './harness-accounts-wire';
 const id = '019a3dce-2000-7000-8000-0000000000a1';
 const scope = { machineId: id, harness: 'claude' };
 const page = {
@@ -460,20 +463,33 @@ it('requires a 1952-byte ML-DSA public key with canonical padding bits', (): voi
 		expect(schema.safeParse(pageWithSigningKey(invalid)).success).toBe(false);
 });
 
-it('preserves the exact browser address and enforces the signed method and URI rules', (): void => {
+it('requires a nullable string address and preserves invalid text for the page to explain', (): void => {
 	const reply = examples.machineOnboarding[0][1];
 	const schema = calls.machineOnboarding.answer;
 	const { authorizationUri: setupUri, ...withoutAddress } = reply.challenge;
 	expect(setupUri).toBeNull();
 	expect(schema.safeParse({ ...reply, challenge: withoutAddress }).success).toBe(false);
-	const query = 'https://Sign-In.example:443/authorize?state=%2f&code_challenge=abc';
-	const prefix = 'https://example.test/';
-	for (const authorizationUri of [query, prefix.padEnd(4096, 'a')]) {
+	for (const authorizationUri of [
+		null,
+		'http://example.test',
+		'https://Sign-In.example:443/authorize?state=%2f',
+	]) {
 		const answer = {
 			...reply,
 			challenge: { ...withoutAddress, method: 'browserCodePaste', authorizationUri },
 		};
 		expect(schema.parse(answer)).toEqual(answer);
+	}
+	expect(
+		schema.safeParse({ ...reply, challenge: { ...withoutAddress, authorizationUri: 42 } }).success,
+	).toBe(false);
+});
+
+it('checks every signed address and method pairing before display', (): void => {
+	const query = 'https://Sign-In.example:443/authorize?state=%2f&code_challenge=abc';
+	const prefix = 'https://example.test/';
+	for (const authorizationUri of [query, prefix.padEnd(4096, 'a')]) {
+		expect(isValidHandoffAuthorizationUri('browserCodePaste', authorizationUri)).toBe(true);
 	}
 	for (const authorizationUri of [
 		null,
@@ -491,21 +507,11 @@ it('preserves the exact browser address and enforces the signed method and URI r
 		'https://example.test/é',
 		prefix.padEnd(4097, 'a'),
 	]) {
-		expect(
-			schema.safeParse({
-				...reply,
-				challenge: { ...withoutAddress, method: 'browserCodePaste', authorizationUri },
-			}).success,
-		).toBe(false);
+		expect(isValidHandoffAuthorizationUri('browserCodePaste', authorizationUri)).toBe(false);
 	}
-	for (const method of ['setupToken', 'nativeApiKey', 'deviceCode']) {
-		const challenge = { ...withoutAddress, method };
-		expect(
-			schema.safeParse({ ...reply, challenge: { ...challenge, authorizationUri: query } }).success,
-		).toBe(false);
-		expect(
-			schema.safeParse({ ...reply, challenge: { ...challenge, authorizationUri: null } }).success,
-		).toBe(method !== 'deviceCode');
+	for (const method of ['setupToken', 'nativeApiKey', 'deviceCode'] as const) {
+		expect(isValidHandoffAuthorizationUri(method, query)).toBe(false);
+		expect(isValidHandoffAuthorizationUri(method, null)).toBe(method !== 'deviceCode');
 	}
 });
 

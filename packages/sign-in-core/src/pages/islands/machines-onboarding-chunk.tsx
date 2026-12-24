@@ -2,10 +2,11 @@ import {
 	OnboardHarnessDrawer,
 	type OnboardHarnessDrawerProps,
 } from '@agent-collaboration/switchboard-auth-ui/machine-onboarding';
-import type {
-	OpenOnboardHarnessInput,
-	OnboardingCeremonyState,
-	OnboardingMethod,
+import {
+	describeHarnessErrorCode,
+	type OpenOnboardHarnessInput,
+	type OnboardingCeremonyState,
+	type OnboardingMethod,
 } from '@agent-collaboration/switchboard-auth-ui/machines';
 import { useState, useRef, useSyncExternalStore, useCallback, type ReactElement } from 'react';
 
@@ -37,7 +38,8 @@ const reasons = {
 	machineNotFound: 'Mac not found. Refresh the list.',
 	machineOffline: 'Reconnect this Mac to onboard an account.',
 	machineCapabilityUnsupported: 'This Mac does not support onboarding.',
-	ceremonyAlreadyActive: 'An onboarding session is already active on this Mac.',
+	ceremonyAlreadyActive:
+		'A sign-in for this harness is already open on this Mac. Finish it there, or wait a few minutes for it to close by itself.',
 	ceremonyNotFound: 'This onboarding session no longer exists.',
 	ceremonyExpired: 'The onboarding session expired.',
 	ceremonyNotReady: 'The Mac is not ready for this step.',
@@ -116,11 +118,11 @@ export async function verifyAndPrepareOnboardingChallenge(input: {
 		};
 	}
 	const { method, authorizationUri } = challenge;
+	if (method === 'deviceCode' || (input.method && input.method !== method))
+		return failure(invalidKey);
 	const invalidAddress =
 		'The sign-in address from this Mac could not be verified. Start onboarding again.';
 	if (!isValidHandoffAuthorizationUri(method, authorizationUri)) return failure(invalidAddress);
-	if (method === 'deviceCode' || (input.method && input.method !== method))
-		return failure(invalidKey);
 	const result = await verifySealedHandoffChallenge({
 		...expected,
 		challenge: cryptoChallenge(challenge),
@@ -282,6 +284,16 @@ function EnrolledOnboarding(
 		noSnapshot,
 	);
 
+	function releaseCeremony(session: Ceremony): void {
+		if (!session.id) return;
+		void props.link
+			.sendOnce({
+				call: 'machineOnboarding',
+				body: { operation: 'cancel', ceremonyId: session.id, operationId: props.nextId() },
+			})
+			.catch(() => undefined);
+	}
+
 	async function send(session: Ceremony, body: Operation): Promise<Reply> {
 		try {
 			const result = await props.link.call(
@@ -305,6 +317,7 @@ function EnrolledOnboarding(
 		for await (const reply of onboardingStatusUpdates({ ...props, signal, initial })) {
 			if (signal.aborted) return;
 			if (reply.result === 'error') {
+				if (reply.state.kind === 'failed') releaseCeremony(session);
 				setState(reply.state);
 				return;
 			}
@@ -327,9 +340,16 @@ function EnrolledOnboarding(
 				case 'unknownOutcome':
 					setState(failure(unknownOutcome));
 					return;
-				case 'failed':
-					setState(failure('Onboarding failed on this Mac. Check the account and try again.'));
+				case 'failed': {
+					const message = 'Onboarding failed on this Mac. Check the account and try again.';
+					const code = reply.lastErrorCode;
+					setState(
+						failure(
+							code ? (describeHarnessErrorCode(code) ?? `${message} Code: ${code}`) : message,
+						),
+					);
 					return;
+				}
 				case 'envelopeRelayed':
 					session.relayed = true;
 					setState({ kind: 'submitting' });
@@ -355,6 +375,7 @@ function EnrolledOnboarding(
 					handoffKey: props.handoffKey,
 				});
 				if (signal.aborted) return;
+				if (prepared.kind === 'failed') releaseCeremony(session);
 				setState(prepared);
 				if (prepared.kind === 'failed' || prepared.kind === 'expired') return;
 				session.deadline = Math.min(
@@ -428,6 +449,7 @@ function EnrolledOnboarding(
 		const result = await pending;
 		if (session.controller.signal.aborted) return;
 		if (!result.ok) {
+			releaseCeremony(session);
 			setState(failure('Could not seal the secret for this Mac. Start onboarding again.'));
 			return;
 		}
@@ -466,18 +488,14 @@ function EnrolledOnboarding(
 				if (!open) {
 					const session = active.current;
 					if (
-						session?.id &&
+						session &&
 						!session.relayed &&
 						(state.kind === 'requestingChallenge' ||
 							state.kind === 'awaitingDeviceCode' ||
-							state.kind === 'awaitingSecretInput')
+							state.kind === 'awaitingSecretInput' ||
+							state.kind === 'sealing')
 					) {
-						void props.link
-							.sendOnce({
-								call: 'machineOnboarding',
-								body: { operation: 'cancel', ceremonyId: session.id, operationId: props.nextId() },
-							})
-							.catch(() => undefined);
+						releaseCeremony(session);
 					}
 					stop();
 					props.onClose();

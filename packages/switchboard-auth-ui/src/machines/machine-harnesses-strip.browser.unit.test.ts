@@ -96,8 +96,8 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 				}),
 			),
 		);
-		await expect.element(page.getByText('Written · Projected')).toBeVisible();
-		await expect.element(page.getByText('Discovered · Partial (1/2)')).toBeVisible();
+		await expect.element(page.getByText('Copied to Mac')).toBeVisible();
+		await expect.element(page.getByText('Harness found 1 of 2')).toBeVisible();
 		await expect.element(page.getByText('Research'.repeat(15))).toBeVisible();
 		await expect.element(page.getByText('Missing: ' + 'missing'.repeat(9))).toBeVisible();
 		await document.fonts.ready;
@@ -190,6 +190,7 @@ it('wraps a long host at 390 px without printing the sign-in address', async ():
 		const link = page.getByRole('link', { name: 'Open sign-in page' });
 		await expect.element(link).toBeVisible();
 		expect(link.element().getAttribute('href')).toBe(authorizationUri);
+		expect(getComputedStyle(link.element()).borderTopColor).not.toBe('rgba(0, 0, 0, 0)');
 		const caption = page.getByText(`Opens ${host}`, { exact: true });
 		await expect.element(caption).toBeVisible();
 		const drawer = page.getByRole('dialog').element();

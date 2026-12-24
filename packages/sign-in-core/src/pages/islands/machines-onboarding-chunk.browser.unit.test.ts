@@ -16,6 +16,13 @@ function base64(bytes: Uint8Array): string {
 	return btoa(String.fromCharCode(...bytes));
 }
 
+async function startOnboarding(method: 'setupToken' | 'browserCodePaste'): Promise<void> {
+	await page.getByLabelText('Profile label').fill('Build');
+	await page.getByLabelText('Method').selectOptions(method);
+	await page.getByRole('button', { name: 'Start onboarding' }).click();
+}
+
+const insecureUri = 'http://sign-in.example/auth';
 const pasteUri = 'https://Sign-In.example:443/auth?state=%2f';
 
 it.each([
@@ -40,8 +47,15 @@ it.each([
 		label: 'Browser authorization code',
 		swap: true,
 	},
+	{
+		method: 'browserCodePaste',
+		tag: 'browser_code_paste',
+		authorizationUri: insecureUri,
+		label: 'Browser authorization code',
+		swap: false,
+	},
 ] as const)(
-	'opens the envelope only for an authenticated $method challenge (address swapped=$swap)',
+	'opens the envelope only for an authenticated $method challenge (address swapped=$swap) %#',
 	async ({ method, tag, authorizationUri, label, swap }): Promise<void> => {
 		const container = document.body.appendChild(document.createElement('div'));
 		const root = createRoot(container);
@@ -84,13 +98,15 @@ it.each([
 				algorithm: ONBOARDING_ENVELOPE_ALGORITHM_V2,
 			} as const;
 			const transcript = buildChallengeTranscriptV2(context, kem.publicKey);
+			const signature = ml_dsa65.sign(transcript, signing.secretKey);
+			expect(ml_dsa65.verify(signature, transcript, signing.publicKey)).toBe(true);
 			const challenge = {
 				...context,
 				kind: 'sealedMachineHandoff',
 				method,
 				authorizationUri: swap ? 'https://other.example/auth' : authorizationUri,
 				ephemeralMlKem768EkB64: base64(kem.publicKey),
-				mlDsa65SignatureB64: base64(ml_dsa65.sign(transcript, signing.secretKey)),
+				mlDsa65SignatureB64: base64(signature),
 			};
 			const status = { result: 'status', ceremonyId, expiresAtMs, lastErrorCode: null };
 			let relayed = false;
@@ -101,10 +117,17 @@ it.each([
 			const central = scriptedCentral({
 				reply: ({ call, body }) => {
 					if (call !== 'machineOnboarding') throw new Error('Unexpected call');
+					if (body.operation === 'begin' && authorizationUri === insecureUri)
+						return { kind: 'answer', body: { ...status, state: 'challengeReady', challenge } };
 					if (body.operation === 'begin')
 						return {
 							kind: 'answer',
 							body: { ...status, state: 'pendingChallenge', challenge: null },
+						};
+					if (body.operation === 'cancel')
+						return {
+							kind: 'answer',
+							body: { ...status, state: 'cancelled', challenge: null },
 						};
 					if (body.operation === 'submitEnvelope') {
 						relayed = true;
@@ -134,7 +157,9 @@ it.each([
 					};
 				},
 				holdReply: ({ body }) =>
-					body.operation === 'submitEnvelope' ? acknowledge.promise : undefined,
+					body.operation === 'submitEnvelope' || body.operation === 'cancel'
+						? acknowledge.promise
+						: undefined,
 			});
 			link = createOrganizationAdminLink({ organizationId, ports: central.ports });
 			const onCompleted = vi.fn();
@@ -162,12 +187,13 @@ it.each([
 					onCompleted,
 				}),
 			);
-			await page.getByLabelText('Profile label').fill('Build');
-			await page.getByLabelText('Method').selectOptions(method);
-			await page.getByRole('button', { name: 'Start onboarding' }).click();
+			await startOnboarding(method);
 			const signIn = page.getByRole('link', { name: 'Open sign-in page' });
-			if (swap) {
-				await expect.element(page.getByText(/signing key could not be verified/u)).toBeVisible();
+			if (swap || authorizationUri === insecureUri) {
+				const message = swap
+					? /signing key could not be verified/u
+					: 'The sign-in address from this Mac could not be verified. Start onboarding again.';
+				await expect.element(page.getByText(message)).toBeVisible();
 				expect(
 					page.getByRole('dialog').element().querySelector('a[href],input[name="secret"]'),
 				).toBeNull();
@@ -175,7 +201,19 @@ it.each([
 					operation: 'begin',
 					method: 'browserCodePaste',
 				});
-				expect(central.sent.some(({ body }) => body.operation === 'submitEnvelope')).toBe(false);
+				// The failure must be visible even while Central holds the cancel reply.
+				acknowledge.resolve();
+				await link.renewLink();
+				expect(central.sent.map(({ body }) => body.operation)).toEqual([
+					'begin',
+					...(swap ? Array<string>(13).fill('readStatus') : []),
+					'cancel',
+				]);
+				expect(central.sent.at(-1)?.body).toEqual({
+					operation: 'cancel',
+					ceremonyId,
+					operationId: expect.any(String),
+				});
 				expect(onCompleted).not.toHaveBeenCalled();
 				return;
 			}
@@ -257,8 +295,71 @@ it.each([
 	},
 );
 
-it.each(['swap', 'close'] as const)(
-	'protects a pending signed setup token on %s',
+it.each([
+	[
+		'label_in_use',
+		'Another account on this Mac already has this label. Start again with a different one.',
+	],
+	[
+		'future_failure',
+		'Onboarding failed on this Mac. Check the account and try again. Code: future_failure',
+	],
+	[null, 'Onboarding failed on this Mac. Check the account and try again.'],
+] as const)(
+	'explains a terminal Mac failure without cancelling it (%s)',
+	async (lastErrorCode, message): Promise<void> => {
+		const { default: MachinesOnboardingChunk } = await import('./machines-onboarding-chunk');
+		const central = scriptedCentral({
+			reply: () => ({
+				kind: 'answer',
+				body: {
+					result: 'status',
+					ceremonyId: firstOperationId,
+					state: 'failed',
+					challenge: null,
+					expiresAtMs: 1_900_000_000_000,
+					lastErrorCode,
+				},
+			}),
+		});
+		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+		const container = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(container);
+		try {
+			root.render(
+				createElement(MachinesOnboardingChunk, {
+					machineId: '019a3dce-2000-7000-8000-0000000000b2',
+					machineLabel: 'Studio',
+					enrollmentId: firstOperationId,
+					initialHarness: 'claude',
+					link,
+					readLink: link,
+					nextId: central.ports.nextId,
+					now: () => 1_899_999_940_000,
+					handoffKey: {
+						enrollmentId: firstOperationId,
+						kid: 'mldsa65-sha512-' + 'a'.repeat(32),
+						mlDsa65PublicKeyB64: btoa('A'.repeat(1952)),
+					},
+					onClose: vi.fn(),
+					confirmSecondFactor: async () => true,
+					onCompleted: vi.fn(),
+				}),
+			);
+			await startOnboarding('setupToken');
+			await expect.element(page.getByText(message, { exact: true })).toBeVisible();
+			await link.renewLink();
+			expect(central.sent.map(({ body }) => body.operation)).toEqual(['begin']);
+		} finally {
+			root.unmount();
+			container.remove();
+			link.close();
+		}
+	},
+);
+
+it.each(['swap', 'close', 'retry', 'status loss'] as const)(
+	'cancels the original setup token ceremony exactly once on %s',
 	async (action): Promise<void> => {
 		const { default: MachinesOnboardingChunk } = await import('./machines-onboarding-chunk');
 		const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js');
@@ -270,9 +371,12 @@ it.each(['swap', 'close'] as const)(
 		} = await import('./pq-handoff-crypto');
 		const machineId = '019a3dce-2000-7000-8000-0000000000b2';
 		const ceremonyId = '019a3dce-2000-7000-8000-0000000000c2';
+		const retryId = '019a3dce-2000-7000-8000-0000000000c3';
 		const enrollmentId = firstOperationId;
 		const expiresAtMs = 1_900_000_000_000;
-		const signedPrompt = async (): Promise<{
+		const signedPrompt = async (
+			promptId: string,
+		): Promise<{
 			key: import('#sign-in-core/person-link/person-link-calls').MachineHandoffPublicKeyWire;
 			challenge: import('#sign-in-core/person-link/person-link-calls').OnboardingChallengeWire;
 		}> => {
@@ -281,7 +385,7 @@ it.each(['swap', 'close'] as const)(
 			const kid = await deriveMachineSigningKid(signing.publicKey, crypto.subtle);
 			const context = {
 				machineId,
-				ceremonyId,
+				ceremonyId: promptId,
 				expiresAtMs,
 				kid,
 				harness: 'claude',
@@ -303,25 +407,57 @@ it.each(['swap', 'close'] as const)(
 				},
 			};
 		};
-		const first = await signedPrompt();
-		const observed = action === 'swap' ? await signedPrompt() : first;
+		const enrolled = await signedPrompt(action === 'retry' ? retryId : ceremonyId);
+		const initial =
+			action === 'swap' || action === 'retry' ? await signedPrompt(ceremonyId) : enrolled;
+		const status = { result: 'status', ceremonyId, expiresAtMs, lastErrorCode: null };
+		let openId: string | undefined;
+		let starts = 0;
 		const central = scriptedCentral({
-			reply: ({ body }) => ({
-				kind: 'answer',
-				body: {
-					result: 'status',
-					ceremonyId,
-					expiresAtMs,
-					lastErrorCode: null,
-					state: body.operation === 'cancel' ? 'cancelled' : 'challengeReady',
-					challenge: body.operation === 'cancel' ? null : observed.challenge,
-				},
-			}),
+			reply: ({ body }) => {
+				if (body.operation === 'readStatus') return { kind: 'close', code: 4104 };
+				if (body.operation === 'cancel') {
+					if (action === 'status loss')
+						return {
+							kind: 'answer',
+							body: {
+								result: 'refused',
+								reason: { kind: 'secondFactorRequired', withinSeconds: 300 },
+							},
+						};
+					if (body.ceremonyId !== openId) throw new Error('Wrong ceremony cancelled');
+					openId = undefined;
+					return { kind: 'answer', body: { ...status, state: 'cancelled', challenge: null } };
+				}
+				if (body.operation !== 'begin') throw new Error('Unexpected onboarding operation');
+				if (openId)
+					return {
+						kind: 'answer',
+						body: { result: 'refused', reason: { kind: 'ceremonyAlreadyActive' } },
+					};
+				starts++;
+				openId = starts === 1 ? ceremonyId : retryId;
+				if (action === 'status loss')
+					return {
+						kind: 'answer',
+						body: { ...status, state: 'pendingChallenge', challenge: null },
+					};
+				return {
+					kind: 'answer',
+					body: {
+						...status,
+						ceremonyId: openId,
+						state: 'challengeReady',
+						challenge: starts === 1 ? initial.challenge : enrolled.challenge,
+					},
+				};
+			},
 		});
 		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
 		const container = document.body.appendChild(document.createElement('div'));
 		const root = createRoot(container);
 		const onClose = vi.fn();
+		const confirmSecondFactor = vi.fn(async (): Promise<boolean> => true);
 		function show(): void {
 			root.render(
 				createElement(MachinesOnboardingChunk, {
@@ -333,33 +469,66 @@ it.each(['swap', 'close'] as const)(
 					readLink: link,
 					nextId: central.ports.nextId,
 					now: () => expiresAtMs - 60000,
-					handoffKey: first.key,
+					pollIntervalMs: () => 0,
+					handoffKey: enrolled.key,
 					onClose,
-					confirmSecondFactor: async () => true,
+					confirmSecondFactor,
 					onCompleted: vi.fn(),
 				}),
 			);
 		}
 		try {
 			show();
-			await page.getByLabelText('Profile label').fill('Build');
-			await page.getByLabelText('Method').selectOptions('setupToken');
-			await page.getByRole('button', { name: 'Start onboarding' }).click();
-			if (action === 'swap') {
+			await startOnboarding('setupToken');
+			const prompt = page.getByLabelText('Setup token', { exact: true });
+			const close = page.getByRole('button', { name: 'Close', exact: true });
+			if (action === 'close') {
+				await expect.element(prompt).toBeVisible();
+				await close.click();
+			} else if (action === 'status loss') {
+				await expect.poll(() => central.sent.at(-1)?.body.operation).toBe('cancel');
+				await expect
+					.element(
+						page.getByText(
+							'Could not confirm the onboarding result. Check the Mac before trying again.',
+						),
+					)
+					.toBeVisible();
+				await startOnboarding('setupToken');
+				await expect
+					.element(
+						page.getByText(
+							'A sign-in for this harness is already open on this Mac. Finish it there, or wait a few minutes for it to close by itself.',
+						),
+					)
+					.toBeVisible();
+			} else {
 				await expect.element(page.getByText(/signing key could not be verified/u)).toBeVisible();
 				expect(document.querySelector('input[type="password"]')).toBeNull();
-				expect(central.sent.map((call) => call.body.operation)).toEqual(['begin']);
-			} else {
-				await expect.element(page.getByLabelText('Setup token', { exact: true })).toBeVisible();
-				await page.getByRole('button', { name: 'Close', exact: true }).click();
-				await expect.poll(() => central.sent.length).toBe(2);
-				expect(central.sent[1]?.body).toEqual({
-					operation: 'cancel',
-					operationId: expect.any(String),
-					ceremonyId,
-				});
-				expect(onClose).toHaveBeenCalledTimes(1);
 			}
+			if (action === 'retry') {
+				await startOnboarding('setupToken');
+				await expect.element(prompt).toBeVisible();
+			}
+			if (action === 'swap') {
+				await expect.poll(() => central.sent.at(-1)?.body.operation).toBe('cancel');
+				await close.click();
+			}
+			// Drain calls queued by the failure and by Close before counting cancellations.
+			await link.renewLink();
+			expect(central.sent.map(({ body }) => body.operation)).toEqual([
+				'begin',
+				...(action === 'status loss' ? Array<string>(4).fill('readStatus') : []),
+				'cancel',
+				...(action === 'retry' || action === 'status loss' ? ['begin'] : []),
+			]);
+			expect(central.sent.find(({ body }) => body.operation === 'cancel')?.body).toEqual({
+				operation: 'cancel',
+				operationId: expect.any(String),
+				ceremonyId,
+			});
+			if (action === 'close' || action === 'swap') expect(onClose).toHaveBeenCalledTimes(1);
+			expect(confirmSecondFactor).not.toHaveBeenCalled();
 			expect(central.sent.some((call) => call.body.operation === 'submitEnvelope')).toBe(false);
 		} finally {
 			root.unmount();
