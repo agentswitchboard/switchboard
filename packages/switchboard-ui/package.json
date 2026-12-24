@@ -3,7 +3,7 @@
 	"version": "0.0.153",
 	"private": true,
 	"description": "Canonical dark-first Switchboard base design system (Agent Studio tokens, self-hosted Inter & JetBrains Mono fonts, Base UI + cn primitives, CeremonyFrame, SwitchboardShell, and lazy React Flow topology canvas).",
-	"license": "AGPL-3.0-only",
+	"license": "FSL-1.1-ALv2",
 	"author": "Shravan Sunder, doing business as AskLuna",
 	"type": "module",
 	"sideEffects": [

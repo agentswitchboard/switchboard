@@ -7,7 +7,7 @@
 	"bugs": {
 		"url": "https://github.com/agent-collaboration/switchboard/issues"
 	},
-	"license": "AGPL-3.0-only",
+	"license": "Apache-2.0",
 	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
@@ -15,6 +15,7 @@
 		"directory": "packages/oauth-broker-contracts"
 	},
 	"files": [
+		"LICENSE",
 		"dist"
 	],
 	"type": "module",

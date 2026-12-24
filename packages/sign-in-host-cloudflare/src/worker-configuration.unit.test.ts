@@ -6,7 +6,10 @@ import {
 import { createSignInHttpHandler } from '@agent-collaboration/sign-in-core/better-auth';
 import { expect, it, vi } from 'vitest';
 
-import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
+import {
+	assertSingleTenantWorkerBindings,
+	signInWorkerConfiguration,
+} from '#sign-in-host-cloudflare/worker-configuration';
 
 const stagingSecret = 'fixture-staging-secret-'.repeat(2);
 
@@ -128,6 +131,40 @@ it.each([
 		expect(Object.isFrozen(firstRequest.configuration)).toBe(true);
 	},
 );
+
+it.each(['ORG_VAULT', 'BILLING_DB', 'TENANT_ROUTER', 'PORTAL_ADMIN'])(
+	'refuses the multi-tenant binding %s before storage, even with a cached configuration',
+	(name: string): void => {
+		// Arrange
+		const unexpectedStorage = vi.fn(unexpectedRootStorage);
+		const bindings = fixtureBindings('https://auth.example.invalid', unexpectedStorage);
+		expect(() => assertSingleTenantWorkerBindings({ ...bindings })).not.toThrow();
+		signInWorkerConfiguration(bindings);
+		for (const supplied of [{ fetch: unexpectedStorage }, 'fixture', '', null]) {
+			const contaminated = { ...bindings, [name]: supplied };
+			// Act / Assert
+			expect(() => signInWorkerConfiguration(contaminated)).toThrow(
+				`Single-tenant public Worker refuses forbidden multi-tenant binding: ${name}`,
+			);
+		}
+		expect(unexpectedStorage).not.toHaveBeenCalled();
+	},
+);
+
+it('refuses a multi-tenant configuration mode before storage', (): void => {
+	const unexpectedStorage = vi.fn(unexpectedRootStorage);
+	const bindings = fixtureBindings('https://auth.example.invalid', unexpectedStorage);
+	const configuration: unknown = JSON.parse(bindings.SIGN_IN_CONFIGURATION);
+	const multiTenant = {
+		...bindings,
+		SIGN_IN_CONFIGURATION: JSON.stringify(
+			Object.assign({}, configuration, { mode: 'multi-tenant' }),
+		),
+	};
+
+	expect(() => signInWorkerConfiguration(multiTenant)).toThrow(/"mode"/u);
+	expect(unexpectedStorage).not.toHaveBeenCalled();
+});
 
 function unexpectedRootStorage(): never {
 	throw new Error('Unexpected root storage call');

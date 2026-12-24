@@ -157,7 +157,7 @@ describe('Switchboard CI workflow topology', () => {
 		expect(workflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
 	});
 
-	it('runs a single validation job using an unconditional step-level background/wait/wait-all DAG', async () => {
+	it('runs validation with background integration tests and an unconditional wait-all', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
 		expect(workflow).not.toMatch(/^\s+validation-(?:static|unit|integration):/mu);
 		const validation = sliceJobSection(workflow, 'validation', 'build-workspace');
@@ -166,14 +166,14 @@ describe('Switchboard CI workflow topology', () => {
 		expect(validation).toContain('timeout-minutes: 15');
 		expect(validation).toContain('uses: ./.github/actions/setup-agent-vm');
 		expect(validation).toContain("build: 'false'");
-		expect(validation).toContain('uses: ./.github/actions/setup-python-workspace');
+		expect(validation).not.toContain('setup-python-workspace');
+		expect(workflow).not.toContain('setup-python-workspace');
+		await expect(
+			access(path.join(process.cwd(), '.github/actions/setup-python-workspace/action.yml')),
+		).rejects.toThrow();
+		expect(validation).not.toContain('python:test:host');
 
-		for (const command of [
-			'pnpm check',
-			'pnpm test:unit',
-			'pnpm test:integration',
-			'pnpm python:test:host',
-		]) {
+		for (const command of ['pnpm check', 'pnpm test:unit', 'pnpm test:integration']) {
 			expect(validation).toContain(`run: ${command}`);
 		}
 
@@ -182,18 +182,12 @@ describe('Switchboard CI workflow topology', () => {
 				.slice(1)
 				.map((step) => step.split('\n')[0]?.trim()),
 		).toEqual([
-			'- name: Set up Python workspace',
 			'- name: Set up Node workspace',
-			'- wait: setup-python',
-			'- name: Host Python tests',
 			'- name: Quality checks',
-			'- wait: python-tests',
 			'- name: Integration tests',
 			'- name: Unit tests',
 			'- wait-all:',
 		]);
-		expect(validation).toContain('        id: setup-python\n        background: true');
-		expect(validation).toContain('        id: python-tests\n        background: true');
 		expect(validation).toContain('        id: integration-tests\n        background: true');
 		assertNoConditionalWaitSteps(validation, 'validation');
 		expect(validation).not.toMatch(/continue-on-error|--exclude|--retry/u);

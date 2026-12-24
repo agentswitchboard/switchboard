@@ -3,7 +3,7 @@
 	"version": "0.0.153",
 	"private": true,
 	"description": "Portable capability dispatch over resource-owned backends and approval ports.",
-	"license": "AGPL-3.0-only",
+	"license": "FSL-1.1-ALv2",
 	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",

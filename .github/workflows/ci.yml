@@ -24,27 +24,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python workspace
-        id: setup-python
-        background: true
-        uses: ./.github/actions/setup-python-workspace
-
       - name: Set up Node workspace
         uses: ./.github/actions/setup-agent-vm
         with:
           build: 'false'
 
-      - wait: setup-python
-
-      - name: Host Python tests
-        id: python-tests
-        background: true
-        run: pnpm python:test:host
-
       - name: Quality checks
         run: pnpm check
-
-      - wait: python-tests
 
       - name: Integration tests
         id: integration-tests

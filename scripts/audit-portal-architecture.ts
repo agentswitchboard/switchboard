@@ -426,17 +426,9 @@ function collectConfigContractsManifestViolations(
 	return violations;
 }
 
-function isConfigContractsSourcePath(filePath: string): boolean {
-	return /(?:^|\/)packages\/config-contracts\/src\/.*\.[cm]?[jt]sx?$/u.test(filePath);
-}
-
-function collectConfigContractsImportViolations(
-	file: PortalArchitectureSourceFile,
-): readonly string[] {
-	const filePath = normalizedFilePath(file.filePath);
-	if (!isConfigContractsSourcePath(filePath)) return [];
-
-	const violations: string[] = [];
+/** Every literal module a file loads: static, type-only, re-exported, dynamic or required. */
+export function loadedModuleSpecifiers(filePath: string, sourceText: string): readonly string[] {
+	const specifiers: string[] = [];
 	function visit(node: ts.Node): void {
 		let specifier: string | null = null;
 		if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
@@ -452,13 +444,151 @@ function collectConfigContractsImportViolations(
 		) {
 			specifier = moduleSpecifierText(node.arguments[0]);
 		}
-		if (specifier !== null && isForbiddenConfigDependency(specifier, filePath)) {
-			violations.push(`${filePath}: config-contracts forbidden import ${specifier}`);
-		}
+		if (specifier !== null) specifiers.push(specifier);
 		ts.forEachChild(node, visit);
 	}
-	visit(ts.createSourceFile(filePath, file.sourceText, ts.ScriptTarget.Latest, true));
-	return violations;
+	visit(ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true));
+	return specifiers;
+}
+
+function isConfigContractsSourcePath(filePath: string): boolean {
+	return /(?:^|\/)packages\/config-contracts\/src\/.*\.[cm]?[jt]sx?$/u.test(filePath);
+}
+
+function collectConfigContractsImportViolations(
+	file: PortalArchitectureSourceFile,
+): readonly string[] {
+	const filePath = normalizedFilePath(file.filePath);
+	if (!isConfigContractsSourcePath(filePath)) return [];
+
+	return loadedModuleSpecifiers(filePath, file.sourceText)
+		.filter((specifier) => isForbiddenConfigDependency(specifier, filePath))
+		.map((specifier) => `${filePath}: config-contracts forbidden import ${specifier}`);
+}
+
+/** The public packages licensed Apache-2.0. Every other workspace package is FSL-1.1-ALv2. */
+export const apacheSdkPackageNames: ReadonlySet<string> = new Set([
+	'agent-portal-sdk',
+	'config-contracts',
+	'oauth-broker-contracts',
+	'tool-access',
+]);
+
+/** The private root manifest, which owns every repository file outside `packages/`. */
+const workspaceRootPackageName = 'switchboard-workspace';
+
+function apacheSdkPackageNameForPath(filePath: string): string | null {
+	const packageName = /^packages\/([^/]+)\//u.exec(filePath)?.[1];
+	return packageName !== undefined && apacheSdkPackageNames.has(packageName) ? packageName : null;
+}
+
+function isApacheSdkSourcePath(filePath: string): boolean {
+	const packageName = /(?:^|\/)packages\/([^/]+)\/src\/.*\.[cm]?[jt]sx?$/u.exec(filePath)?.[1];
+	return packageName !== undefined && apacheSdkPackageNames.has(packageName);
+}
+
+/** The workspace package that owns a repository-relative path, or null for third-party code. */
+function workspacePackageOwningPath(repositoryPath: string): string | null {
+	const installedName = /(?:^|\/)node_modules\/@agent-collaboration\/([^/]+)/u.exec(
+		repositoryPath,
+	)?.[1];
+	if (installedName !== undefined) return installedName;
+	if (/(?:^|\/)node_modules\//u.test(repositoryPath)) return null;
+	return /^packages\/([^/]+)/u.exec(repositoryPath)?.[1] ?? workspaceRootPackageName;
+}
+
+/**
+ * Whether a module specifier or relative path, read from `filePath`, reaches a workspace package
+ * other than the four Apache-2.0 ones: by package name, by `#` alias or by path.
+ */
+export function referencesFslWorkspacePackage(reference: string, filePath: string): boolean {
+	const packageName = reference.startsWith('.')
+		? workspacePackageOwningPath(path.posix.join(path.posix.dirname(filePath), reference))
+		: (/^(?:@agent-collaboration\/|#|packages\/)([^/]+)/u.exec(reference)?.[1] ?? null);
+	return packageName !== null && !apacheSdkPackageNames.has(packageName);
+}
+
+export const publishedDependencyFields = [
+	'dependencies',
+	'peerDependencies',
+	'optionalDependencies',
+] as const;
+
+/** Reads a dependency's real target, so `"engine": "workspace:@agent-collaboration/…"` counts. */
+function dependencyReferencesFslPackage(
+	name: string,
+	requirement: unknown,
+	manifestPath: string,
+): boolean {
+	if (referencesFslWorkspacePackage(name, manifestPath)) return true;
+	if (typeof requirement !== 'string') return false;
+	const target = requirement.replace(/^(?:workspace|npm|file|link|portal):/u, '');
+	return referencesFslWorkspacePackage(target.replace(/(?<=.)@[^/]*$/u, ''), manifestPath);
+}
+
+/** Lists `<name> in <field>` for each FSL-1.1-ALv2 workspace package an Apache-2.0 manifest declares. */
+export function fslDependencyDeclarations(
+	manifest: Readonly<Record<string, unknown>>,
+	manifestPath: string,
+	fields: readonly string[],
+): readonly string[] {
+	return fields.flatMap((field) => {
+		const dependencies = manifest[field];
+		if (!isRecord(dependencies)) return [];
+		return Object.entries(dependencies)
+			.filter(([name, requirement]) =>
+				dependencyReferencesFslPackage(name, requirement, manifestPath),
+			)
+			.map(([name]) => `${name} in ${field}`);
+	});
+}
+
+function importMapTargets(value: unknown): readonly string[] {
+	if (typeof value === 'string') return [value];
+	if (Array.isArray(value)) return value.flatMap(importMapTargets);
+	return isRecord(value) ? Object.values(value).flatMap(importMapTargets) : [];
+}
+
+function collectApacheSdkManifestViolations(
+	filePath: string,
+	packageName: string,
+	sourceText: string,
+): readonly string[] {
+	let manifest: unknown;
+	try {
+		manifest = JSON.parse(sourceText);
+	} catch {
+		return [`${filePath}: invalid JSON in ${packageName} manifest`];
+	}
+	if (!isRecord(manifest)) return [`${filePath}: expected a ${packageName} manifest object`];
+	return [
+		...fslDependencyDeclarations(manifest, filePath, [
+			...publishedDependencyFields,
+			'devDependencies',
+		]).map((declaration) => `${filePath}: ${packageName} must not declare ${declaration}`),
+		...importMapTargets(manifest.imports)
+			.filter((target) => referencesFslWorkspacePackage(target, filePath))
+			.map((target) => `${filePath}: ${packageName} must not alias ${target} in imports`),
+	];
+}
+
+/**
+ * Keeps the four Apache-2.0 packages free of FSL-1.1-ALv2 code: their non-test sources and
+ * manifests may reference one another and third-party packages, and no other workspace package.
+ */
+export function collectApacheSdkLicenseBoundaryViolations(
+	file: PortalArchitectureSourceFile,
+): readonly string[] {
+	const filePath = normalizedFilePath(file.filePath);
+	const packageName = apacheSdkPackageNameForPath(filePath);
+	if (packageName === null) return [];
+	if (filePath === `packages/${packageName}/package.json`) {
+		return collectApacheSdkManifestViolations(filePath, packageName, file.sourceText);
+	}
+	if (!isApacheSdkSourcePath(filePath) || isTestSourceFile(filePath)) return [];
+	return loadedModuleSpecifiers(filePath, file.sourceText)
+		.filter((specifier) => referencesFslWorkspacePackage(specifier, filePath))
+		.map((specifier) => `${filePath}: ${packageName} forbidden import ${specifier}`);
 }
 
 function hasExportModifier(node: ts.Node): boolean {
@@ -1001,6 +1131,7 @@ export function collectPortalArchitectureViolations(
 		...props.files.flatMap(collectManagedPortalCutoverViolations),
 		...props.files.flatMap(collectConfigContractsImportViolations),
 		...props.files.flatMap(collectConfigContractsManifestViolations),
+		...props.files.flatMap(collectApacheSdkLicenseBoundaryViolations),
 		...props.files.flatMap(collectToolAccessViolations),
 		...props.files.flatMap(collectToolEngineViolations),
 		...props.files.flatMap(collectToolHostCoreViolations),
@@ -1027,7 +1158,8 @@ export function collectPortalArchitectureViolations(
 		...props.files.flatMap(collectGatewayLifecyclePublicRawControlViolations),
 		...props.files.flatMap(collectManagedFrameworkChildTopologyViolations),
 	];
-	return sortedStrings(violations);
+	// Boundary rules overlap on some packages, so one bad import can be found twice.
+	return sortedStrings(new Set(violations));
 }
 
 const portableBuiltinNames = new Set(builtinModules.map((name) => name.replace(/^node:/u, '')));
@@ -1960,7 +2092,7 @@ async function collectFilesUnderDirectory(directoryPath: string): Promise<readon
 			if (
 				entry.isFile() &&
 				(entry.name.endsWith('.ts') ||
-					isConfigContractsSourcePath(normalizedFilePath(entryPath)) ||
+					isApacheSdkSourcePath(normalizedFilePath(entryPath)) ||
 					(entry.name.endsWith('.tsx') && isSignInTsxScope(normalizedFilePath(entryPath))) ||
 					entry.name.endsWith('.md') ||
 					entry.name === 'package.json' ||

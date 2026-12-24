@@ -45,16 +45,6 @@ export function renderNpmPackageVersion(sourceText: string, releaseVersion: stri
 	return `${JSON.stringify(manifest, null, '\t')}\n`;
 }
 
-export function renderPythonProjectVersion(sourceText: string, releaseVersion: string): string {
-	const versionDeclarations = sourceText.match(/^version = "[^"]+"$/gmu) ?? [];
-	if (versionDeclarations.length !== 1) {
-		throw new Error(
-			`Expected exactly one Python project version, found ${versionDeclarations.length}.`,
-		);
-	}
-	return sourceText.replace(/^version = "[^"]+"$/mu, `version = "${releaseVersion}"`);
-}
-
 async function runRepositoryCommand(command: string, args: readonly string[]): Promise<void> {
 	await new Promise<void>((resolve, reject) => {
 		const child = spawn(command, args, {
@@ -126,19 +116,8 @@ export async function updateReleaseFiles(
 		}),
 	);
 
-	const sdkProjectPath = path.join(
-		targetRepositoryRoot,
-		'python',
-		'agent-vm-agent-portal-sdk',
-		'pyproject.toml',
-	);
-	await writeFile(
-		sdkProjectPath,
-		renderPythonProjectVersion(await readFile(sdkProjectPath, 'utf8'), releaseVersion),
-	);
-
 	process.stdout.write(
-		`[release-version] updated ${String(packageManifestSources.length)} npm and 1 Python manifest\n`,
+		`[release-version] updated ${String(packageManifestSources.length)} npm manifests\n`,
 	);
 }
 
@@ -150,7 +129,6 @@ async function main(): Promise<void> {
 	const releaseVersion = parseReleaseVersion(positionalArguments[0] ?? '');
 	await updateReleaseFiles(repositoryRoot, releaseVersion);
 	await runRepositoryCommand('pnpm', ['install', '--lockfile-only']);
-	await runRepositoryCommand('uv', ['lock']);
 	await runRepositoryCommand('bash', ['scripts/check-package-version-sync.sh']);
 	process.stdout.write(`[release-version] synchronized release ${releaseVersion}\n`);
 }

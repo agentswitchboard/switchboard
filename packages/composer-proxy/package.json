@@ -3,7 +3,7 @@
 	"version": "0.0.153",
 	"private": true,
 	"description": "Isolated stateless LLM Composer Proxy Worker for Switchboard Request Bar (zero auth, Drizzle, JWKS, or C8 authority).",
-	"license": "AGPL-3.0-only",
+	"license": "FSL-1.1-ALv2",
 	"author": "Shravan Sunder, doing business as AskLuna",
 	"bin": {
 		"composer-proxy-node": "./dist/bin/composer-proxy-node.js"

@@ -35,6 +35,26 @@ let cachedStaticConfiguration:
 	| { readonly key: string; readonly value: WorkerStaticConfiguration }
 	| undefined;
 
+/** Bindings that only the private multi-tenant cloud declares. */
+export const forbiddenMultiTenantCloudBindings = [
+	'ORG_VAULT',
+	'BILLING_DB',
+	'TENANT_ROUTER',
+	'PORTAL_ADMIN',
+] as const;
+
+/** Refuses to serve a single-tenant Worker that was deployed with a multi-tenant cloud binding. */
+export function assertSingleTenantWorkerBindings(
+	bindings: Readonly<Record<string, unknown>>,
+): void {
+	for (const name of forbiddenMultiTenantCloudBindings) {
+		if (Object.hasOwn(bindings, name))
+			throw new Error(
+				`Single-tenant public Worker refuses forbidden multi-tenant binding: ${name}`,
+			);
+	}
+}
+
 function freezeConfiguration(value: unknown): void {
 	if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return;
 	for (const child of Object.values(value)) freezeConfiguration(child);
@@ -42,6 +62,8 @@ function freezeConfiguration(value: unknown): void {
 }
 
 function readStaticConfiguration(bindings: AuthWorkerEnv): WorkerStaticConfiguration {
+	// Checked before the cache, whose key does not cover these bindings.
+	assertSingleTenantWorkerBindings({ ...bindings });
 	const optionalBindings = z
 		.object({
 			TURNSTILE_SECRET_KEY: z.string().optional(),

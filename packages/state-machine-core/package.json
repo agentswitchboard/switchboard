@@ -3,7 +3,7 @@
 	"version": "0.0.153",
 	"private": true,
 	"description": "Pure state-machine contract mirrored from the Rust state-machine-core crate, with the MCP Portal operation, account access and approval machines.",
-	"license": "AGPL-3.0-only",
+	"license": "FSL-1.1-ALv2",
 	"author": "Shravan Sunder, doing business as AskLuna",
 	"repository": {
 		"type": "git",
