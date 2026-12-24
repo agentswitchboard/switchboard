@@ -2,7 +2,7 @@ import { Button } from '@agent-collaboration/switchboard-ui';
 import { resolveLivenessTone } from '@agent-collaboration/switchboard-ui/tokens';
 import { cn } from 'cn';
 import { ArrowRightIcon, MessageSquareIcon } from 'lucide-react';
-import type { ReactElement, ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 
 import { formatDisplayIdentifier } from './approval-identifier';
 import type {
@@ -10,6 +10,40 @@ import type {
 	ApprovalWorkbenchRelatedThread,
 } from './approvals-workbench-model';
 import { ApprovalWorkspaces } from './approvals-workbench-queue-pane';
+
+const DEFAULT_EARLIER_DECISIONS_LIMIT = 5;
+const UUIDV7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+function earlierDecisionTimeMs(item: ApprovalWorkbenchItem): number | null {
+	if (
+		item.kind !== 'sessionAction' &&
+		item.kind !== 'providerApproval' &&
+		item.kind !== 'providerQuestion'
+	)
+		return null;
+	const raw = item.request.decidedAt;
+	if (typeof raw !== 'string' || raw.length === 0) return null;
+	const parsed = Date.parse(raw);
+	return Number.isFinite(parsed) ? parsed : null;
+}
+
+function compareEarlierDecisions(
+	left: ApprovalWorkbenchItem,
+	right: ApprovalWorkbenchItem,
+): number {
+	const leftMs = earlierDecisionTimeMs(left);
+	const rightMs = earlierDecisionTimeMs(right);
+	if (leftMs !== rightMs) {
+		if (leftMs === null) return 1;
+		if (rightMs === null) return -1;
+		return rightMs - leftMs;
+	}
+
+	if (!UUIDV7_PATTERN.test(left.requestId) || !UUIDV7_PATTERN.test(right.requestId)) return 0;
+	const leftLower = left.requestId.toLowerCase();
+	const rightLower = right.requestId.toLowerCase();
+	return rightLower < leftLower ? -1 : rightLower > leftLower ? 1 : 0;
+}
 
 function ContextSection(props: {
 	readonly title: string;
@@ -52,6 +86,7 @@ export function ApprovalsWorkbenchContextPane(
 	},
 ): ReactElement {
 	const { item } = props;
+	const [expandedForRequestId, setExpandedForRequestId] = useState<string | null>(null);
 	const waiting = item.status === 'waiting';
 	const requesterStatus = waiting
 		? props.online === undefined
@@ -66,16 +101,23 @@ export function ApprovalsWorkbenchContextPane(
 	const subtitle = [item.harness, displayMachine, requesterStatus].filter(Boolean).join(' · ');
 	const related = props.relatedThread;
 	const machine = item.machineId ?? item.machineLabel;
-	const earlier = props.items.filter(
-		(other: ApprovalWorkbenchItem): boolean =>
-			other.status !== 'waiting' &&
-			other.requestId !== item.requestId &&
-			((machine !== null && machine === (other.machineId ?? other.machineLabel)) ||
-				(item.sessionId !== null && item.sessionId === other.sessionId) ||
-				item.workspaces.some(({ id }) =>
-					other.workspaces.some((workspace) => workspace.id === id),
-				)),
-	);
+	const earlier = props.items
+		.filter(
+			(other: ApprovalWorkbenchItem): boolean =>
+				other.status !== 'waiting' &&
+				other.requestId !== item.requestId &&
+				((machine !== null && machine === (other.machineId ?? other.machineLabel)) ||
+					(item.sessionId !== null && item.sessionId === other.sessionId) ||
+					item.workspaces.some(({ id }) =>
+						other.workspaces.some((workspace) => workspace.id === id),
+					)),
+		)
+		.toSorted(compareEarlierDecisions);
+	const showAllEarlier = expandedForRequestId === item.requestId;
+	const visibleEarlier = showAllEarlier
+		? earlier
+		: earlier.slice(0, DEFAULT_EARLIER_DECISIONS_LIMIT);
+	const hiddenEarlierCount = earlier.length - visibleEarlier.length;
 	return (
 		<div className="flex min-w-0 flex-col gap-5 p-3.5 text-xs text-muted-foreground">
 			<ContextSection title={item.sessionId !== null ? 'Requested by' : 'Source'}>
@@ -145,13 +187,27 @@ export function ApprovalsWorkbenchContextPane(
 					</p>
 				) : (
 					<ul className="flex flex-col gap-2">
-						{earlier.map((decision: ApprovalWorkbenchItem): ReactElement => (
+						{visibleEarlier.map((decision: ApprovalWorkbenchItem): ReactElement => (
 							<li key={decision.requestId} className="wrap-anywhere">
 								{decision.question} · {decision.outcomeLabel}
 							</li>
 						))}
 					</ul>
 				)}
+				{earlier.length > DEFAULT_EARLIER_DECISIONS_LIMIT ? (
+					<div className="flex self-start">
+						<Button
+							type="button"
+							size="xs"
+							variant="ghost"
+							onClick={(): void => {
+								setExpandedForRequestId(showAllEarlier ? null : item.requestId);
+							}}
+						>
+							{showAllEarlier ? 'Show fewer' : `Show ${String(hiddenEarlierCount)} more`}
+						</Button>
+					</div>
+				) : null}
 			</ContextSection>
 		</div>
 	);
