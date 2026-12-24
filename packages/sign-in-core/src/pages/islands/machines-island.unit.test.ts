@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { webcrypto } from 'node:crypto';
+
 import { notifyManager, defaultScheduler } from '@tanstack/react-query';
 import { act, createElement, Suspense } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -15,7 +17,8 @@ import { usePublishedValue } from './island-subscriptions';
 import { SignedInAppShell } from './live-switchboard-shell';
 import { renderMachinesIsland } from './machines-island';
 import {
-	scriptedCentral as scriptLink,
+	machinesCentral as scriptedCentral,
+	signedDevicePrompt,
 	organizationId,
 	firstOperationId,
 	machineInventoryFixture,
@@ -36,15 +39,6 @@ vi.mock('./machines-topology-chunk', async () => {
 	return { default: () => createElement('div', null, 'Loaded topology') };
 });
 
-function scriptedCentral(options: Parameters<typeof scriptLink>[0]): ScriptedCentral {
-	return scriptLink({
-		...options,
-		reply: (request) =>
-			request.call === 'listMachineHarnessSnapshots'
-				? { kind: 'answer', body: { result: 'page', snapshots: [], next: null } }
-				: options.reply(request),
-	});
-}
 const { machineId, workspaceId, machine, other, catalog, first, second } = machineInventoryFixture;
 
 let readLocation: () => PublishedAgentLocation | null = () => null;
@@ -63,6 +57,7 @@ afterEach(async () => {
 	for (const store of stores.splice(0)) store.close();
 	notifyManager.setScheduler(defaultScheduler);
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 	document.body.replaceChildren();
 	history.replaceState(null, '', '/');
@@ -116,9 +111,7 @@ async function mount(
 			),
 		),
 	);
-	await act(async () => {
-		await vi.dynamicImportSettled();
-	});
+	await act(() => vi.dynamicImportSettled());
 }
 
 async function click(text: string): Promise<void> {
@@ -510,9 +503,7 @@ it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }
 
 async function openOnboarding(): Promise<void> {
 	await click('Onboard harness');
-	await act(async () => {
-		await vi.dynamicImportSettled();
-	});
+	await act(() => vi.dynamicImportSettled());
 }
 it.each(['owner', 'member'] as const)(
 	'loads onboarding on demand for an organization %s, polls and cancels without another status read',
@@ -556,35 +547,45 @@ it.each(['owner', 'member'] as const)(
 	},
 );
 
-it('keeps a loaded drawer across a transient error and uses refreshed enrollment data without browser storage', async (): Promise<void> => {
-	const writes = vi.spyOn(Storage.prototype, 'setItem');
-	let response: 'A' | 'B' | 'offline' = 'A';
-	const central = onboardingCentral(() => response);
-	await mount(central);
-	await openOnboarding();
-	const label = element('input[name="label"]', HTMLInputElement);
-	label.value = 'Keep this draft';
-	const client = stores.at(-1)?.queryClient;
-	if (!client) throw new Error('Missing query client');
-	const refetch = async (): Promise<void> => {
-		await act(async () => {
-			await client.refetchQueries({
-				predicate: (query) => query.queryKey[3] === 'listMachineHarnessSnapshots',
+it.each(['current', 'previous'] as const)(
+	'uses refreshed enrollment data without browser storage for a %s signer',
+	async (signer): Promise<void> => {
+		vi.stubGlobal('crypto', webcrypto);
+		const previous = await signedDevicePrompt('OLD-CODE');
+		const current = await signedDevicePrompt('NEW-CODE');
+		const writes = vi.spyOn(Storage.prototype, 'setItem');
+		let response: typeof previous.handoffKey | 'offline' = previous.handoffKey;
+		const challenge = signer === 'current' ? current.challenge : previous.challenge;
+		const central = onboardingCentral(() => response, challenge);
+		await mount(central);
+		await openOnboarding();
+		const label = element('input[name="label"]', HTMLInputElement);
+		label.value = 'Keep this draft';
+		const client = stores.at(-1)?.queryClient;
+		if (!client) throw new Error('Missing query client');
+		const refetch = async (): Promise<void> => {
+			await act(async () => {
+				await client.refetchQueries({
+					predicate: (query) => query.queryKey[3] === 'listMachineHarnessSnapshots',
+				});
 			});
-		});
-	};
-	response = 'offline';
-	await refetch();
-	expect(document.body.textContent).toContain('Harness refresh failed');
-	expect(element('input[name="label"]', HTMLInputElement)).toBe(label);
-	expect(label.value).toBe('Keep this draft');
-	response = 'B';
-	await refetch();
-	expect(writes.mock.calls.flat().join(' ')).not.toContain('mldsa65-');
-	writes.mockRestore();
-	expect(element('input[name="label"]', HTMLInputElement).value).toBe('Keep this draft');
-	expect(central.sent.filter((request) => request.call === 'machineOnboarding')).toHaveLength(0);
-});
+		};
+		response = 'offline';
+		await refetch();
+		expect(document.body.textContent).toContain('Harness refresh failed');
+		expect(element('input[name="label"]', HTMLInputElement)).toBe(label);
+		expect(label.value).toBe('Keep this draft');
+		response = current.handoffKey;
+		await refetch();
+		expect(element('input[name="label"]', HTMLInputElement).value).toBe('Keep this draft');
+		expect(central.sent.filter((request) => request.call === 'machineOnboarding')).toHaveLength(0);
+		await click('Start onboarding');
+		const expected = signer === 'current' ? 'NEW-CODE' : 'signing key could not be verified';
+		await vi.waitFor(() => expect(document.body.textContent).toContain(expected));
+		expect(document.body.textContent).not.toContain('OLD-CODE');
+		expect(writes.mock.calls.flat().join(' ')).not.toContain('mldsa65-');
+	},
+);
 
 it('blocks onboarding without a registered Mac signing key before begin', async (): Promise<void> => {
 	const central = onboardingCentral(() => null);

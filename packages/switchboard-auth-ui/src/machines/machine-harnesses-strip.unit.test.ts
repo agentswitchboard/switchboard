@@ -121,9 +121,20 @@ it('separates written state from live discovery and identifies the owner mismatc
 				workspaceId: 'third',
 				writtenState: 'syncing',
 				discoveryStatus: 'unchecked',
+				expectedSkillNames: ['unprobed'],
+				discoveredSkillNames: [],
+				missingSkillNames: ['unprobed'],
 				observedAtMs: null,
 			},
-			{ ...entry, workspaceId: 'fourth', discoveryStatus: 'failed', errorCode: 'probeFailed' },
+			{
+				...entry,
+				workspaceId: 'fourth',
+				discoveryStatus: 'failed',
+				expectedSkillNames: ['absent'],
+				discoveredSkillNames: [],
+				missingSkillNames: ['absent'],
+				errorCode: 'probeFailed',
+			},
 		],
 	}));
 	render(
@@ -141,12 +152,16 @@ it('separates written state from live discovery and identifies the owner mismatc
 		'Written · Syncing',
 		'Discovered · Unchecked',
 		'Discovered · Partial (1/2)',
-		'Missing: two',
+
 		'Discovered · Matched (2/2)',
 		'Discovered · Failed',
 		'probeFailed',
 	])
 		expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+	expect(screen.getAllByText(/^Missing:/u).map((line) => line.textContent)).toEqual([
+		'Missing: two',
+		'Missing: absent',
+	]);
 	expect(screen.getAllByText('Written · Projected')).toHaveLength(3);
 });
 it('formats supplied durations, balances and basis points without a clock', (): void => {
@@ -343,7 +358,9 @@ it('begins a Mac handoff and clears plaintext before the host callback', (): voi
 	const input = screen.getByLabelText('Setup token');
 	if (!(input instanceof HTMLInputElement)) throw new Error('Secret input missing');
 	expect(input.type).toBe('password');
-	expect(screen.getByText(/Studio \(Mac-key\) using PQ/u)).toBeTruthy();
+	expect(screen.getByRole('alert').textContent).toBe(
+		'Sealed end-to-end in your browser for Studio. Switchboard Central never sees this secret.',
+	);
 	fireEvent.change(input, { target: { value: 'example' } });
 	fireEvent.click(screen.getByRole('button', { name: 'Seal & send to Mac' }));
 	expect(submitted).toHaveBeenCalledExactlyOnceWith({ ceremonyId: 'c', secret: 'example' }, '');
@@ -419,7 +436,7 @@ it('exposes the verified device challenge, expiry and the cancellation handle', 
 	render(
 		createElement(OnboardHarnessDrawer, { ...drawer, onCopyCode, onCancelCeremony, ceremony }),
 	);
-	expect(screen.getByText('Verified machine signing key · studio-key')).toBeTruthy();
+	expect(screen.getByRole('status').textContent).toBe('Verified signing key for Studio.');
 	expect(
 		screen.getByText('Open the link below and enter this code to complete sign-in on your Mac.'),
 	).toBeTruthy();

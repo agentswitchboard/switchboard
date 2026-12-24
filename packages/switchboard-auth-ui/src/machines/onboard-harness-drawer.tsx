@@ -179,7 +179,7 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					<>
 						<Alert role="status" variant="positive">
 							<span className="wrap-anywhere whitespace-normal">
-								Verified machine signing key · {ceremony.kid}
+								Verified signing key for {machineLabel}.
 							</span>
 						</Alert>
 						<p>Open the link below and enter this code to complete sign-in on your Mac.</p>
@@ -220,7 +220,7 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 						if (secret && !expired) onSubmitSecret({ ceremonyId, secret });
 					}}
 				>
-					<Alert variant="info">{`Sealed end-to-end in your browser for ${machineLabel} (${ceremony.kid}) using ${ceremony.algorithm}. Switchboard Central never sees this secret.`}</Alert>
+					<Alert variant="info">{`Sealed end-to-end in your browser for ${machineLabel}. Switchboard Central never sees this secret.`}</Alert>
 					{expiry}
 					<label className="flex flex-col gap-1.5">
 						{secretLabels[ceremony.method]}

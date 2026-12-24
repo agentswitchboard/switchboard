@@ -119,50 +119,31 @@ const extensionProjectionState = z.enum([
 	'failed',
 ]);
 const extensionDiscoveryStatus = z.enum(['unchecked', 'matched', 'partial', 'failed']);
-const profileExtensionDiscovery = z
-	.strictObject({
-		workspaceId: id,
-		bundleRevision: count.positive(),
-		writtenState: extensionProjectionState,
-		discoveryStatus: extensionDiscoveryStatus,
-		expectedSkillNames: z.array(text),
-		discoveredSkillNames: z.array(text),
-		missingSkillNames: z.array(text),
-		observedAtMs: millis.nullable(),
-		errorCode: text.nullable(),
-	})
-	.refine((report) => {
-		const missing = new Set(report.expectedSkillNames);
-		for (const name of report.discoveredSkillNames) missing.delete(name);
-		if (
-			missing.size !== report.missingSkillNames.length ||
-			!report.missingSkillNames.every((name) => missing.delete(name))
-		)
-			return false;
-		const status = report.discoveryStatus;
-		if (report.writtenState === 'failed') return status === 'failed';
-		if (report.writtenState !== 'projected' || report.observedAtMs === null)
-			return status === 'unchecked';
-		if (report.errorCode !== null) return status === 'failed';
-		if (report.missingSkillNames.length === 0) return status === 'matched';
-		return status === (report.discoveredSkillNames.length === 0 ? 'failed' : 'partial');
-	});
+const profileExtensionDiscovery = z.strictObject({
+	workspaceId: id,
+	bundleRevision: count.positive(),
+	writtenState: extensionProjectionState,
+	discoveryStatus: extensionDiscoveryStatus,
+	expectedSkillNames: z.array(text),
+	discoveredSkillNames: z.array(text),
+	missingSkillNames: z.array(text),
+	observedAtMs: millis.nullable(),
+	errorCode: text.nullable(),
+});
 const creditsSummary = z.discriminatedUnion('kind', [
 	kindOnly('none'),
 	kindOnly('availableUnknownBalance'),
 	z.strictObject({ kind: z.literal('limited'), balance: z.string().regex(/^\d+(?:\.\d+)?$/u) }),
 	kindOnly('unlimited'),
 ]);
-const quotaWindow = z
-	.strictObject({
-		kind: z.enum(['short', 'weekly', 'rolling']),
-		windowMinutes: count.positive(),
-		remainingBps: count.max(10000),
-		remainingPercent: count.max(100),
-		resetsAtMs: millis.nullable(),
-		timeUntilResetMs: millis.nullable(),
-	})
-	.refine((window) => Math.floor(window.remainingBps / 100) === window.remainingPercent);
+const quotaWindow = z.strictObject({
+	kind: z.enum(['short', 'weekly', 'rolling']),
+	windowMinutes: count.positive(),
+	remainingBps: count.max(10000),
+	remainingPercent: count.max(100),
+	resetsAtMs: millis.nullable(),
+	timeUntilResetMs: millis.nullable(),
+});
 const ineligible = z.enum([
 	'disabled',
 	'draining',
@@ -251,10 +232,7 @@ const snapshot = z
 	.refine(
 		(row) =>
 			(!row.handoffKey || row.handoffKey.enrollmentId === row.enrollmentId) &&
-			row.profiles.every(
-				(entry) =>
-					entry.harness === row.harness && entry.ownerPersonId === row.profiles[0]?.ownerPersonId,
-			),
+			row.profiles.every((entry) => entry.harness === row.harness),
 	);
 const page = z.strictObject({
 	result: z.literal('page'),

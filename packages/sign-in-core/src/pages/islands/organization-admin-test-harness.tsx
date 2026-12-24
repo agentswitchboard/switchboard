@@ -17,7 +17,11 @@ import type {
 	PersonLinkConnection,
 	SecondFactorCode,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
-import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-link-calls';
+import type {
+	PersonLinkSocketEvent,
+	MachineHandoffPublicKeyWire,
+	OnboardingChallengeWire,
+} from '#sign-in-core/person-link/person-link-calls';
 import type { CallerWorkspaceMembership } from '#sign-in-core/person-link/workspace-membership-wire';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
@@ -422,7 +426,47 @@ export const machineInventoryFixture = {
 	first,
 	second,
 };
-function harnessSnapshot(keyByte = 'A'): unknown {
+export function machinesCentral(options: Parameters<typeof scriptedCentral>[0]): ScriptedCentral {
+	return scriptedCentral({
+		...options,
+		reply: (request) =>
+			request.call === 'listMachineHarnessSnapshots'
+				? { kind: 'answer', body: { result: 'page', snapshots: [], next: null } }
+				: options.reply(request),
+	});
+}
+
+export async function signedDevicePrompt(userCode: string): Promise<{
+	readonly handoffKey: MachineHandoffPublicKeyWire;
+	readonly challenge: Extract<OnboardingChallengeWire, { kind: 'signedDeviceCode' }>;
+}> {
+	const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js');
+	const { buildDeviceCodeTranscriptV2, deriveMachineSigningKid } =
+		await import('./pq-handoff-crypto');
+	const signing = ml_dsa65.keygen();
+	const kid = await deriveMachineSigningKid(signing.publicKey, crypto.subtle);
+	const prompt = {
+		kind: 'signedDeviceCode',
+		machineId,
+		harness: 'codex',
+		kid,
+		ceremonyId: firstOperationId,
+		expiresAtMs: 4_000_000_000_000,
+		verificationUri: 'https://example.invalid/device',
+		userCode,
+	} as const;
+	const signature = ml_dsa65.sign(buildDeviceCodeTranscriptV2(prompt), signing.secretKey);
+	return {
+		handoffKey: {
+			kid,
+			enrollmentId: firstOperationId,
+			mlDsa65PublicKeyB64: btoa(String.fromCharCode(...signing.publicKey)),
+		},
+		challenge: { ...prompt, mlDsa65SignatureB64: btoa(String.fromCharCode(...signature)) },
+	};
+}
+
+function harnessSnapshot(handoffKey: MachineHandoffPublicKeyWire): unknown {
 	return {
 		machineId,
 		enrollmentId: firstOperationId,
@@ -430,11 +474,7 @@ function harnessSnapshot(keyByte = 'A'): unknown {
 		harness: 'codex',
 		snapshotRevision: '1',
 		observedAtMs: 1,
-		handoffKey: {
-			kid: 'mldsa65-sha512-' + keyByte.toLowerCase().repeat(32),
-			enrollmentId: firstOperationId,
-			mlDsa65PublicKeyB64: btoa(keyByte.repeat(1952)),
-		},
+		handoffKey,
 		profiles: [],
 		exhaustion: {
 			exhaustionEpisodeStateTag: 'available',
@@ -448,7 +488,12 @@ function harnessSnapshot(keyByte = 'A'): unknown {
 	};
 }
 export function onboardingCentral(
-	readKey: () => 'offline' | 'A' | 'B' | null = () => 'A',
+	readKey: () => 'offline' | MachineHandoffPublicKeyWire | null = () => ({
+		kid: 'mldsa65-sha512-' + 'a'.repeat(32),
+		enrollmentId: firstOperationId,
+		mlDsa65PublicKeyB64: btoa('A'.repeat(1952)),
+	}),
+	challenge: OnboardingChallengeWire | null = null,
 ): ScriptedCentral {
 	return scriptedCentral({
 		reply: ({ call, body }) => {
@@ -468,8 +513,13 @@ export function onboardingCentral(
 				body: {
 					result: 'status',
 					ceremonyId: firstOperationId,
-					state: body.operation === 'cancel' ? 'cancelled' : 'pendingChallenge',
-					challenge: null,
+					state:
+						body.operation === 'cancel'
+							? 'cancelled'
+							: challenge
+								? 'challengeReady'
+								: 'pendingChallenge',
+					challenge: body.operation === 'cancel' ? null : challenge,
 					expiresAtMs: 4_000_000_000_000,
 					lastErrorCode: null,
 				},

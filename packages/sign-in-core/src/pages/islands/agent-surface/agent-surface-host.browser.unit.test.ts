@@ -672,7 +672,7 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await expect
 			.element(page.getByText('Checking whether the workspace was created…'))
 			.toBeVisible();
-		expect(central.sent).toHaveLength(2);
+		await vi.waitFor(() => expect(central.sent).toHaveLength(2));
 		releaseCheck.resolve();
 		await expectFoldedInPane();
 		expect(

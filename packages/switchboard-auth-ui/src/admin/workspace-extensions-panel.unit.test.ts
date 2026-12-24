@@ -100,10 +100,13 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 		expect(screen.getByText(label)).toBeTruthy();
 	fireEvent.click(screen.getByRole('link', { name: 'Manage on Machines' }));
 	expect(onOpenMachines).toHaveBeenCalledTimes(1);
-	for (const region of [
-		screen.getByRole('list', { name: 'Skills projections' }),
-		screen.getByRole('table', { name: 'Skills projections' }),
-	]) {
+	const cards = screen.getByRole('list', { name: 'Skills projections' });
+	const table = screen.getByRole('table', { name: 'Skills projections' });
+	expect(within(table).getByRole('columnheader', { name: 'Written' })).toBeTruthy();
+	expect(cards.hasAttribute('data-extensions-projections-phone')).toBe(true);
+	for (const card of within(cards).getAllByRole('listitem'))
+		expect(within(card).getByText('Written')).toBeTruthy();
+	for (const region of [cards, table]) {
 		for (const text of ['Drifted', 'Failed', 'Syncing', 'syncFailed'])
 			expect(within(region).getByText(text)).toBeTruthy();
 		expect(
@@ -223,6 +226,10 @@ it('targets one harness and preserves the other files when saving a skill', (): 
 	);
 	expect(onSyncMachine).toHaveBeenCalledExactlyOnceWith('first', 'grok');
 	fireEvent.click(screen.getByRole('button', { name: 'Update skills bundle' }));
+	expect(screen.getByLabelText('SKILL.md').getAttribute('rows')).toBe('5');
+	expect(screen.getByLabelText('File content').getAttribute('rows')).toBe('5');
+	for (const label of ['File path', 'File content'])
+		expect(screen.getByLabelText(label).closest('.font-mono')).not.toBeNull();
 	fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: 'After' } });
 	fireEvent.click(screen.getByText('Add skill'));
 	fireEvent.click(screen.getAllByText('Remove skill')[1] ?? screen.getByText('missing'));
@@ -240,7 +247,7 @@ it.each([
 	['bad.', 'Guide', 'Skill names'],
 	['review', '', 'Enter the SKILL.md content'],
 	['review', 'bad\0content', 'null character'],
-	['review', 'x'.repeat(512 * 1024 - 33), '512 KiB'],
+	['review', 'bad\ud800content', 'valid text'],
 ] as const)('keeps invalid skill drafts off the link %#', (name, content, message): void => {
 	const onSaveBundle = vi.fn();
 	render(
@@ -260,40 +267,65 @@ it.each([
 	expect(screen.getByRole('alert').textContent).toContain(message);
 });
 
-it.each([['../run'], ['a/b', 'A/c'], ['guide', 'GUIDE'], ['tool/run', 'tool'], ['bad.']])(
-	'blocks unsafe helper paths starting at %s',
-	(...paths: string[]) => {
-		const onSaveBundle = vi.fn();
-		render(
-			createElement(WorkspaceExtensionsPanel, {
-				bundle,
-				ownedMachineIds: [],
-				canManageBundle: true,
-				onSaveBundle,
-				editableSkills: [
-					{
-						name: 'review',
-						relativeFiles: [
-							{ path: 'SKILL.md', content: 'Doc' },
-							...paths.map((path) => ({ path, content: '#!' })),
-						],
-					},
-				],
-			}),
-		);
-		fireEvent.click(screen.getByText('Update skills bundle'));
-		fireEvent.click(screen.getByText('Save skills bundle'));
-		expect(onSaveBundle).not.toHaveBeenCalled();
-		expect(screen.getByRole('alert')).toBeTruthy();
-	},
-);
-it('saves an executable helper at the byte limit and protects SKILL.md', () => {
+it('rejects duplicate skill names before saving', () => {
+	const onSaveBundle = vi.fn();
+	const draft = { name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'Review' }] };
+	render(
+		createElement(WorkspaceExtensionsPanel, {
+			bundle,
+			ownedMachineIds: [],
+			canManageBundle: true,
+			onSaveBundle,
+			editableSkills: [draft],
+		}),
+	);
+	fireEvent.click(screen.getByText('Update skills bundle'));
+	fireEvent.click(screen.getByText('Add skill'));
+	const newName = screen.getAllByLabelText('Skill name').at(-1);
+	if (!newName) throw new Error('Missing new skill name');
+	fireEvent.change(newName, { target: { value: 'review' } });
+	fireEvent.click(screen.getByText('Save skills bundle'));
+	expect(onSaveBundle).not.toHaveBeenCalled();
+	expect(screen.getByRole('alert').textContent).toBe('Each skill needs a unique name.');
+});
+const invalidPath = 'Use a safe relative file path of up to 512 characters.';
+it.each([
+	{ paths: ['../run.sh'], message: invalidPath },
+
+	{ paths: ['guide', 'GUIDE'], message: 'Each file needs a unique path, ignoring case.' },
+
+	{ paths: ['bad.'], message: invalidPath },
+])('blocks unsafe helper paths $paths', ({ paths, message }): void => {
+	const onSaveBundle = vi.fn();
+	render(
+		createElement(WorkspaceExtensionsPanel, {
+			bundle,
+			ownedMachineIds: [],
+			canManageBundle: true,
+			onSaveBundle,
+			editableSkills: [
+				{
+					name: 'review',
+					relativeFiles: [
+						{ path: 'SKILL.md', content: 'Doc' },
+						...paths.map((path) => ({ path, content: '#!' })),
+					],
+				},
+			],
+		}),
+	);
+	fireEvent.click(screen.getByText('Update skills bundle'));
+	fireEvent.click(screen.getByText('Save skills bundle'));
+	expect(onSaveBundle).not.toHaveBeenCalled();
+	expect(screen.getByRole('alert').textContent).toBe(message);
+});
+it('saves executable helpers and example URLs while protecting SKILL.md', () => {
 	const onSaveBundle = vi.fn();
 	const path = 'scripts/run.sh';
 	const content = '#!/bin/sh\n# https://example.invalid/?code=x&key=y';
 	const doc = {
 		path: 'SKILL.md',
-		content: 'x'.repeat(512 * 1024 - 34 - 8 - path.length - content.length),
+		content: 'Run the helper script.',
 	};
 	render(
 		createElement(WorkspaceExtensionsPanel, {

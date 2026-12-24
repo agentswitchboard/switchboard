@@ -164,7 +164,7 @@ function SkillDiscovery({
 				<Badge variant={variant}>Written · {written}</Badge>
 				<Badge variant={tone}>Discovered · {discovered}</Badge>
 			</div>
-			{entry.missingSkillNames.length > 0 ? (
+			{entry.discoveryStatus !== 'unchecked' && entry.missingSkillNames.length > 0 ? (
 				<p className="text-warning wrap-anywhere">Missing: {entry.missingSkillNames.join(', ')}</p>
 			) : null}
 			{entry.errorCode !== null ? (

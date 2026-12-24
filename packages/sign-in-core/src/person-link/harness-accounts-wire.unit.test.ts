@@ -366,74 +366,86 @@ function acceptsProfiles(profiles: readonly object[]): boolean {
 		snapshots: [{ ...page.snapshots[0], profiles }],
 	}).success;
 }
-it('enforces a single owner and matching harness for every profile', () => {
-	expect(acceptsProfiles([profile])).toBe(true);
+const otherId = '019a3dce-2000-7000-8000-0000000000a2';
+it('accepts multiple owners but requires each profile to match the snapshot harness', () => {
+	const second = { ...profile, profileId: otherId, ownerPersonId: otherId };
+	expect(acceptsProfiles([profile, second])).toBe(true);
 	for (const change of [
-		{ ownerPersonId: '019a3dce-2000-7000-8000-0000000000a2' },
+		{ ownerPersonId: 'invalid' },
 		{ harness: 'codex' },
 		{ authMethod: 'other' },
 		{ weeklyQuotaFloorBps: 1501 },
 		{ unknown: true },
 	]) {
-		expect(acceptsProfiles([profile, { ...profile, ...change }])).toBe(false);
+		expect(acceptsProfiles([profile, { ...second, ...change }])).toBe(false);
 	}
 });
-it('checks exact missing names and status precedence for every discovery report', () => {
+
+it('preserves reported discovery status and missing names while validating their shape', () => {
 	const report = {
 		workspaceId: id,
 		bundleRevision: 1,
 		writtenState: 'projected',
-		discoveryStatus: 'partial',
+		discoveryStatus: 'unchecked',
 		expectedSkillNames: ['a', 'b'],
 		discoveredSkillNames: ['a'],
-		missingSkillNames: ['b'],
+		missingSkillNames: [],
 		observedAtMs: 1,
 		errorCode: null,
 	};
 	const accepts = (change: object): boolean =>
 		acceptsProfiles([{ ...profile, extensionDiscoveries: [{ ...report, ...change }] }]);
-	for (const valid of [
-		report,
-		{ ...report, writtenState: 'failed', observedAtMs: null, discoveryStatus: 'failed' },
-		{ ...report, writtenState: 'drifted', discoveryStatus: 'unchecked' },
-		{ ...report, observedAtMs: null, errorCode: 'error', discoveryStatus: 'unchecked' },
-		{ ...report, errorCode: 'error', discoveryStatus: 'failed' },
-		{
-			...report,
-			discoveredSkillNames: ['a', 'b'],
-			missingSkillNames: [],
-			discoveryStatus: 'matched',
-		},
-		{
-			...report,
-			discoveredSkillNames: [],
-			missingSkillNames: ['b', 'a'],
-			discoveryStatus: 'failed',
-		},
-	]) {
-		expect(accepts(valid)).toBe(true);
-		for (const discoveryStatus of ['matched', 'partial', 'failed', 'unchecked'].filter(
-			(candidate) => candidate !== valid.discoveryStatus,
-		))
-			expect(accepts({ ...valid, discoveryStatus })).toBe(false);
-	}
+	for (const discoveryStatus of ['unchecked', 'matched', 'partial', 'failed'])
+		expect(accepts({ discoveryStatus })).toBe(true);
 	for (const patch of [
-		{ missingSkillNames: ['b', 'b'] },
-		{ missingSkillNames: ['a'] },
-		{ missingSkillNames: [] },
+		{ workspaceId: 'invalid' },
 		{ bundleRevision: 0 },
+		{ writtenState: 'other' },
+		{ discoveryStatus: 'other' },
+		{ missingSkillNames: [1] },
+		{ observedAtMs: -1 },
+		{ unknown: true },
 	])
 		expect(accepts(patch)).toBe(false);
 });
 
-const pageWithSigningKey = (mlDsa65PublicKeyB64: string): unknown => ({
+it('accepts independent quota rounding and bounds both reported quantities', () => {
+	const quota = {
+		kind: 'weekly',
+		windowMinutes: 10080,
+		remainingBps: 9950,
+		remainingPercent: 100,
+		resetsAtMs: null,
+		timeUntilResetMs: null,
+	};
+	const accepts = (change: object): boolean =>
+		acceptsProfiles([{ ...profile, windows: [{ ...quota, ...change }] }]);
+	expect(accepts({})).toBe(true);
+	for (const change of [
+		{ remainingBps: -1 },
+		{ remainingBps: 10001 },
+		{ remainingPercent: -1 },
+		{ remainingPercent: 101 },
+		{ windowMinutes: 0 },
+	])
+		expect(accepts(change)).toBe(false);
+});
+
+const pageWithSigningKey = (mlDsa65PublicKeyB64: string, enrollmentId = id): unknown => ({
 	...page,
 	snapshots: [
 		{
 			...page.snapshots[0],
-			handoffKey: { enrollmentId: id, kid: fields.kid, mlDsa65PublicKeyB64 },
+			handoffKey: { enrollmentId, kid: fields.kid, mlDsa65PublicKeyB64 },
 		},
 	],
+});
+
+it('rejects a well-formed signing key for a different enrollment', () => {
+	const schema = calls.listMachineHarnessSnapshots.answer;
+	const publicKey = encoded(1952);
+	expect(schema.safeParse(pageWithSigningKey(publicKey, id)).success).toBe(true);
+	expect(schema.safeParse(pageWithSigningKey(publicKey, otherId)).success).toBe(false);
 });
 
 it('requires a 1952-byte ML-DSA public key with canonical padding bits', (): void => {

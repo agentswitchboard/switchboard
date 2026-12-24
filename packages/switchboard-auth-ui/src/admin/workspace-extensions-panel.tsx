@@ -63,32 +63,20 @@ function ShortDigest({ value }: { readonly value: string }): ReactElement {
 
 function skillDraftError(skills: readonly EditableSkill[]): string | null {
 	const names = new Set<string>();
-	const encoder = new TextEncoder();
-	let bytes = 4;
-	let files = 0;
-	if (skills.length > 8192) return 'A bundle can contain at most 8192 skills.';
-	for (const skill of skills) {
-		if (
-			!/^[a-z0-9_-][a-z0-9_.-]{0,63}$/u.test(skill.name) ||
-			skill.name.endsWith('.') ||
-			skill.name.includes('..')
-		)
+	for (const { name, relativeFiles } of skills) {
+		if (!/^[a-z0-9_-][a-z0-9_.-]{0,63}$/u.test(name) || name.endsWith('.') || name.includes('..'))
 			return 'Skill names must use 1–64 lowercase letters, numbers, underscores, hyphens or single interior dots.';
-		if (names.has(skill.name)) return 'Each skill needs a unique name.';
-		names.add(skill.name);
-		bytes += 8 + skill.name.length;
-		files += skill.relativeFiles.length;
-		if (files > 21845) return 'A bundle can contain at most 21845 files.';
-		if (!skill.relativeFiles.find((file) => file.required)?.content.trim())
+		if (names.has(name)) return 'Each skill needs a unique name.';
+		names.add(name);
+		if (!relativeFiles.find((file) => file.required)?.content.trim())
 			return 'Enter the SKILL.md content for each skill.';
 		const paths = new Set<string>();
-		const directories = new Map<string, string>();
-		for (const { path, content } of skill.relativeFiles) {
+		for (const { path, content } of relativeFiles) {
 			if (
 				path.length > 512 ||
-				!path
+				path
 					.split('/')
-					.every((part) => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/u.test(part) && !part.endsWith('.'))
+					.some((part) => part.endsWith('.') || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/u.test(part))
 			)
 				return 'Use a safe relative file path of up to 512 characters.';
 			if (!content.isWellFormed() || content.includes('\0'))
@@ -96,18 +84,7 @@ function skillDraftError(skills: readonly EditableSkill[]): string | null {
 			const lower = path.toLowerCase();
 			if (paths.has(lower)) return 'Each file needs a unique path, ignoring case.';
 			paths.add(lower);
-			for (let end = path.indexOf('/'); end >= 0; end = path.indexOf('/', end + 1)) {
-				const dir = path.slice(0, end);
-				const key = lower.slice(0, end);
-				const prior = directories.get(key);
-				if (prior !== undefined && prior !== dir) return 'Use consistent directory capitalization.';
-				directories.set(key, dir);
-			}
-			bytes += 8 + path.length + encoder.encode(content).byteLength;
-			if (bytes > 512 * 1024) return 'Skills bundle exceeds 512 KiB.';
 		}
-		if ([...directories.keys()].some((dir) => paths.has(dir)))
-			return 'A file and a directory cannot share a path.';
 	}
 	return null;
 }
@@ -194,77 +171,83 @@ function SkillsEditor({
 					{skill.relativeFiles.map((file, fileIndex) => (
 						<div key={file.rowId} className="flex min-w-0 flex-col gap-2">
 							{!file.required ? (
-								<label>
-									File path
-									<Input
-										required
-										value={file.path}
+								<div className="flex flex-wrap items-end gap-2">
+									<label className="min-w-0 flex-1">
+										File path
+										<Input
+											typography="mono"
+											required
+											value={file.path}
+											onChange={(event) =>
+												updateFiles(
+													skill,
+													skill.relativeFiles.with(fileIndex, {
+														...file,
+														path: event.currentTarget.value,
+													}),
+												)
+											}
+										/>
+									</label>
+									<Button
+										type="button"
+										size="xs"
+										variant="ghost"
+										onClick={() =>
+											updateFiles(
+												skill,
+												skill.relativeFiles.filter((entry) => entry !== file),
+											)
+										}
+									>
+										Remove file
+									</Button>
+								</div>
+							) : null}
+							<label>
+								{file.required ? 'SKILL.md' : 'File content'}
+								<span className={file.required ? 'block' : 'block font-mono'}>
+									<Textarea
+										rows={5}
+										required={file.required}
+										value={file.content}
 										onChange={(event) =>
 											updateFiles(
 												skill,
 												skill.relativeFiles.with(fileIndex, {
 													...file,
-													path: event.currentTarget.value,
+													content: event.currentTarget.value,
 												}),
 											)
 										}
 									/>
-								</label>
-							) : null}
-							<label>
-								{file.required ? 'SKILL.md' : 'File content'}
-								<Textarea
-									required={file.required}
-									value={file.content}
-									onChange={(event) =>
-										updateFiles(
-											skill,
-											skill.relativeFiles.with(fileIndex, {
-												...file,
-												content: event.currentTarget.value,
-											}),
-										)
-									}
-								/>
+								</span>
 							</label>
-							{!file.required ? (
-								<Button
-									type="button"
-									size="sm"
-									variant="secondary"
-									onClick={() =>
-										updateFiles(
-											skill,
-											skill.relativeFiles.filter((entry) => entry !== file),
-										)
-									}
-								>
-									Remove file
-								</Button>
-							) : null}
 						</div>
 					))}
-					<Button
-						type="button"
-						size="sm"
-						variant="secondary"
-						onClick={() =>
-							updateFiles(skill, [
-								...skill.relativeFiles,
-								{ rowId: `new:${nextRow.current++}`, required: false, path: '', content: '' },
-							])
-						}
-					>
-						Add file
-					</Button>
-					<Button
-						type="button"
-						size="sm"
-						variant="secondary"
-						onClick={() => setSkills(skills.filter((entry) => entry !== skill))}
-					>
-						Remove skill
-					</Button>
+					<div className="flex flex-wrap items-center gap-2">
+						<Button
+							type="button"
+							size="sm"
+							variant="secondary"
+							onClick={() =>
+								updateFiles(skill, [
+									...skill.relativeFiles,
+									{ rowId: `new:${nextRow.current++}`, required: false, path: '', content: '' },
+								])
+							}
+						>
+							Add file
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="destructive-outline"
+							onClick={() => setSkills(skills.filter((entry) => entry !== skill))}
+						>
+							Remove skill
+						</Button>
+					</div>
 				</fieldset>
 			))}
 			{attempted && error ? <Alert variant="destructive">{error}</Alert> : null}
@@ -376,7 +359,10 @@ function SkillsProjections({
 							{row.machine}
 							<Badge>Rev {row.revision}</Badge>
 						</div>
-						<div className="flex min-w-0 flex-wrap items-center gap-2">{row.status}</div>
+						<div className="flex min-w-0 flex-wrap items-center gap-2">
+							<span className="text-xs text-muted-foreground">Written</span>
+							{row.status}
+						</div>
 						<div>{row.action}</div>
 					</li>
 				))}
