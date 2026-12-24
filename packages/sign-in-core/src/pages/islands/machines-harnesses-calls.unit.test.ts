@@ -60,6 +60,7 @@ it('authenticates both signed prompts against the enrolled Central key before di
 		...target,
 		kid,
 		method: 'setup_token',
+		authorizationUri: null,
 		algorithm: ONBOARDING_ENVELOPE_ALGORITHM_V2,
 	} as const;
 	const sealed = {
@@ -74,6 +75,7 @@ it('authenticates both signed prompts against the enrolled Central key before di
 	for (const challenge of [signed, sealed]) {
 		const input = { ...target, handoffKey, challenge };
 		const result = await verifyAndPrepareOnboardingChallenge(input);
+		expect(result).not.toHaveProperty('authorizationUri');
 		expect(result).toMatchObject(
 			challenge === signed
 				? { kind: 'awaitingDeviceCode', userCode: 'DEV-CODE', expiresInMs: 1000 }
@@ -129,6 +131,51 @@ it('authenticates both signed prompts against the enrolled Central key before di
 		envelope: { algorithm: context.algorithm, ceremonyId: target.ceremonyId },
 	});
 });
+it.each(['https://Sign-In.example:443/auth?state=%2f', 'http://example.test/auth'])(
+	'checks the signed paste address before displaying %s',
+	async (authorizationUri): Promise<void> => {
+		const machine = ml_dsa65.keygen();
+		const kem = ml_kem768.keygen();
+		const kid = await deriveMachineSigningKid(machine.publicKey, crypto.subtle);
+		const context = {
+			...target,
+			kid,
+			method: 'browser_code_paste',
+			authorizationUri,
+			algorithm: ONBOARDING_ENVELOPE_ALGORITHM_V2,
+		} as const;
+		const result = await verifyAndPrepareOnboardingChallenge({
+			...target,
+			method: 'browserCodePaste',
+			handoffKey: {
+				kid,
+				enrollmentId: target.enrollmentId,
+				mlDsa65PublicKeyB64: b64(machine.publicKey),
+			},
+			challenge: {
+				...context,
+				kind: 'sealedMachineHandoff',
+				method: 'browserCodePaste',
+				ephemeralMlKem768EkB64: b64(kem.publicKey),
+				mlDsa65SignatureB64: b64(
+					ml_dsa65.sign(buildChallengeTranscriptV2(context, kem.publicKey), machine.secretKey),
+				),
+			},
+		});
+		if (authorizationUri.startsWith('http:'))
+			expect(result).toEqual({
+				kind: 'failed',
+				message: 'The sign-in address from this Mac could not be verified. Start onboarding again.',
+			});
+		else
+			expect(result).toMatchObject({
+				kind: 'awaitingSecretInput',
+				method: 'browserCodePaste',
+				authorizationUri,
+			});
+	},
+);
+
 it('loads all pages and retries only the requested policy field with the same operation after confirmation', async (): Promise<void> => {
 	const cursor = {
 		machineId: organizationId,

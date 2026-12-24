@@ -241,6 +241,26 @@ const page = z.strictObject({
 });
 const pagination = { operationId: id, after: cursor.nullable(), limit };
 
+export function isValidHandoffAuthorizationUri(
+	handoffMethod: OnboardingMethodWire,
+	uri: string | null,
+): boolean {
+	if (handoffMethod !== 'browserCodePaste')
+		return (handoffMethod === 'setupToken' || handoffMethod === 'nativeApiKey') && uri === null;
+	if (
+		typeof uri !== 'string' ||
+		uri.length > 4096 ||
+		!uri.startsWith('https://') ||
+		uri.includes('#') ||
+		/[^!-~]/u.test(uri)
+	)
+		return false;
+	const address = URL.parse(uri);
+	return (
+		address !== null && address.host !== '' && address.username === '' && address.password === ''
+	);
+}
+
 const signedFields = {
 	ceremonyId: id,
 	machineId: id,
@@ -250,13 +270,16 @@ const signedFields = {
 	mlDsa65SignatureB64: base64(3309),
 };
 const challenge = z.discriminatedUnion('kind', [
-	z.strictObject({
-		kind: z.literal('sealedMachineHandoff'),
-		...signedFields,
-		method,
-		algorithm,
-		ephemeralMlKem768EkB64: base64(1184),
-	}),
+	z
+		.strictObject({
+			kind: z.literal('sealedMachineHandoff'),
+			...signedFields,
+			method,
+			authorizationUri: z.string().nullable(),
+			algorithm,
+			ephemeralMlKem768EkB64: base64(1184),
+		})
+		.refine((value) => isValidHandoffAuthorizationUri(value.method, value.authorizationUri)),
 	z.strictObject({
 		kind: z.literal('signedDeviceCode'),
 		...signedFields,

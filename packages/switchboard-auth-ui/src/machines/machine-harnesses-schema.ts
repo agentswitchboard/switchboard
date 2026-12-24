@@ -159,9 +159,11 @@ export type OnboardingCeremonyState =
 	| (ChallengeFields & { kind: 'awaitingDeviceCode'; userCode: string; verificationUri: string })
 	| (ChallengeFields & {
 			kind: 'awaitingSecretInput';
-			method: Exclude<OnboardingMethod, 'deviceCode'>;
 			algorithm: string;
-	  })
+	  } & (
+				| { method: 'browserCodePaste'; authorizationUri: string }
+				| { method: 'setupToken' | 'nativeApiKey' }
+			))
 	| { kind: 'sealing' }
 	| { kind: 'submitting' }
 	| { kind: 'completed'; profileLabel: string; harness: AccountHarnessKind }

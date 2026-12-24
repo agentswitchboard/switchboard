@@ -159,6 +159,57 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 	}
 });
 
+it('wraps a long host at 390 px without printing the sign-in address', async (): Promise<void> => {
+	await page.viewport(390, 844);
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	const host = ['a'.repeat(60), 'b'.repeat(60), 'c'.repeat(60), 'example.test'].join('.');
+	const authorizationUri = `https://${host}/authorize?state=`.padEnd(2000, 'x');
+	try {
+		root.render(
+			createElement(OnboardHarnessDrawer, {
+				machineId: 'mac',
+				enrollmentId: 'enrollment',
+				machineLabel: 'Lab Mac',
+				open: true,
+				onOpenChange: vi.fn(),
+				onCancelCeremony: vi.fn(),
+				onBeginCeremony: vi.fn(),
+				onSubmitSecret: vi.fn(),
+				ceremony: {
+					kind: 'awaitingSecretInput',
+					ceremonyId: 'paste',
+					method: 'browserCodePaste',
+					authorizationUri,
+					kid: 'key',
+					algorithm: 'PQ',
+					expiresInMs: 60000,
+				},
+			}),
+		);
+		const link = page.getByRole('link', { name: 'Open sign-in page' });
+		await expect.element(link).toBeVisible();
+		expect(link.element().getAttribute('href')).toBe(authorizationUri);
+		const caption = page.getByText(`Opens ${host}`, { exact: true });
+		await expect.element(caption).toBeVisible();
+		const drawer = page.getByRole('dialog').element();
+		expect(drawer.textContent).not.toContain(authorizationUri);
+		expect(drawer.textContent).not.toContain('/authorize?state=');
+		for (
+			let element: Element | null = caption.element();
+			element;
+			element = element.parentElement
+		) {
+			expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+		}
+		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+	} finally {
+		root.unmount();
+		container.remove();
+		await page.viewport(1280, 800);
+	}
+});
+
 it('clears the password synchronously before dispatch, even when the host leaves the drawer open', async (): Promise<void> => {
 	const container = document.body.appendChild(document.createElement('div'));
 	const root = createRoot(container);

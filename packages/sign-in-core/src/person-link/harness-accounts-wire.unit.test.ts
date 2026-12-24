@@ -95,6 +95,7 @@ const examples = {
 					kind: 'sealedMachineHandoff',
 					algorithm,
 					ephemeralMlKem768EkB64: encoded(1184),
+					authorizationUri: null,
 					method: 'setupToken',
 				},
 			},
@@ -457,6 +458,55 @@ it('requires a 1952-byte ML-DSA public key with canonical padding bits', (): voi
 	expect(schema.parse(pageWithSigningKey(publicKey))).toEqual(pageWithSigningKey(publicKey));
 	for (const invalid of [padded, encoded(1951), encoded(1953)])
 		expect(schema.safeParse(pageWithSigningKey(invalid)).success).toBe(false);
+});
+
+it('preserves the exact browser address and enforces the signed method and URI rules', (): void => {
+	const reply = examples.machineOnboarding[0][1];
+	const schema = calls.machineOnboarding.answer;
+	const { authorizationUri: setupUri, ...withoutAddress } = reply.challenge;
+	expect(setupUri).toBeNull();
+	expect(schema.safeParse({ ...reply, challenge: withoutAddress }).success).toBe(false);
+	const query = 'https://Sign-In.example:443/authorize?state=%2f&code_challenge=abc';
+	const prefix = 'https://example.test/';
+	for (const authorizationUri of [query, prefix.padEnd(4096, 'a')]) {
+		const answer = {
+			...reply,
+			challenge: { ...withoutAddress, method: 'browserCodePaste', authorizationUri },
+		};
+		expect(schema.parse(answer)).toEqual(answer);
+	}
+	for (const authorizationUri of [
+		null,
+		'',
+		'http://example.test',
+		'HTTPS://example.test',
+		'https://?query',
+		'https://user@example.test',
+		'https://:password@example.test',
+		'https://example.test/#fragment',
+		'https://example.test/#',
+		'https://example.test/a b',
+		'https://example.test/a\tb',
+		'https://example.test/a\nb',
+		'https://example.test/é',
+		prefix.padEnd(4097, 'a'),
+	]) {
+		expect(
+			schema.safeParse({
+				...reply,
+				challenge: { ...withoutAddress, method: 'browserCodePaste', authorizationUri },
+			}).success,
+		).toBe(false);
+	}
+	for (const method of ['setupToken', 'nativeApiKey', 'deviceCode']) {
+		const challenge = { ...withoutAddress, method };
+		expect(
+			schema.safeParse({ ...reply, challenge: { ...challenge, authorizationUri: query } }).success,
+		).toBe(false);
+		expect(
+			schema.safeParse({ ...reply, challenge: { ...challenge, authorizationUri: null } }).success,
+		).toBe(method !== 'deviceCode');
+	}
 });
 
 it.each([

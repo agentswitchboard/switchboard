@@ -14,13 +14,14 @@ import {
 	encryptAeadV2,
 	sealOnboardingSecretForChallengeV2,
 	verifySignedDeviceCodeChallengeV2,
+	verifySealedHandoffChallenge,
 	type SealedMachineHandoffChallengeV2,
 	type SignedDeviceCodeChallengeV2,
 	type PqHandoffCryptoPorts,
 	type PqHandoffFailureReason,
 } from './pq-handoff-crypto';
 
-// Frozen Router vectors from f640192b3e3d, onboarding_handoff_test.rs,
+// Frozen Router vectors from 61ca0f6a2c73, onboarding_handoff_test.rs,
 // transcript_hkdf_and_aead_match_independent_v2_vector. Repeated base64 pairs are literal runs.
 const publicKeyVectorB64 = [
 	'N1hKbkJ5rs7hMO6okJBFNqz0VTJJkj1PDrpC3kBHLM4zSYRWEoCNDlBrBOT+F4Gxwqrg1hZmxVQB6Bx6l/qWgG/+G3IK',
@@ -54,15 +55,6 @@ const publicKeyVectorB64 = [
 	'b+ZNNwyIN7DLTVPsA8bPN2JX1MQ=',
 ].join('');
 
-const challengeVectorB64 = [
-	'c3dpdGNoYm9hcmQub25ib2FyZGluZy5jaGFsbGVuZ2UudjIAAgAAAC9NTC1LRU0tNzY4K01MLURTQS02NStIS0RGLVNI',
-	'QTUxMitBRVMtMjU2LUdDTS12MgAAACQwMThmMDAxMS0yMjMzLTc0NDQtODU1NS02Njc3ODg5OWFhYmIAAAAkMDE4ZjAw',
-	'MTEtMjIzMy03NDQ0LTg1NTUtNjY3Nzg4OTlhYWJjAAAABmNsYXVkZQAAAC9tbGRzYTY1LXNoYTUxMi0wMmVmYWI4OTU4',
-	'MWMwZTRhMGI5ODM5ZjJmNjdlNjQ5MAAAAAtzZXR1cF90b2tlbgAAAAgAAAGLz+VoAAAABKAR',
-	'ER'.repeat(788),
-	'EQ==',
-].join('');
-
 const deviceCodeVectorB64 = [
 	'c3dpdGNoYm9hcmQub25ib2FyZGluZy5kZXZpY2UtY29kZS52MgACAAAAJDAxOGYwMDExLTIyMzMtNzQ0NC04NTU1LTY2',
 	'Nzc4ODk5YWFiYgAAACQwMThmMDAxMS0yMjMzLTc0NDQtODU1NS02Njc3ODg5OWFhYmMAAAAGY2xhdWRlAAAAL21sZHNh',
@@ -77,16 +69,65 @@ const keyInfoVectorB64 = [
 	'Ii'.repeat(725),
 ].join('');
 
-const aadVectorB64 = [
-	'c3dpdGNoYm9hcmQub25ib2FyZGluZy5lbnZlbG9wZS1hYWQudjIAAgAAAC9NTC1LRU0tNzY4K01MLURTQS02NStIS0RG',
-	'LVNIQTUxMitBRVMtMjU2LUdDTS12MgAAACQwMThmMDAxMS0yMjMzLTc0NDQtODU1NS02Njc3ODg5OWFhYmIAAAAkMDE4',
-	'ZjAwMTEtMjIzMy03NDQ0LTg1NTUtNjY3Nzg4OTlhYWJjAAAABmNsYXVkZQAAAC9tbGRzYTY1LXNoYTUxMi0wMmVmYWI4',
-	'OTU4MWMwZTRhMGI5ODM5ZjJmNjdlNjQ5MAAAAAtzZXR1cF90b2tlbgAAAAgAAAGLz+VoAAAABKAR',
-	'ER'.repeat(788),
-	'EQAABEAi',
-	'Ii'.repeat(724),
-	'Ig==',
-].join('');
+const setupVector = {
+	method: 'setup_token',
+	authorizationUri: null,
+	transcriptBytes: 1448,
+	transcript: [
+		'c3dpdGNoYm9hcmQub25ib2FyZGluZy5jaGFsbGVuZ2UudjIAAgAAAC9NTC1LRU0tNzY4K01MLURTQS02NStIS0RGLVNIQTUx',
+		'MitBRVMtMjU2LUdDTS12MgAAACQwMThmMDAxMS0yMjMzLTc0NDQtODU1NS02Njc3ODg5OWFhYmIAAAAkMDE4ZjAwMTEtMjIz',
+		'My03NDQ0LTg1NTUtNjY3Nzg4OTlhYWJjAAAABmNsYXVkZQAAAC9tbGRzYTY1LXNoYTUxMi0wMmVmYWI4OTU4MWMwZTRhMGI5',
+		'ODM5ZjJmNjdlNjQ5MAAAAAtzZXR1cF90b2tlbgAAAAAAAAAIAAABi8/laAAAAASg',
+		'ER'.repeat(789),
+		'E=',
+	].join(''),
+	salt: 'u4kA/cVhglb7ruKWQW6JtKSK+kzq0rWutYfWnrpiyVbm5lMJY986oKQhBdAhOfrt/7aMTpQFRctgkDj7qG8+qw==',
+	aadBytes: 2543,
+	aad: [
+		'c3dpdGNoYm9hcmQub25ib2FyZGluZy5lbnZlbG9wZS1hYWQudjIAAgAAAC9NTC1LRU0tNzY4K01MLURTQS02NStIS0RGLVNI',
+		'QTUxMitBRVMtMjU2LUdDTS12MgAAACQwMThmMDAxMS0yMjMzLTc0NDQtODU1NS02Njc3ODg5OWFhYmIAAAAkMDE4ZjAwMTEt',
+		'MjIzMy03NDQ0LTg1NTUtNjY3Nzg4OTlhYWJjAAAABmNsYXVkZQAAAC9tbGRzYTY1LXNoYTUxMi0wMmVmYWI4OTU4MWMwZTRh',
+		'MGI5ODM5ZjJmNjdlNjQ5MAAAAAtzZXR1cF90b2tlbgAAAAAAAAAIAAABi8/laAAAAASg',
+		'ER'.repeat(789),
+		'EAAARA',
+		'Ii'.repeat(725),
+		'I=',
+	].join(''),
+	key: 'xqpbQMxFCbvp9KgRkL4BfrFRb0yDa5vTdGyUxMWS2EA=',
+	sealed: 'PvbDiZxVPxw7dgUwArxDWi8YUpjP6Q==',
+} as const;
+const pasteVector = {
+	method: 'browser_code_paste',
+	authorizationUri:
+		'https://sign-in.example/oauth/authorize?response_type=code&code_challenge=dmVjdG9y&code_challenge_method=S256&state=vector',
+	transcriptBytes: 1577,
+	transcript: [
+		'c3dpdGNoYm9hcmQub25ib2FyZGluZy5jaGFsbGVuZ2UudjIAAgAAAC9NTC1LRU0tNzY4K01MLURTQS02NStIS0RGLVNIQTUx',
+		'MitBRVMtMjU2LUdDTS12MgAAACQwMThmMDAxMS0yMjMzLTc0NDQtODU1NS02Njc3ODg5OWFhYmIAAAAkMDE4ZjAwMTEtMjIz',
+		'My03NDQ0LTg1NTUtNjY3Nzg4OTlhYWJjAAAABmNsYXVkZQAAAC9tbGRzYTY1LXNoYTUxMi0wMmVmYWI4OTU4MWMwZTRhMGI5',
+		'ODM5ZjJmNjdlNjQ5MAAAABJicm93c2VyX2NvZGVfcGFzdGUAAAB6aHR0cHM6Ly9zaWduLWluLmV4YW1wbGUvb2F1dGgvYXV0',
+		'aG9yaXplP3Jlc3BvbnNlX3R5cGU9Y29kZSZjb2RlX2NoYWxsZW5nZT1kbVZqZEc5eSZjb2RlX2NoYWxsZW5nZV9tZXRob2Q9',
+		'UzI1NiZzdGF0ZT12ZWN0b3IAAAAIAAABi8/laAAAAASg',
+		'ER'.repeat(789),
+		'E=',
+	].join(''),
+	salt: 'P90u0hS5pswWsKJEvSJeV6nKMYxcYgIlmBITomKT2kvFcge+6DwuOvJn4zxp4tZDNYyAl3Oh7Uy90onHPBwZNw==',
+	aadBytes: 2672,
+	aad: [
+		'c3dpdGNoYm9hcmQub25ib2FyZGluZy5lbnZlbG9wZS1hYWQudjIAAgAAAC9NTC1LRU0tNzY4K01MLURTQS02NStIS0RGLVNI',
+		'QTUxMitBRVMtMjU2LUdDTS12MgAAACQwMThmMDAxMS0yMjMzLTc0NDQtODU1NS02Njc3ODg5OWFhYmIAAAAkMDE4ZjAwMTEt',
+		'MjIzMy03NDQ0LTg1NTUtNjY3Nzg4OTlhYWJjAAAABmNsYXVkZQAAAC9tbGRzYTY1LXNoYTUxMi0wMmVmYWI4OTU4MWMwZTRh',
+		'MGI5ODM5ZjJmNjdlNjQ5MAAAABJicm93c2VyX2NvZGVfcGFzdGUAAAB6aHR0cHM6Ly9zaWduLWluLmV4YW1wbGUvb2F1dGgv',
+		'YXV0aG9yaXplP3Jlc3BvbnNlX3R5cGU9Y29kZSZjb2RlX2NoYWxsZW5nZT1kbVZqZEc5eSZjb2RlX2NoYWxsZW5nZV9tZXRo',
+		'b2Q9UzI1NiZzdGF0ZT12ZWN0b3IAAAAIAAABi8/laAAAAASg',
+		'ER'.repeat(789),
+		'EAAARA',
+		'Ii'.repeat(725),
+		'I=',
+	].join(''),
+	key: 'mP8L8Lu9NS+0hrBvESLKj2zl5lXsxuEMSQ5iV/GvsZg=',
+	sealed: 'aLCDkOzcUtZTVP+CTuKEASbXyc9JMw==',
+} as const;
 
 const subtle = globalThis.crypto.subtle;
 const utf8 = new TextEncoder();
@@ -100,6 +141,7 @@ const identity = {
 const handoff = {
 	...identity,
 	method: 'setup_token',
+	authorizationUri: null,
 	algorithm: 'ML-KEM-768+ML-DSA-65+HKDF-SHA512+AES-256-GCM-v2',
 } as const;
 const device = {
@@ -131,38 +173,49 @@ it('matches the frozen ML-DSA-65 public key and machine signing identifier', asy
 	expect(base64(machine.publicKey)).toBe(publicKeyVectorB64);
 	expect(await deriveMachineSigningKid(machine.publicKey, subtle)).toBe(identity.kid);
 });
-it('matches every Rust v2 transcript byte, HKDF salt, key and authenticated ciphertext', async (): Promise<void> => {
-	const challengeTranscript = buildChallengeTranscriptV2(handoff, vectorEk);
+it('matches the unchanged Rust device code transcript', (): void => {
 	const deviceCode = buildDeviceCodeTranscriptV2(device);
-	const keyInfo = buildAeadKeyInfoV2(handoff, vectorCiphertext);
-	const aad = buildEnvelopeAadV2(handoff, vectorEk, vectorCiphertext);
-	expect(challengeTranscript).toHaveLength(1444);
-	expect(base64(challengeTranscript)).toBe(challengeVectorB64);
 	expect(deviceCode).toHaveLength(239);
 	expect(base64(deviceCode)).toBe(deviceCodeVectorB64);
-	expect(keyInfo).toHaveLength(1269);
-	expect(base64(keyInfo)).toBe(keyInfoVectorB64);
-	expect(aad).toHaveLength(2539);
-	expect(base64(aad)).toBe(aadVectorB64);
-	expect(base64(new Uint8Array(await subtle.digest('SHA-512', challengeTranscript)))).toBe(
-		'rWeEmCz0B0cq3YE2Oto89gricO4AmXbWCeX72DrGlF2pECjq+koVVMgD3iwcPNY3VtDkv6JlHyuEjWCXSgxrTw==',
-	);
-	const keyBytes = await deriveAeadKeyBytesV2({
-		subtle,
-		sharedSecret: new Uint8Array(32).fill(51),
-		challengeTranscript,
-		keyInfo,
-	});
-	expect(base64(keyBytes)).toBe('wQYCqH7D1QPszhim2cuUD9oIozFUfdXus9kmIHer+cU=');
-	const ciphertext = await encryptAeadV2({
-		subtle,
-		keyBytes,
-		nonce: new Uint8Array(12).fill(68),
-		aad,
-		plaintext: utf8.encode('vector'),
-	});
-	expect(base64(ciphertext)).toBe('5SoSJ966sBEYcPxeINUEjTU2gFnBuA==');
 });
+
+it.each([setupVector, pasteVector])(
+	'matches the Rust v2 transcript, HKDF, AAD and ciphertext for $method',
+	async (vector): Promise<void> => {
+		const context = {
+			...handoff,
+			method: vector.method,
+			authorizationUri: vector.authorizationUri,
+		};
+		const challengeTranscript = buildChallengeTranscriptV2(context, vectorEk);
+		const keyInfo = buildAeadKeyInfoV2(context, vectorCiphertext);
+		const aad = buildEnvelopeAadV2(context, vectorEk, vectorCiphertext);
+		expect(challengeTranscript).toHaveLength(vector.transcriptBytes);
+		expect(base64(challengeTranscript)).toBe(vector.transcript);
+		expect(keyInfo).toHaveLength(1269);
+		expect(base64(keyInfo)).toBe(keyInfoVectorB64);
+		expect(aad).toHaveLength(vector.aadBytes);
+		expect(base64(aad)).toBe(vector.aad);
+		expect(base64(new Uint8Array(await subtle.digest('SHA-512', challengeTranscript)))).toBe(
+			vector.salt,
+		);
+		const keyBytes = await deriveAeadKeyBytesV2({
+			subtle,
+			sharedSecret: new Uint8Array(32).fill(51),
+			challengeTranscript,
+			keyInfo,
+		});
+		expect(base64(keyBytes)).toBe(vector.key);
+		const ciphertext = await encryptAeadV2({
+			subtle,
+			keyBytes,
+			nonce: new Uint8Array(12).fill(68),
+			aad,
+			plaintext: utf8.encode('vector'),
+		});
+		expect(base64(ciphertext)).toBe(vector.sealed);
+	},
+);
 
 function signedChallenge(
 	ek: Uint8Array,
@@ -203,7 +256,7 @@ it('seals the Rust vector through the public port and wipes the shared secret', 
 			algorithm: handoff.algorithm,
 			kemCiphertextB64: base64(vectorCiphertext),
 			nonceB64: 'RERERERERERERERE',
-			aeadCiphertextB64: '5SoSJ966sBEYcPxeINUEjTU2gFnBuA==',
+			aeadCiphertextB64: setupVector.sealed,
 		},
 	});
 	expect(sharedSecret).toEqual(new Uint8Array(32));
@@ -211,7 +264,7 @@ it('seals the Rust vector through the public port and wipes the shared secret', 
 
 it('matches native Web Crypto HKDF-SHA512 where the host supports the info length', async (): Promise<void> => {
 	const sharedSecret = new Uint8Array(32).fill(51);
-	const challengeTranscript = decode(challengeVectorB64);
+	const challengeTranscript = decode(setupVector.transcript);
 	const keyInfo = utf8.encode('short info for native HKDF comparison');
 	const ikm = await subtle.importKey('raw', sharedSecret, 'HKDF', false, ['deriveBits']);
 	const native = await subtle.deriveBits(
@@ -352,6 +405,7 @@ it.each([
 	[{ ephemeralMlKem768EkB64: base64(new Uint8Array(1184)) }, 'invalid-signature'],
 	[{ ephemeralMlKem768EkB64: 'AQ==' }, 'invalid-key'],
 	[{ method: 'native_api_key' }, 'invalid-signature'],
+	[{ authorizationUri: 'https://example.test/' }, 'invalid-challenge'],
 	[{ expiresAtMs: identity.expiresAtMs + 1 }, 'invalid-signature'],
 	[{ expiresAtMs: 0 }, 'invalid-timestamp'],
 	[{ mlDsa65SignatureB64: corruptSignature }, 'invalid-signature'],
@@ -372,6 +426,32 @@ it.each([
 		expect(encapsulate).not.toHaveBeenCalled();
 	},
 );
+it('authenticates the exact browser sign-in address before sealing', async (): Promise<void> => {
+	const context = {
+		...handoff,
+		method: 'browser_code_paste',
+		authorizationUri: 'https://Sign-In.example:443/auth?state=%2f',
+	} as const;
+	const challenge = {
+		...context,
+		ephemeralMlKem768EkB64: base64(vectorEk),
+		mlDsa65SignatureB64: base64(
+			ml_dsa65.sign(buildChallengeTranscriptV2(context, vectorEk), machine.secretKey),
+		),
+	};
+	const verify = (
+		authorizationUri: string | null,
+	): ReturnType<typeof verifySealedHandoffChallenge> =>
+		verifySealedHandoffChallenge({ ...expected, challenge: { ...challenge, authorizationUri } });
+	expect(await verify(context.authorizationUri)).toEqual({ ok: true, kid: identity.kid });
+	const invalidSignature = { ok: false, reason: 'invalid-signature' };
+	expect(await verify('https://other.example/auth?state=%2f')).toEqual(invalidSignature);
+	expect(await verify('https://sign-in.example/auth?state=%2f')).toEqual(invalidSignature);
+	const invalidChallenge = { ok: false, reason: 'invalid-challenge' };
+	expect(await verify(null)).toEqual(invalidChallenge);
+	expect(await verify('')).toEqual(invalidChallenge);
+});
+
 it('rejects a foreign signature even when the claimed kid matches the pin', async (): Promise<void> => {
 	const challenge = signedChallenge(vectorEk, ml_dsa65.keygen().secretKey);
 	expect(

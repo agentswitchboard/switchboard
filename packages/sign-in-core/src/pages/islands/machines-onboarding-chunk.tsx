@@ -9,6 +9,7 @@ import type {
 } from '@agent-collaboration/switchboard-auth-ui/machines';
 import { useState, useRef, useSyncExternalStore, useCallback, type ReactElement } from 'react';
 
+import { isValidHandoffAuthorizationUri } from '#sign-in-core/person-link/harness-accounts-wire';
 import type {
 	MachineHandoffPublicKeyWire,
 	MachineOnboardingRefusal,
@@ -114,21 +115,27 @@ export async function verifyAndPrepareOnboardingChallenge(input: {
 			expiresInMs,
 		};
 	}
-	if (challenge.method === 'deviceCode' || (input.method && input.method !== challenge.method))
+	const { method, authorizationUri } = challenge;
+	const invalidAddress =
+		'The sign-in address from this Mac could not be verified. Start onboarding again.';
+	if (!isValidHandoffAuthorizationUri(method, authorizationUri)) return failure(invalidAddress);
+	if (method === 'deviceCode' || (input.method && input.method !== method))
 		return failure(invalidKey);
 	const result = await verifySealedHandoffChallenge({
 		...expected,
 		challenge: cryptoChallenge(challenge),
 	});
 	if (!result.ok) return failure(invalidKey);
-	return {
+	const prompt = {
 		kind: 'awaitingSecretInput',
 		ceremonyId,
 		kid: result.kid,
-		method: challenge.method,
 		algorithm: challenge.algorithm,
 		expiresInMs,
-	};
+	} as const;
+	if (method !== 'browserCodePaste') return { ...prompt, method };
+	if (authorizationUri === null) return failure(invalidAddress);
+	return { ...prompt, method, authorizationUri };
 }
 
 interface DrawerProps extends OpenOnboardHarnessInput {

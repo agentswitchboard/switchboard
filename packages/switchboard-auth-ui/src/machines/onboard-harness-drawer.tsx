@@ -1,5 +1,5 @@
 import { Alert } from '@agent-collaboration/switchboard-ui/ui/alert';
-import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Button, buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Select } from '@agent-collaboration/switchboard-ui/ui/select';
 import {
@@ -221,6 +221,22 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					}}
 				>
 					<Alert variant="info">{`Sealed end-to-end in your browser for ${machineLabel}. Switchboard Central never sees this secret.`}</Alert>
+					{ceremony.method === 'browserCodePaste' && !expired ? (
+						<>
+							<p>Sign in on the page below, then paste the code it gives you.</p>
+							<a
+								className={buttonVariants({ variant: 'secondary' })}
+								href={ceremony.authorizationUri}
+								target="_blank"
+								rel="noopener noreferrer"
+							>
+								Open sign-in page
+							</a>
+							<p className="text-xs text-muted-foreground wrap-anywhere">
+								Opens {new URL(ceremony.authorizationUri).host}
+							</p>
+						</>
+					) : null}
 					{expiry}
 					<label className="flex flex-col gap-1.5">
 						{secretLabels[ceremony.method]}

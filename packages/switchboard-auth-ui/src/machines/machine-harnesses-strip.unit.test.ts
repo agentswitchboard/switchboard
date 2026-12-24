@@ -525,7 +525,6 @@ it('allows harness changes independently of organization administration only on 
 	expect(floor().matches(':disabled')).toBe(true);
 });
 it.each([
-	['browserCodePaste', 'Browser authorization code'],
 	['setupToken', 'Setup token'],
 	['nativeApiKey', 'API key'],
 ] as const)('names the credential needed for %s', (method, label): void => {
@@ -543,6 +542,40 @@ it.each([
 		}),
 	);
 	expect(screen.getByLabelText(label).getAttribute('type')).toBe('password');
+	expect(screen.queryByRole('link')).toBeNull();
+});
+
+it('shows the signed link and its host only while the browser code is current', (): void => {
+	const authorizationUri = 'https://Sign-In.example:443/auth?state=%2f';
+	const ceremony = {
+		kind: 'awaitingSecretInput',
+		method: 'browserCodePaste',
+		authorizationUri,
+		ceremonyId: 'handoff',
+		kid: 'key',
+		algorithm: 'PQ',
+		expiresInMs: 60000,
+	} satisfies OnboardingCeremonyState;
+	const { rerender } = render(createElement(OnboardHarnessDrawer, { ...drawer, ceremony }));
+	const instruction = 'Sign in on the page below, then paste the code it gives you.';
+	expect(screen.getByText(instruction)).toBeTruthy();
+	const link = screen.getByRole('link', { name: 'Open sign-in page' });
+	expect(link.getAttribute('href')).toBe(authorizationUri);
+	expect(link.getAttribute('target')).toBe('_blank');
+	expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+	expect(screen.getByText('Opens sign-in.example')).toBeTruthy();
+	expect(screen.getByLabelText('Browser authorization code').getAttribute('type')).toBe('password');
+	rerender(
+		createElement(OnboardHarnessDrawer, { ...drawer, ceremony: { ...ceremony, expiresInMs: 0 } }),
+	);
+	expect(screen.getByText('Challenge expired')).toBeTruthy();
+	expect(screen.queryByRole('link')).toBeNull();
+	expect(screen.queryByText(instruction)).toBeNull();
+	expect(screen.queryByText('Opens sign-in.example')).toBeNull();
+	expect(screen.getByLabelText('Browser authorization code').matches(':disabled')).toBe(true);
+	expect(screen.getByRole('button', { name: 'Seal & send to Mac' }).matches(':disabled')).toBe(
+		true,
+	);
 });
 
 it('calls the pool exhausted only during an explicit exhaustion episode', (): void => {

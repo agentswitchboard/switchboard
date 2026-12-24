@@ -39,6 +39,7 @@ interface ChallengeIdentity {
 }
 interface HandoffContext extends ChallengeIdentity {
 	readonly method: PqOnboardingMethodTag;
+	readonly authorizationUri: string | null;
 	readonly algorithm: string;
 }
 export interface SealedMachineHandoffChallengeV2 extends HandoffContext {
@@ -189,6 +190,7 @@ function handoffFields(context: HandoffContext, ek: Uint8Array): readonly Uint8A
 		...bindingFields(context),
 		utf8.encode(context.kid),
 		utf8.encode(context.method),
+		utf8.encode(context.authorizationUri ?? ''),
 		encodeInt64Be(context.expiresAtMs),
 		ek,
 	];
@@ -419,7 +421,12 @@ async function authenticateHandoff(input: Omit<SealSecretInput, 'secret'>): Prom
 		return refuse('unsupported-algorithm');
 	const invalid = validateBinding(input, challenge);
 	if (invalid) return invalid;
-	if (!methodTags.includes(challenge.method)) return refuse('invalid-challenge');
+	if (!methodTags.includes(challenge.method) || challenge.method === 'device_code')
+		return refuse('invalid-challenge');
+	if (challenge.method === 'browser_code_paste') {
+		if (challenge.authorizationUri === null || !validText(challenge.authorizationUri))
+			return refuse('invalid-challenge');
+	} else if (challenge.authorizationUri !== null) return refuse('invalid-challenge');
 	const ek = decodeFixed(challenge.ephemeralMlKem768EkB64, ML_KEM_768_ENCAPSULATION_KEY_BYTES);
 	if (!ek) return refuse('invalid-key');
 	const challengeTranscript = buildChallengeTranscriptV2(challenge, ek);
