@@ -13,13 +13,13 @@ import {
 } from './agent-surface/use-agent-location';
 import { usePublishedValue } from './island-subscriptions';
 import { SignedInAppShell } from './live-switchboard-shell';
-import { clearInMemoryHandoffKeyPinsForTests } from './machine-handoff-key-pin';
 import { renderMachinesIsland } from './machines-island';
 import {
 	scriptedCentral as scriptLink,
 	organizationId,
 	firstOperationId,
-	workspaceEntry,
+	machineInventoryFixture,
+	onboardingCentral,
 	element,
 	type ScriptedCentral,
 } from './organization-admin-test-harness';
@@ -45,28 +45,7 @@ function scriptedCentral(options: Parameters<typeof scriptLink>[0]): ScriptedCen
 				: options.reply(request),
 	});
 }
-const machineId = '019a3dce-2000-7000-8000-0000000000bb';
-const workspaceId = '019a3dce-2000-7000-8000-0000000000cc';
-const machine = {
-	machineId,
-	enrollmentId: firstOperationId,
-	enrollmentGeneration: 1,
-	label: 'Studio',
-	state: 'active',
-	presence: { kind: 'unknown' },
-	allowedWorkspaces: [],
-	createdAtMillis: 1,
-	updatedAtMillis: 2,
-};
-const other = {
-	...machine,
-	label: 'Laptop',
-	machineId: '019a3dce-2000-7000-8000-0000000000dd',
-	enrollmentId: '019a3dce-2000-7000-8000-0000000000ee',
-};
-const catalog = { workspaces: [workspaceEntry(workspaceId, 'Design')], next: null };
-const first = { machines: [machine], next: machineId };
-const second = { machines: [{ ...machine, label: 'Duplicate' }, other], next: null };
+const { machineId, workspaceId, machine, other, catalog, first, second } = machineInventoryFixture;
 
 let readLocation: () => PublishedAgentLocation | null = () => null;
 function captureLocation(read: () => PublishedAgentLocation | null): void {
@@ -82,10 +61,6 @@ afterEach(async () => {
 	await act(async () => root?.unmount());
 	root = undefined;
 	for (const store of stores.splice(0)) store.close();
-	clearInMemoryHandoffKeyPinsForTests();
-	window.localStorage.removeItem(
-		`switchboard.handoff-key-pin.v1:${organizationId}:${machineId}:${firstOperationId}`,
-	);
 	notifyManager.setScheduler(defaultScheduler);
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
@@ -533,76 +508,26 @@ it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }
 	},
 );
 
-function harnessSnapshot(keyByte = 'A'): unknown {
-	return {
-		machineId,
-		enrollmentId: firstOperationId,
-		routerRunId: organizationId,
-		scopeKey: 'personal:' + organizationId,
-		harness: 'codex',
-		snapshotRevision: '1',
-		observedAtMs: 1,
-		handoffKey: {
-			kid: 'mldsa65-sha512-' + keyByte.toLowerCase().repeat(32),
-			enrollmentId: firstOperationId,
-			mlDsa65PublicKeyB64: btoa(keyByte.repeat(1952)),
-		},
-		profiles: [],
-		exhaustion: {
-			exhaustionEpisodeStateTag: 'available',
-			earliestResetAtMs: null,
-			timeUntilEarliestResetMs: null,
-			usableCount: 0,
-			blockedCount: 0,
-			blockedWithCreditsCount: 0,
-			reasons: [],
-		},
-	};
+async function openOnboarding(): Promise<void> {
+	await click('Onboard harness');
+	await act(async () => {
+		await vi.dynamicImportSettled();
+	});
 }
 it.each(['owner', 'member'] as const)(
 	'loads onboarding on demand for an organization %s, polls and cancels without another status read',
 	async (role): Promise<void> => {
 		const ceremonyId = firstOperationId;
-		const central = scriptLink({
-			reply: ({ call, body }) => {
-				if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
-				if (call === 'listOrganizationMachines') return { kind: 'answer', body: first };
-				if (call === 'listMachineHarnessSnapshots')
-					return {
-						kind: 'answer',
-						body: { result: 'page', next: null, snapshots: [harnessSnapshot()] },
-					};
-				const ready = body.operation === 'readStatus';
-				return {
-					kind: 'answer',
-					body: {
-						result: 'status',
-						ceremonyId,
-						state: ready
-							? 'challengeReady'
-							: body.operation === 'cancel'
-								? 'cancelled'
-								: 'pendingChallenge',
-						challenge: ready ? { kind: 'localCliInstruction', commandHint: 'example login' } : null,
-						expiresAtMs: 4_000_000_000_000,
-						lastErrorCode: null,
-					},
-				};
-			},
-		});
+		const central = onboardingCentral();
 		await mount(central, organizationId, role);
 		if (role === 'member')
 			expect(
 				element('[data-machine-row] [data-sb-confirm-phase]', HTMLButtonElement).disabled,
 			).toBe(true);
 		expect(document.querySelector('[role="dialog"]')).toBeNull();
-		await click('Onboard harness');
-		await act(async () => {
-			await vi.dynamicImportSettled();
-		});
+		await openOnboarding();
 		const field = element('input[name="label"]', HTMLInputElement);
 		field.value = 'Build';
-		element('select[name="method"]', HTMLSelectElement).value = 'cloudVaultLease';
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		await click('Start onboarding');
 		expect(central.sent.at(-1)?.body).toEqual({
@@ -610,15 +535,17 @@ it.each(['owner', 'member'] as const)(
 			operationId: expect.any(String),
 			machineId,
 			harness: 'codex',
-			method: 'cloudVaultLease',
+			method: 'deviceCode',
 			profileLabel: 'Build',
 			targetProfileId: null,
 			expiresInSeconds: 300,
 		});
 		await act(async () => vi.advanceTimersByTimeAsync(500).then(() => undefined));
-		expect(document.body.textContent).toContain('example login');
+		expect(document.body.textContent).toContain('Requesting signed Mac');
 		expect(central.sent.at(-1)?.body).toEqual({ operation: 'readStatus', ceremonyId });
-		await click('Cancel');
+		await act(async () =>
+			element('[role="dialog"] button[data-slot="sheet-close"]', HTMLButtonElement).click(),
+		);
 		await act(async () => vi.advanceTimersByTimeAsync(2000).then(() => undefined));
 		expect(central.sent.at(-1)?.body).toEqual({
 			operation: 'cancel',
@@ -629,25 +556,12 @@ it.each(['owner', 'member'] as const)(
 	},
 );
 
-it('keeps a loaded drawer across a transient snapshot error and blocks the replacement key on refresh', async (): Promise<void> => {
+it('keeps a loaded drawer across a transient error and uses refreshed enrollment data without browser storage', async (): Promise<void> => {
+	const writes = vi.spyOn(Storage.prototype, 'setItem');
 	let response: 'A' | 'B' | 'offline' = 'A';
-	const central = scriptLink({
-		reply: ({ call }) => {
-			if (call === 'listOrganizationMachines') return { kind: 'answer', body: first };
-			if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
-			if (call !== 'listMachineHarnessSnapshots') throw new Error('Unexpected frame');
-			if (response === 'offline') return { kind: 'refuse', reason: { kind: 'centralFault' } };
-			return {
-				kind: 'answer',
-				body: { result: 'page', snapshots: [harnessSnapshot(response)], next: null },
-			};
-		},
-	});
+	const central = onboardingCentral(() => response);
 	await mount(central);
-	await click('Onboard harness');
-	await act(async () => {
-		await vi.dynamicImportSettled();
-	});
+	await openOnboarding();
 	const label = element('input[name="label"]', HTMLInputElement);
 	label.value = 'Keep this draft';
 	const client = stores.at(-1)?.queryClient;
@@ -666,28 +580,17 @@ it('keeps a loaded drawer across a transient snapshot error and blocks the repla
 	expect(label.value).toBe('Keep this draft');
 	response = 'B';
 	await refetch();
-	const alert = element('[data-handoff-key-changed]', HTMLElement);
-	expect(alert.textContent).toContain('mldsa65-sha512-' + 'a'.repeat(32));
-	expect(alert.textContent).toContain('mldsa65-sha512-' + 'b'.repeat(32));
-	expect(document.querySelector('[role="dialog"] input')).toBeNull();
+	expect(writes.mock.calls.flat().join(' ')).not.toContain('mldsa65-');
+	writes.mockRestore();
+	expect(element('input[name="label"]', HTMLInputElement).value).toBe('Keep this draft');
 	expect(central.sent.filter((request) => request.call === 'machineOnboarding')).toHaveLength(0);
 });
 
 it('blocks onboarding without a registered Mac signing key before begin', async (): Promise<void> => {
-	const central = scriptedCentral({
-		reply: ({ call }) => ({
-			kind: 'answer',
-			body: call === 'listOrganizationMachines' ? first : catalog,
-		}),
-	});
+	const central = onboardingCentral(() => null);
 	await mount(central);
-	await click('Onboard harness');
-	await act(async () => {
-		await vi.dynamicImportSettled();
-	});
-	expect(document.body.textContent).toContain(
-		'No verified signing key is registered for this Mac yet.',
-	);
+	await openOnboarding();
+	expect(document.body.textContent).toContain('No signing key is registered for this Mac yet.');
 	expect(document.querySelector('[role="dialog"] form')).toBeNull();
 	expect(central.sent.filter((request) => request.call === 'machineOnboarding')).toHaveLength(0);
 });

@@ -5,10 +5,6 @@ import { page } from 'vitest/browser';
 
 import { harnessAccountsCalls } from '#sign-in-core/person-link/harness-accounts-wire';
 
-import {
-	reconcileMachineHandoffKeyPin,
-	clearInMemoryHandoffKeyPinsForTests,
-} from './machine-handoff-key-pin';
 import { createOrganizationAdminLink } from './organization-admin-calls';
 import {
 	organizationId,
@@ -117,14 +113,10 @@ it('seals a setup token for the signing Mac and completes only after the submitt
 				machineLabel: 'Lab Mac',
 				enrollmentId: firstOperationId,
 				initialHarness: 'claude',
-				handoffKeyState: {
-					kind: 'pinned',
-					firstContact: true,
-					key: {
-						kid,
-						enrollmentId: firstOperationId,
-						mlDsa65PublicKeyB64: base64(signing.publicKey),
-					},
+				handoffKey: {
+					kid,
+					enrollmentId: firstOperationId,
+					mlDsa65PublicKeyB64: base64(signing.publicKey),
 				},
 				link,
 				readLink: link,
@@ -227,13 +219,6 @@ it.each(['swap', 'close'] as const)(
 		const ceremonyId = '019a3dce-2000-7000-8000-0000000000c2';
 		const enrollmentId = firstOperationId;
 		const expiresAtMs = 1_900_000_000_000;
-		const pinScope = {
-			organizationId,
-			machineId,
-			enrollmentId,
-			storage: null,
-			nowMs: expiresAtMs - 60000,
-		};
 		const signedPrompt = async (): Promise<{
 			key: import('#sign-in-core/person-link/person-link-calls').MachineHandoffPublicKeyWire;
 			challenge: import('#sign-in-core/person-link/person-link-calls').OnboardingChallengeWire;
@@ -264,9 +249,8 @@ it.each(['swap', 'close'] as const)(
 				},
 			};
 		};
-		clearInMemoryHandoffKeyPinsForTests();
 		const first = await signedPrompt();
-		let observed = first;
+		const observed = action === 'swap' ? await signedPrompt() : first;
 		const central = scriptedCentral({
 			reply: ({ body }) => ({
 				kind: 'answer',
@@ -285,10 +269,6 @@ it.each(['swap', 'close'] as const)(
 		const root = createRoot(container);
 		const onClose = vi.fn();
 		function show(): void {
-			const handoffKeyState = reconcileMachineHandoffKeyPin({
-				...pinScope,
-				observedKey: observed.key,
-			});
 			root.render(
 				createElement(MachinesOnboardingChunk, {
 					machineId,
@@ -298,8 +278,8 @@ it.each(['swap', 'close'] as const)(
 					link,
 					readLink: link,
 					nextId: central.ports.nextId,
-					now: () => pinScope.nowMs,
-					handoffKeyState,
+					now: () => expiresAtMs - 60000,
+					handoffKey: first.key,
 					onClose,
 					confirmSecondFactor: async () => true,
 					onCompleted: vi.fn(),
@@ -311,18 +291,12 @@ it.each(['swap', 'close'] as const)(
 			await page.getByLabelText('Profile label').fill('Build');
 			await page.getByLabelText('Method').selectOptions('setupToken');
 			await page.getByRole('button', { name: 'Start onboarding' }).click();
-			await expect.element(page.getByLabelText('Setup token', { exact: true })).toBeVisible();
 			if (action === 'swap') {
-				observed = await signedPrompt();
-				show();
-				await expect
-					.element(page.getByText('MachineHandoffKeyChanged', { exact: true }))
-					.toBeVisible();
-				await expect.element(page.getByText(first.key.kid, { exact: true })).toBeVisible();
-				await expect.element(page.getByText(observed.key.kid, { exact: true })).toBeVisible();
-				expect(document.querySelector('[role="dialog"] input,[role="dialog"] form')).toBeNull();
+				await expect.element(page.getByText(/signing key could not be verified/u)).toBeVisible();
+				expect(document.querySelector('input[type="password"]')).toBeNull();
 				expect(central.sent.map((call) => call.body.operation)).toEqual(['begin']);
 			} else {
+				await expect.element(page.getByLabelText('Setup token', { exact: true })).toBeVisible();
 				await page.getByRole('button', { name: 'Close', exact: true }).click();
 				await expect.poll(() => central.sent.length).toBe(2);
 				expect(central.sent[1]?.body).toEqual({
@@ -337,7 +311,6 @@ it.each(['swap', 'close'] as const)(
 			root.unmount();
 			container.remove();
 			link.close();
-			clearInMemoryHandoffKeyPinsForTests();
 		}
 	},
 );

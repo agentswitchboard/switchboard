@@ -46,8 +46,8 @@ import {
 	TableLoadingRows,
 	tableHeading,
 	type WorkspaceOverviewProps,
-} from './workspace-usage-credits-summary';
-export type { WorkspaceListItem } from './workspace-usage-credits-summary';
+} from './workspace-overview-section';
+export type { WorkspaceListItem } from './workspace-overview-section';
 import {
 	WorkspaceExtensionsPanel,
 	type WorkspaceExtensionsPanelProps,
@@ -403,7 +403,11 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					</TableHeader>
 					<TableBody>
 						{loading === true ? (
-							<TableLoadingRows label="Loading change records" cells={['md']} colSpan={5} />
+							<TableLoadingRows
+								label="Loading change records"
+								cells={{ change: 'md' }}
+								colSpan={5}
+							/>
 						) : auditRestricted || audit.length === 0 ? (
 							<TableRow data-change-records-restricted={auditRestricted ? '' : undefined}>
 								<TableCell colSpan={5} tone="muted">

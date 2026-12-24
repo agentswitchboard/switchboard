@@ -8,6 +8,7 @@ import { MachineHarnessesStrip } from './machine-harnesses-strip';
 import { OnboardHarnessDrawer, type OnboardHarnessDrawerProps } from './onboard-harness-drawer';
 
 it('carries the selected Mac into the drawer, copies a device code and cancels the exact challenge', async (): Promise<void> => {
+	await page.viewport(390, 844);
 	const container = document.body.appendChild(document.createElement('div'));
 	const root = createRoot(container);
 	const onOpenOnboardHarness = vi.fn();
@@ -32,6 +33,7 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 					...identity,
 					machineActive: true,
 					canManagePolicy: true,
+					workspaceNamesById: new Map([['lab', 'Research'.repeat(15)]]),
 					onOpenOnboardHarness,
 					snapshots: [
 						{
@@ -40,12 +42,51 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 							harness: 'grok',
 							observedAtMs: 0,
 							snapshotRevision: 'r',
-							profiles: [],
+							profiles: [
+								{
+									profileId: 'team',
+									principalSlotId: null,
+									principalState: 'authenticated',
+									label: 'Work',
+									harness: 'grok',
+									ownerPersonId: 'owner',
+									authMethod: 'apiKey',
+									extensionDiscoveries: [
+										{
+											workspaceId: 'lab',
+											bundleRevision: 7,
+											writtenState: 'projected',
+											discoveryStatus: 'partial',
+											expectedSkillNames: ['ready', 'missing'.repeat(9)],
+											discoveredSkillNames: ['ready'],
+											missingSkillNames: ['missing'.repeat(9)],
+											observedAtMs: 42,
+											errorCode: null,
+										},
+									],
+									adminStatus: 'enabled',
+									healthState: 'healthy',
+									runtimeState: 'ready',
+									creditPolicy: 'allow',
+									creditsSummary: { kind: 'none' },
+									creditsBlockedByPolicy: false,
+									weeklyQuotaFloorBps: null,
+									windows: [],
+									ineligibilityReason: null,
+									load: {
+										activeSessions: 0,
+										inFlightReservations: 0,
+										fiveMinLoadUnits: 0,
+										runRateBpsPerHour: null,
+										confidence: 'unknown',
+									},
+								},
+							],
 							exhaustion: {
 								exhaustionEpisodeState: 'available',
 								earliestResetAtMs: null,
 								timeUntilEarliestResetMs: null,
-								usableCount: 0,
+								usableCount: 1,
 								blockedCount: 0,
 								blockedWithCreditsCount: 0,
 								reasons: [],
@@ -55,22 +96,36 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 				}),
 			),
 		);
+		await expect.element(page.getByText('Written · Projected')).toBeVisible();
+		await expect.element(page.getByText('Discovered · Partial (1/2)')).toBeVisible();
+		await expect.element(page.getByText('Research'.repeat(15))).toBeVisible();
+		await expect.element(page.getByText('Missing: ' + 'missing'.repeat(9))).toBeVisible();
+		await document.fonts.ready;
+		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
 		await page.getByRole('button', { name: 'Onboard harness' }).click();
 		expect(onOpenOnboardHarness).toHaveBeenCalledExactlyOnceWith({
 			...identity,
-			initialHarness: 'grok',
 		});
 		flushSync(() =>
 			root.render(createElement(OnboardHarnessDrawer, { ...drawer, initialHarness: 'grok' })),
 		);
-		expect(container.ownerDocument.querySelector('select[name="credentialClass"]')).toBeNull();
+		const harness = page.getByRole('combobox', { name: 'Harness', exact: true });
+		expect(
+			Array.from(harness.element().querySelectorAll('option'), (option) => option.value),
+		).toEqual(['claude', 'codex', 'antigravity']);
+		await expect.element(harness).toHaveValue('codex');
+		await harness.selectOptions('claude');
+		await expect.element(page.getByLabelText('Method')).toHaveValue('setupToken');
+		await harness.selectOptions('antigravity');
+		await expect.element(page.getByLabelText('Method')).toHaveValue('browserCodePaste');
+		await harness.selectOptions('codex');
 		await page.getByLabelText('Profile label').fill('Build');
 		await page.getByRole('button', { name: 'Start onboarding' }).click();
 		expect(onBeginCeremony).toHaveBeenCalledExactlyOnceWith({
 			machineId: 'mac',
 			enrollmentId: 'enrollment',
 			label: 'Build',
-			harness: 'grok',
+			harness: 'codex',
 			method: 'deviceCode',
 		});
 		const verificationUri = 'https://example.test/verify';
@@ -96,39 +151,11 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 		expect(onCopyCode).toHaveBeenCalledExactlyOnceWith('ABCD');
 		await page.getByRole('button', { name: 'Cancel' }).click();
 		expect(onCancelCeremony).toHaveBeenCalledExactlyOnceWith('challenge');
-		flushSync(() =>
-			root.render(
-				createElement(OnboardHarnessDrawer, {
-					...drawer,
-					ceremony: {
-						kind: 'awaitingLocalCli',
-						ceremonyId: 'local',
-						commandHint: 'example login',
-						expiresInMs: 10000,
-					},
-				}),
-			),
-		);
-		await page.getByRole('button', { name: 'Copy command' }).click();
-		expect(onCopyCode).toHaveBeenLastCalledWith('example login');
-		flushSync(() =>
-			root.render(
-				createElement(OnboardHarnessDrawer, {
-					...drawer,
-					ceremony: {
-						kind: 'awaitingCloudVaultBind',
-						ceremonyId: 'vault',
-						vaultAccountId: 'demo-vault',
-						expiresInMs: 10000,
-					},
-				}),
-			),
-		);
-		await expect.element(page.getByText('demo-vault')).toBeVisible();
 		expect(document.querySelector('input[type="password"]')).toBeNull();
 	} finally {
 		root.unmount();
 		container.remove();
+		await page.viewport(1280, 800);
 	}
 });
 

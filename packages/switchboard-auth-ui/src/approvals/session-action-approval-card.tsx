@@ -90,13 +90,7 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 	const harnessName = target.harness ? harnessLabels[target.harness] : undefined;
 	const context: Detail[] = [];
 	if (harnessName) context.push({ label: 'Harness', value: harnessName });
-	if (target.profileLabel) {
-		const owner = target.credentialClass === 'orgCommercial' ? 'Org commercial' : 'Personal';
-		context.push({
-			label: 'Account profile',
-			value: target.credentialClass ? `${target.profileLabel} (${owner})` : target.profileLabel,
-		});
-	}
+	if (target.profileLabel) context.push({ label: 'Account profile', value: target.profileLabel });
 	if (target.cwd) context.push(identifierDetail('Working directory', target.cwd));
 	const modeRow: Detail = { label: 'Mode', value: mode, identifier: mode === target.mode };
 	if (target.kind === 'createSession') {

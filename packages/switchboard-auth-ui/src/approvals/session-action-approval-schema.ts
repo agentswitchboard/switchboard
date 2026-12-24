@@ -8,7 +8,6 @@ const accountHarnessKindSchema = z.enum(ACCOUNT_HARNESS_KINDS);
 const fullAccessDisplayFields = {
 	harness: accountHarnessKindSchema.exactOptional(),
 	profileLabel: z.string().min(1).exactOptional(),
-	credentialClass: z.enum(['personal', 'orgCommercial']).exactOptional(),
 	cwd: z.string().min(1).exactOptional(),
 	yoloModeLabel: z.string().min(1).exactOptional(),
 };

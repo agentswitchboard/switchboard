@@ -90,3 +90,58 @@ it('shows complete projection errors, revisions and sync actions without sideway
 		await page.viewport(1280, 800);
 	}
 });
+
+const button = (name: string): ReturnType<typeof page.getByRole> =>
+	page.getByRole('button', { name, exact: true });
+it('adds, edits and removes helper files while keeping the required document', async (): Promise<void> => {
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	const onSaveBundle = vi.fn();
+	try {
+		root.render(
+			createElement(WorkspaceExtensionsPanel, {
+				bundle: {
+					workspaceId: 'lab',
+					workspaceName: 'Lab',
+					revision: 0,
+					sha512Digest: null,
+					skills: [],
+					projections: [],
+				},
+				ownedMachineIds: [],
+				canManageBundle: true,
+				onSaveBundle,
+			}),
+		);
+
+		await button('Update skills bundle').click();
+		await button('Add skill').click();
+		await page.getByLabelText('Skill name').fill('tools');
+		await page.getByLabelText('SKILL.md').fill('Instructions');
+		await button('Add file').click();
+		await page.getByLabelText('File path').fill('discard');
+		await button('Remove file').click();
+		await expect.element(button('Remove file')).not.toBeInTheDocument();
+		await button('Add file').click();
+		const content = '#!/bin/sh\nexit 0';
+		await page.getByLabelText('File path').fill('scripts/run.sh');
+		await page.getByLabelText('File content').fill(content);
+		await button('Save skills bundle').click();
+		expect(onSaveBundle).toHaveBeenCalledExactlyOnceWith({
+			workspaceId: 'lab',
+			expectedRevision: null,
+			skills: [
+				{
+					name: 'tools',
+					relativeFiles: [
+						{ path: 'SKILL.md', content: 'Instructions' },
+						{ path: 'scripts/run.sh', content },
+					],
+				},
+			],
+		});
+	} finally {
+		root.unmount();
+		container.remove();
+	}
+});

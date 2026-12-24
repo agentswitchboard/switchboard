@@ -554,7 +554,6 @@ it('shows Grok admission and indexes the exact full-access target', (): void => 
 				...fullAccessSubject.target,
 				harness: 'grok',
 				profileLabel: 'Shipping',
-				credentialClass: 'orgCommercial',
 				cwd: '/work/repo',
 				yoloModeLabel: 'YOLO — Unrestricted',
 			},
@@ -565,7 +564,7 @@ it('shows Grok admission and indexes the exact full-access target', (): void => 
 	const grantSummary = `Starts a new Grok Build session in release-lab (/work/repo) with YOLO — Unrestricted. ${warning}`;
 	expect(screen.getByText(grantSummary)).toBeTruthy();
 	expect(buttonNamed('Approve YOLO start')).toBeTruthy();
-	expect(screen.getByText('Shipping (Org commercial)')).toBeTruthy();
+	expect(screen.getByText('Shipping')).toBeTruthy();
 	expect(screen.getByText('/work/repo')).toBeTruthy();
 	expect(onDecide).not.toHaveBeenCalled();
 	const [item] = buildApprovalWorkbenchItems({ sessionActions: [request] });

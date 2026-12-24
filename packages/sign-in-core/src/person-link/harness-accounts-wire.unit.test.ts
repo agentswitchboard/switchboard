@@ -3,7 +3,7 @@ import { it, expect } from 'vitest';
 import { browserCodecs } from './browser-person-link-codecs';
 import { harnessAccountsCalls as calls } from './harness-accounts-wire';
 const id = '019a3dce-2000-7000-8000-0000000000a1';
-const scope = { machineId: id, harness: 'claude', scopeKey: 'personal:' + id };
+const scope = { machineId: id, harness: 'claude' };
 const page = {
 	result: 'page',
 	snapshots: [
@@ -128,7 +128,7 @@ const examples = {
 					aeadCiphertextB64: encoded(17),
 				},
 			},
-			{ ...status, challenge: { kind: 'cloudVaultBind', vaultAccountId: 'account' } },
+			{ ...status, state: 'envelopeRelayed' },
 		],
 	],
 	workspaceExtensions: [
@@ -280,24 +280,150 @@ it('distinguishes clearing a floor from leaving it unchanged', (): void => {
 			false,
 		);
 });
-it('rejects executable bundles, unsafe paths and unknown nested fields', (): void => {
+function acceptsFiles(files: readonly object[]): boolean {
+	const input = [{ name: 'review', relativeFiles: files }];
+	const write = calls.workspaceExtensions.body.safeParse({
+		operation: 'upsertBundle',
+		operationId: id,
+		workspaceId: id,
+		expectedRevision: null,
+		skills: input,
+	});
+	const read = calls.workspaceExtensions.answer.safeParse({
+		...bundle,
+		bundle: { ...bundle.bundle, skills: input },
+	});
+	expect(read.success).toBe(write.success);
+	return write.success;
+}
+it('accepts executable helpers and example URLs but rejects unsafe paths and malformed text', () => {
+	const doc = { path: 'SKILL.md', content: 'https://example.invalid/?code=test&key=value' };
+	expect(
+		acceptsFiles([
+			doc,
+			...['scripts/start.sh', 'scripts/start.ts', 'run'].map((path) => ({
+				path,
+				content: '#!/bin/sh\nexit 0',
+			})),
+		]),
+	).toBe(true);
+	expect(acceptsFiles([{ path: 'run', content: '#!' }])).toBe(false);
 	for (const file of [
-		{ path: '../SKILL.md', content: 'text' },
-		{ path: 'start.sh', content: 'text' },
-		{ path: 'SKILL.md', content: '#!/bin/sh' },
-		{ path: 'SKILL.md', content: 'text', command: 'run' },
-		{ path: 'SKILL.md', content: 'https://example.invalid/?token=example' },
+		{ path: '../run', content: 'text' },
+		{ path: 'a//b', content: '' },
+		{ path: 'a.', content: '' },
+		{ path: 'a'.repeat(513), content: '' },
+		{ path: 'run', content: 'bad\0' },
+		{ path: 'run', content: '\ud800' },
+		{ path: 'run', content: 'text', command: 'run' },
+		{ path: 'skill.MD', content: 'copy' },
 	]) {
-		expect(
-			calls.workspaceExtensions.body.safeParse({
-				operation: 'upsertBundle',
-				operationId: id,
-				workspaceId: id,
-				expectedRevision: null,
-				skills: [{ name: 'review', relativeFiles: [file] }],
-			}).success,
-		).toBe(false);
+		expect(acceptsFiles([doc, file])).toBe(false);
 	}
+	for (const paths of [
+		['Dir/a', 'dir/b'],
+		['run', 'RUN/b'],
+		['a/b/c', 'a/B'],
+		['a', 'A'],
+	]) {
+		expect(acceptsFiles([doc, ...paths.map((path) => ({ path, content: '' }))])).toBe(false);
+	}
+});
+it('counts UTF-8 content and all canonical length prefixes at exactly 512 KiB', () => {
+	const content = 'é'.repeat((512 * 1024 - 4 - 8 - 6 - 8 - 8) / 2);
+	expect(acceptsFiles([{ path: 'SKILL.md', content }])).toBe(true);
+	expect(acceptsFiles([{ path: 'SKILL.md', content: content + 'x' }])).toBe(false);
+});
+const profile = {
+	profileId: id,
+	principalSlotId: null,
+	label: 'Demo',
+	harness: 'claude',
+	ownerPersonId: id,
+	authMethod: 'oauth',
+	extensionDiscoveries: [],
+	adminStatus: 'enabled',
+	healthState: 'healthy',
+	principalState: 'authenticated',
+	runtimeState: 'ready',
+	creditPolicy: 'disallow',
+	creditsSummary: { kind: 'none' },
+	creditsBlockedByPolicy: false,
+	weeklyQuotaFloorBps: 300,
+	windows: [],
+	ineligibilityReason: null,
+	load: {
+		activeSessions: 0,
+		inFlightReservations: 0,
+		fiveMinLoadUnits: 0,
+		runRateBpsPerHour: null,
+		confidence: 'high',
+	},
+};
+function acceptsProfiles(profiles: readonly object[]): boolean {
+	return calls.listMachineHarnessSnapshots.answer.safeParse({
+		...page,
+		snapshots: [{ ...page.snapshots[0], profiles }],
+	}).success;
+}
+it('enforces a single owner and matching harness for every profile', () => {
+	expect(acceptsProfiles([profile])).toBe(true);
+	for (const change of [
+		{ ownerPersonId: '019a3dce-2000-7000-8000-0000000000a2' },
+		{ harness: 'codex' },
+		{ authMethod: 'other' },
+		{ weeklyQuotaFloorBps: 1501 },
+		{ unknown: true },
+	]) {
+		expect(acceptsProfiles([profile, { ...profile, ...change }])).toBe(false);
+	}
+});
+it('checks exact missing names and status precedence for every discovery report', () => {
+	const report = {
+		workspaceId: id,
+		bundleRevision: 1,
+		writtenState: 'projected',
+		discoveryStatus: 'partial',
+		expectedSkillNames: ['a', 'b'],
+		discoveredSkillNames: ['a'],
+		missingSkillNames: ['b'],
+		observedAtMs: 1,
+		errorCode: null,
+	};
+	const accepts = (change: object): boolean =>
+		acceptsProfiles([{ ...profile, extensionDiscoveries: [{ ...report, ...change }] }]);
+	for (const valid of [
+		report,
+		{ ...report, writtenState: 'failed', observedAtMs: null, discoveryStatus: 'failed' },
+		{ ...report, writtenState: 'drifted', discoveryStatus: 'unchecked' },
+		{ ...report, observedAtMs: null, errorCode: 'error', discoveryStatus: 'unchecked' },
+		{ ...report, errorCode: 'error', discoveryStatus: 'failed' },
+		{
+			...report,
+			discoveredSkillNames: ['a', 'b'],
+			missingSkillNames: [],
+			discoveryStatus: 'matched',
+		},
+		{
+			...report,
+			discoveredSkillNames: [],
+			missingSkillNames: ['b', 'a'],
+			discoveryStatus: 'failed',
+		},
+	]) {
+		expect(accepts(valid)).toBe(true);
+		for (const discoveryStatus of ['matched', 'partial', 'failed', 'unchecked'].filter(
+			(candidate) => candidate !== valid.discoveryStatus,
+		))
+			expect(accepts({ ...valid, discoveryStatus })).toBe(false);
+	}
+	for (const patch of [
+		{ missingSkillNames: ['b', 'b'] },
+		{ missingSkillNames: ['a'] },
+		{ missingSkillNames: [] },
+		{ bundleRevision: 0 },
+	])
+		expect(accepts(patch)).toBe(false);
 });
 
 const pageWithSigningKey = (mlDsa65PublicKeyB64: string): unknown => ({

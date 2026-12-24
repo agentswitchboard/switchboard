@@ -15,18 +15,19 @@ import {
 } from './workspace-harnesses-calls';
 
 const machineId = organizationId;
-const cursor = { machineId, harness: 'codex', scopeKey: 'personal:' + workspaceId };
+const cursor = { machineId, harness: 'codex' };
 const profile = {
 	profileId: organizationId,
 	principalSlotId: null,
 	label: 'Demo',
 	harness: 'codex',
-	credentialClass: { kind: 'personal', ownerPersonId: workspaceId },
+	ownerPersonId: workspaceId,
+	authMethod: 'oauth',
+	extensionDiscoveries: [],
 	adminStatus: 'enabled',
 	healthState: 'healthy',
 	principalState: 'authenticated',
 	runtimeState: 'ready',
-	vaultLeaseState: 'unconfigured',
 	creditPolicy: 'disallow',
 	creditsSummary: { kind: 'none' },
 	creditsBlockedByPolicy: false,
@@ -59,15 +60,14 @@ const row = {
 		reasons: [],
 	},
 };
-const commercial = {
+const blockedRow = {
 	...row,
 	harness: 'grok',
-	scopeKey: 'org_commercial:' + organizationId,
 	profiles: [
 		{
 			...profile,
 			harness: 'grok',
-			credentialClass: { kind: 'orgCommercial', organizationId },
+			authMethod: 'apiKey',
 			creditsBlockedByPolicy: true,
 		},
 	],
@@ -108,13 +108,13 @@ const workspace = {
 	machineLabelsById: new Map([[machineId, 'Studio']]),
 };
 
-it('totals personal and commercial usage across pages in harness order and drops partial reads', async (): Promise<void> => {
+it('totals profile usage across pages in harness order and drops partial reads', async (): Promise<void> => {
 	const central = scriptedCentral({
 		reply: ({ body }) => ({
 			kind: 'answer',
 			body: {
 				result: 'page',
-				snapshots: body.after ? [row] : [commercial],
+				snapshots: body.after ? [row] : [blockedRow],
 				next: body.after ? null : cursor,
 			},
 		}),
@@ -132,8 +132,6 @@ it('totals personal and commercial usage across pages in harness order and drops
 			usableProfiles: 1,
 			blockedProfiles: 1,
 			creditsBlockedProfiles: 1,
-			personalProfiles: 1,
-			orgCommercialProfiles: 1,
 			harnesses: [
 				{ harness: 'codex', usableCount: 1, totalCount: 1, creditsBlockedCount: 0 },
 				{ harness: 'grok', usableCount: 0, totalCount: 1, creditsBlockedCount: 1 },
@@ -149,7 +147,7 @@ it('totals personal and commercial usage across pages in harness order and drops
 	link.close();
 });
 
-it('displays each skill’s SHA-512 over its path-sorted files and preserves the received file order', async (): Promise<void> => {
+it('displays the server bundle digest and preserves received file order', async (): Promise<void> => {
 	const sibling = {
 		name: 'guide',
 		relativeFiles: [
@@ -171,9 +169,9 @@ it('displays each skill’s SHA-512 over its path-sorted files and preserves the
 		const result = await loadWorkspaceExtensions({ ...workspace, link });
 		if (result.kind !== 'ready') throw new Error(result.message);
 		expect(result.bundle.sha512Digest).toBe(bundle.digest);
-		expect(result.bundle.skills.map((skill) => skill.sha512)).toEqual([
-			'5f3b5de9a5f23201a50ef6516aa8988b58dfa5a613f045de27c8f15620d293d4643df9102f959adcda686de73814aaf49cb0fa08334a7f3b0504d228908b646e',
-			'1cb8881d4471bea46081d854c8e91453b01ae070d202a2804c694c69c0024db08c6518656a5ed44a6ec0026cafd1d0181709cba8c0db1acd1e793fb6096fbb65',
+		expect(result.bundle.skills).toEqual([
+			{ name: 'review', description: 'SKILL.md · 1 file' },
+			{ name: 'guide', description: 'SKILL.md · 2 files' },
 		]);
 		expect(result.skills[1]).toEqual(sibling);
 	} finally {

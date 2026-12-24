@@ -36,7 +36,7 @@ const target = {
 function b64(bytes: Uint8Array): string {
 	return btoa(String.fromCharCode(...bytes));
 }
-it('authenticates both signed prompts against the pinned enrollment before displaying them', async (): Promise<void> => {
+it('authenticates both signed prompts against the enrolled Central key before displaying them', async (): Promise<void> => {
 	const machine = ml_dsa65.keygen();
 	const kid = await deriveMachineSigningKid(machine.publicKey, crypto.subtle);
 	const handoffKey = {
@@ -129,34 +129,10 @@ it('authenticates both signed prompts against the pinned enrollment before displ
 		envelope: { algorithm: context.algorithm, ceremonyId: target.ceremonyId },
 	});
 });
-it('prepares read-only local and vault instructions without creating a secret prompt', async (): Promise<void> => {
-	const input = {
-		...target,
-		method: 'cloudVaultLease' as const,
-		handoffKey: {
-			kid: 'registered',
-			enrollmentId: target.enrollmentId,
-			mlDsa65PublicKeyB64: b64(new Uint8Array(1952)),
-		},
-	};
-	expect(
-		await verifyAndPrepareOnboardingChallenge({
-			...input,
-			challenge: { kind: 'localCliInstruction', commandHint: 'login' },
-		}),
-	).toMatchObject({ kind: 'awaitingLocalCli', commandHint: 'login' });
-	expect(
-		await verifyAndPrepareOnboardingChallenge({
-			...input,
-			challenge: { kind: 'cloudVaultBind', vaultAccountId: 'vault' },
-		}),
-	).toMatchObject({ kind: 'awaitingCloudVaultBind', vaultAccountId: 'vault' });
-});
 it('loads all pages and retries only the requested policy field with the same operation after confirmation', async (): Promise<void> => {
 	const cursor = {
 		machineId: organizationId,
 		harness: 'claude',
-		scopeKey: 'personal:' + organizationId,
 	};
 	const row = {
 		...cursor,
@@ -242,23 +218,14 @@ it('refuses an HTTP device link even when the pinned machine signed that exact U
 	});
 });
 
-it.each([
-	'deviceCode',
-	'setupToken',
-	'browserCodePaste',
-	'nativeApiKey',
-	'cloudVaultLease',
-] as const)(
-	'rejects unsigned CLI instructions for %s without a matching permitted handoff',
+it.each(['deviceCode', 'setupToken', 'browserCodePaste', 'nativeApiKey'] as const)(
+	'rejects unsigned CLI instructions for %s even with an enrolled key',
 	async (method): Promise<void> => {
-		const handoffKey =
-			method === 'cloudVaultLease'
-				? null
-				: {
-						kid: 'registered',
-						enrollmentId: target.enrollmentId,
-						mlDsa65PublicKeyB64: b64(new Uint8Array(1952)),
-					};
+		const handoffKey = {
+			kid: 'registered',
+			enrollmentId: target.enrollmentId,
+			mlDsa65PublicKeyB64: b64(new Uint8Array(1952)),
+		};
 		const result = await verifyAndPrepareOnboardingChallenge({
 			...target,
 			method,
@@ -296,7 +263,7 @@ it.each(['pendingChallenge', 'envelopeRelayed'] as const)(
 					state: state === 'pendingChallenge' ? 'challengeReady' : 'completed',
 					challenge:
 						state === 'pendingChallenge'
-							? { kind: 'cloudVaultBind', vaultAccountId: 'demo' }
+							? { kind: 'localCliInstruction', commandHint: 'example login' }
 							: null,
 				},
 			}),

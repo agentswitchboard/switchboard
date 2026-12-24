@@ -5,8 +5,6 @@ import { afterEach, it, expect, vi } from 'vitest';
 
 import { WorkspaceExtensionsPanel } from './workspace-extensions-panel';
 import {
-	workspaceExtensionBundleViewSchema,
-	workspaceHarnessUsageSummarySchema,
 	type WorkspaceExtensionBundleView,
 	type WorkspaceHarnessUsageSummary,
 } from './workspace-harnesses-schema';
@@ -22,7 +20,7 @@ const projection = {
 	observedDigest: 'previous',
 	lastErrorCode: 'revisionChanged',
 } as const;
-const skill = { name: 'Review', description: 'Read the changes', sha512: 'skill-digest' };
+const skill = { name: 'Review', description: 'Read the changes' };
 const bundle: WorkspaceExtensionBundleView = {
 	workspaceId: 'lab',
 	workspaceName: 'Lab',
@@ -56,29 +54,11 @@ const summary: WorkspaceHarnessUsageSummary = {
 	usableProfiles: 2,
 	blockedProfiles: 2,
 	creditsBlockedProfiles: 1,
-	personalProfiles: 3,
-	orgCommercialProfiles: 1,
 	harnesses: [
 		{ harness: 'codex', totalCount: 2, usableCount: 2, creditsBlockedCount: 0 },
 		{ harness: 'claude', totalCount: 2, usableCount: 0, creditsBlockedCount: 1 },
 	],
 };
-it('rejects executable and MCP fields at each skills boundary and negative usage', (): void => {
-	expect(workspaceExtensionBundleViewSchema.parse(bundle)).toEqual(bundle);
-	for (const change of [
-		{ mcpServers: [] },
-		{ skills: [{ ...skill, command: 'code' }] },
-		{ projections: [{ ...projection, mcpServerId: 'unexpected' }] },
-		{ revision: -1 },
-	])
-		expect(workspaceExtensionBundleViewSchema.safeParse({ ...bundle, ...change }).success).toBe(
-			false,
-		);
-	expect(workspaceHarnessUsageSummarySchema.parse(summary)).toEqual(summary);
-	expect(
-		workspaceHarnessUsageSummarySchema.safeParse({ ...summary, blockedProfiles: -1 }).success,
-	).toBe(false);
-});
 it('keeps machine-owner sync separate from manager edits inside the workspace panel', (): void => {
 	const onSyncMachine = vi.fn(),
 		onUpdateBundle = vi.fn();
@@ -110,11 +90,9 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 		'Floor protected · 2',
 		'Blocked 2',
 		'Credits blocked 1',
-		'Personal 3',
-		'Org commercial 1',
 		'Workspace skills bundle',
 		'Workspace Manager role with passkey step-up required to edit skills.',
-		'Non-executable skills only. Workspace MCP servers remain managed under Workspace MCP attachments.',
+		'Syncs workspace skills (including executable helper scripts) to your Macs. Workspace MCP servers remain managed under Workspace MCP attachments.',
 		'Rev 4',
 		'Review',
 		'Read the changes',
@@ -191,8 +169,6 @@ it('distinguishes loading, unavailable and known zero profiles', (): void => {
 					usableProfiles: 0,
 					blockedProfiles: 0,
 					creditsBlockedProfiles: 0,
-					personalProfiles: 0,
-					orgCommercialProfiles: 0,
 					harnesses: [],
 				},
 			},
@@ -262,10 +238,9 @@ it.each([
 	['bad name', 'Guide', 'Skill names'],
 	['bad..name', 'Guide', 'Skill names'],
 	['bad.', 'Guide', 'Skill names'],
-	['review', '  #!/bin/sh', 'shebang'],
+	['review', '', 'Enter the SKILL.md content'],
 	['review', 'bad\0content', 'null character'],
-	['review', '[Guide](https://example.invalid/?access_token=sample)', 'credentials'],
-	['review', 'https://example:sample@example.invalid/docs', 'credentials'],
+	['review', 'x'.repeat(512 * 1024 - 33), '512 KiB'],
 ] as const)('keeps invalid skill drafts off the link %#', (name, content, message): void => {
 	const onSaveBundle = vi.fn();
 	render(
@@ -283,4 +258,61 @@ it.each([
 	fireEvent.click(screen.getByText('Save skills bundle'));
 	expect(onSaveBundle).not.toHaveBeenCalled();
 	expect(screen.getByRole('alert').textContent).toContain(message);
+});
+
+it.each([['../run'], ['a/b', 'A/c'], ['guide', 'GUIDE'], ['tool/run', 'tool'], ['bad.']])(
+	'blocks unsafe helper paths starting at %s',
+	(...paths: string[]) => {
+		const onSaveBundle = vi.fn();
+		render(
+			createElement(WorkspaceExtensionsPanel, {
+				bundle,
+				ownedMachineIds: [],
+				canManageBundle: true,
+				onSaveBundle,
+				editableSkills: [
+					{
+						name: 'review',
+						relativeFiles: [
+							{ path: 'SKILL.md', content: 'Doc' },
+							...paths.map((path) => ({ path, content: '#!' })),
+						],
+					},
+				],
+			}),
+		);
+		fireEvent.click(screen.getByText('Update skills bundle'));
+		fireEvent.click(screen.getByText('Save skills bundle'));
+		expect(onSaveBundle).not.toHaveBeenCalled();
+		expect(screen.getByRole('alert')).toBeTruthy();
+	},
+);
+it('saves an executable helper at the byte limit and protects SKILL.md', () => {
+	const onSaveBundle = vi.fn();
+	const path = 'scripts/run.sh';
+	const content = '#!/bin/sh\n# https://example.invalid/?code=x&key=y';
+	const doc = {
+		path: 'SKILL.md',
+		content: 'x'.repeat(512 * 1024 - 34 - 8 - path.length - content.length),
+	};
+	render(
+		createElement(WorkspaceExtensionsPanel, {
+			bundle,
+			ownedMachineIds: [],
+			canManageBundle: true,
+			onSaveBundle,
+			editableSkills: [{ name: 'review', relativeFiles: [doc] }],
+		}),
+	);
+	fireEvent.click(screen.getByText('Update skills bundle'));
+	expect(screen.queryByText('Remove file')).toBeNull();
+	fireEvent.click(screen.getByText('Add file'));
+	fireEvent.change(screen.getByLabelText('File path'), { target: { value: path } });
+	fireEvent.change(screen.getByLabelText('File content'), { target: { value: content } });
+	fireEvent.click(screen.getByText('Save skills bundle'));
+	expect(onSaveBundle).toHaveBeenCalledExactlyOnceWith({
+		workspaceId: 'lab',
+		expectedRevision: 4,
+		skills: [{ name: 'review', relativeFiles: [doc, { path, content }] }],
+	});
 });

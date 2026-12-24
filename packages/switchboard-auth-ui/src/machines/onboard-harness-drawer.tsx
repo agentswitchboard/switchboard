@@ -1,4 +1,4 @@
-import { Alert, AlertTitle, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { Alert } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Select } from '@agent-collaboration/switchboard-ui/ui/select';
@@ -10,14 +10,16 @@ import {
 	SheetTitle,
 } from '@agent-collaboration/switchboard-ui/ui/sheet';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
-import { type ReactNode, type ReactElement, type FormEvent } from 'react';
+import { useState, type ReactNode, type ReactElement, type FormEvent } from 'react';
 
 import {
-	ACCOUNT_HARNESS_KINDS,
+	PHASE_1_ONBOARDING_HARNESSES,
+	ONBOARDING_METHODS_BY_HARNESS,
+	type Phase1OnboardingHarnessKind,
 	HARNESS_DISPLAY_LABELS,
-	accountHarnessKindSchema,
+	isPhase1OnboardingHarness,
 	formatCountdownMs,
-	onboardingMethodSchema,
+	isOnboardingMethodForHarness,
 	type AccountHarnessKind,
 	type OnboardingCeremonyState,
 	type OnboardingMethod,
@@ -45,15 +47,13 @@ const secretLabels = {
 	browserCodePaste: 'Browser authorization code',
 	setupToken: 'Setup token',
 	nativeApiKey: 'API key',
-	cloudVaultLease: 'Cloud vault token',
 } satisfies Record<Exclude<OnboardingMethod, 'deviceCode'>, string>;
 
 const methodNames = {
-	deviceCode: 'Device code',
-	browserCodePaste: 'Browser code paste',
+	deviceCode: 'OAuth (device code)',
+	browserCodePaste: 'OAuth (browser code paste)',
 	setupToken: 'Setup token',
-	nativeApiKey: 'Native API key',
-	cloudVaultLease: 'Cloud vault lease',
+	nativeApiKey: 'API key',
 } satisfies Record<OnboardingMethod, string>;
 
 function BeginOnboarding({
@@ -62,6 +62,11 @@ function BeginOnboarding({
 	initialHarness,
 	onBeginCeremony,
 }: OnboardHarnessDrawerProps): ReactElement {
+	const [selectedHarness, setHarness] = useState<Phase1OnboardingHarnessKind>(
+		initialHarness && isPhase1OnboardingHarness(initialHarness) ? initialHarness : 'codex',
+	);
+	const methods = ONBOARDING_METHODS_BY_HARNESS[selectedHarness];
+	const [selectedMethod, setMethod] = useState<OnboardingMethod>(methods[0]);
 	const handleBegin = (event: FormEvent<HTMLFormElement>): void => {
 		event.preventDefault();
 		const fields = new FormData(event.currentTarget);
@@ -70,8 +75,8 @@ function BeginOnboarding({
 		onBeginCeremony({
 			machineId,
 			enrollmentId,
-			harness: accountHarnessKindSchema.parse(fields.get('harness')),
-			method: onboardingMethodSchema.parse(fields.get('method')),
+			harness: selectedHarness,
+			method: selectedMethod,
 			label: label.trim(),
 		});
 	};
@@ -79,8 +84,18 @@ function BeginOnboarding({
 		<form className="flex flex-col gap-4 text-sm" onSubmit={handleBegin}>
 			<label className="flex flex-col gap-1.5">
 				Harness
-				<Select name="harness" defaultValue={initialHarness ?? 'codex'}>
-					{ACCOUNT_HARNESS_KINDS.map((harness: AccountHarnessKind): ReactElement => (
+				<Select
+					name="harness"
+					value={selectedHarness}
+					onChange={(event) => {
+						const next = event.currentTarget.value;
+						if (!isPhase1OnboardingHarness(next)) return;
+						setHarness(next);
+						if (!isOnboardingMethodForHarness(next, selectedMethod))
+							setMethod(ONBOARDING_METHODS_BY_HARNESS[next][0]);
+					}}
+				>
+					{PHASE_1_ONBOARDING_HARNESSES.map((harness: AccountHarnessKind): ReactElement => (
 						<option key={harness} value={harness}>
 							{HARNESS_DISPLAY_LABELS[harness]}
 						</option>
@@ -93,8 +108,15 @@ function BeginOnboarding({
 			</label>
 			<label className="flex flex-col gap-1.5">
 				Method
-				<Select name="method">
-					{onboardingMethodSchema.options.map((method: OnboardingMethod): ReactElement => (
+				<Select
+					name="method"
+					value={selectedMethod}
+					onChange={(event) => {
+						const next = event.currentTarget.value;
+						if (isOnboardingMethodForHarness(selectedHarness, next)) setMethod(next);
+					}}
+				>
+					{methods.map((method: OnboardingMethod): ReactElement => (
 						<option key={method} value={method}>
 							{methodNames[method]}
 						</option>
@@ -109,21 +131,6 @@ function BeginOnboarding({
 function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 	const { ceremony, machineLabel, onCopyCode, onSubmitSecret, onCancelCeremony } = props;
 	switch (ceremony.kind) {
-		case 'keyChanged':
-			return (
-				<Alert variant="destructive" data-handoff-key-changed="">
-					<div className="flex min-w-0 flex-col gap-2">
-						<AlertTitle>MachineHandoffKeyChanged</AlertTitle>
-						<AlertDescription>{ceremony.message}</AlertDescription>
-						<dl className="flex flex-col gap-1 text-xs">
-							<dt>Previously trusted key</dt>
-							<dd className="font-mono break-all">{ceremony.previousKid}</dd>
-							<dt>Observed key</dt>
-							<dd className="font-mono break-all">{ceremony.observedKid}</dd>
-						</dl>
-					</div>
-				</Alert>
-			);
 		case 'idle':
 		case 'cancelled':
 		case 'failed':
@@ -145,8 +152,6 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					Requesting signed Mac handoff challenge…
 				</div>
 			);
-		case 'awaitingLocalCli':
-		case 'awaitingCloudVaultBind':
 		case 'awaitingDeviceCode':
 		case 'awaitingSecretInput': {
 			const { expiresInMs, ceremonyId } = ceremony;
@@ -169,34 +174,6 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					Cancel
 				</Button>
 			);
-			if (ceremony.kind === 'awaitingLocalCli')
-				return (
-					<>
-						<p>Run this command on {machineLabel}.</p>
-						<code className="font-mono">{ceremony.commandHint}</code>
-						{onCopyCode ? (
-							<Button
-								type="button"
-								variant="secondary"
-								disabled={expired}
-								onClick={(): void => onCopyCode(ceremony.commandHint)}
-							>
-								Copy command
-							</Button>
-						) : null}
-						{expiry}
-						{cancel}
-					</>
-				);
-			if (ceremony.kind === 'awaitingCloudVaultBind')
-				return (
-					<>
-						<p>Waiting for the cloud vault account to be linked.</p>
-						<code className="font-mono">{ceremony.vaultAccountId}</code>
-						{expiry}
-						{cancel}
-					</>
-				);
 			if (ceremony.kind === 'awaitingDeviceCode')
 				return (
 					<>

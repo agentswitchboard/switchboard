@@ -40,8 +40,6 @@ export function summarizeWorkspaceHarnessUsage(
 		usableProfiles: 0,
 		blockedProfiles: 0,
 		creditsBlockedProfiles: 0,
-		personalProfiles: 0,
-		orgCommercialProfiles: 0,
 		harnesses: [],
 	};
 	for (const harness of ACCOUNT_HARNESS_KINDS) {
@@ -60,8 +58,6 @@ export function summarizeWorkspaceHarnessUsage(
 			}
 			for (const profile of profiles) {
 				if ((profile.weeklyQuotaFloorBps ?? 0) > 0) floorProtectedProfiles++;
-				if (profile.credentialClass.kind === 'personal') summary.personalProfiles++;
-				else summary.orgCommercialProfiles++;
 			}
 		}
 		summary.totalProfiles += counts.totalCount;
@@ -94,8 +90,7 @@ const refusalWords = {
 	machineCapabilityUnsupported: 'This Mac does not support skills sync.',
 	revisionConflict: 'The bundle changed. Reload the latest revision before editing.',
 	bundleNotFound: 'No skills bundle exists for this workspace.',
-	invalidSkillBundle:
-		'Check skill names and documentation. Only non-executable skill files are allowed.',
+	invalidSkillBundle: 'Check skill names, file paths, and bundle size (512 KiB max).',
 	invalidCursor: 'The projections changed. Reload them.',
 } satisfies Record<WorkspaceExtensionsRefusal['kind'], string>;
 type ExtensionResult = OrganizationAdminCallOutcome<'workspaceExtensions'>;
@@ -116,17 +111,6 @@ type LoadedExtensions = {
 	bundle: WorkspaceExtensionBundleView;
 	skills: readonly WorkspaceSkillEntryWire[];
 };
-async function skillDigest(skill: WorkspaceSkillEntryWire): Promise<string> {
-	const payload = skill.relativeFiles
-		.toSorted((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
-		.map(({ path, content }) => path + '\0' + content)
-		.join('');
-	const digest = await crypto.subtle.digest('SHA-512', new TextEncoder().encode(payload));
-	return Array.from(new Uint8Array(digest), (byte: number): string =>
-		byte.toString(16).padStart(2, '0'),
-	).join('');
-}
-
 export async function loadWorkspaceExtensions(
 	input: HarnessReader & {
 		readonly workspaceId: string;
@@ -176,16 +160,13 @@ export async function loadWorkspaceExtensions(
 			workspaceName,
 			revision: source?.bundleRevision ?? 0,
 			sha512Digest: source?.digest ?? null,
-			skills: await Promise.all(
-				skills.map(async (skill: WorkspaceSkillEntryWire) => ({
-					name: skill.name,
-					description:
-						'SKILL.md · ' +
-						skill.relativeFiles.length +
-						(skill.relativeFiles.length === 1 ? ' file' : ' files'),
-					sha512: await skillDigest(skill),
-				})),
-			),
+			skills: skills.map((skill: WorkspaceSkillEntryWire) => ({
+				name: skill.name,
+				description:
+					'SKILL.md · ' +
+					skill.relativeFiles.length +
+					(skill.relativeFiles.length === 1 ? ' file' : ' files'),
+			})),
 			projections: projections.map((row) => ({
 				machineId: row.machineId,
 				machineLabel: machineLabelsById.get(row.machineId) ?? row.machineId,

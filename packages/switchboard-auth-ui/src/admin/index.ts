@@ -74,11 +74,6 @@ export {
 	type WorkspacesPanelProps,
 } from './workspaces-panel';
 export {
-	workspaceExtensionBundleViewSchema,
-	workspaceExtensionProjectionSchema,
-	workspaceExtensionProjectionStateSchema,
-	workspaceExtensionSkillSchema,
-	workspaceHarnessUsageSummarySchema,
 	type WorkspaceExtensionBundleView,
 	type WorkspaceExtensionProjection,
 	type WorkspaceExtensionProjectionState,

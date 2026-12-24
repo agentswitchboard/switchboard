@@ -266,6 +266,11 @@ export function MachineRow(props: MachineRowProps): ReactElement {
 			<WorkspaceAccess {...props} />
 			{props.harnessSnapshots !== undefined ? (
 				<MachineHarnessesStrip
+					workspaceNamesById={
+						props.knownWorkspaces
+							? new Map(props.knownWorkspaces.map((ws) => [ws.workspaceId, ws.workspaceName]))
+							: undefined
+					}
 					key={machine.enrollmentId}
 					machineId={machine.machineId}
 					enrollmentId={machine.enrollmentId}

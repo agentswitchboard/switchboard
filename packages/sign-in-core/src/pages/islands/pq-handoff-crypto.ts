@@ -13,13 +13,7 @@ export const MAX_ONBOARDING_SECRET_BYTES = 64 * 1024;
 export const MAX_SAFE_JS_INTEGER = Number.MAX_SAFE_INTEGER;
 
 const harnessTags = ['codex', 'claude', 'antigravity', 'grok', 'cursor'] as const;
-const methodTags = [
-	'device_code',
-	'browser_code_paste',
-	'setup_token',
-	'native_api_key',
-	'cloud_vault_lease',
-] as const;
+const methodTags = ['device_code', 'browser_code_paste', 'setup_token', 'native_api_key'] as const;
 export type PqHandoffHarnessTag = (typeof harnessTags)[number];
 export type PqOnboardingMethodTag = (typeof methodTags)[number];
 export type PqHandoffFailureReason =

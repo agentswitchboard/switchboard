@@ -18,7 +18,6 @@ import type {
 } from '#sign-in-core/person-link/person-link-calls';
 
 import { noSnapshot } from './island-subscriptions';
-import type { MachineHandoffKeyPinState } from './machine-handoff-key-pin';
 import type { ConfirmSecondFactor, OrganizationAdminLink } from './organization-admin-calls';
 import { matchesCall, PersonLinkQueryFailure } from './person-link-query-factories';
 import {
@@ -51,7 +50,6 @@ const methodTags = {
 	browserCodePaste: 'browser_code_paste',
 	setupToken: 'setup_token',
 	nativeApiKey: 'native_api_key',
-	cloudVaultLease: 'cloud_vault_lease',
 } satisfies Record<OnboardingMethod, PqOnboardingMethodTag>;
 type BeginInput = Parameters<OnboardHarnessDrawerProps['onBeginCeremony']>[0];
 type SealedChallenge = Extract<OnboardingChallengeWire, { kind: 'sealedMachineHandoff' }>;
@@ -86,27 +84,7 @@ export async function verifyAndPrepareOnboardingChallenge(input: {
 			'expiresAtMs' in challenge ? challenge.expiresAtMs : input.expiresAtMs,
 		) - nowMs;
 	if (expiresInMs <= 0) return expired();
-	if (challenge.kind === 'localCliInstruction') {
-		if (
-			input.method !== 'cloudVaultLease' ||
-			!handoffKey ||
-			handoffKey.enrollmentId !== enrollmentId
-		)
-			return failure(invalidKey);
-		return {
-			kind: 'awaitingLocalCli',
-			ceremonyId,
-			commandHint: challenge.commandHint,
-			expiresInMs,
-		};
-	}
-	if (challenge.kind === 'cloudVaultBind')
-		return {
-			kind: 'awaitingCloudVaultBind',
-			ceremonyId,
-			vaultAccountId: challenge.vaultAccountId,
-			expiresInMs,
-		};
+	if (challenge.kind === 'localCliInstruction') return failure(invalidKey);
 	if (
 		!handoffKey ||
 		handoffKey.enrollmentId !== enrollmentId ||
@@ -158,7 +136,7 @@ interface DrawerProps extends OpenOnboardHarnessInput {
 	readonly readLink: OrganizationAdminLink;
 	readonly nextId: () => string;
 	readonly now: () => number;
-	readonly handoffKeyState: MachineHandoffKeyPinState;
+	readonly handoffKey: MachineHandoffPublicKeyWire | null;
 	readonly pollIntervalMs?: (pollIndex: number) => number;
 	readonly confirmSecondFactor: ConfirmSecondFactor;
 	readonly onClose: () => void;
@@ -259,23 +237,13 @@ export async function* onboardingStatusUpdates(
 }
 
 export default function MachinesOnboardingChunk(props: DrawerProps): ReactElement {
-	const { handoffKeyState } = props;
-	if (
-		handoffKeyState.kind === 'pinned' &&
-		handoffKeyState.key.enrollmentId === props.enrollmentId
-	) {
-		return <PinnedOnboarding {...props} handoffKey={handoffKeyState.key} />;
+	const { handoffKey } = props;
+	if (handoffKey && handoffKey.enrollmentId === props.enrollmentId) {
+		return <EnrolledOnboarding {...props} handoffKey={handoffKey} />;
 	}
-	const ceremony: OnboardingCeremonyState =
-		handoffKeyState.kind === 'keyChanged'
-			? {
-					...handoffKeyState,
-					message:
-						'This Mac’s signing key changed since first contact (MachineHandoffKeyChanged). Onboarding is blocked to protect your credentials. Verify the Mac’s key fingerprint or re-enroll the Mac before trying again.',
-				}
-			: failure(
-					'No verified signing key is registered for this Mac yet. Reconnect the Mac and refresh before onboarding.',
-				);
+	const ceremony = failure(
+		'No signing key is registered for this Mac yet. Reconnect the Mac and refresh before onboarding.',
+	);
 	return (
 		<OnboardHarnessDrawer
 			{...props}
@@ -292,7 +260,7 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 	);
 }
 
-function PinnedOnboarding(
+function EnrolledOnboarding(
 	props: DrawerProps & { readonly handoffKey: MachineHandoffPublicKeyWire },
 ): ReactElement {
 	const [state, setState] = useState<OnboardingCeremonyState>({ kind: 'idle' });
@@ -495,9 +463,7 @@ function PinnedOnboarding(
 						!session.relayed &&
 						(state.kind === 'requestingChallenge' ||
 							state.kind === 'awaitingDeviceCode' ||
-							state.kind === 'awaitingSecretInput' ||
-							state.kind === 'awaitingLocalCli' ||
-							state.kind === 'awaitingCloudVaultBind')
+							state.kind === 'awaitingSecretInput')
 					) {
 						void props.link
 							.sendOnce({

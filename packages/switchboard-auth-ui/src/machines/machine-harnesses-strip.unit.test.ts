@@ -7,8 +7,7 @@ import {
 	formatCountdownMs,
 	formatWeeklyQuotaFloor,
 	formatCreditsSummary,
-	machineHarnessSnapshotSchema,
-	onboardingCeremonyStateSchema,
+	type OnboardingCeremonyState,
 	type MachineHarnessSnapshotView,
 	type ProfilePoolStatusEntryView,
 } from './machine-harnesses-schema';
@@ -31,11 +30,12 @@ const snapshot: MachineHarnessSnapshotView = {
 			principalState: 'authenticated',
 			label: 'Team',
 			harness: 'claude',
-			credentialClass: { kind: 'orgCommercial', organizationId: 'org' },
+			ownerPersonId: 'owner',
+			authMethod: 'oauth',
+			extensionDiscoveries: [],
 			adminStatus: 'enabled',
 			healthState: 'healthy',
 			runtimeState: 'ready',
-			vaultLeaseState: 'heldVaultSeamUnavailable',
 			creditPolicy: 'disallow',
 			creditsSummary: { kind: 'limited', balance: '32' },
 			creditsBlockedByPolicy: true,
@@ -81,7 +81,6 @@ const cursor: MachineHarnessSnapshotView = {
 			weeklyQuotaFloorBps: null,
 			creditsBlockedByPolicy: false,
 			ineligibilityReason: null,
-			vaultLeaseState: 'active',
 			windows: [],
 		}),
 	),
@@ -92,34 +91,63 @@ const cursor: MachineHarnessSnapshotView = {
 		blockedWithCreditsCount: 0,
 	},
 };
-it('checks strict profile boundaries and separates device challenges from secret input', (): void => {
-	expect(machineHarnessSnapshotSchema.parse(snapshot)).toEqual(snapshot);
-	for (const invalid of [
-		{ weeklyQuotaFloorBps: 1501 },
-		{ creditPolicy: 'automatic' },
-		{ secret: 'unexpected' },
-		{ credentialClass: { kind: 'personal', workspaceId: 'lab' } },
-	]) {
-		expect(
-			machineHarnessSnapshotSchema.safeParse({
-				...snapshot,
-				profiles: [{ ...snapshot.profiles[0], ...invalid }],
-			}).success,
-		).toBe(false);
-	}
-	expect(
-		onboardingCeremonyStateSchema.safeParse({
-			kind: 'awaitingSecretInput',
-			ceremonyId: 'c',
-			kid: 'k',
-			algorithm: 'sealed',
-			method: 'deviceCode',
-			expiresInMs: null,
-		}).success,
-	).toBe(false);
-	expect(
-		onboardingCeremonyStateSchema.safeParse({ kind: 'sealing', secret: 'unexpected' }).success,
-	).toBe(false);
+it('separates written state from live discovery and identifies the owner mismatch', () => {
+	const entry = {
+		workspaceId: 'lab',
+		bundleRevision: 3,
+		writtenState: 'projected',
+		discoveryStatus: 'partial',
+		expectedSkillNames: ['one', 'two'],
+		discoveredSkillNames: ['one'],
+		missingSkillNames: ['two'],
+		observedAtMs: 42,
+		errorCode: null,
+	} as const;
+	const profiles = snapshot.profiles.map((profile): ProfilePoolStatusEntryView => ({
+		...profile,
+		authMethod: 'setupToken',
+		ineligibilityReason: 'ownerMismatch',
+		extensionDiscoveries: [
+			entry,
+			{
+				...entry,
+				workspaceId: 'other',
+				discoveryStatus: 'matched',
+				discoveredSkillNames: ['one', 'two'],
+				missingSkillNames: [],
+			},
+			{
+				...entry,
+				workspaceId: 'third',
+				writtenState: 'syncing',
+				discoveryStatus: 'unchecked',
+				observedAtMs: null,
+			},
+			{ ...entry, workspaceId: 'fourth', discoveryStatus: 'failed', errorCode: 'probeFailed' },
+		],
+	}));
+	render(
+		createElement(MachineHarnessesStrip, {
+			...props,
+			snapshots: [{ ...snapshot, profiles }],
+			workspaceNamesById: new Map([['lab', 'Research']]),
+		}),
+	);
+	expect(screen.getByTitle('lab').textContent).toBe('Research');
+	for (const label of [
+		'Workspace skills',
+		'Setup token',
+		'Account belongs to another user',
+		'Written · Syncing',
+		'Discovered · Unchecked',
+		'Discovered · Partial (1/2)',
+		'Missing: two',
+		'Discovered · Matched (2/2)',
+		'Discovered · Failed',
+		'probeFailed',
+	])
+		expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+	expect(screen.getAllByText('Written · Projected')).toHaveLength(3);
 });
 it('formats supplied durations, balances and basis points without a clock', (): void => {
 	expect(
@@ -180,7 +208,8 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 	expect(screen.getByText('Drawer slot')).toBeTruthy();
 	expect(screen.getByText('Principal · Authenticated')).toBeTruthy();
 	expect(screen.getByText('Slot …1234')).toBeTruthy();
-	expect(screen.getByText('Vault · Lease unavailable')).toBeTruthy();
+	expect(screen.getByText('OAuth')).toBeTruthy();
+	expect(screen.queryByText('Workspace skills')).toBeNull();
 	expect(
 		screen
 			.getByRole('progressbar', { name: 'Weekly quota remaining for Team' })
@@ -195,7 +224,6 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 	for (const text of [
 		'No Claude Code accounts currently usable',
 		'Earliest reset: Reset time unavailable',
-		'Org commercial vault lease unavailable on this Mac host',
 		'Weekly · 12% left · 2d 4h',
 		'32 credits available — blocked by credit policy',
 		'Reserved by weekly quota floor',
@@ -281,17 +309,18 @@ it('begins a Mac handoff and clears plaintext before the host callback', (): voi
 	);
 	expect(screen.getByText('Passkey')).toBeTruthy();
 	fireEvent.change(screen.getByLabelText('Profile label'), { target: { value: 'Build' } });
+	fireEvent.change(screen.getByLabelText('Harness'), { target: { value: 'claude' } });
 	fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'setupToken' } });
 	fireEvent.click(screen.getByRole('button', { name: 'Start onboarding' }));
 	expect(drawer.onBeginCeremony).toHaveBeenCalledExactlyOnceWith({
 		...identity,
-		harness: 'grok',
+		harness: 'claude',
 		label: 'Build',
 		method: 'setupToken',
 	});
 	function inputValue(): string {
 		const field = screen.getByLabelText('Setup token');
-		if (!(field instanceof HTMLInputElement)) throw Error('Missing field');
+		if (!(field instanceof HTMLInputElement)) throw new Error('Missing field');
 		return field.value;
 	}
 	const submitted = vi.fn();
@@ -312,7 +341,7 @@ it('begins a Mac handoff and clears plaintext before the host callback', (): voi
 		}),
 	);
 	const input = screen.getByLabelText('Setup token');
-	if (!(input instanceof HTMLInputElement)) throw Error('Secret input missing');
+	if (!(input instanceof HTMLInputElement)) throw new Error('Secret input missing');
 	expect(input.type).toBe('password');
 	expect(screen.getByText(/Studio \(Mac-key\) using PQ/u)).toBeTruthy();
 	fireEvent.change(input, { target: { value: 'example' } });
@@ -379,14 +408,14 @@ it('exposes the verified device challenge, expiry and the cancellation handle', 
 	const onCopyCode = vi.fn(),
 		onCancelCeremony = vi.fn();
 	const verificationUri = 'https://example.test/verify';
-	const ceremony = onboardingCeremonyStateSchema.parse({
+	const ceremony: OnboardingCeremonyState = {
 		kind: 'awaitingDeviceCode',
 		verificationUri,
 		userCode: 'ABCD',
 		kid: 'studio-key',
 		ceremonyId: 'device',
 		expiresInMs: 120000,
-	});
+	};
 	render(
 		createElement(OnboardHarnessDrawer, { ...drawer, onCopyCode, onCancelCeremony, ceremony }),
 	);
@@ -404,42 +433,25 @@ it('exposes the verified device challenge, expiry and the cancellation handle', 
 	expect(onCancelCeremony).toHaveBeenCalledExactlyOnceWith('device');
 });
 
-it('shows only the Mac instruction or vault binding for read-only ceremonies', (): void => {
-	const onCopyCode = vi.fn(),
-		onCancelCeremony = vi.fn();
-	const options = { ...drawer, onCopyCode, onCancelCeremony };
-	const { rerender } = render(
-		createElement(OnboardHarnessDrawer, {
-			...options,
-			ceremony: {
-				kind: 'awaitingLocalCli',
-				commandHint: 'example login',
-				ceremonyId: 'local',
-				expiresInMs: 60000,
-			},
-		}),
-	);
-	expect(document.querySelector('input[type="password"]')).toBeNull();
-	fireEvent.click(screen.getByText('Copy command'));
-	expect(onCopyCode).toHaveBeenCalledExactlyOnceWith('example login');
-	rerender(
-		createElement(OnboardHarnessDrawer, {
-			...options,
-			ceremony: {
-				kind: 'awaitingCloudVaultBind',
-				vaultAccountId: 'example-vault',
-				ceremonyId: 'vault',
-				expiresInMs: 60000,
-			},
-		}),
-	);
-	expect(screen.getByText('example-vault')).toBeTruthy();
-	expect(screen.queryByText('Copy command')).toBeNull();
-	expect(document.querySelector('input[type="password"]')).toBeNull();
-	fireEvent.click(screen.getByText('Cancel'));
-	expect(onCancelCeremony).toHaveBeenCalledExactlyOnceWith('vault');
-});
+const choices = (select: HTMLElement): string[] =>
+	Array.from(select.querySelectorAll('option'), (option) => option.value);
+it('limits onboarding to supported harnesses and keeps only compatible methods', () => {
+	render(createElement(OnboardHarnessDrawer, { ...drawer, initialHarness: 'cursor' }));
+	const harness = screen.getByLabelText('Harness');
+	const method = screen.getByLabelText('Method');
 
+	expect(choices(harness)).toEqual(['claude', 'codex', 'antigravity']);
+	expect(choices(method)).toEqual(['deviceCode', 'nativeApiKey']);
+	fireEvent.change(harness, { target: { value: 'claude' } });
+	expect(choices(method)).toEqual(['setupToken', 'browserCodePaste', 'nativeApiKey']);
+	expect(method.querySelector('option:checked')?.textContent).toBe('Setup token');
+	fireEvent.change(harness, { target: { value: 'antigravity' } });
+	expect(choices(method)).toEqual(['browserCodePaste', 'nativeApiKey']);
+	expect(method.querySelector('option:checked')?.textContent).toBe('OAuth (browser code paste)');
+	fireEvent.change(method, { target: { value: 'nativeApiKey' } });
+	fireEvent.change(harness, { target: { value: 'codex' } });
+	expect(method.querySelector('option:checked')?.textContent).toBe('API key');
+});
 it('allows harness changes independently of organization administration only on active enrollments', (): void => {
 	const onSetProfilePolicy = vi.fn();
 	const onOpenOnboardHarness = vi.fn();
@@ -499,7 +511,6 @@ it.each([
 	['browserCodePaste', 'Browser authorization code'],
 	['setupToken', 'Setup token'],
 	['nativeApiKey', 'API key'],
-	['cloudVaultLease', 'Cloud vault token'],
 ] as const)('names the credential needed for %s', (method, label): void => {
 	render(
 		createElement(OnboardHarnessDrawer, {
@@ -530,23 +541,4 @@ it('calls the pool exhausted only during an explicit exhaustion episode', (): vo
 		}),
 	);
 	expect(screen.getByText('All Claude Code accounts exhausted')).toBeTruthy();
-});
-
-it('blocks every credential and begin control on a changed signing key', (): void => {
-	render(
-		createElement(OnboardHarnessDrawer, {
-			...drawer,
-			ceremony: {
-				kind: 'keyChanged',
-				previousKid: 'key A',
-				observedKid: 'key B',
-				message: 'Signing key changed.',
-			},
-		}),
-	);
-	const warning = screen.getByRole('alert');
-	expect(warning.textContent).toContain('MachineHandoffKeyChanged');
-	expect(warning.textContent).toContain('key A');
-	expect(warning.textContent).toContain('key B');
-	expect(document.querySelector('form, input, select, a')).toBeNull();
 });

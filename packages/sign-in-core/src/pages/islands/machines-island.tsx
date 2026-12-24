@@ -30,14 +30,9 @@ import {
 
 import { AgentPageLocation } from './agent-surface/use-agent-location';
 import { verifySecondFactor } from './browser-second-factor';
-import { usableLocalStorage } from './browser-storage';
 import { DeferredStepUpConfirmation } from './deferred-step-up';
 import { useMountedRef, useConfirmationQueue } from './island-subscriptions';
 import { LiveSwitchboardShell, signedInPersonLink } from './live-switchboard-shell';
-import {
-	reconcileMachineHandoffKeyPin,
-	type MachineHandoffKeyPinState,
-} from './machine-handoff-key-pin';
 import {
 	loadMachineHarnessSnapshots,
 	setMachineProfilePolicyWithStepUp,
@@ -73,39 +68,6 @@ function distinctEnrollments(
 		seen.add(enrollmentId);
 		return true;
 	});
-}
-
-async function loadPinnedHarnesses(
-	client: Parameters<typeof loadMachineHarnessSnapshots>[0],
-	organizationId: string,
-	signal: AbortSignal,
-	now: () => number,
-): Promise<{
-	readonly snapshotsByMachineId: NonNullable<MachinesPanelProps['harnessSnapshotsByMachineId']>;
-	readonly pins: Readonly<Record<string, MachineHandoffKeyPinState>>;
-}> {
-	const data = await loadMachineHarnessSnapshots({
-		...client,
-		shouldContinue: () => !signal.aborted,
-	});
-	if (data.kind === 'unavailable') throw new Error(data.message);
-	signal.throwIfAborted();
-	const storage = usableLocalStorage();
-	const nowMs = now();
-	const pins: Record<string, MachineHandoffKeyPinState> = {};
-	for (const [machineId, observedKey] of Object.entries(data.handoffKeyByMachineId)) {
-		if (!observedKey) continue;
-		const { enrollmentId } = observedKey;
-		pins[machineId + ':' + enrollmentId] = reconcileMachineHandoffKeyPin({
-			storage,
-			organizationId,
-			machineId,
-			enrollmentId,
-			observedKey,
-			nowMs,
-		});
-	}
-	return { snapshotsByMachineId: data.snapshotsByMachineId, pins };
 }
 
 function initialCursor(): string | null {
@@ -183,7 +145,13 @@ function useInventory(
 			enabled: inventory.isSuccess,
 			staleTime: 15_000,
 			queryFn: async ({ signal }) => {
-				return loadPinnedHarnesses(readClient, organizationId, signal, Date.now);
+				const data = await loadMachineHarnessSnapshots({
+					...readClient,
+					shouldContinue: () => !signal.aborted,
+				});
+				signal.throwIfAborted();
+				if (data.kind === 'unavailable') throw new Error(data.message);
+				return data;
 			},
 		},
 		store.queryClient,
@@ -363,9 +331,7 @@ function useInventory(
 							{...client}
 							readLink={store.checked}
 							now={Date.now}
-							handoffKeyState={
-								data?.pins[target.machineId + ':' + target.enrollmentId] ?? { kind: 'missing' }
-							}
+							handoffKey={data?.handoffKeyByMachineId[target.machineId] ?? null}
 							confirmSecondFactor={confirmSecondFactor}
 							onClose={() => setOnboardingTarget(null)}
 							onCompleted={() => {

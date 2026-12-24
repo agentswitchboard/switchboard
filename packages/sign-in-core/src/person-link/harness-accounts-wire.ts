@@ -12,13 +12,7 @@ const label = text.refine(
 		value.trim().length > 0 && Array.from(value).length <= 128 && !/\p{Cc}/u.test(value),
 );
 const harness = z.enum(['codex', 'claude', 'antigravity', 'grok', 'cursor']);
-const method = z.enum([
-	'deviceCode',
-	'browserCodePaste',
-	'setupToken',
-	'nativeApiKey',
-	'cloudVaultLease',
-]);
+const method = z.enum(['deviceCode', 'browserCodePaste', 'setupToken', 'nativeApiKey']);
 const algorithm = z.literal('ML-KEM-768+ML-DSA-65+HKDF-SHA512+AES-256-GCM-v2');
 const kid = z.string().regex(/^mldsa65-sha512-[a-f0-9]{32}$/u);
 const digest = z.string().regex(/^[a-f0-9]{128}$/u);
@@ -115,21 +109,44 @@ const workspaceExtensionsRefusal = z.strictObject({
 });
 
 const handoffKey = z.strictObject({ enrollmentId: id, kid, mlDsa65PublicKeyB64: base64(1952) });
-const cursor = z.strictObject({
-	machineId: id,
-	harness,
-	scopeKey: z
-		.string()
-		.refine(
-			(value: string): boolean =>
-				/^(personal|org_commercial):/u.test(value) &&
-				id.safeParse(value.slice(value.indexOf(':') + 1)).success,
-		),
-});
-const credentialClass = z.discriminatedUnion('kind', [
-	z.strictObject({ kind: z.literal('personal'), ownerPersonId: id }),
-	z.strictObject({ kind: z.literal('orgCommercial'), organizationId: id }),
+const cursor = z.strictObject({ machineId: id, harness });
+const authMethod = z.enum(['oauth', 'setupToken', 'apiKey']);
+const extensionProjectionState = z.enum([
+	'unprojected',
+	'syncing',
+	'projected',
+	'drifted',
+	'failed',
 ]);
+const extensionDiscoveryStatus = z.enum(['unchecked', 'matched', 'partial', 'failed']);
+const profileExtensionDiscovery = z
+	.strictObject({
+		workspaceId: id,
+		bundleRevision: count.positive(),
+		writtenState: extensionProjectionState,
+		discoveryStatus: extensionDiscoveryStatus,
+		expectedSkillNames: z.array(text),
+		discoveredSkillNames: z.array(text),
+		missingSkillNames: z.array(text),
+		observedAtMs: millis.nullable(),
+		errorCode: text.nullable(),
+	})
+	.refine((report) => {
+		const missing = new Set(report.expectedSkillNames);
+		for (const name of report.discoveredSkillNames) missing.delete(name);
+		if (
+			missing.size !== report.missingSkillNames.length ||
+			!report.missingSkillNames.every((name) => missing.delete(name))
+		)
+			return false;
+		const status = report.discoveryStatus;
+		if (report.writtenState === 'failed') return status === 'failed';
+		if (report.writtenState !== 'projected' || report.observedAtMs === null)
+			return status === 'unchecked';
+		if (report.errorCode !== null) return status === 'failed';
+		if (report.missingSkillNames.length === 0) return status === 'matched';
+		return status === (report.discoveredSkillNames.length === 0 ? 'failed' : 'partial');
+	});
 const creditsSummary = z.discriminatedUnion('kind', [
 	kindOnly('none'),
 	kindOnly('availableUnknownBalance'),
@@ -145,7 +162,7 @@ const quotaWindow = z
 		resetsAtMs: millis.nullable(),
 		timeUntilResetMs: millis.nullable(),
 	})
-	.refine((w) => Math.floor(w.remainingBps / 100) === w.remainingPercent);
+	.refine((window) => Math.floor(window.remainingBps / 100) === window.remainingPercent);
 const ineligible = z.enum([
 	'disabled',
 	'draining',
@@ -160,7 +177,7 @@ const ineligible = z.enum([
 	'rateLimitReached',
 	'bucketExhausted',
 	'cooldownActive',
-	'personalCrossPersonForbidden',
+	'ownerMismatch',
 	'belowWeeklyQuotaFloor',
 	'creditsBlockedByPolicy',
 	'harnessMismatch',
@@ -174,7 +191,9 @@ const profile = z
 		principalSlotId: id.nullable(),
 		label,
 		harness,
-		credentialClass,
+		ownerPersonId: id,
+		authMethod,
+		extensionDiscoveries: z.array(profileExtensionDiscovery),
 		adminStatus: z.enum(['enabled', 'draining', 'disabled', 'retired']),
 		healthState: z.enum(['unknown', 'healthy', 'degraded', 'blocked']),
 		principalState: z.enum([
@@ -185,15 +204,7 @@ const profile = z
 			'unavailable',
 		]),
 		runtimeState: z.enum(['stopped', 'starting', 'ready', 'unhealthy', 'stopping']),
-		vaultLeaseState: z.enum([
-			'unconfigured',
-			'heldVaultSeamUnavailable',
-			'awaitingApproval',
-			'active',
-			'renewing',
-			'expired',
-			'revoked',
-		]),
+
 		creditPolicy,
 		creditsSummary,
 		creditsBlockedByPolicy: z.boolean(),
@@ -241,12 +252,8 @@ const snapshot = z
 		(row) =>
 			(!row.handoffKey || row.handoffKey.enrollmentId === row.enrollmentId) &&
 			row.profiles.every(
-				(p) =>
-					p.harness === row.harness &&
-					row.scopeKey ===
-						(p.credentialClass.kind === 'personal'
-							? 'personal:' + p.credentialClass.ownerPersonId
-							: 'org_commercial:' + p.credentialClass.organizationId),
+				(entry) =>
+					entry.harness === row.harness && entry.ownerPersonId === row.profiles[0]?.ownerPersonId,
 			),
 	);
 const page = z.strictObject({
@@ -279,7 +286,6 @@ const challenge = z.discriminatedUnion('kind', [
 		userCode: text.refine((value) => value.trim().length > 0 && !/\p{Cc}/u.test(value)),
 	}),
 	z.strictObject({ kind: z.literal('localCliInstruction'), commandHint: text.min(1) }),
-	z.strictObject({ kind: z.literal('cloudVaultBind'), vaultAccountId: text.min(1) }),
 ]);
 const envelope = z.strictObject({
 	ceremonyId: id,
@@ -329,39 +335,19 @@ const status = z.strictObject({
 	lastErrorCode: text.nullable(),
 });
 
-function safeSkillText(content: string): boolean {
-	if (content.includes('\0') || content.trimStart().startsWith('#!')) return false;
-	return content
-		.split('://')
-		.slice(1)
-		.every((tail: string): boolean => {
-			const address = tail.split(/\s/u)[0] ?? '';
-			return (
-				!address.split(/[/?#]/u)[0]?.includes('@') &&
-				!address
-					.split(/[?&#;]/u)
-					.slice(1)
-					.some(
-						(field: string): boolean =>
-							field.includes('=') &&
-							/(%.*|token|password|secret|key|signature|auth|sig|code)$/iu.test(
-								field.slice(0, field.indexOf('=')),
-							),
-					)
-			);
-		});
-}
+const MAX_SKILL_BUNDLE_BYTES = 512 * 1024;
+const MAX_WORKSPACE_SKILLS = 8192;
+const MAX_WORKSPACE_SKILL_FILES = 21845;
 const file = z.strictObject({
 	path: z
 		.string()
 		.max(512)
-		.regex(/\.(md|txt)$/u)
 		.refine((path) =>
 			path
 				.split('/')
 				.every((part) => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/u.test(part) && !part.endsWith('.')),
 		),
-	content: text.refine(safeSkillText),
+	content: text.refine((value) => !value.includes('\0')),
 });
 const skill = z
 	.strictObject({
@@ -372,29 +358,47 @@ const skill = z
 		relativeFiles: z.array(file),
 	})
 	.refine((entry) => {
-		const paths = new Set(entry.relativeFiles.map((f) => f.path.toLowerCase()));
+		const paths = new Set<string>();
+		const directories = new Map<string, string>();
+		for (const { path } of entry.relativeFiles) {
+			const key = path.toLowerCase();
+			if (paths.has(key)) return false;
+			paths.add(key);
+			for (let end = path.indexOf('/'); end >= 0; end = path.indexOf('/', end + 1)) {
+				const dir = path.slice(0, end);
+				const lower = key.slice(0, end);
+				const prior = directories.get(lower);
+				if (prior !== undefined && prior !== dir) return false;
+				directories.set(lower, dir);
+			}
+		}
 		return (
-			paths.size === entry.relativeFiles.length &&
-			entry.relativeFiles.some((f) => f.path === 'SKILL.md') &&
-			[...paths].every(
-				(path) =>
-					!path
-						.split('/')
-						.slice(1)
-						.some((_, index) =>
-							paths.has(
-								path
-									.split('/')
-									.slice(0, index + 1)
-									.join('/'),
-							),
-						),
-			)
+			entry.relativeFiles.some((entryFile) => entryFile.path === 'SKILL.md') &&
+			[...directories.keys()].every((dir) => !paths.has(dir))
 		);
 	});
 const skills = z
 	.array(skill)
-	.refine((entries) => new Set(entries.map((entry) => entry.name)).size === entries.length);
+	.max(MAX_WORKSPACE_SKILLS)
+	.refine((entries) => {
+		const encoder = new TextEncoder();
+		let bytes = 4;
+		let files = 0;
+		const names = new Set<string>();
+		for (const entry of entries) {
+			if (names.has(entry.name)) return false;
+			names.add(entry.name);
+			files += entry.relativeFiles.length;
+			if (files > MAX_WORKSPACE_SKILL_FILES) return false;
+			// Skill names and paths are ASCII. File contents are counted in UTF-8.
+			bytes += 8 + entry.name.length;
+			for (const { path, content } of entry.relativeFiles) {
+				bytes += 8 + path.length + encoder.encode(content).byteLength;
+				if (bytes > MAX_SKILL_BUNDLE_BYTES) return false;
+			}
+		}
+		return true;
+	});
 const bundle = z.strictObject({
 	workspaceId: id,
 	bundleRevision: count,
@@ -410,7 +414,7 @@ const projection = z.strictObject({
 	targetRevision: count,
 	observedRevision: count.nullable(),
 	observedDigest: digest.nullable(),
-	state: z.enum(['unprojected', 'syncing', 'projected', 'drifted', 'failed']),
+	state: extensionProjectionState,
 	lastErrorCode: text.nullable(),
 	updatedAt: millis,
 });
@@ -512,3 +516,8 @@ export type ReadWorkspaceHarnessUsageRefusal = z.infer<
 	typeof readWorkspaceHarnessUsageRefusal
 >['reason'];
 export type WorkspaceExtensionsRefusal = z.infer<typeof workspaceExtensionsRefusal>['reason'];
+
+export type HarnessAuthMethodWire = z.infer<typeof authMethod>;
+export type ExtensionDiscoveryStatusWire = z.infer<typeof extensionDiscoveryStatus>;
+export type ExtensionProjectionStateWire = z.infer<typeof extensionProjectionState>;
+export type ProfileExtensionDiscoveryWire = z.infer<typeof profileExtensionDiscovery>;

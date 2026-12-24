@@ -6,7 +6,11 @@ import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { ToggleChip } from '@agent-collaboration/switchboard-ui/ui/toggle-chip';
 import { useState, type ReactElement, type ChangeEvent } from 'react';
 
+import { formatShortId } from '../admin/format-short-id';
 import {
+	formatAuthMethod,
+	isPhase1OnboardingHarness,
+	type ProfileExtensionDiscoveryView,
 	HARNESS_DISPLAY_LABELS,
 	WEEKLY_QUOTA_FLOOR_OPTIONS,
 	formatWeeklyQuotaFloor,
@@ -41,6 +45,7 @@ export interface OpenOnboardHarnessInput extends MachineEnrollment {
 }
 
 export interface MachineHarnessesStripProps extends MachineEnrollment {
+	readonly workspaceNamesById?: ReadonlyMap<string, string> | undefined;
 	readonly machineLabel: string;
 	readonly machineActive: boolean;
 	readonly snapshots: readonly MachineHarnessSnapshotView[];
@@ -127,14 +132,47 @@ const principalLabels = {
 	reauthRequired: 'Sign in again',
 	unavailable: 'Unavailable',
 } satisfies Record<NonNullable<ProfilePoolStatusEntryView['principalState']>, string>;
-const vaultLabels = {
-	heldVaultSeamUnavailable: 'Lease unavailable',
-	awaitingApproval: 'Awaiting approval',
-	active: 'Active',
-	renewing: 'Renewing',
-	expired: 'Expired',
-	revoked: 'Revoked',
-} satisfies Record<Exclude<ProfilePoolStatusEntryView['vaultLeaseState'], 'unconfigured'>, string>;
+const writtenStates = {
+	unprojected: ['Unprojected', 'neutral'],
+	syncing: ['Syncing', 'info'],
+	projected: ['Projected', 'positive'],
+	drifted: ['Drifted', 'warning'],
+	failed: ['Failed', 'destructive'],
+} as const;
+function SkillDiscovery({
+	entry,
+	workspaceName,
+}: {
+	readonly entry: ProfileExtensionDiscoveryView;
+	readonly workspaceName: string;
+}): ReactElement {
+	const [written, variant] = writtenStates[entry.writtenState];
+	const count = `(${entry.discoveredSkillNames.length}/${entry.expectedSkillNames.length})`;
+	const [discovered, tone] = (
+		{
+			unchecked: ['Unchecked', 'neutral'],
+			matched: [`Matched ${count}`, 'positive'],
+			partial: [`Partial ${count}`, 'warning'],
+			failed: ['Failed', 'destructive'],
+		} as const
+	)[entry.discoveryStatus];
+	return (
+		<div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+			<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+				<span title={entry.workspaceId}>{workspaceName}</span>
+				<Badge>Rev {entry.bundleRevision}</Badge>
+				<Badge variant={variant}>Written · {written}</Badge>
+				<Badge variant={tone}>Discovered · {discovered}</Badge>
+			</div>
+			{entry.missingSkillNames.length > 0 ? (
+				<p className="text-warning wrap-anywhere">Missing: {entry.missingSkillNames.join(', ')}</p>
+			) : null}
+			{entry.errorCode !== null ? (
+				<code className="font-mono text-muted-foreground break-all">{entry.errorCode}</code>
+			) : null}
+		</div>
+	);
+}
 
 function UpdatedTime({ observedAtMs }: { readonly observedAtMs: number }): ReactElement {
 	const observed = new Date(observedAtMs);
@@ -154,7 +192,6 @@ function ProfileRow({
 	readonly profile: ProfilePoolStatusEntryView;
 	readonly strip: MachineHarnessesStripProps;
 }): ReactElement {
-	const personal = profile.credentialClass.kind === 'personal';
 	const reason = profile.ineligibilityReason;
 	const credits = formatCreditsSummary(profile.creditsSummary);
 	return (
@@ -166,9 +203,7 @@ function ProfileRow({
 				<span className="truncate font-medium text-foreground" title={profile.label}>
 					{profile.label}
 				</span>
-				<Badge variant={personal ? 'neutral' : 'info'}>
-					{personal ? 'Personal' : 'Org commercial'}
-				</Badge>
+				<Badge variant="neutral">{formatAuthMethod(profile.authMethod)}</Badge>
 				<Badge
 					variant={
 						profile.healthState === 'healthy'
@@ -205,16 +240,23 @@ function ProfileRow({
 						Slot …{profile.principalSlotId.slice(-4)}
 					</Badge>
 				) : null}
-				{profile.vaultLeaseState !== 'unconfigured' ? (
-					<Badge variant={profile.vaultLeaseState === 'active' ? 'positive' : 'warning'}>
-						Vault · {vaultLabels[profile.vaultLeaseState]}
-					</Badge>
-				) : null}
 			</div>
-			{profile.vaultLeaseState === 'heldVaultSeamUnavailable' ? (
-				<p data-profile-vault-seam-unavailable="" className="text-xs text-warning">
-					Org commercial vault lease unavailable on this Mac host
-				</p>
+			{profile.extensionDiscoveries.length > 0 ? (
+				<div
+					data-profile-extension-discoveries=""
+					className="flex min-w-0 flex-col gap-1.5 border-t border-border-subtle pt-2 text-xs"
+				>
+					<h6 className="font-medium">Workspace skills</h6>
+					{profile.extensionDiscoveries.map((entry) => (
+						<SkillDiscovery
+							key={entry.workspaceId}
+							entry={entry}
+							workspaceName={
+								strip.workspaceNamesById?.get(entry.workspaceId) ?? formatShortId(entry.workspaceId)
+							}
+						/>
+					))}
+				</div>
 			) : null}
 			{profile.windows.length ? (
 				<div className="flex flex-wrap gap-2">
@@ -301,9 +343,6 @@ function ExhaustionBanner({
 	);
 }
 
-function snapshotKey(snapshot: MachineHarnessSnapshotView): string {
-	return snapshot.harness + ':' + (snapshot.scopeKey ?? '');
-}
 export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactElement {
 	const {
 		machineId,
@@ -314,9 +353,9 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 		loading,
 		unavailableMessage,
 	} = props;
-	const [selected, setSelected] = useState<string | null>(null);
+	const [selected, setSelected] = useState<AccountHarnessKind | null>(null);
 	const active =
-		snapshots.find((item: MachineHarnessSnapshotView): boolean => snapshotKey(item) === selected) ??
+		snapshots.find((item: MachineHarnessSnapshotView): boolean => item.harness === selected) ??
 		snapshots.find((item: MachineHarnessSnapshotView): boolean =>
 			hasNoUsableAccounts(item.exhaustion),
 		) ??
@@ -350,7 +389,9 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 								machineId,
 								enrollmentId,
 								machineLabel,
-								...(active && !error && !loading ? { initialHarness: active.harness } : {}),
+								...(active && isPhase1OnboardingHarness(active.harness) && !error && !loading
+									? { initialHarness: active.harness }
+									: {}),
 							})
 						}
 					>
@@ -376,23 +417,18 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 				<>
 					<div className="flex flex-wrap gap-2">
 						{snapshots.map((snapshot: MachineHarnessSnapshotView): ReactElement => {
-							const { harness, exhaustion, profiles, scopeKey } = snapshot;
+							const { harness, exhaustion, profiles } = snapshot;
 							return (
 								<Button
 									type="button"
-									key={snapshotKey(snapshot)}
+									key={harness}
 									size="xs"
 									variant={active === snapshot ? 'secondary' : 'ghost'}
 									data-machine-harness-tab={harness}
 									aria-pressed={active === snapshot}
-									onClick={(): void => setSelected(snapshotKey(snapshot))}
+									onClick={(): void => setSelected(harness)}
 								>
 									{HARNESS_DISPLAY_LABELS[harness]}
-									{scopeKey
-										? scopeKey.startsWith('personal:')
-											? ' · Personal'
-											: ' · Org commercial'
-										: null}
 									<Badge
 										dot
 										variant={

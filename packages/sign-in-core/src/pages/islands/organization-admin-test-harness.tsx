@@ -390,3 +390,90 @@ export async function submitStepUp(
 export function creates(central: ScriptedCentral): SentCall[] {
 	return central.sent.filter((sent) => sent.call === 'createOrganizationWorkspace');
 }
+
+const machineId = '019a3dce-2000-7000-8000-0000000000bb';
+const workspaceId = '019a3dce-2000-7000-8000-0000000000cc';
+const machine = {
+	machineId,
+	enrollmentId: firstOperationId,
+	enrollmentGeneration: 1,
+	label: 'Studio',
+	state: 'active',
+	presence: { kind: 'unknown' },
+	allowedWorkspaces: [],
+	createdAtMillis: 1,
+	updatedAtMillis: 2,
+};
+const other = {
+	...machine,
+	label: 'Laptop',
+	machineId: '019a3dce-2000-7000-8000-0000000000dd',
+	enrollmentId: '019a3dce-2000-7000-8000-0000000000ee',
+};
+const catalog = { workspaces: [workspaceEntry(workspaceId, 'Design')], next: null };
+const first = { machines: [machine], next: machineId };
+const second = { machines: [{ ...machine, label: 'Duplicate' }, other], next: null };
+export const machineInventoryFixture = {
+	machineId,
+	workspaceId,
+	machine,
+	other,
+	catalog,
+	first,
+	second,
+};
+function harnessSnapshot(keyByte = 'A'): unknown {
+	return {
+		machineId,
+		enrollmentId: firstOperationId,
+		routerRunId: organizationId,
+		harness: 'codex',
+		snapshotRevision: '1',
+		observedAtMs: 1,
+		handoffKey: {
+			kid: 'mldsa65-sha512-' + keyByte.toLowerCase().repeat(32),
+			enrollmentId: firstOperationId,
+			mlDsa65PublicKeyB64: btoa(keyByte.repeat(1952)),
+		},
+		profiles: [],
+		exhaustion: {
+			exhaustionEpisodeStateTag: 'available',
+			earliestResetAtMs: null,
+			timeUntilEarliestResetMs: null,
+			usableCount: 0,
+			blockedCount: 0,
+			blockedWithCreditsCount: 0,
+			reasons: [],
+		},
+	};
+}
+export function onboardingCentral(
+	readKey: () => 'offline' | 'A' | 'B' | null = () => 'A',
+): ScriptedCentral {
+	return scriptedCentral({
+		reply: ({ call, body }) => {
+			if (call === 'listOrganizationMachines') return { kind: 'answer', body: first };
+			if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
+			if (call === 'listMachineHarnessSnapshots') {
+				const key = readKey();
+				if (key === 'offline') return { kind: 'refuse', reason: { kind: 'centralFault' } };
+				return {
+					kind: 'answer',
+					body: { result: 'page', next: null, snapshots: key ? [harnessSnapshot(key)] : [] },
+				};
+			}
+			if (call !== 'machineOnboarding') throw new Error('Unexpected frame');
+			return {
+				kind: 'answer',
+				body: {
+					result: 'status',
+					ceremonyId: firstOperationId,
+					state: body.operation === 'cancel' ? 'cancelled' : 'pendingChallenge',
+					challenge: null,
+					expiresAtMs: 4_000_000_000_000,
+					lastErrorCode: null,
+				},
+			};
+		},
+	});
+}

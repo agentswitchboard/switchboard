@@ -1,7 +1,4 @@
-import {
-	machineHarnessSnapshotSchema,
-	type MachineHarnessSnapshotView,
-} from '@agent-collaboration/switchboard-auth-ui/machines';
+import type { MachineHarnessSnapshotView } from '@agent-collaboration/switchboard-auth-ui/machines';
 
 import type {
 	MachineHandoffPublicKeyWire,
@@ -26,18 +23,17 @@ export type MachineHarnessInventory =
 export function toMachineHarnessSnapshotView(
 	wire: MachineHarnessSnapshotWire,
 ): MachineHarnessSnapshotView {
-	const { machineId, enrollmentId, harness, snapshotRevision, observedAtMs, scopeKey } = wire;
+	const { machineId, enrollmentId, harness, snapshotRevision, observedAtMs } = wire;
 	const { exhaustionEpisodeStateTag, ...counts } = wire.exhaustion;
-	return machineHarnessSnapshotSchema.parse({
+	return {
 		machineId,
 		enrollmentId,
 		harness,
 		snapshotRevision,
 		observedAtMs,
-		scopeKey,
 		profiles: wire.profiles,
 		exhaustion: { ...counts, exhaustionEpisodeState: exhaustionEpisodeStateTag },
-	});
+	};
 }
 
 const unavailable = {

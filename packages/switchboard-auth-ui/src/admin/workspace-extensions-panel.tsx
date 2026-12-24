@@ -12,7 +12,7 @@ import {
 	TableCell,
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 
 import { HARNESS_DISPLAY_LABELS, type AccountHarnessKind } from '../shared/harness-labels';
 import type {
@@ -61,31 +61,12 @@ function ShortDigest({ value }: { readonly value: string }): ReactElement {
 	);
 }
 
-// Match the Person Link credential URL check before submitting the draft.
-function hasNoCredentialUrls(content: string): boolean {
-	return content
-		.split('://')
-		.slice(1)
-		.every((tail: string): boolean => {
-			const address = tail.split(/\s/u)[0] ?? '';
-			return (
-				!address.split(/[/?#]/u)[0]?.includes('@') &&
-				!address
-					.split(/[?&#;]/u)
-					.slice(1)
-					.some(
-						(field: string): boolean =>
-							field.includes('=') &&
-							/(%.*|token|password|secret|key|signature|auth|sig|code)$/iu.test(
-								field.slice(0, field.indexOf('=')),
-							),
-					)
-			);
-		});
-}
-
-function skillDraftError(skills: readonly WorkspaceSkillDraft[]): string | null {
+function skillDraftError(skills: readonly EditableSkill[]): string | null {
 	const names = new Set<string>();
+	const encoder = new TextEncoder();
+	let bytes = 4;
+	let files = 0;
+	if (skills.length > 8192) return 'A bundle can contain at most 8192 skills.';
 	for (const skill of skills) {
 		if (
 			!/^[a-z0-9_-][a-z0-9_.-]{0,63}$/u.test(skill.name) ||
@@ -95,17 +76,63 @@ function skillDraftError(skills: readonly WorkspaceSkillDraft[]): string | null 
 			return 'Skill names must use 1–64 lowercase letters, numbers, underscores, hyphens or single interior dots.';
 		if (names.has(skill.name)) return 'Each skill needs a unique name.';
 		names.add(skill.name);
-		const content = skill.relativeFiles.find((file) => file.path === 'SKILL.md')?.content;
-		if (!content) return 'Enter the SKILL.md content for each skill.';
-		if (!content.isWellFormed() || content.includes('\0'))
-			return 'SKILL.md must contain valid text without a null character.';
-		if (content.trimStart().startsWith('#!'))
-			return 'SKILL.md cannot start with an executable shebang.';
-		if (!hasNoCredentialUrls(content)) return 'Remove URLs with credentials from SKILL.md.';
+		bytes += 8 + skill.name.length;
+		files += skill.relativeFiles.length;
+		if (files > 21845) return 'A bundle can contain at most 21845 files.';
+		if (!skill.relativeFiles.find((file) => file.required)?.content.trim())
+			return 'Enter the SKILL.md content for each skill.';
+		const paths = new Set<string>();
+		const directories = new Map<string, string>();
+		for (const { path, content } of skill.relativeFiles) {
+			if (
+				path.length > 512 ||
+				!path
+					.split('/')
+					.every((part) => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/u.test(part) && !part.endsWith('.'))
+			)
+				return 'Use a safe relative file path of up to 512 characters.';
+			if (!content.isWellFormed() || content.includes('\0'))
+				return 'Skill files must contain valid text without a null character.';
+			const lower = path.toLowerCase();
+			if (paths.has(lower)) return 'Each file needs a unique path, ignoring case.';
+			paths.add(lower);
+			for (let end = path.indexOf('/'); end >= 0; end = path.indexOf('/', end + 1)) {
+				const dir = path.slice(0, end);
+				const key = lower.slice(0, end);
+				const prior = directories.get(key);
+				if (prior !== undefined && prior !== dir) return 'Use consistent directory capitalization.';
+				directories.set(key, dir);
+			}
+			bytes += 8 + path.length + encoder.encode(content).byteLength;
+			if (bytes > 512 * 1024) return 'Skills bundle exceeds 512 KiB.';
+		}
+		if ([...directories.keys()].some((dir) => paths.has(dir)))
+			return 'A file and a directory cannot share a path.';
 	}
 	return null;
 }
 
+interface EditableSkill {
+	readonly rowId: string;
+	readonly name: string;
+	readonly relativeFiles: readonly {
+		readonly rowId: string;
+		readonly required: boolean;
+		readonly path: string;
+		readonly content: string;
+	}[];
+}
+function editableSkill(skill: WorkspaceSkillDraft, rowId: string): EditableSkill {
+	return {
+		rowId,
+		name: skill.name,
+		relativeFiles: skill.relativeFiles.map((file) => ({
+			...file,
+			rowId: file.path,
+			required: file.path === 'SKILL.md',
+		})),
+	};
+}
 function SkillsEditor({
 	initial,
 	save,
@@ -117,7 +144,14 @@ function SkillsEditor({
 	readonly saving: boolean;
 	readonly cancel: () => void;
 }): ReactElement {
-	const [skills, setSkills] = useState(initial);
+	// Names and paths can change during editing. Keep focus on the original row.
+	const nextRow = useRef(0);
+	const [skills, setSkills] = useState(() =>
+		initial.map((skill) => editableSkill(skill, skill.name)),
+	);
+	function updateFiles(skill: EditableSkill, relativeFiles: EditableSkill['relativeFiles']): void {
+		setSkills(skills.map((entry) => (entry === skill ? { ...entry, relativeFiles } : entry)));
+	}
 	const [attempted, setAttempted] = useState(false);
 	const error = skillDraftError(skills);
 	return (
@@ -127,12 +161,18 @@ function SkillsEditor({
 			onSubmit={(event) => {
 				event.preventDefault();
 				setAttempted(true);
-				if (!error && !saving) save(skills);
+				if (!error && !saving)
+					save(
+						skills.map(({ name, relativeFiles }) => ({
+							name,
+							relativeFiles: relativeFiles.map(({ path, content }) => ({ path, content })),
+						})),
+					);
 			}}
 		>
-			{skills.map((skill, index) => (
+			{skills.map((skill) => (
 				<fieldset
-					key={index}
+					key={skill.rowId}
 					disabled={saving}
 					className="flex flex-col gap-2 rounded-lg border border-border-subtle p-3"
 				>
@@ -141,7 +181,6 @@ function SkillsEditor({
 						<Input
 							required
 							maxLength={64}
-
 							value={skill.name}
 							onChange={(event) =>
 								setSkills(
@@ -152,29 +191,72 @@ function SkillsEditor({
 							}
 						/>
 					</label>
-					<label>
-						SKILL.md
-						<Textarea
-							required
-							value={skill.relativeFiles.find((file) => file.path === 'SKILL.md')?.content ?? ''}
-							onChange={(event) =>
-								setSkills(
-									skills.map((entry) =>
-										entry === skill
-											? {
-													...skill,
-													relativeFiles: skill.relativeFiles.map((file) =>
-														file.path === 'SKILL.md'
-															? { ...file, content: event.currentTarget.value }
-															: file,
-													),
-												}
-											: entry,
-									),
-								)
-							}
-						/>
-					</label>
+					{skill.relativeFiles.map((file, fileIndex) => (
+						<div key={file.rowId} className="flex min-w-0 flex-col gap-2">
+							{!file.required ? (
+								<label>
+									File path
+									<Input
+										required
+										value={file.path}
+										onChange={(event) =>
+											updateFiles(
+												skill,
+												skill.relativeFiles.with(fileIndex, {
+													...file,
+													path: event.currentTarget.value,
+												}),
+											)
+										}
+									/>
+								</label>
+							) : null}
+							<label>
+								{file.required ? 'SKILL.md' : 'File content'}
+								<Textarea
+									required={file.required}
+									value={file.content}
+									onChange={(event) =>
+										updateFiles(
+											skill,
+											skill.relativeFiles.with(fileIndex, {
+												...file,
+												content: event.currentTarget.value,
+											}),
+										)
+									}
+								/>
+							</label>
+							{!file.required ? (
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary"
+									onClick={() =>
+										updateFiles(
+											skill,
+											skill.relativeFiles.filter((entry) => entry !== file),
+										)
+									}
+								>
+									Remove file
+								</Button>
+							) : null}
+						</div>
+					))}
+					<Button
+						type="button"
+						size="sm"
+						variant="secondary"
+						onClick={() =>
+							updateFiles(skill, [
+								...skill.relativeFiles,
+								{ rowId: `new:${nextRow.current++}`, required: false, path: '', content: '' },
+							])
+						}
+					>
+						Add file
+					</Button>
 					<Button
 						type="button"
 						size="sm"
@@ -193,7 +275,13 @@ function SkillsEditor({
 					size="sm"
 					disabled={saving}
 					onClick={() =>
-						setSkills([...skills, { name: '', relativeFiles: [{ path: 'SKILL.md', content: '' }] }])
+						setSkills([
+							...skills,
+							editableSkill(
+								{ name: '', relativeFiles: [{ path: 'SKILL.md', content: '' }] },
+								`new:${nextRow.current++}`,
+							),
+						])
 					}
 				>
 					Add skill
@@ -301,7 +389,7 @@ function SkillsProjections({
 								Machine
 							</TableHead>
 							<TableHead density="compact" className="w-4/12">
-								Projection
+								Written
 							</TableHead>
 							<TableHead density="compact" className="w-2/12">
 								Revision
@@ -370,8 +458,8 @@ export function WorkspaceExtensionsPanel({
 					) : null}
 				</div>
 				<p className="text-xs text-muted-foreground">
-					Non-executable skills only. Workspace MCP servers remain managed under Workspace MCP
-					attachments.
+					Syncs workspace skills (including executable helper scripts) to your Macs. Workspace MCP
+					servers remain managed under Workspace MCP attachments.
 				</p>
 				{!canManageBundle ? (
 					<p className="text-xs text-muted-foreground">
@@ -410,7 +498,6 @@ export function WorkspaceExtensionsPanel({
 										<p className="text-xs text-muted-foreground">{skill.description}</p>
 									) : null}
 								</div>
-								<ShortDigest value={skill.sha512} />
 							</li>
 						))}
 					</ul>

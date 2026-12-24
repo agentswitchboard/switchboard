@@ -52,7 +52,7 @@ export default defineConfig({
 				},
 				{
 					name: 'admin-workspaces-panel',
-					test: /[/\\]src[/\\]admin[/\\](?:workspaces-panel|workspace-membership-cell|workspace-usage-credits-summary|workspace-extensions-panel|workspace-harnesses-schema)\.tsx?$/u,
+					test: /[/\\]src[/\\]admin[/\\](?:workspaces-panel|workspace-membership-cell|workspace-usage-credits-summary|workspace-overview-section|workspace-extensions-panel|workspace-harnesses-schema)\.tsx?$/u,
 					minSize: 0,
 				},
 				{
