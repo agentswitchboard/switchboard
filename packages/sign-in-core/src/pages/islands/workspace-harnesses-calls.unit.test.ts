@@ -179,6 +179,56 @@ it('displays the server bundle digest and preserves received file order', async 
 	}
 });
 
+it.each([
+	{ issue: 'oversized content', paths: ['large.txt'], content: 'x'.repeat(512 * 1024 + 1) },
+	{ issue: 'directory case conflict', paths: ['scripts/run.sh', 'Scripts/other.sh'], content: '#' },
+	{ issue: 'file shadowing a directory', paths: ['scripts', 'scripts/run.sh'], content: '#' },
+])('refuses $issue locally and saves a correction on the open link', async ({ paths, content }) => {
+	const central = scriptedCentral({
+		reply: () => ({ kind: 'answer', body: { result: 'bundle', bundle } }),
+	});
+	const opened = Promise.withResolvers<void>();
+	const link = createOrganizationAdminLink({
+		organizationId,
+		ports: central.ports,
+		onStateChange: (state) => {
+			if (state === 'open') opened.resolve();
+		},
+	});
+	const writer = {
+		link,
+		workspaceId,
+		nextId: central.ports.nextId,
+		confirmSecondFactor: async () => true,
+		expectedRevision: 2,
+	};
+	try {
+		link.preconnect();
+		await opened.promise;
+		const invalid = skills.map((skill) => ({
+			...skill,
+			relativeFiles: [...skill.relativeFiles, ...paths.map((path) => ({ path, content }))],
+		}));
+		expect(await upsertWorkspaceExtensionsBundleWithStepUp({ ...writer, skills: invalid })).toEqual(
+			{
+				kind: 'failed',
+				message: 'Check skill names, file paths, and bundle size (512 KiB max).',
+			},
+		);
+		expect(central.sent).toHaveLength(0);
+		expect(central.linksClosed).toEqual([]);
+
+		expect(await upsertWorkspaceExtensionsBundleWithStepUp({ ...writer, skills })).toEqual({
+			kind: 'succeeded',
+		});
+		expect(central.linksOpened()).toBe(1);
+		expect(central.sent).toHaveLength(1);
+		expect(central.sent[0]).toMatchObject({ link: 1, body: { operation: 'upsertBundle', skills } });
+	} finally {
+		link.close();
+	}
+});
+
 it('explains the manager requirement when Central refuses a skills update', async (): Promise<void> => {
 	const central = scriptedCentral({
 		reply: () => ({

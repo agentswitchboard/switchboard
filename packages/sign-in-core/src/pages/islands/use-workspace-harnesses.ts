@@ -62,6 +62,7 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 	const generation = store?.getSnapshot().sessionGeneration ?? 0;
 	const [selected, setSelectedWorkspaceId] = useState<string>();
 	const [busy, setBusy] = useState<{ workspaceId: string; key: string } | null>(null);
+	const [saveError, setSaveError] = useState<{ workspaceId: string; message: string } | null>(null);
 	const active = visibleWorkspaces.filter((ws) => ws.state === 'active');
 	const workspace = active.find((ws) => ws.workspaceId === selected) ?? active[0];
 	const workspaceId = workspace?.workspaceId ?? '';
@@ -121,10 +122,12 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 	): Promise<void> {
 		if (busy || !current()) return;
 		setBusy({ workspaceId, key });
+		if (key === 'save') setSaveError(null);
 		try {
 			const result = await operation();
 			if (!current()) return;
 			if (result.kind === 'failed') {
+				if (key === 'save') setSaveError({ workspaceId, message: result.message });
 				onStatus(result.message, 'destructive');
 				return;
 			}
@@ -154,6 +157,8 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 				ownedMachineIds,
 				editableSkills: data.skills,
 				savingBundle: busy !== null,
+				saveError: saveError?.workspaceId === workspaceId ? saveError.message : null,
+				onDismissSaveError: (): void => setSaveError(null),
 				syncingMachineKey: busy?.key ?? null,
 				onSaveBundle: (change: SaveWorkspaceBundleInput): void => {
 					if (canManageBundle && change.workspaceId === workspaceId)

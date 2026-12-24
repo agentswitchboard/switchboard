@@ -38,6 +38,8 @@ export interface WorkspaceExtensionsPanelProps {
 	readonly onUpdateBundle?: ((workspaceId: string) => void) | undefined;
 	readonly editableSkills?: readonly WorkspaceSkillDraft[];
 	readonly savingBundle?: boolean;
+	readonly saveError?: string | null | undefined;
+	readonly onDismissSaveError?: (() => void) | undefined;
 	readonly syncingMachineKey?: string | null;
 	readonly onSaveBundle?: (input: SaveWorkspaceBundleInput) => void;
 	readonly onSyncMachine?:
@@ -114,11 +116,15 @@ function SkillsEditor({
 	initial,
 	save,
 	saving,
+	saveError,
+	dismissSaveError,
 	cancel,
 }: {
 	readonly initial: readonly WorkspaceSkillDraft[];
 	readonly save: (skills: readonly WorkspaceSkillDraft[]) => void;
 	readonly saving: boolean;
+	readonly saveError: string | null;
+	readonly dismissSaveError: (() => void) | undefined;
 	readonly cancel: () => void;
 }): ReactElement {
 	// Names and paths can change during editing. Keep focus on the original row.
@@ -126,11 +132,16 @@ function SkillsEditor({
 	const [skills, setSkills] = useState(() =>
 		initial.map((skill) => editableSkill(skill, skill.name)),
 	);
+	function updateDraft(nextSkills: EditableSkill[]): void {
+		dismissSaveError?.();
+		setSkills(nextSkills);
+	}
 	function updateFiles(skill: EditableSkill, relativeFiles: EditableSkill['relativeFiles']): void {
-		setSkills(skills.map((entry) => (entry === skill ? { ...entry, relativeFiles } : entry)));
+		updateDraft(skills.map((entry) => (entry === skill ? { ...entry, relativeFiles } : entry)));
 	}
 	const [attempted, setAttempted] = useState(false);
 	const error = skillDraftError(skills);
+	const alertMessage = attempted && error ? error : saveError;
 	return (
 		<form
 			noValidate
@@ -160,7 +171,7 @@ function SkillsEditor({
 							maxLength={64}
 							value={skill.name}
 							onChange={(event) =>
-								setSkills(
+								updateDraft(
 									skills.map((entry) =>
 										entry === skill ? { ...skill, name: event.currentTarget.value } : entry,
 									),
@@ -243,14 +254,14 @@ function SkillsEditor({
 							type="button"
 							size="sm"
 							variant="destructive-outline"
-							onClick={() => setSkills(skills.filter((entry) => entry !== skill))}
+							onClick={() => updateDraft(skills.filter((entry) => entry !== skill))}
 						>
 							Remove skill
 						</Button>
 					</div>
 				</fieldset>
 			))}
-			{attempted && error ? <Alert variant="destructive">{error}</Alert> : null}
+			{alertMessage ? <Alert variant="destructive">{alertMessage}</Alert> : null}
 			<div className="flex flex-wrap gap-2">
 				<Button
 					type="button"
@@ -258,7 +269,7 @@ function SkillsEditor({
 					size="sm"
 					disabled={saving}
 					onClick={() =>
-						setSkills([
+						updateDraft([
 							...skills,
 							editableSkill(
 								{ name: '', relativeFiles: [{ path: 'SKILL.md', content: '' }] },
@@ -272,7 +283,16 @@ function SkillsEditor({
 				<Button type="submit" size="sm" disabled={saving}>
 					Save skills bundle
 				</Button>
-				<Button type="button" size="sm" variant="ghost" disabled={saving} onClick={cancel}>
+				<Button
+					type="button"
+					size="sm"
+					variant="ghost"
+					disabled={saving}
+					onClick={() => {
+						dismissSaveError?.();
+						cancel();
+					}}
+				>
 					Cancel
 				</Button>
 			</div>
@@ -411,6 +431,8 @@ export function WorkspaceExtensionsPanel({
 	onUpdateBundle,
 	onSaveBundle,
 	savingBundle = false,
+	saveError,
+	onDismissSaveError,
 	syncingMachineKey = null,
 	editableSkills,
 	ownedMachineIds,
@@ -469,6 +491,8 @@ export function WorkspaceExtensionsPanel({
 							})
 						}
 						saving={savingBundle}
+						saveError={saveError ?? null}
+						dismissSaveError={onDismissSaveError}
 						cancel={() => setEditingKey(null)}
 					/>
 				) : bundle.skills.length ? (

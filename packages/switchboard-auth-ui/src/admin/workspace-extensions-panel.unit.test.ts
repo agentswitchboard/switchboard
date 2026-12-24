@@ -267,6 +267,44 @@ it.each([
 	expect(screen.getByRole('alert').textContent).toContain(message);
 });
 
+it('shows a save refusal beside Save, keeps the draft and dismisses on edit or cancel', () => {
+	const saveError = 'Check skill names, file paths, and bundle size (512 KiB max).';
+	const onDismissSaveError = vi.fn();
+	const props = {
+		bundle,
+		ownedMachineIds: [],
+		canManageBundle: true,
+		onSaveBundle: vi.fn(),
+		onDismissSaveError,
+		editableSkills: [{ name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'Before' }] }],
+	};
+	const { rerender } = render(createElement(WorkspaceExtensionsPanel, props));
+	fireEvent.click(screen.getByText('Update skills bundle'));
+	fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: 'Draft' } });
+	const save = screen.getByRole('button', { name: 'Save skills bundle' });
+	fireEvent.click(save);
+	expect(props.onSaveBundle).toHaveBeenCalledTimes(1);
+	rerender(createElement(WorkspaceExtensionsPanel, { ...props, saveError }));
+
+	const alert = screen.getByRole('alert');
+	expect(alert.textContent).toBe(saveError);
+	expect(save.closest('form')?.contains(alert)).toBe(true);
+	expect(alert.nextElementSibling?.contains(save)).toBe(true);
+	expect(screen.getByDisplayValue('Draft')).toBeTruthy();
+
+	onDismissSaveError.mockClear();
+	fireEvent.change(screen.getByLabelText('Skill name'), { target: { value: 'revision' } });
+	expect(onDismissSaveError).toHaveBeenCalledTimes(1);
+	rerender(createElement(WorkspaceExtensionsPanel, props));
+	expect(screen.queryByRole('alert')).toBeNull();
+	fireEvent.click(save);
+	rerender(createElement(WorkspaceExtensionsPanel, { ...props, saveError }));
+	fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+	expect(onDismissSaveError).toHaveBeenCalledTimes(2);
+	expect(screen.queryByRole('alert')).toBeNull();
+	expect(screen.getByText('Update skills bundle')).toBeTruthy();
+});
+
 it('rejects duplicate skill names before saving', () => {
 	const onSaveBundle = vi.fn();
 	const draft = { name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'Review' }] };

@@ -9,6 +9,7 @@ import {
 	type AccountHarnessKind,
 } from '@agent-collaboration/switchboard-auth-ui/machines';
 
+import { harnessAccountsCalls } from '#sign-in-core/person-link/harness-accounts-wire';
 import type {
 	MachineHarnessSnapshotWire,
 	WorkspaceExtensionProjectionCursor,
@@ -212,7 +213,7 @@ async function writeExtension(
 export function upsertWorkspaceExtensionsBundleWithStepUp(
 	input: Writer & SaveWorkspaceBundleInput,
 ): Promise<WriteOutcome> {
-	return writeExtension(input, {
+	const body: PersonLinkCallBody<'workspaceExtensions'> = {
 		operation: 'upsertBundle',
 		operationId: input.nextId(),
 		workspaceId: input.workspaceId,
@@ -221,7 +222,10 @@ export function upsertWorkspaceExtensionsBundleWithStepUp(
 			name,
 			relativeFiles: [...relativeFiles],
 		})),
-	});
+	};
+	if (!harnessAccountsCalls.workspaceExtensions.body.safeParse(body).success)
+		return Promise.resolve({ kind: 'failed', message: refusalWords.invalidSkillBundle });
+	return writeExtension(input, body);
 }
 export function triggerWorkspaceExtensionsSyncWithStepUp(
 	input: Writer & {
