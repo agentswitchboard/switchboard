@@ -155,7 +155,7 @@ function MemberRoleControl(props: {
 	}
 	const isReserved = member.role === 'workspace_member';
 	return (
-		<div className="flex flex-col gap-1">
+		<div className="flex flex-col gap-1 -mx-1.5">
 			<Select
 				selectSize="sm"
 				surface="elevated"
@@ -518,18 +518,18 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 							<TableRow>
 								<TableHead
 									density="compact"
-									className={props.canManageMembers ? 'w-5/12' : 'w-3/5'}
+									className={props.canManageMembers ? 'w-4/12' : 'w-3/5'}
 								>
 									Member
 								</TableHead>
 								<TableHead
 									density="compact"
-									className={props.canManageMembers ? 'w-4/12' : 'w-2/5'}
+									className={props.canManageMembers ? 'w-6/12 sm:w-5/12' : 'w-2/5'}
 								>
 									Role
 								</TableHead>
 								{props.canManageMembers ? (
-									<TableHead density="compact" className="w-3/12">
+									<TableHead density="compact" className="w-2/12 sm:w-3/12">
 										<span className="sr-only">Actions</span>
 									</TableHead>
 								) : null}
@@ -555,11 +555,16 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 										<TableCell density="compact">
 											<div className="flex min-w-0 flex-col gap-0.5">
 												<span className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
-													<span className="truncate">{member.displayName}</span>
+													<span className="truncate" title={member.displayName}>
+														{member.displayName}
+													</span>
 													{member.isSelf ? <Badge variant="neutral">You</Badge> : null}
 												</span>
 												{member.email !== null ? (
-													<span className="truncate text-xs text-faint-foreground">
+													<span
+														className="truncate text-xs text-faint-foreground"
+														title={member.email}
+													>
 														{member.email}
 													</span>
 												) : null}
