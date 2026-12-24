@@ -18,7 +18,7 @@ point, fixtures, dual-host requirements (`SIGN_IN_TEST_HOST=node` and
 
 | Changed paths | Required evidence |
 | --- | --- |
-| `packages/sign-in-core/**`, `packages/sign-in-host-node/**`, `packages/sign-in-host-cloudflare/**` | Affected dual-host journeys in [verify-auth](.agents/skills/verify-auth/SKILL.md) ([passkey sign-in](.agents/skills/verify-auth/references/passkey-sign-in.md), [organizations](.agents/skills/verify-auth/references/organizations.md), [CLI sign-in](.agents/skills/verify-auth/references/cli-sign-in.md), [agents](.agents/skills/verify-auth/references/agents.md), [machine login](.agents/skills/verify-auth/references/machine-login.md), [organization statements](.agents/skills/verify-auth/references/organization-statements.md), [revision fences](.agents/skills/verify-auth/references/revision-fences.md)) and [security checks](.agents/skills/verify-auth/references/security-checks.md) red/restore proof for guarded paths. |
+| `packages/sign-in-core/**`, `packages/sign-in-host-node/**`, `packages/sign-in-host-cloudflare/**` | Affected dual-host journeys in [verify-auth](.agents/skills/verify-auth/SKILL.md) ([passkey sign-in](.agents/skills/verify-auth/references/passkey-sign-in.md), [organizations](.agents/skills/verify-auth/references/organizations.md), [CLI sign-in](.agents/skills/verify-auth/references/cli-sign-in.md), [agents](.agents/skills/verify-auth/references/agents.md), [machine login](.agents/skills/verify-auth/references/machine-login.md), [organization statements](.agents/skills/verify-auth/references/organization-statements.md), [revision fences](.agents/skills/verify-auth/references/revision-fences.md)) and direct behavioral negative-control tests for guarded paths (zero manual code-mutation loops). |
 | `packages/switchboard-auth-ui/**`, `packages/switchboard-ui/**`, `packages/app-host-cloudflare/**`, `packages/sign-in-core/src/pages/**`, `packages/oauth-approval-ui/**`, `packages/tool-access-ui/**` | Affected [signed-in SPA shell](.agents/skills/verify-auth/references/signed-in-spa-shell.md), [split-origin hosted app & D167 hygiene](.agents/skills/verify-auth/references/split-origin-app-host.md), [UI taste, feel and flow](.agents/skills/verify-auth/references/ui-taste-and-flow.md), [Bombadil UI exploration](.agents/skills/verify-auth/references/bombadil-ui-exploration.md), and [page performance](.agents/skills/verify-auth/references/page-performance.md) journeys. |
 | `packages/composer-proxy/**`, `packages/sign-in-core/src/person-link/**` | [Agent surface](.agents/skills/verify-auth/references/agent-surface.md) and [Boards & Inbox](.agents/skills/verify-auth/references/workspaces-boards-inbox.md) journeys across Node and workerd. |
 | `packages/sign-in-host-node/src/pair/**`, `packages/tool-host-node/**` | [Self-hosted pair](.agents/skills/verify-auth/references/self-hosted-pair.md) and [self-hosted loopback staging](.agents/skills/verify-auth/references/self-hosted-staging.md). |
@@ -28,7 +28,7 @@ point, fixtures, dual-host requirements (`SIGN_IN_TEST_HOST=node` and
 
 Name the tested commit SHA, target, and rule source (`<policy-revision>`).
 Include exact commands, exit codes, observed outputs, pass/fail/skip counts,
-applicable red/restore results, and any unverified gap. Preserve open journeys.
+and any unverified gap. Preserve open journeys.
 A missing route leaves the corresponding behavior unverified.
 
 ## CI boundary

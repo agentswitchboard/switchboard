@@ -28,7 +28,7 @@ Check:
   A skipped platform case is an explicit proof gap (CONTRIBUTING.md).
 - **Local proof stays local.** Local fixtures (controlled Central, Turnstile, providers and software authenticator) prove local behavior only. Deployed CSP, limiters, real providers and physical authenticators need their own observations (`verify-auth` staging reference).
 
-## 2. Hegel campaigns, rule starvation and mutation sensitivity
+## 2. Hegel campaigns, rule starvation and behavioral guard-test quality
 
 **Settings.** The fuzz campaigns use `packages/sign-in-test-support/src/fuzz/fuzz-settings.ts`:
 
@@ -49,19 +49,15 @@ In `packages/sign-in-test-support/src/fuzz/request-campaign.ts`, a reduced `SIGN
 - Standalone deterministic witnesses (such as those beside `packages/sign-in-test-support/src/fuzz/organization-sequences.host.e2e.test.ts`) are valuable targeted assertions of a specific behavior, **not** a substitute for proving campaign reachability.
 - Adding rules to an existing machine dilutes every other rule's frequency; check that existing properties still reach their boundaries.
 
-**Mutation sensitivity: static checks vs behavioral mutants.**
+**Behavioral guard-test quality: static checks vs real runtime tests (no manual code-mutation loops).**
 
 - Distinguish *static checks* from behavioral proof:
   - *Source-text / stored-literal checks* assert that a constant equals its literal, a config matches a snapshot, or a forbidden token is absent (`ui-architecture-gates.unit.test.ts`).
   - *AST / type-checker symbol audits* (`scripts/audit-portal-architecture.ts`) enforce scoped static structural rules (where locally declared bindings such as a parameter named `crypto` are distinct from ambient globals).
-  Neither catches wrong runtime behavior on its own.
-- A *behavioral mutant* leaves the literals intact and changes what the code does. The suite that claims the behavior must go red. Examples:
-  - in `readMachineRefreshReplay`, removing the `rotationReplayExpiresAt.getTime() < clock.now()` expiry check should turn V5a red (`+301s`). Shrinking the behavioral window to `30s` while the stored `rotationReplayExpiresAt` stays unchanged should turn V3 red (`+35s`). Changing that `<` to `<=` moves only the exact inclusive `300s` boundary, which V3 and V5a do not test, so both stay green. A green result there shows whether some suite covers the exact boundary; it is not proof that the window works;
-  - dropping `isNull(oauthRefreshToken.revoked)` in `commitMachineRefreshRotation` should turn V4 red;
-  - moving the machine-candidate flag in `sign-in-http-handler.ts` after the `readMachineEnrollmentClient` await should turn the V2 classification case red;
-  - emitting the Turnstile origin when `challenge === 'none'` should turn a page CSP unit test red (`better-auth/served-page-appearance.unit.test.ts` pins full policy strings). If no test goes red, report that as a proof gap.
-- The repository's own mechanism is the `verify-auth` security checks. `verification/security-checks.ts` records each qualified exact edit and its expected assertion, and `verification/qualified-edits.json` carries the patch bytes. A red counts only if it fails with the exact expected assertion text at the expected matcher stack location; setup errors, a different assertion or zero tests do not count. Restoring must return to green under both host selectors (`.agents/skills/verify-auth/references/security-checks.md`). The stale-reply control supplies state-machine unit evidence in both invocations.
-- For **any PR that adds or modifies a high-risk guard**, require an observed behavioral red (at least one mutant failing the expected assertion) and green restore, or run them in reviewer scratch. A behavioral claim backed only by stored-literal or static checks is Blocking.
+  Neither proves runtime rejection of bad behavior on its own.
+- For **any PR that adds or modifies a high-risk guard**, inspect that permanent behavioral tests (unit, Hegel, integration, or host E2E) directly exercise the real guarded code path with both valid inputs and failing/refusal inputs (for example: expired replay window `+301s` in V5a vs in-window `+35s` in V3, revoked token rejection in V4, pre-classification storage fault in V2, or full CSP assertion when `challenge === 'none'`).
+- **Do not clone, manually edit/mutate, and restore production code during verification or review** to prove sensitivity (`sunstack-dev:practices-verification` Step 5 forbids editing product code merely to demonstrate sensitivity; `initiative/D192`). Review test assertions directly for real falsifiability (and use natural TDD red→green when fixing real bugs).
+- A behavioral claim backed only by stored-literal or static checks is Blocking.
 
 ## 3. `verify-auth` upkeep
 
@@ -73,7 +69,7 @@ For refactors of `sign-in-http-handler.ts`, `person-link-store.ts` or `/ws/web` 
   - "Machine revocation (B3)" stays open for refusal of protected operations after revocation. The runnable "Machine login" journey covers sign-in refresh refusal. With `3600s` machine access tokens, revocation is not immediate.
 
   Closing either needs the shipped behavior and its journey proof in the same change.
-- **Driver and baseline changes re-qualify.** A change to `verification/qualified-edits.json`, `verification/security-checks.ts`, `scripts/verify-auth/verification-assertion-anchor.ts` or a guarded test re-runs the affected controls' red and restore. A change to `verification/target-baseline.ts` affects admission for four of the five local journeys and for security controls. Machine login has its own minimum. Verify both the cold-start aggregate (`pnpm verify:sign-in --commit <sha>`) and the security controls (`scripts/verify-auth/security-checks.ts`). Missing ancestry or changed patch sites must fail, never be skipped quietly.
+- **Driver and baseline changes re-qualify.** A change to `verification/qualified-edits.json`, `verification/security-checks.ts`, or `scripts/verify-auth/verification-assertion-anchor.ts` re-runs the affected apparatus controls. A change to `verification/target-baseline.ts` affects admission for four of the five local journeys. Machine login has its own minimum. Verify the cold-start aggregate (`pnpm verify:sign-in --commit <sha>`). Missing ancestry or changed patch sites must fail, never be skipped quietly.
 - **Reports stay private.** Credentials, response bodies, screenshots and raw logs stay outside Git. The safe JSON report holds no cookies, tokens, keys or provider bodies.
 
 ## 4. Public-repo hygiene
