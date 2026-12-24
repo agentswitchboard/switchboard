@@ -338,7 +338,9 @@ function SkillsProjections({
 						</Badge>
 						{lastErrorCode ? (
 							<>
-								<p>{describeHarnessErrorCode(lastErrorCode) ?? unknownSkillCopyError}</p>
+								<p className="text-xs">
+									{describeHarnessErrorCode(lastErrorCode) ?? unknownSkillCopyError}
+								</p>
 								<details className="text-xs text-muted-foreground">
 									<summary className="cursor-pointer py-1">Technical details</summary>
 									<div className="flex flex-col gap-2 py-2 tabular-nums">

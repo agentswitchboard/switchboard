@@ -506,7 +506,7 @@ async function openOnboarding(): Promise<void> {
 	await act(() => vi.dynamicImportSettled());
 }
 it.each(['owner', 'member'] as const)(
-	'loads onboarding on demand for an organization %s, polls and cancels without another status read',
+	'loads onboarding on demand for an organization %s, checks on request and cancels without another status read',
 	async (role): Promise<void> => {
 		const ceremonyId = firstOperationId;
 		const central = onboardingCentral();
@@ -532,7 +532,10 @@ it.each(['owner', 'member'] as const)(
 			expiresInSeconds: 300,
 		});
 		await act(async () => vi.advanceTimersByTimeAsync(500).then(() => undefined));
-		expect(document.body.textContent).toContain('Requesting signed Mac');
+		expect(document.body.textContent).toContain('Your Mac is preparing the sign-in.');
+		expect(central.sent.at(-1)?.body.operation).toBe('begin');
+		await click('Check now');
+		expect(document.body.textContent).toContain('Not ready yet. Checked at');
 		expect(central.sent.at(-1)?.body).toEqual({ operation: 'readStatus', ceremonyId });
 		await act(async () =>
 			element('[role="dialog"] button[data-slot="sheet-close"]', HTMLButtonElement).click(),

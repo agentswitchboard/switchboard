@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
-import { createElement } from 'react';
+import { createElement, type ReactElement } from 'react';
 import { afterEach, it, expect, vi } from 'vitest';
 
 import { describeReset } from '../shared/harness-countdown';
@@ -10,6 +10,7 @@ import {
 	formatWeeklyQuotaFloor,
 	formatCreditsSummary,
 	type OnboardingCeremonyState,
+	type OnboardingCheck,
 	type MachineHarnessSnapshotView,
 	type ProfilePoolStatusEntryView,
 } from './machine-harnesses-schema';
@@ -422,6 +423,7 @@ const drawer = {
 	open: true,
 	onOpenChange: vi.fn(),
 	onCancelCeremony: vi.fn(),
+	onCheckStatus: vi.fn(),
 	onBeginCeremony: vi.fn(),
 	onSubmitSecret: vi.fn(),
 	ceremony: { kind: 'idle' },
@@ -471,6 +473,7 @@ it('begins a Mac handoff and clears plaintext before the host callback', (): voi
 	if (!(input instanceof HTMLInputElement)) throw new Error('Secret input missing');
 	expect(input.type).toBe('password');
 	const command = screen.getByText('claude setup-token', { selector: 'code' });
+	expect(command.classList.contains('whitespace-nowrap')).toBe(true);
 	expect(command.closest('p')?.textContent).toBe(
 		'On a computer with Claude Code, run claude setup-token, then paste the token it prints. This needs a Claude subscription.',
 	);
@@ -567,6 +570,7 @@ it('exposes the verified device challenge, expiry and the cancellation handle', 
 	const verificationUri = 'https://example.test/verify';
 	const ceremony: OnboardingCeremonyState = {
 		kind: 'awaitingDeviceCode',
+		check: { kind: 'none' },
 		verificationUri,
 		userCode: 'ABCD',
 		kid: 'studio-key',
@@ -576,7 +580,7 @@ it('exposes the verified device challenge, expiry and the cancellation handle', 
 	render(
 		createElement(OnboardHarnessDrawer, { ...drawer, onCopyCode, onCancelCeremony, ceremony }),
 	);
-	expect(screen.getByRole('status').textContent).toBe('Verified signing key for Studio.');
+	expect(screen.getByText('Verified signing key for Studio.')).toBeTruthy();
 	expect(
 		screen.getByText('Open the link below and enter this code to complete sign-in on your Mac.'),
 	).toBeTruthy();
@@ -589,6 +593,71 @@ it('exposes the verified device challenge, expiry and the cancellation handle', 
 	expect(onCopyCode).toHaveBeenCalledExactlyOnceWith('ABCD');
 	expect(onCancelCeremony).toHaveBeenCalledExactlyOnceWith('device');
 });
+
+it.each([
+	['preparingPrompt', 'Your Mac is preparing the sign-in.', 'Check now'],
+	['awaitingDeviceCode', 'When you have signed in, come back to this page.', 'I’ve signed in'],
+	[
+		'awaitingResult',
+		'Sent to your Mac. It is checking the sign-in. You can close this panel; the sign-in continues on the Mac.',
+		'Check result',
+	],
+] as const)(
+	'keeps one live status and the correct actions while %s',
+	(kind, message, button): void => {
+		const onCheckStatus = vi.fn();
+		const ceremonyId = 'active';
+		const waiting =
+			kind === 'awaitingDeviceCode'
+				? {
+						kind,
+						ceremonyId,
+						kid: 'key',
+						userCode: 'ABCD',
+						verificationUri: 'https://example.test',
+						expiresInMs: 0,
+					}
+				: kind === 'preparingPrompt'
+					? { kind, ceremonyId, expiresInMs: 120000 }
+					: { kind, ceremonyId };
+		const view = (check: OnboardingCheck): ReactElement =>
+			createElement(OnboardHarnessDrawer, {
+				...drawer,
+				onCheckStatus,
+				ceremony: { ...waiting, check },
+			});
+		const { rerender } = render(view({ kind: 'none' }));
+		const status = screen.getByRole('status');
+		expect(status.textContent).toBe('');
+		expect(screen.getByText(message)).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Cancel' }) !== null).toBe(
+			kind !== 'awaitingResult',
+		);
+		if (kind === 'preparingPrompt') expect(screen.getByText('Expires in 2m')).toBeTruthy();
+		if (kind === 'awaitingDeviceCode') expect(screen.getByText('Challenge expired')).toBeTruthy();
+		if (kind === 'awaitingResult')
+			expect(screen.queryByText(/Expires in|Challenge expired/u)).toBeNull();
+		const action = (): HTMLElement => screen.getByRole('button', { name: button });
+		fireEvent.click(action());
+		expect(onCheckStatus).toHaveBeenCalledExactlyOnceWith(ceremonyId);
+		rerender(view({ kind: 'checking' }));
+		expect(screen.getByRole('status')).toBe(status);
+		expect(status.textContent).toBe('Checking…');
+		expect(action().matches(':disabled')).toBe(true);
+		const checkedAtMs = 1_900_000_000_000;
+		rerender(view({ kind: 'notReady', checkedAtMs }));
+		expect(status.textContent).toBe(
+			'Not ready yet. Checked at ' +
+				new Date(checkedAtMs).toLocaleTimeString(undefined, { timeStyle: 'medium' }) +
+				'.',
+		);
+		expect(action().matches(':disabled')).toBe(false);
+		rerender(view({ kind: 'failed' }));
+		expect(screen.getByRole('status')).toBe(status);
+		expect(status.textContent).toBe('Could not check. Try again.');
+		expect(action().matches(':disabled')).toBe(false);
+	},
+);
 
 const choices = (select: HTMLElement): string[] =>
 	Array.from(select.querySelectorAll('option'), (option) => option.value);

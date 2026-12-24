@@ -191,10 +191,23 @@ interface ChallengeFields {
 	kid: string;
 	expiresInMs: number | null;
 }
+export type OnboardingCheck =
+	| { kind: 'none' }
+	| { kind: 'checking' }
+	| { kind: 'notReady'; checkedAtMs: number }
+	| { kind: 'failed' };
+
 export type OnboardingCeremonyState =
 	| { kind: 'idle' }
 	| { kind: 'requestingChallenge' }
-	| (ChallengeFields & { kind: 'awaitingDeviceCode'; userCode: string; verificationUri: string })
+	| { kind: 'preparingPrompt'; ceremonyId: string; expiresInMs: number; check: OnboardingCheck }
+	| { kind: 'awaitingResult'; ceremonyId: string; check: OnboardingCheck }
+	| (ChallengeFields & {
+			kind: 'awaitingDeviceCode';
+			userCode: string;
+			verificationUri: string;
+			check: OnboardingCheck;
+	  })
 	| (ChallengeFields & {
 			kind: 'awaitingSecretInput';
 			algorithm: string;

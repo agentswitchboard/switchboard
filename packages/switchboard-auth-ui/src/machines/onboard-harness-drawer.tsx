@@ -23,6 +23,7 @@ import {
 	isOnboardingMethodForHarness,
 	type AccountHarnessKind,
 	type OnboardingCeremonyState,
+	type OnboardingCheck,
 	type OnboardingMethod,
 } from './machine-harnesses-schema';
 import type { OpenOnboardHarnessInput } from './machine-harnesses-strip';
@@ -42,6 +43,10 @@ export interface OnboardHarnessDrawerProps extends OpenOnboardHarnessInput {
 		method: OnboardingMethod;
 	}) => void;
 	readonly onSubmitSecret: (input: { ceremonyId: string; secret: string }) => void;
+	readonly onCheckStatus: (ceremonyId: string) => void;
+	readonly previousInput?:
+		| { harness: AccountHarnessKind; method: OnboardingMethod; label: string }
+		| undefined;
 	readonly onCancelCeremony: (ceremonyId: string) => void;
 }
 const secretLabels = {
@@ -61,13 +66,17 @@ function BeginOnboarding({
 	machineId,
 	enrollmentId,
 	initialHarness,
+	previousInput,
 	onBeginCeremony,
 }: OnboardHarnessDrawerProps): ReactElement {
+	const startingHarness = previousInput?.harness ?? initialHarness;
 	const [selectedHarness, setHarness] = useState<Phase1OnboardingHarnessKind>(
-		initialHarness && isPhase1OnboardingHarness(initialHarness) ? initialHarness : 'codex',
+		startingHarness && isPhase1OnboardingHarness(startingHarness) ? startingHarness : 'codex',
 	);
 	const methods = ONBOARDING_METHODS_BY_HARNESS[selectedHarness];
-	const [selectedMethod, setMethod] = useState<OnboardingMethod>(methods[0]);
+	const [selectedMethod, setMethod] = useState<OnboardingMethod>(
+		previousInput?.method ?? methods[0],
+	);
 	const handleBegin = (event: FormEvent<HTMLFormElement>): void => {
 		event.preventDefault();
 		const fields = new FormData(event.currentTarget);
@@ -105,7 +114,13 @@ function BeginOnboarding({
 			</label>
 			<label className="flex flex-col gap-1.5">
 				Profile label
-				<Input name="label" required maxLength={128} pattern=".*\S.*" />
+				<Input
+					name="label"
+					defaultValue={previousInput?.label}
+					required
+					maxLength={128}
+					pattern=".*\S.*"
+				/>
 			</label>
 			<label className="flex flex-col gap-1.5">
 				Method
@@ -127,6 +142,21 @@ function BeginOnboarding({
 			<Button type="submit">Start onboarding</Button>
 		</form>
 	);
+}
+
+function checkFeedback(check: OnboardingCheck): string | null {
+	switch (check.kind) {
+		case 'none':
+			return null;
+		case 'checking':
+			return 'Checking…';
+		case 'failed':
+			return 'Could not check. Try again.';
+		case 'notReady':
+			return `Not ready yet. Checked at ${new Date(check.checkedAtMs).toLocaleTimeString(undefined, { timeStyle: 'medium' })}.`;
+		default:
+			return check satisfies never;
+	}
 }
 
 function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
@@ -153,9 +183,12 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					Requesting signed Mac handoff challenge…
 				</div>
 			);
+		case 'preparingPrompt':
+		case 'awaitingResult':
 		case 'awaitingDeviceCode':
 		case 'awaitingSecretInput': {
-			const { expiresInMs, ceremonyId } = ceremony;
+			const { ceremonyId } = ceremony;
+			const expiresInMs = ceremony.kind === 'awaitingResult' ? null : ceremony.expiresInMs;
 			const expired = expiresInMs !== null && expiresInMs <= 0;
 			const expiry = (
 				<p className="text-xs text-muted-foreground">
@@ -175,39 +208,66 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					Cancel
 				</Button>
 			);
-			if (ceremony.kind === 'awaitingDeviceCode')
+			if (ceremony.kind !== 'awaitingSecretInput') {
 				return (
 					<>
-						<Alert role="status" variant="positive">
-							<span className="wrap-anywhere whitespace-normal">
-								Verified signing key for {machineLabel}.
-							</span>
-						</Alert>
-						<p>Open the link below and enter this code to complete sign-in on your Mac.</p>
-						<div className="flex flex-wrap items-center gap-2">
-							<code className="font-mono text-2xl">{ceremony.userCode}</code>
-							<Button
-								variant="secondary"
-								type="button"
-								size="sm"
-								disabled={!onCopyCode || expired}
-								onClick={(): void => onCopyCode?.(ceremony.userCode)}
-							>
-								Copy code
-							</Button>
-						</div>
-						<a
-							href={ceremony.verificationUri}
-							target="_blank"
-							rel="noopener noreferrer"
-							className="font-mono break-all underline"
+						{ceremony.kind === 'preparingPrompt' ? (
+							<p>Your Mac is preparing the sign-in.</p>
+						) : ceremony.kind === 'awaitingResult' ? (
+							<p>
+								Sent to your Mac. It is checking the sign-in. You can close this panel; the sign-in
+								continues on the Mac.
+							</p>
+						) : (
+							<>
+								<Alert variant="positive">
+									<span className="wrap-anywhere whitespace-normal">
+										Verified signing key for {machineLabel}.
+									</span>
+								</Alert>
+								<p>Open the link below and enter this code to complete sign-in on your Mac.</p>
+								<div className="flex flex-wrap items-center gap-2">
+									<code className="font-mono text-2xl">{ceremony.userCode}</code>
+									<Button
+										variant="secondary"
+										type="button"
+										size="sm"
+										disabled={!onCopyCode || expired}
+										onClick={(): void => onCopyCode?.(ceremony.userCode)}
+									>
+										Copy code
+									</Button>
+								</div>
+								<a
+									href={ceremony.verificationUri}
+									target="_blank"
+									rel="noopener noreferrer"
+									className="font-mono break-all underline"
+								>
+									{ceremony.verificationUri}
+								</a>
+								<p>When you have signed in, come back to this page.</p>
+							</>
+						)}
+						{ceremony.kind !== 'awaitingResult' ? expiry : null}
+						<p role="status" className="text-sm">
+							{checkFeedback(ceremony.check)}
+						</p>
+						<Button
+							type="button"
+							disabled={ceremony.check.kind === 'checking'}
+							onClick={(): void => props.onCheckStatus(ceremonyId)}
 						>
-							{ceremony.verificationUri}
-						</a>
-						{expiry}
-						{cancel}
+							{ceremony.kind === 'preparingPrompt'
+								? 'Check now'
+								: ceremony.kind === 'awaitingDeviceCode'
+									? 'I’ve signed in'
+									: 'Check result'}
+						</Button>
+						{ceremony.kind !== 'awaitingResult' ? cancel : null}
 					</>
 				);
+			}
 			return (
 				<form
 					className="flex flex-col gap-3"
@@ -242,8 +302,8 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					{ceremony.method === 'setupToken' && !expired ? (
 						<p>
 							On a computer with Claude Code, run{' '}
-							<code className="font-mono">claude setup-token</code>, then paste the token it prints.
-							This needs a Claude subscription.
+							<code className="font-mono whitespace-nowrap">claude setup-token</code>, then paste
+							the token it prints. This needs a Claude subscription.
 						</p>
 					) : null}
 					<label className="flex flex-col gap-1.5">

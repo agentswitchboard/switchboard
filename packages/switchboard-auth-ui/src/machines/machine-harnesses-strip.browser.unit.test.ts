@@ -21,6 +21,7 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 		open: true,
 		onOpenChange: vi.fn(),
 		onCancelCeremony,
+		onCheckStatus: vi.fn(),
 		onCopyCode,
 		onBeginCeremony,
 		onSubmitSecret: vi.fn(),
@@ -134,6 +135,7 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 					...drawer,
 					ceremony: {
 						kind: 'awaitingDeviceCode',
+						check: { kind: 'none' },
 						ceremonyId: 'challenge',
 						userCode: 'ABCD',
 						kid: 'key',
@@ -173,6 +175,7 @@ it('wraps a long host at 390 px without printing the sign-in address', async ():
 				open: true,
 				onOpenChange: vi.fn(),
 				onCancelCeremony: vi.fn(),
+				onCheckStatus: vi.fn(),
 				onBeginCeremony: vi.fn(),
 				onSubmitSecret: vi.fn(),
 				ceremony: {
@@ -224,6 +227,7 @@ it('clears the password synchronously before dispatch, even when the host leaves
 					machineLabel: 'Lab Mac',
 					onOpenChange: vi.fn(),
 					onCancelCeremony: vi.fn(),
+					onCheckStatus: vi.fn(),
 					onBeginCeremony: vi.fn(),
 					onSubmitSecret: (
 						value: Parameters<OnboardHarnessDrawerProps['onSubmitSecret']>[0],

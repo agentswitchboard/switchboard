@@ -6,6 +6,7 @@ import {
 	describeHarnessErrorCode,
 	type OpenOnboardHarnessInput,
 	type OnboardingCeremonyState,
+	type OnboardingCheck,
 	type OnboardingMethod,
 } from '@agent-collaboration/switchboard-auth-ui/machines';
 import { useState, useRef, useSyncExternalStore, useCallback, type ReactElement } from 'react';
@@ -19,7 +20,7 @@ import type {
 	PersonLinkCallBody,
 } from '#sign-in-core/person-link/person-link-calls';
 
-import { noSnapshot } from './island-subscriptions';
+import { createIslandStore, noSnapshot } from './island-subscriptions';
 import type { ConfirmSecondFactor, OrganizationAdminLink } from './organization-admin-calls';
 import { matchesCall, PersonLinkQueryFailure } from './person-link-query-factories';
 import {
@@ -110,6 +111,7 @@ export async function verifyAndPrepareOnboardingChallenge(input: {
 			return failure('Signed device-code verification failed. Do not enter this code.');
 		return {
 			kind: 'awaitingDeviceCode',
+			check: { kind: 'none' },
 			ceremonyId,
 			kid: result.kid,
 			userCode: challenge.userCode,
@@ -146,7 +148,6 @@ interface DrawerProps extends OpenOnboardHarnessInput {
 	readonly nextId: () => string;
 	readonly now: () => number;
 	readonly handoffKey: MachineHandoffPublicKeyWire | null;
-	readonly pollIntervalMs?: (pollIndex: number) => number;
 	readonly confirmSecondFactor: ConfirmSecondFactor;
 	readonly onClose: () => void;
 	readonly onCompleted: () => void;
@@ -158,17 +159,6 @@ interface Ceremony {
 	sealed?: SealedChallenge;
 	deadline?: number;
 	relayed?: boolean;
-}
-function pause(signal: AbortSignal, ms: number): Promise<void> {
-	return new Promise((resolve) => {
-		function finish(): void {
-			clearTimeout(timer);
-			signal.removeEventListener('abort', finish);
-			resolve();
-		}
-		const timer = setTimeout(finish, ms);
-		signal.addEventListener('abort', finish, { once: true });
-	});
 }
 type Operation = PersonLinkCallBody<'machineOnboarding'>;
 type Reply = MachineOnboardingStatus | { result: 'error'; state: OnboardingCeremonyState };
@@ -187,62 +177,25 @@ function checkedReply(
 	return answer;
 }
 
-function defaultInterval(index: number): number {
-	return index < 10 ? 500 : 1000;
-}
-
-export async function* onboardingStatusUpdates(
-	input: Pick<DrawerProps, 'readLink' | 'now' | 'pollIntervalMs'> & {
-		readonly initial: Reply;
-		readonly signal: AbortSignal;
-	},
-): AsyncGenerator<Reply> {
-	const { initial, signal, now, readLink, pollIntervalMs = defaultInterval } = input;
-	if (signal.aborted) return;
-	yield initial;
-	if (initial.result === 'error') return;
-	const { ceremonyId } = initial;
-	let deadline = initial.expiresAtMs;
-	let failures = 0;
-	let pollIndex = 0;
-	const current = (): boolean => !signal.aborted && now() < deadline;
-	while (current()) {
-		await pause(signal, Math.min(pollIntervalMs(pollIndex++), Math.max(0, deadline - now())));
-		if (!current()) break;
-		let reply: Reply | undefined;
-		try {
-			const result = await readLink.sendOnce(
-				{ call: 'machineOnboarding', body: { operation: 'readStatus', ceremonyId } },
-				current,
-			);
-			if (result.kind === 'answered') reply = checkedReply(result.answer, ceremonyId);
-			else if (result.kind !== 'unavailable')
-				reply = { result: 'error', state: failure(unknownOutcome) };
-		} catch (error) {
-			if (matchesCall(error, 'machineOnboarding'))
-				reply = checkedReply(error.outcome.answer, ceremonyId);
-			else if (error instanceof PersonLinkQueryFailure && error.detail.kind !== 'unavailable')
-				reply = { result: 'error', state: failure(unknownOutcome) };
-		}
-		if (!current()) break;
-		if (!reply) {
-			if (++failures <= 3) continue;
-			yield { result: 'error', state: failure(unknownOutcome) };
-			return;
-		}
-		failures = 0;
-		if (reply.result === 'error') {
-			yield reply;
-			return;
-		}
-		deadline = Math.min(
-			deadline,
-			reply.expiresAtMs,
-			reply.challenge && 'expiresAtMs' in reply.challenge ? reply.challenge.expiresAtMs : deadline,
+async function readStatus(
+	readLink: OrganizationAdminLink,
+	ceremonyId: string,
+	signal: AbortSignal,
+): Promise<Reply | null> {
+	try {
+		const result = await readLink.sendOnce(
+			{ call: 'machineOnboarding', body: { operation: 'readStatus', ceremonyId } },
+			() => !signal.aborted,
 		);
-		yield { ...reply, expiresAtMs: deadline };
+		if (result.kind === 'answered') return checkedReply(result.answer, ceremonyId);
+		if (result.kind === 'unavailable') return null;
+	} catch (error) {
+		if (matchesCall(error, 'machineOnboarding'))
+			return checkedReply(error.outcome.answer, ceremonyId);
+		if (!(error instanceof PersonLinkQueryFailure) || error.detail.kind === 'unavailable')
+			return null;
 	}
-	if (!signal.aborted) yield { result: 'error', state: expired() };
+	return { result: 'error', state: failure(unknownOutcome) };
 }
 
 export default function MachinesOnboardingChunk(props: DrawerProps): ReactElement {
@@ -265,6 +218,7 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 			onBeginCeremony={() => {}}
 			onSubmitSecret={() => {}}
 			onCancelCeremony={() => {}}
+			onCheckStatus={() => {}}
 		/>
 	);
 }
@@ -272,7 +226,10 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 function EnrolledOnboarding(
 	props: DrawerProps & { readonly handoffKey: MachineHandoffPublicKeyWire },
 ): ReactElement {
-	const [state, setState] = useState<OnboardingCeremonyState>({ kind: 'idle' });
+	const [screen] = useState(() => createIslandStore<OnboardingCeremonyState>({ kind: 'idle' }));
+	const state = useSyncExternalStore(screen.subscribe, screen.getSnapshot, screen.getSnapshot);
+	const setState = screen.publish;
+	const [previousInput, setPreviousInput] = useState<OnboardHarnessDrawerProps['previousInput']>();
 	const active = useRef<Ceremony | null>(null);
 	const stop = useCallback((): void => {
 		active.current?.controller.abort();
@@ -280,6 +237,28 @@ function EnrolledOnboarding(
 	}, []);
 	useSyncExternalStore(
 		useCallback(() => stop, [stop]),
+		noSnapshot,
+		noSnapshot,
+	);
+
+	const { now } = props;
+	const redrawExpiry = useCallback((): void => {
+		const session = active.current;
+		const current = screen.getSnapshot();
+		if (!session || session.deadline === undefined || !('expiresInMs' in current)) return;
+		const expiresInMs = Math.max(0, session.deadline - now());
+		if (expiresInMs === 0 && current.kind !== 'awaitingDeviceCode') {
+			stop();
+			screen.publish(expired());
+		} else if (current.expiresInMs !== expiresInMs) screen.publish({ ...current, expiresInMs });
+	}, [screen, now, stop]);
+	const countingDown = 'expiresInMs' in state && state.expiresInMs !== 0;
+	useSyncExternalStore(
+		useCallback(() => {
+			if (!countingDown) return () => {};
+			const timer = window.setInterval(redrawExpiry, 1000);
+			return () => window.clearInterval(timer);
+		}, [countingDown, redrawExpiry]),
 		noSnapshot,
 		noSnapshot,
 	);
@@ -308,112 +287,144 @@ function EnrolledOnboarding(
 		return { result: 'error', state: failure(unknownOutcome) };
 	}
 	async function advance(session: Ceremony, operation: Operation): Promise<void> {
+		const reply = await send(session, operation);
+		await applyReply(session, reply, false);
+	}
+
+	async function applyReply(session: Ceremony, reply: Reply, fromCheck: boolean): Promise<void> {
 		const {
 			begin,
 			controller: { signal },
 		} = session;
-		const initial = await send(session, operation);
-		let displayed: OnboardingCeremonyState | undefined;
-		for await (const reply of onboardingStatusUpdates({ ...props, signal, initial })) {
-			if (signal.aborted) return;
-			if (reply.result === 'error') {
-				if (reply.state.kind === 'failed') releaseCeremony(session);
-				setState(reply.state);
+		if (signal.aborted) return;
+		if (reply.result === 'error') {
+			if (reply.state.kind === 'failed') releaseCeremony(session);
+			setState(reply.state);
+			return;
+		}
+		const { ceremonyId, challenge, expiresAtMs } = reply;
+		session.id = ceremonyId;
+		switch (reply.state) {
+			case 'completed':
+				setState({ kind: 'completed', profileLabel: begin.label, harness: begin.harness });
+				props.onCompleted();
 				return;
-			}
-			const { ceremonyId, challenge, expiresAtMs } = reply;
-			session.id = ceremonyId;
-			switch (reply.state) {
-				case 'completed':
-					setState({ kind: 'completed', profileLabel: begin.label, harness: begin.harness });
-					props.onCompleted();
-					return;
-				case 'cancelled':
-					setState({ kind: 'cancelled' });
-					return;
-				case 'expired':
-					setState(expired());
-					return;
-				case 'macOffline':
-					setState(failure(reasons.machineOffline));
-					return;
-				case 'unknownOutcome':
-					setState(failure(unknownOutcome));
-					return;
-				case 'failed': {
-					const message = 'Onboarding failed on this Mac. Check the account and try again.';
-					const code = reply.lastErrorCode;
-					setState(
-						failure(
-							code ? (describeHarnessErrorCode(code) ?? `${message} Code: ${code}`) : message,
-						),
-					);
-					return;
-				}
-				case 'envelopeRelayed':
-					session.relayed = true;
-					setState({ kind: 'submitting' });
-					displayed = undefined;
-					break;
-				case 'pendingChallenge':
-				case 'challengeReady':
-					break;
-				default:
-					return reply satisfies never;
-			}
-			if (props.now() >= expiresAtMs) {
+			case 'cancelled':
+				setState({ kind: 'cancelled' });
+				return;
+			case 'expired':
 				setState(expired());
 				return;
-			}
-			if (challenge && !displayed && operation.operation === 'begin' && !session.relayed) {
-				const prepared = await verifyAndPrepareOnboardingChallenge({
-					...begin,
-					challenge,
-					ceremonyId,
-					expiresAtMs,
-					nowMs: props.now(),
-					handoffKey: props.handoffKey,
-				});
-				if (signal.aborted) return;
-				if (prepared.kind === 'failed') releaseCeremony(session);
-				setState(prepared);
-				if (prepared.kind === 'failed' || prepared.kind === 'expired') return;
-				session.deadline = Math.min(
-					expiresAtMs,
-					'expiresAtMs' in challenge ? challenge.expiresAtMs : expiresAtMs,
+			case 'macOffline':
+				setState(failure(reasons.machineOffline));
+				return;
+			case 'unknownOutcome':
+				setState(failure(unknownOutcome));
+				return;
+			case 'failed': {
+				const message = 'Onboarding failed on this Mac. Check the account and try again.';
+				const code = reply.lastErrorCode;
+				setState(
+					failure(code ? (describeHarnessErrorCode(code) ?? `${message} Code: ${code}`) : message),
 				);
-				if (prepared.kind === 'awaitingSecretInput' && challenge.kind === 'sealedMachineHandoff') {
-					session.sealed = challenge;
-					const deadline = session.deadline;
-					while (!signal.aborted && session.sealed) {
-						await pause(signal, Math.min(1000, Math.max(0, deadline - props.now())));
-						if (signal.aborted || !session.sealed) return;
-						const remaining = deadline - props.now();
-						if (remaining <= 0) {
-							delete session.sealed;
-							setState(expired());
-							return;
-						}
-						setState({ ...prepared, expiresInMs: remaining });
-					}
-					return;
-				}
-				displayed = prepared;
+				return;
 			}
-			if (displayed && 'expiresInMs' in displayed) {
-				const remaining = Math.min(expiresAtMs, session.deadline ?? expiresAtMs) - props.now();
-				if (remaining <= 0) {
-					setState(expired());
-					return;
-				}
-				setState({ ...displayed, expiresInMs: remaining });
-			}
+			case 'envelopeRelayed':
+				session.relayed = true;
+				break;
+			case 'pendingChallenge':
+			case 'challengeReady':
+				break;
+			default:
+				return reply satisfies never;
+		}
+
+		const check: OnboardingCheck = fromCheck
+			? { kind: 'notReady', checkedAtMs: now() }
+			: { kind: 'none' };
+		if (session.relayed) {
+			setState({ kind: 'awaitingResult', ceremonyId, check });
+			return;
+		}
+		const current = screen.getSnapshot();
+		session.deadline = Math.min(session.deadline ?? expiresAtMs, expiresAtMs);
+		if (current.kind === 'awaitingDeviceCode') {
+			setState({ ...current, check });
+			redrawExpiry();
+			return;
+		}
+		if (challenge && 'expiresAtMs' in challenge)
+			session.deadline = Math.min(session.deadline, challenge.expiresAtMs);
+		const expiresInMs = session.deadline - now();
+		if (expiresInMs <= 0) {
+			setState(expired());
+			return;
+		}
+		if (!challenge) {
+			setState({ kind: 'preparingPrompt', ceremonyId, expiresInMs, check });
+			return;
+		}
+		const prepared = await verifyAndPrepareOnboardingChallenge({
+			...begin,
+			challenge,
+			ceremonyId,
+			expiresAtMs: session.deadline,
+			nowMs: now(),
+			handoffKey: props.handoffKey,
+		});
+		if (signal.aborted) return;
+		if (prepared.kind === 'failed') releaseCeremony(session);
+		if (prepared.kind === 'awaitingSecretInput' && challenge.kind === 'sealedMachineHandoff')
+			session.sealed = challenge;
+		setState(prepared);
+		redrawExpiry();
+	}
+
+	async function checkStatus(ceremonyId: string): Promise<void> {
+		redrawExpiry();
+		const session = active.current;
+		const current = screen.getSnapshot();
+		if (
+			!session ||
+			session.id !== ceremonyId ||
+			!('check' in current) ||
+			current.check.kind === 'checking'
+		)
+			return;
+		// Publish synchronously so a second click or visibility event cannot start a concurrent read.
+		setState({ ...current, check: { kind: 'checking' } });
+		const reply = await readStatus(props.readLink, ceremonyId, session.controller.signal);
+		if (session.controller.signal.aborted) return;
+		redrawExpiry();
+		if (session.controller.signal.aborted) return;
+		if (reply) {
+			await applyReply(session, reply, true);
+		} else {
+			const waiting = screen.getSnapshot();
+			if ('check' in waiting) setState({ ...waiting, check: { kind: 'failed' } });
 		}
 	}
+
+	useSyncExternalStore(
+		() => {
+			const onVisibility = (): void => {
+				if (document.visibilityState !== 'visible') return;
+				const current = screen.getSnapshot();
+				if ('check' in current) void checkStatus(current.ceremonyId);
+				else redrawExpiry();
+			};
+			document.addEventListener('visibilitychange', onVisibility);
+			return () => document.removeEventListener('visibilitychange', onVisibility);
+		},
+		noSnapshot,
+		noSnapshot,
+	);
+
 	function startCeremony(input: BeginInput): void {
 		stop();
 		const session: Ceremony = { begin: input, controller: new AbortController() };
 		active.current = session;
+		setPreviousInput({ harness: input.harness, method: input.method, label: input.label });
 		setState({ kind: 'requestingChallenge' });
 		void advance(session, {
 			operation: 'begin',
@@ -484,19 +495,21 @@ function EnrolledOnboarding(
 			{...props}
 			open
 			ceremony={state}
+			previousInput={previousInput}
 			onOpenChange={(open: boolean): void => {
 				if (!open) {
 					const session = active.current;
+					const current = screen.getSnapshot();
 					if (
 						session &&
 						!session.relayed &&
-						(state.kind === 'requestingChallenge' ||
-							state.kind === 'awaitingDeviceCode' ||
-							state.kind === 'awaitingSecretInput' ||
-							state.kind === 'sealing')
-					) {
+						(current.kind === 'requestingChallenge' ||
+							current.kind === 'preparingPrompt' ||
+							current.kind === 'awaitingDeviceCode' ||
+							current.kind === 'awaitingSecretInput' ||
+							current.kind === 'sealing')
+					)
 						releaseCeremony(session);
-					}
 					stop();
 					props.onClose();
 				}
@@ -504,6 +517,9 @@ function EnrolledOnboarding(
 			onBeginCeremony={startCeremony}
 			onSubmitSecret={(input) => {
 				void submit(input);
+			}}
+			onCheckStatus={(ceremonyId) => {
+				void checkStatus(ceremonyId);
 			}}
 			onCancelCeremony={cancel}
 			onCopyCode={(code) => {

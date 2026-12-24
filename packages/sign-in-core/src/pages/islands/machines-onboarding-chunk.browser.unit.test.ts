@@ -10,17 +10,33 @@ import {
 	organizationId,
 	firstOperationId,
 	scriptedCentral,
+	signedDevicePrompt,
 } from './organization-admin-test-harness';
 
 function base64(bytes: Uint8Array): string {
 	return btoa(String.fromCharCode(...bytes));
 }
 
-async function startOnboarding(method: 'setupToken' | 'browserCodePaste'): Promise<void> {
+async function startOnboarding(
+	method: 'setupToken' | 'browserCodePaste' | 'deviceCode' | 'nativeApiKey',
+): Promise<void> {
 	await page.getByLabelText('Profile label').fill('Build');
 	await page.getByLabelText('Method').selectOptions(method);
 	await page.getByRole('button', { name: 'Start onboarding' }).click();
 }
+
+function returnToPage(): void {
+	const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+	try {
+		document.dispatchEvent(new Event('visibilitychange'));
+	} finally {
+		visibility.mockRestore();
+	}
+}
+const checkNow = (): ReturnType<typeof page.getByRole> =>
+	page.getByRole('button', { name: 'Check now' });
+const closeDrawer = (): Promise<void> =>
+	page.getByRole('button', { name: 'Close', exact: true }).click();
 
 const insecureUri = 'http://sign-in.example/auth';
 const pasteUri = 'https://Sign-In.example:443/auth?state=%2f';
@@ -66,6 +82,7 @@ it.each([
 		};
 		document.addEventListener('securitypolicyviolation', recordViolation);
 		const acknowledge = Promise.withResolvers<void>();
+		const firstCheck = Promise.withResolvers<void>();
 		let link: ReturnType<typeof createOrganizationAdminLink> | undefined;
 		try {
 			const { default: MachinesOnboardingChunk } = await import('./machines-onboarding-chunk');
@@ -112,8 +129,7 @@ it.each([
 			let relayed = false;
 			let pendingReads = 0;
 			let relayedReads = 0;
-			const start = expiresAtMs - 60000;
-			let clock = start;
+			const clock = expiresAtMs - 60000;
 			const central = scriptedCentral({
 				reply: ({ call, body }) => {
 					if (call !== 'machineOnboarding') throw new Error('Unexpected call');
@@ -142,24 +158,26 @@ it.each([
 							kind: 'answer',
 							body: {
 								...status,
-								state: ++relayedReads === 13 ? 'completed' : 'envelopeRelayed',
+								state: ++relayedReads === 2 ? 'completed' : 'envelopeRelayed',
 								challenge: null,
 							},
 						};
 					pendingReads++;
-					if (pendingReads === 3) return { kind: 'close', code: 4104 };
+
 					return {
 						kind: 'answer',
 						body:
-							pendingReads === 13
+							pendingReads === 2
 								? { ...status, state: 'challengeReady', challenge }
 								: { ...status, state: 'pendingChallenge', challenge: null },
 					};
 				},
 				holdReply: ({ body }) =>
-					body.operation === 'submitEnvelope' || body.operation === 'cancel'
-						? acknowledge.promise
-						: undefined,
+					body.operation === 'readStatus' && pendingReads === 1
+						? firstCheck.promise
+						: body.operation === 'submitEnvelope' || body.operation === 'cancel'
+							? acknowledge.promise
+							: undefined,
 			});
 			link = createOrganizationAdminLink({ organizationId, ports: central.ports });
 			const onCompleted = vi.fn();
@@ -177,10 +195,6 @@ it.each([
 					link,
 					readLink: link,
 					now: () => clock,
-					pollIntervalMs: (index: number): number => {
-						clock += index < 10 ? 500 : 1000;
-						return 0;
-					},
 					nextId: central.ports.nextId,
 					confirmSecondFactor: async () => true,
 					onClose: vi.fn(),
@@ -188,6 +202,24 @@ it.each([
 				}),
 			);
 			await startOnboarding(method);
+			if (authorizationUri !== insecureUri) {
+				await expect.element(checkNow()).toBeVisible();
+				const button = checkNow().element();
+				if (!(button instanceof HTMLButtonElement)) throw new Error('Missing check button');
+				button.click();
+				button.click();
+				returnToPage();
+				await expect.element(page.getByText('Checking…')).toBeVisible();
+				await expect.element(checkNow()).toBeDisabled();
+				await expect.poll(() => pendingReads).toBe(1);
+				returnToPage();
+				firstCheck.resolve();
+				await expect.element(page.getByText(/Not ready yet\. Checked at/u)).toBeVisible();
+				await link.renewLink();
+				expect(central.sent.map(({ body }) => body.operation)).toEqual(['begin', 'readStatus']);
+				expect(central.sent[1]?.body).toEqual({ operation: 'readStatus', ceremonyId });
+				await checkNow().click();
+			}
 			const signIn = page.getByRole('link', { name: 'Open sign-in page' });
 			if (swap || authorizationUri === insecureUri) {
 				const message = swap
@@ -206,7 +238,7 @@ it.each([
 				await link.renewLink();
 				expect(central.sent.map(({ body }) => body.operation)).toEqual([
 					'begin',
-					...(swap ? Array<string>(13).fill('readStatus') : []),
+					...(swap ? ['readStatus', 'readStatus'] : []),
 					'cancel',
 				]);
 				expect(central.sent.at(-1)?.body).toEqual({
@@ -224,8 +256,7 @@ it.each([
 				await expect.element(signIn).toBeVisible();
 				expect(signIn.element().getAttribute('href')).toBe(authorizationUri);
 			}
-			expect(pendingReads).toBe(13);
-			expect(clock - start).toBe(8000);
+			expect(pendingReads).toBe(2);
 			expect(central.sent[0]?.body).toMatchObject({
 				operation: 'begin',
 				machineId,
@@ -235,6 +266,9 @@ it.each([
 			});
 			const secret = authorizationUri === null ? 'synthetic-π-token' : 'synthetic-paste-code';
 			await input.fill(secret);
+			returnToPage();
+			await link.renewLink();
+			expect(pendingReads).toBe(2);
 			await page.getByRole('button', { name: 'Seal & send to Mac' }).click();
 			await expect.poll(() => central.sent.at(-1)?.body.operation).toBe('submitEnvelope');
 			expect(onCompleted).not.toHaveBeenCalled();
@@ -270,21 +304,32 @@ it.each([
 			);
 			expect(new TextDecoder('utf-8', { fatal: true }).decode(plaintext)).toBe(secret);
 			acknowledge.resolve();
+			const checkResult = page.getByRole('button', { name: 'Check result' });
+			await expect.element(checkResult).toBeVisible();
+			expect(relayedReads).toBe(0);
+			returnToPage();
+			await expect.element(page.getByText(/Not ready yet\. Checked at/u)).toBeVisible();
+			expect(relayedReads).toBe(1);
+			await checkResult.click();
 			await expect
 				.element(page.getByText('"Build" (Claude Code) is ready on Lab Mac.', { exact: true }))
 				.toBeVisible();
 			expect(onCompleted).toHaveBeenCalledTimes(1);
-			expect(relayedReads).toBe(13);
-			expect(clock - start).toBe(16000);
+			returnToPage();
+			await link.renewLink();
+			expect(relayedReads).toBe(2);
 			expect(central.sent.map((request) => request.body.operation)).toEqual([
 				'begin',
-				...Array<string>(13).fill('readStatus'),
+				'readStatus',
+				'readStatus',
 				'submitEnvelope',
-				...Array<string>(13).fill('readStatus'),
+				'readStatus',
+				'readStatus',
 			]);
 			expect(violations).toEqual([]);
 			expect(errors).not.toHaveBeenCalled();
 		} finally {
+			firstCheck.resolve();
 			acknowledge.resolve();
 			root.unmount();
 			link?.close();
@@ -358,8 +403,17 @@ it.each([
 	},
 );
 
-it.each(['swap', 'close', 'retry', 'status loss'] as const)(
-	'cancels the original setup token ceremony exactly once on %s',
+it.each([
+	'swap',
+	'close',
+	'retry',
+	'declined cancel',
+	'status loss',
+	'seal failure',
+	'close submitting',
+	'close result',
+] as const)(
+	'protects the signed prompt and sends only the expected operations on %s',
 	async (action): Promise<void> => {
 		const { default: MachinesOnboardingChunk } = await import('./machines-onboarding-chunk');
 		const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js');
@@ -371,6 +425,7 @@ it.each(['swap', 'close', 'retry', 'status loss'] as const)(
 		} = await import('./pq-handoff-crypto');
 		const machineId = '019a3dce-2000-7000-8000-0000000000b2';
 		const ceremonyId = '019a3dce-2000-7000-8000-0000000000c2';
+		const method = action === 'retry' ? 'nativeApiKey' : 'setupToken';
 		const retryId = '019a3dce-2000-7000-8000-0000000000c3';
 		const enrollmentId = firstOperationId;
 		const expiresAtMs = 1_900_000_000_000;
@@ -389,7 +444,7 @@ it.each(['swap', 'close', 'retry', 'status loss'] as const)(
 				expiresAtMs,
 				kid,
 				harness: 'claude',
-				method: 'setup_token',
+				method: method === 'nativeApiKey' ? 'native_api_key' : 'setup_token',
 				authorizationUri: null,
 				algorithm: ONBOARDING_ENVELOPE_ALGORITHM_V2,
 			} as const;
@@ -401,7 +456,7 @@ it.each(['swap', 'close', 'retry', 'status loss'] as const)(
 				challenge: {
 					...context,
 					kind: 'sealedMachineHandoff',
-					method: 'setupToken',
+					method,
 					ephemeralMlKem768EkB64: base64(kem.publicKey),
 					mlDsa65SignatureB64: base64(signature),
 				},
@@ -409,15 +464,27 @@ it.each(['swap', 'close', 'retry', 'status loss'] as const)(
 		};
 		const enrolled = await signedPrompt(action === 'retry' ? retryId : ceremonyId);
 		const initial =
-			action === 'swap' || action === 'retry' ? await signedPrompt(ceremonyId) : enrolled;
+			action === 'swap' || action === 'retry' || action === 'declined cancel'
+				? await signedPrompt(ceremonyId)
+				: enrolled;
+		const submitted = Promise.withResolvers<void>();
+		let reads = 0;
 		const status = { result: 'status', ceremonyId, expiresAtMs, lastErrorCode: null };
 		let openId: string | undefined;
 		let starts = 0;
 		const central = scriptedCentral({
 			reply: ({ body }) => {
-				if (body.operation === 'readStatus') return { kind: 'close', code: 4104 };
+				if (body.operation === 'readStatus') {
+					if (++reads === 1) return { kind: 'close', code: 4104 };
+					return {
+						kind: 'answer',
+						body: { ...status, state: 'challengeReady', challenge: enrolled.challenge },
+					};
+				}
+				if (body.operation === 'submitEnvelope')
+					return { kind: 'answer', body: { ...status, state: 'envelopeRelayed', challenge: null } };
 				if (body.operation === 'cancel') {
-					if (action === 'status loss')
+					if (action === 'declined cancel')
 						return {
 							kind: 'answer',
 							body: {
@@ -452,6 +519,8 @@ it.each(['swap', 'close', 'retry', 'status loss'] as const)(
 					},
 				};
 			},
+			holdReply: ({ body }) =>
+				body.operation === 'submitEnvelope' ? submitted.promise : undefined,
 		});
 		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
 		const container = document.body.appendChild(document.createElement('div'));
@@ -464,12 +533,11 @@ it.each(['swap', 'close', 'retry', 'status loss'] as const)(
 					machineId,
 					machineLabel: 'Studio',
 					enrollmentId,
-					initialHarness: 'claude',
+					initialHarness: 'codex',
 					link,
 					readLink: link,
 					nextId: central.ports.nextId,
 					now: () => expiresAtMs - 60000,
-					pollIntervalMs: () => 0,
 					handoffKey: enrolled.key,
 					onClose,
 					confirmSecondFactor,
@@ -479,50 +547,93 @@ it.each(['swap', 'close', 'retry', 'status loss'] as const)(
 		}
 		try {
 			show();
-			await startOnboarding('setupToken');
-			const prompt = page.getByLabelText('Setup token', { exact: true });
-			const close = page.getByRole('button', { name: 'Close', exact: true });
-			if (action === 'close') {
+			const harness = page.getByRole('combobox', { name: 'Harness', exact: true });
+			await harness.selectOptions('claude');
+			await startOnboarding(method);
+			const prompt = page.getByLabelText(method === 'nativeApiKey' ? 'API key' : 'Setup token', {
+				exact: true,
+			});
+			const operations = (): unknown[] => central.sent.map(({ body }) => body.operation);
+			if (action === 'status loss') {
+				await expect.element(checkNow()).toBeVisible();
+				returnToPage();
+				await expect.element(page.getByText('Could not check. Try again.')).toBeVisible();
+				expect(operations()).toEqual(['begin', 'readStatus']);
+				await checkNow().click();
 				await expect.element(prompt).toBeVisible();
-				await close.click();
-			} else if (action === 'status loss') {
-				await expect.poll(() => central.sent.at(-1)?.body.operation).toBe('cancel');
-				await expect
-					.element(
-						page.getByText(
-							'Could not confirm the onboarding result. Check the Mac before trying again.',
-						),
-					)
-					.toBeVisible();
-				await startOnboarding('setupToken');
-				await expect
-					.element(
-						page.getByText(
-							'A sign-in for this harness is already open on this Mac. Finish it there, or wait a few minutes for it to close by itself.',
-						),
-					)
-					.toBeVisible();
+				expect(operations()).toEqual(['begin', 'readStatus', 'readStatus']);
+				return;
+			}
+			if (
+				action === 'close submitting' ||
+				action === 'close result' ||
+				action === 'seal failure' ||
+				action === 'close'
+			) {
+				await expect.element(prompt).toBeVisible();
+				expect(operations()).toEqual(['begin']);
+				if (action === 'close') {
+					await closeDrawer();
+				} else {
+					const secret = action === 'seal failure' ? 'x'.repeat(65537) : 'synthetic-token';
+					await prompt.fill(secret);
+					await page.getByRole('button', { name: 'Seal & send to Mac' }).click();
+					if (action === 'seal failure') {
+						await expect
+							.element(
+								page.getByText('Could not seal the secret for this Mac. Start onboarding again.'),
+							)
+							.toBeVisible();
+						expect(document.querySelector('input[name="secret"]')).toBeNull();
+					} else {
+						await expect.poll(operations).toEqual(['begin', 'submitEnvelope']);
+						if (action === 'close result') {
+							submitted.resolve();
+							await expect
+								.element(page.getByRole('button', { name: 'Check result' }))
+								.toBeVisible();
+						} else await expect.element(page.getByText(/Sending the sealed secret/u)).toBeVisible();
+						await closeDrawer();
+						submitted.resolve();
+						await link.renewLink();
+						expect(onClose).toHaveBeenCalledTimes(1);
+						expect(operations()).toEqual(['begin', 'submitEnvelope']);
+						return;
+					}
+				}
 			} else {
 				await expect.element(page.getByText(/signing key could not be verified/u)).toBeVisible();
 				expect(document.querySelector('input[type="password"]')).toBeNull();
+				await expect.poll(operations).toEqual(['begin', 'cancel']);
+				if (action === 'swap') await closeDrawer();
+				else {
+					await expect.element(harness).toHaveValue('claude');
+					await expect.element(page.getByLabelText('Method')).toHaveValue(method);
+					await expect.element(page.getByLabelText('Profile label')).toHaveValue('Build');
+					await page.getByRole('button', { name: 'Start onboarding' }).click();
+					if (action === 'retry') await expect.element(prompt).toBeVisible();
+					else
+						await expect
+							.element(
+								page.getByText(
+									'A sign-in for this harness is already open on this Mac. Finish it there, or wait a few minutes for it to close by itself.',
+								),
+							)
+							.toBeVisible();
+					expect(central.sent[2]?.body).toMatchObject({
+						harness: 'claude',
+						method,
+						profileLabel: 'Build',
+					});
+				}
 			}
-			if (action === 'retry') {
-				await startOnboarding('setupToken');
-				await expect.element(prompt).toBeVisible();
-			}
-			if (action === 'swap') {
-				await expect.poll(() => central.sent.at(-1)?.body.operation).toBe('cancel');
-				await close.click();
-			}
-			// Drain calls queued by the failure and by Close before counting cancellations.
 			await link.renewLink();
-			expect(central.sent.map(({ body }) => body.operation)).toEqual([
+			expect(operations()).toEqual([
 				'begin',
-				...(action === 'status loss' ? Array<string>(4).fill('readStatus') : []),
 				'cancel',
-				...(action === 'retry' || action === 'status loss' ? ['begin'] : []),
+				...(action === 'retry' || action === 'declined cancel' ? ['begin'] : []),
 			]);
-			expect(central.sent.find(({ body }) => body.operation === 'cancel')?.body).toEqual({
+			expect(central.sent[1]?.body).toEqual({
 				operation: 'cancel',
 				operationId: expect.any(String),
 				ceremonyId,
@@ -530,6 +641,112 @@ it.each(['swap', 'close', 'retry', 'status loss'] as const)(
 			if (action === 'close' || action === 'swap') expect(onClose).toHaveBeenCalledTimes(1);
 			expect(confirmSecondFactor).not.toHaveBeenCalled();
 			expect(central.sent.some((call) => call.body.operation === 'submitEnvelope')).toBe(false);
+		} finally {
+			submitted.resolve();
+			root.unmount();
+			container.remove();
+			link.close();
+		}
+	},
+);
+
+it.each(['expired device', 'bad signature', 'close preparing'] as const)(
+	'checks a signed device code on demand: %s',
+	async (scenario): Promise<void> => {
+		const { default: MachinesOnboardingChunk } = await import('./machines-onboarding-chunk');
+		const { challenge, handoffKey } = await signedDevicePrompt('DEVICE-42');
+		const { machineId, ceremonyId, expiresAtMs } = challenge;
+		let now = expiresAtMs - 60000;
+		const status = { result: 'status', ceremonyId, expiresAtMs, lastErrorCode: null };
+		let reads = 0;
+		const central = scriptedCentral({
+			reply: ({ body }) => {
+				if (body.operation === 'cancel')
+					return { kind: 'answer', body: { ...status, state: 'cancelled', challenge: null } };
+				if (body.operation === 'readStatus') {
+					if (++reads === 1)
+						return {
+							kind: 'answer',
+							body: {
+								...status,
+								state: 'challengeReady',
+								challenge: { ...challenge, userCode: 'REPLACEMENT' },
+							},
+						};
+					return { kind: 'answer', body: { ...status, state: 'completed', challenge: null } };
+				}
+				if (scenario === 'close preparing')
+					return {
+						kind: 'answer',
+						body: { ...status, state: 'pendingChallenge', challenge: null },
+					};
+				return {
+					kind: 'answer',
+					body: {
+						...status,
+						state: 'challengeReady',
+						challenge:
+							scenario === 'bad signature'
+								? { ...challenge, mlDsa65SignatureB64: base64(new Uint8Array(3309)) }
+								: challenge,
+					},
+				};
+			},
+		});
+		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+		const container = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(container);
+		const onCompleted = vi.fn();
+		try {
+			root.render(
+				createElement(MachinesOnboardingChunk, {
+					machineId,
+					machineLabel: 'Studio',
+					enrollmentId: firstOperationId,
+					initialHarness: 'codex',
+					handoffKey,
+					link,
+					readLink: link,
+					nextId: central.ports.nextId,
+					now: () => now,
+					onClose: vi.fn(),
+					confirmSecondFactor: async () => true,
+					onCompleted,
+				}),
+			);
+			await startOnboarding('deviceCode');
+			if (scenario === 'expired device') {
+				await expect.element(page.getByText('DEVICE-42')).toBeVisible();
+				now = expiresAtMs + 1;
+				returnToPage();
+				await expect.element(page.getByText('Challenge expired')).toBeVisible();
+				await expect.element(page.getByText(/Not ready yet\. Checked at/u)).toBeVisible();
+				await expect.element(page.getByText('DEVICE-42')).toBeVisible();
+				expect(reads).toBe(1);
+				await page.getByRole('button', { name: 'I’ve signed in' }).click();
+				await expect.element(page.getByText('"Build" (Codex) is ready on Studio.')).toBeVisible();
+				expect(onCompleted).toHaveBeenCalledTimes(1);
+				expect(central.sent.map(({ body }) => body.operation)).toEqual([
+					'begin',
+					'readStatus',
+					'readStatus',
+				]);
+			} else {
+				if (scenario === 'close preparing') {
+					await expect.element(checkNow()).toBeVisible();
+					await closeDrawer();
+				} else {
+					await expect
+						.element(
+							page.getByText('Signed device-code verification failed. Do not enter this code.'),
+						)
+						.toBeVisible();
+					expect(document.body.textContent).not.toContain('DEVICE-42');
+				}
+				await link.renewLink();
+				expect(central.sent.map(({ body }) => body.operation)).toEqual(['begin', 'cancel']);
+				expect(central.sent[1]?.body.ceremonyId).toBe(ceremonyId);
+			}
 		} finally {
 			root.unmount();
 			container.remove();

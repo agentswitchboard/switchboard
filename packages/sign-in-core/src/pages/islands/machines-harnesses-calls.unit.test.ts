@@ -1,13 +1,17 @@
+// @vitest-environment jsdom
+import { webcrypto } from 'node:crypto';
+
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
-import { expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
 	loadMachineHarnessSnapshots,
 	setMachineProfilePolicyWithStepUp,
 } from './machines-harnesses-calls';
-import {
-	onboardingStatusUpdates,
+import MachinesOnboardingChunk, {
 	verifyAndPrepareOnboardingChallenge,
 } from './machines-onboarding-chunk';
 import { createOrganizationAdminLink } from './organization-admin-calls';
@@ -15,6 +19,9 @@ import {
 	organizationId,
 	firstOperationId,
 	scriptedCentral,
+	signedDevicePrompt,
+	element,
+	type ScriptedReply,
 	secondFactorRequired,
 } from './organization-admin-test-harness';
 import {
@@ -24,6 +31,15 @@ import {
 	ONBOARDING_ENVELOPE_ALGORITHM_V2,
 	sealOnboardingSecretForChallengeV2,
 } from './pq-handoff-crypto';
+
+beforeEach(() => {
+	vi.stubGlobal('crypto', webcrypto);
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
 
 const target = {
 	machineId: organizationId,
@@ -332,111 +348,215 @@ function simulatedTimeMs(): number {
 	return clock.getTime();
 }
 
-it.each(['pendingChallenge', 'envelopeRelayed'] as const)(
-	'polls %s beyond five seconds and recovers from transient status loss',
-	async (state): Promise<void> => {
-		vi.useFakeTimers({ now: 0 });
-		const initial = {
-			result: 'status',
-			state,
-			ceremonyId: firstOperationId,
-			expiresAtMs: 15000,
-			challenge: null,
-			lastErrorCode: null,
-		} as const;
-		const central = scriptedCentral({
-			reply: () => ({
-				kind: 'answer',
-				body: {
-					...initial,
-					state: state === 'pendingChallenge' ? 'challengeReady' : 'completed',
-					challenge:
-						state === 'pendingChallenge'
-							? { kind: 'localCliInstruction', commandHint: 'example login' }
-							: null,
-				},
-			}),
-		});
-		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
-		const times: number[] = [];
+const pendingStatus = {
+	result: 'status',
+	state: 'pendingChallenge',
+	ceremonyId: firstOperationId,
+	expiresAtMs: 4_000_000_000_000,
+	challenge: null,
+	lastErrorCode: null,
+} as const;
 
-		const send = vi.spyOn(link, 'sendOnce');
-		for (let poll = 1; poll <= 12; poll++) {
-			if (poll === 3 || poll === 4 || poll === 5 || poll === 10)
-				send.mockResolvedValueOnce({ kind: 'unavailable' });
-			else if (poll === 11) send.mockRejectedValueOnce(new Error('transient'));
-			else send.mockResolvedValueOnce({ kind: 'answered', answer: initial });
-		}
-		try {
-			const updates = onboardingStatusUpdates({
-				initial,
-				signal: new AbortController().signal,
+async function click(text: string): Promise<void> {
+	const button = Array.from(document.querySelectorAll('button')).find(
+		(item) => item.textContent === text,
+	);
+	if (!button) throw new Error('Missing ' + text);
+	await act(async () => button.click());
+}
+
+async function mountOnboarding(
+	reply: Parameters<typeof scriptedCentral>[0]['reply'],
+	prompt: Awaited<ReturnType<typeof signedDevicePrompt>>,
+	holdReply?: Parameters<typeof scriptedCentral>[0]['holdReply'],
+): Promise<{
+	central: ReturnType<typeof scriptedCentral>;
+	link: ReturnType<typeof createOrganizationAdminLink>;
+	dispose: () => Promise<void>;
+}> {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	const central = scriptedCentral({ reply, ...(holdReply ? { holdReply } : {}) });
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	await act(async () =>
+		root.render(
+			createElement(MachinesOnboardingChunk, {
+				machineId: prompt.challenge.machineId,
+				machineLabel: 'Studio',
+				enrollmentId: firstOperationId,
+				initialHarness: 'codex',
+				handoffKey: prompt.handoffKey,
+				link,
 				readLink: link,
 				now: simulatedTimeMs,
-			});
-			for (let count = 0; count < 9; count++) {
-				const step = updates.next();
-				await vi.runAllTimersAsync();
-				const entry = await step;
-				if (entry.done) throw new Error('Stopped polling before the deadline');
-				times.push(simulatedTimeMs());
-				if (count === 8)
-					expect(entry.value).toMatchObject({
-						result: 'status',
-						state: state === 'pendingChallenge' ? 'challengeReady' : 'completed',
-					});
-				else expect(entry.value).toMatchObject(initial);
-			}
-			expect(times).toEqual([0, 500, 1000, 3000, 3500, 4000, 4500, 7000, 8000]);
-			expect(send).toHaveBeenCalledTimes(13);
-			expect(central.sent[0]?.body).toEqual({
-				operation: 'readStatus',
-				ceremonyId: firstOperationId,
-			});
-		} finally {
-			send.mockRestore();
+				nextId: central.ports.nextId,
+				confirmSecondFactor: async () => true,
+				onClose: vi.fn(),
+				onCompleted: vi.fn(),
+			}),
+		),
+	);
+	element('input[name="label"]', HTMLInputElement).value = 'Lab';
+	return {
+		central,
+		link,
+		dispose: async (): Promise<void> => {
+			await act(async () => root.unmount());
 			link.close();
-			vi.useRealTimers();
+			container.remove();
+		},
+	};
+}
+
+it.each([
+	['pendingChallenge', 'Your Mac is preparing the sign-in.'],
+	['challengeReady', 'I’ve signed in'],
+	['envelopeRelayed', 'Check result'],
+] as const)(
+	'makes no Central call in ten minutes of %s',
+	async (state, expected): Promise<void> => {
+		const prompt = await signedDevicePrompt('DEVICE-42');
+		vi.useFakeTimers({
+			now: pendingStatus.expiresAtMs - 60_000,
+			toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+		});
+		const { central, link, dispose } = await mountOnboarding(
+			({ body }) => ({
+				kind: 'answer',
+				body: {
+					...pendingStatus,
+					state: body.operation === 'readStatus' ? 'completed' : state,
+					challenge: state === 'challengeReady' ? prompt.challenge : null,
+				},
+			}),
+			prompt,
+		);
+		try {
+			await click('Start onboarding');
+			await vi.waitFor(() => expect(document.body.textContent).toContain(expected));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(600_000);
+			});
+			await link.renewLink();
+			expect(central.sent.map(({ body }) => body.operation)).toEqual(['begin']);
+			if (state === 'pendingChallenge') {
+				expect(document.body.textContent).toContain('The onboarding session expired.');
+				expect(element('input[name="label"]', HTMLInputElement).value).toBe('Lab');
+			} else {
+				expect(document.body.textContent).toContain(expected);
+				if (state === 'challengeReady') {
+					expect(document.body.textContent).toContain('Challenge expired');
+					await click('I’ve signed in');
+					expect(document.body.textContent).toContain('"Lab" (Codex) is ready on Studio.');
+					expect(central.sent.map(({ body }) => body.operation)).toEqual(['begin', 'readStatus']);
+				}
+			}
+		} finally {
+			await dispose();
 		}
 	},
 );
 
-it.each([
-	['expiry', 1200, 2, 'expired'],
-	['four consecutive failures', 20000, 4, 'failed'],
-] as const)('stops polling at %s', async (_, expiresAtMs, count, kind): Promise<void> => {
-	vi.useFakeTimers({ now: 0 });
-	const central = scriptedCentral({
-		linkOpens: false,
-		reply: () => {
-			throw new Error('No open link');
-		},
+it('coalesces a click and tab returns, then retries a lost check only on request', async (): Promise<void> => {
+	const prompt = await signedDevicePrompt('DEVICE-42');
+	vi.useFakeTimers({
+		now: pendingStatus.expiresAtMs - 60_000,
+		toFake: ['Date', 'setInterval', 'clearInterval'],
 	});
-	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
-	const reads = vi.spyOn(link, 'sendOnce');
-	try {
-		const updates = onboardingStatusUpdates({
-			initial: {
-				result: 'status',
-				state: 'pendingChallenge',
-				ceremonyId: firstOperationId,
-				expiresAtMs,
-				challenge: null,
-				lastErrorCode: null,
-			},
-			readLink: link,
-			now: simulatedTimeMs,
-			signal: new AbortController().signal,
+	const visibility = vi.spyOn(document, 'visibilityState', 'get');
+	const hold = Promise.withResolvers<void>();
+	let reads = 0;
+	const { central, link, dispose } = await mountOnboarding(
+		({ body }) => {
+			if (body.operation !== 'readStatus') return { kind: 'answer', body: pendingStatus };
+			reads++;
+			if (reads === 1) return { kind: 'close', code: 4104 };
+			return {
+				kind: 'answer',
+				body: { ...pendingStatus, state: reads === 2 ? 'pendingChallenge' : 'completed' },
+			};
+		},
+		prompt,
+		({ body }) => (body.operation === 'readStatus' ? hold.promise : undefined),
+	);
+	const changeVisibility = async (state: DocumentVisibilityState): Promise<void> => {
+		visibility.mockReturnValue(state);
+		await act(async () => {
+			document.dispatchEvent(new Event('visibilitychange'));
 		});
-		await updates.next();
-		const terminal = updates.next();
-		await vi.runAllTimersAsync();
-		expect(await terminal).toMatchObject({ value: { result: 'error', state: { kind } } });
-		expect(reads).toHaveBeenCalledTimes(count);
-		expect((await updates.next()).done).toBe(true);
+	};
+	try {
+		await click('Start onboarding');
+		await changeVisibility('hidden');
+		expect(central.sent).toHaveLength(1);
+		await click('Check now');
+		expect(document.body.textContent).toContain('Checking…');
+		await click('Check now');
+		await changeVisibility('visible');
+		await act(async () => {
+			hold.resolve();
+			await link.renewLink();
+		});
+		expect(document.body.textContent).toContain('Could not check. Try again.');
+		expect(reads).toBe(1);
+		await click('Check now');
+		expect(document.body.textContent).toContain('Not ready yet. Checked at');
+		await changeVisibility('visible');
+		expect(document.body.textContent).toContain('"Lab" (Codex) is ready on Studio.');
+		await changeVisibility('visible');
+		await link.renewLink();
+		expect(central.sent.map(({ body }) => body.operation)).toEqual([
+			'begin',
+			'readStatus',
+			'readStatus',
+			'readStatus',
+		]);
 	} finally {
-		reads.mockRestore();
-		link.close();
-		vi.useRealTimers();
+		hold.resolve();
+		await dispose();
 	}
 });
+
+it.each([
+	[
+		'refusal',
+		{ kind: 'answer', body: { result: 'refused', reason: { kind: 'notMachineOwner' } } },
+		'Only the Mac owner can onboard an account.',
+	],
+	[
+		'wrong ceremony',
+		{ kind: 'answer', body: { ...pendingStatus, ceremonyId: organizationId } },
+		'signing key could not be verified',
+	],
+	['unreadable', { kind: 'answer', body: {} }, 'Could not check. Try again.'],
+	['lost link', { kind: 'close', code: 4104 }, 'Could not check. Try again.'],
+] as const)(
+	'handles a single requested check with %s',
+	async (_, reply: ScriptedReply, message): Promise<void> => {
+		const prompt = await signedDevicePrompt('DEVICE-42');
+		vi.useFakeTimers({
+			now: pendingStatus.expiresAtMs - 60_000,
+			toFake: ['Date', 'setInterval', 'clearInterval'],
+		});
+		const { central, link, dispose } = await mountOnboarding(
+			({ body }) =>
+				body.operation === 'readStatus' ? reply : { kind: 'answer', body: pendingStatus },
+			prompt,
+		);
+		try {
+			await click('Start onboarding');
+			await click('Check now');
+			await link.renewLink();
+			expect(document.body.textContent).toContain(message);
+			const operations = central.sent.map(({ body }) => body.operation);
+			expect(operations).toEqual(
+				message === 'Could not check. Try again.'
+					? ['begin', 'readStatus']
+					: ['begin', 'readStatus', 'cancel'],
+			);
+		} finally {
+			await dispose();
+		}
+	},
+);
