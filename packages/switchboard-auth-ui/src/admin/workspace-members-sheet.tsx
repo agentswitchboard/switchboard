@@ -155,7 +155,7 @@ function MemberRoleControl(props: {
 	}
 	const isReserved = member.role === 'workspace_member';
 	return (
-		<div className="flex flex-col gap-1">
+		<div className="flex flex-col gap-1 -mx-1.5">
 			<Select
 				selectSize="sm"
 				surface="elevated"
@@ -518,13 +518,13 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 							<TableRow>
 								<TableHead
 									density="compact"
-									className={props.canManageMembers ? 'w-5/12' : 'w-3/5'}
+									className={props.canManageMembers ? 'w-4/12' : 'w-3/5'}
 								>
 									Member
 								</TableHead>
 								<TableHead
 									density="compact"
-									className={props.canManageMembers ? 'w-4/12' : 'w-2/5'}
+									className={props.canManageMembers ? 'w-5/12' : 'w-2/5'}
 								>
 									Role
 								</TableHead>
