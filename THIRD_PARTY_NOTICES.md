@@ -163,6 +163,32 @@ SOFTWARE.
 
 The shared theme imports `shadcn/tailwind.css`. The shadcn MIT notice appears in [shadcn UI](#shadcn-ui).
 
+## @noble/post-quantum
+
+`packages/sign-in-core` bundles [@noble/post-quantum 0.8.1](https://www.npmjs.com/package/@noble/post-quantum/v/0.8.1) in the browser chunk loaded when machine onboarding opens. The package includes the following MIT license in `LICENSE`.
+
+The MIT License (MIT)
+
+Copyright (c) 2024 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
 ## Producer contract fixtures and generated wire files
 
 The JSON in the following directories consists of consumer copies of codex-router producer contracts, owner material from the same copyright holder. The files use Switchboard formatting while preserving the parsed producer objects; the adjacent README records the producer paths and any additional details. No inline comments are inserted into JSON.
@@ -173,7 +199,7 @@ The JSON in the following directories consists of consumer copies of codex-route
 
 The generated TypeScript wire files also come from codex-router. Each adjacent provenance module records the source path, commit and checksum.
 
-- `packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts` comes from `crates/central-link-protocol/contracts/central-person-link.ts` at `369283a2a443f2d0631a739ab80833b85bdd8438` (`central-person-link-provenance.ts`).
+- `packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts` comes from `crates/central-link-protocol/contracts/central-person-link.ts` at `63b99422329799ac2d0b7c18772911a2fcecae5c` (`central-person-link-provenance.ts`).
 - `packages/sign-in-core/src/central-link/generated/central-sign-in.gen.ts` comes from `crates/collaboration-central-core/contracts/central-sign-in.ts` at `98afd41744d3dc6435872b49f6c827d4a9815cf0` (`central-sign-in-provenance.ts`).
 
 ## Drizzle declaration diagnostics

@@ -299,3 +299,56 @@ it('rejects executable bundles, unsafe paths and unknown nested fields', (): voi
 		).toBe(false);
 	}
 });
+
+const pageWithSigningKey = (mlDsa65PublicKeyB64: string): unknown => ({
+	...page,
+	snapshots: [
+		{
+			...page.snapshots[0],
+			handoffKey: { enrollmentId: id, kid: fields.kid, mlDsa65PublicKeyB64 },
+		},
+	],
+});
+
+it('requires a 1952-byte ML-DSA public key with canonical padding bits', (): void => {
+	const publicKey = encoded(1952);
+	const padded = publicKey.slice(0, -2) + 'F=';
+	expect(padded).not.toBe(publicKey);
+	expect(atob(padded)).toBe(atob(publicKey));
+	const schema = calls.listMachineHarnessSnapshots.answer;
+	expect(schema.parse(pageWithSigningKey(publicKey))).toEqual(pageWithSigningKey(publicKey));
+	for (const invalid of [padded, encoded(1951), encoded(1953)])
+		expect(schema.safeParse(pageWithSigningKey(invalid)).success).toBe(false);
+});
+
+it.each([
+	['mlDsa65SignatureB64', 3309],
+	['ephemeralMlKem768EkB64', 1184],
+] as const)('checks the exact decoded size of %s', (field, size): void => {
+	const reply = examples.machineOnboarding[0][1];
+	const schema = calls.machineOnboarding.answer;
+	expect(schema.parse(reply)).toEqual(reply);
+	for (const length of [size - 1, size + 1]) {
+		expect(
+			schema.safeParse({ ...reply, challenge: { ...reply.challenge, [field]: encoded(length) } })
+				.success,
+		).toBe(false);
+	}
+});
+
+it.each([
+	['kemCiphertextB64', 1088, 1088],
+	['nonceB64', 12, 12],
+	['aeadCiphertextB64', 17, 65552],
+] as const)('enforces decoded envelope bounds for %s', (field, min, max): void => {
+	const submit = examples.machineOnboarding[3][0];
+	const accepts = (size: number): boolean =>
+		calls.machineOnboarding.body.safeParse({
+			...submit,
+			envelope: { ...submit.envelope, [field]: encoded(size) },
+		}).success;
+	expect(accepts(min)).toBe(true);
+	expect(accepts(max)).toBe(true);
+	expect(accepts(min - 1)).toBe(false);
+	expect(accepts(max + 1)).toBe(false);
+});

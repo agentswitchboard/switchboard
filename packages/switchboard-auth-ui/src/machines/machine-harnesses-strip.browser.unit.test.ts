@@ -164,11 +164,11 @@ it('clears the password synchronously before dispatch, even when the host leaves
 			),
 		);
 		function readSecret(): string {
-			const input = page.getByLabelText('Secret').element();
+			const input = page.getByLabelText('API key').element();
 			if (!(input instanceof HTMLInputElement)) throw Error('Expected password input');
 			return input.value;
 		}
-		await page.getByLabelText('Secret').fill('example');
+		await page.getByLabelText('API key').fill('example');
 		await page.getByRole('button', { name: 'Seal & send to Mac' }).click();
 		expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
 			{ ceremonyId: 'key-handoff', secret: 'example' },

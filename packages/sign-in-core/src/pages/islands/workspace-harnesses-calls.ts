@@ -107,6 +107,17 @@ type LoadedExtensions = {
 	bundle: WorkspaceExtensionBundleView;
 	skills: readonly WorkspaceSkillEntryWire[];
 };
+async function skillDigest(skill: WorkspaceSkillEntryWire): Promise<string> {
+	const payload = skill.relativeFiles
+		.toSorted((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
+		.map(({ path, content }) => path + '\0' + content)
+		.join('');
+	const digest = await crypto.subtle.digest('SHA-512', new TextEncoder().encode(payload));
+	return Array.from(new Uint8Array(digest), (byte: number): string =>
+		byte.toString(16).padStart(2, '0'),
+	).join('');
+}
+
 export async function loadWorkspaceExtensions(
 	input: HarnessReader & {
 		readonly workspaceId: string;
@@ -156,16 +167,16 @@ export async function loadWorkspaceExtensions(
 			workspaceName,
 			revision: source?.bundleRevision ?? 0,
 			sha512Digest: source?.digest ?? null,
-			skills: source
-				? source.skills.map((skill) => ({
-						name: skill.name,
-						description:
-							'SKILL.md · ' +
-							skill.relativeFiles.length +
-							(skill.relativeFiles.length === 1 ? ' file' : ' files'),
-						sha512: source.digest,
-					}))
-				: [],
+			skills: await Promise.all(
+				skills.map(async (skill: WorkspaceSkillEntryWire) => ({
+					name: skill.name,
+					description:
+						'SKILL.md · ' +
+						skill.relativeFiles.length +
+						(skill.relativeFiles.length === 1 ? ' file' : ' files'),
+					sha512: await skillDigest(skill),
+				})),
+			),
 			projections: projections.map((row) => ({
 				machineId: row.machineId,
 				machineLabel: machineLabelsById.get(row.machineId) ?? row.machineId,

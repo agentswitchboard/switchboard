@@ -47,6 +47,7 @@ export interface MachineAllowanceChange {
 
 export interface MachineRowProps {
 	readonly machine: OrganizationMachineSummary;
+	readonly canManageHarnesses?: boolean | undefined;
 	readonly harnessSnapshots?: readonly MachineHarnessSnapshotView[] | undefined;
 	readonly harnessesLoading?: boolean | undefined;
 	readonly harnessesUnavailableMessage?: string | null | undefined;
@@ -270,7 +271,7 @@ export function MachineRow(props: MachineRowProps): ReactElement {
 					enrollmentId={machine.enrollmentId}
 					machineLabel={machine.label}
 					machineActive={machine.state === 'active'}
-					canManagePolicy={props.authority.kind === 'can_manage'}
+					canManagePolicy={props.canManageHarnesses ?? props.authority.kind === 'can_manage'}
 					snapshots={props.harnessSnapshots}
 					loading={props.harnessesLoading}
 					unavailableMessage={props.harnessesUnavailableMessage}

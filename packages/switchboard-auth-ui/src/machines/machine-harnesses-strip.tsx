@@ -86,7 +86,6 @@ function ProfileControls({
 					<Select
 						selectSize="sm"
 						surface="elevated"
-
 						aria-label={`Weekly quota floor for ${profile.label}`}
 						disabled={disabled || !supported}
 						value={floor}
@@ -151,7 +150,9 @@ function ProfileRow({
 								: 'warning'
 					}
 				>
-					<span className="capitalize">{profile.healthState}</span>
+					<span title="Account health">
+						Health · {profile.healthState.charAt(0).toUpperCase() + profile.healthState.slice(1)}
+					</span>
 				</Badge>
 				<Badge
 					variant={
@@ -162,7 +163,9 @@ function ProfileRow({
 								: 'neutral'
 					}
 				>
-					<span className="capitalize">{profile.runtimeState}</span>
+					<span title="Profile runtime">
+						Runtime · {profile.runtimeState.charAt(0).toUpperCase() + profile.runtimeState.slice(1)}
+					</span>
 				</Badge>
 			</div>
 			{profile.vaultLeaseState === 'heldVaultSeamUnavailable' ? (

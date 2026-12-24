@@ -88,13 +88,17 @@ afterEach(async () => {
 	history.replaceState(null, '', '/');
 });
 
-async function mount(central: ScriptedCentral, id = organizationId): Promise<void> {
+async function mount(
+	central: ScriptedCentral,
+	id = organizationId,
+	role: 'owner' | 'member' = 'owner',
+): Promise<void> {
 	notifyManager.setScheduler(queueMicrotask);
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	const activeOrganization = {
 		organizationId: id,
 		organizationName: 'Studio organization',
-		role: 'owner',
+		role,
 	};
 	const state = signedInAppStateSchema.parse({
 		kind: 'signed-in-app',
@@ -524,59 +528,66 @@ it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }
 	},
 );
 
-it('loads onboarding on demand, polls the live link and cancels without another status read', async (): Promise<void> => {
-	const ceremonyId = firstOperationId;
-	const central = scriptedCentral({
-		reply: ({ call, body }) => {
-			if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
-			if (call === 'listOrganizationMachines') return { kind: 'answer', body: first };
-			const ready = body.operation === 'readStatus';
-			return {
-				kind: 'answer',
-				body: {
-					result: 'status',
-					ceremonyId,
-					state: ready
-						? 'challengeReady'
-						: body.operation === 'cancel'
-							? 'cancelled'
-							: 'pendingChallenge',
-					challenge: ready ? { kind: 'localCliInstruction', commandHint: 'example login' } : null,
-					expiresAtMs: 4_000_000_000_000,
-					lastErrorCode: null,
-				},
-			};
-		},
-	});
-	await mount(central);
-	expect(document.querySelector('[role="dialog"]')).toBeNull();
-	await click('Onboard harness');
-	await act(async () => {
-		await vi.dynamicImportSettled();
-	});
-	const field = element('input[name="label"]', HTMLInputElement);
-	field.value = 'Build';
-	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-	await click('Start onboarding');
-	expect(central.sent.at(-1)?.body).toEqual({
-		operation: 'begin',
-		operationId: expect.any(String),
-		machineId,
-		harness: 'codex',
-		method: 'deviceCode',
-		profileLabel: 'Build',
-		targetProfileId: null,
-		expiresInSeconds: 300,
-	});
-	await act(async () => vi.advanceTimersByTimeAsync(500).then(() => undefined));
-	expect(document.body.textContent).toContain('example login');
-	expect(central.sent.at(-1)?.body).toEqual({ operation: 'readStatus', ceremonyId });
-	await click('Cancel');
-	await act(async () => vi.advanceTimersByTimeAsync(2000).then(() => undefined));
-	expect(central.sent.at(-1)?.body).toEqual({
-		operation: 'cancel',
-		operationId: expect.any(String),
-		ceremonyId,
-	});
-	expect(central.sent.filter((request) => request.call === 'machineOnboarding')).toHaveLength(3);
-});
+it.each(['owner', 'member'] as const)(
+	'loads onboarding on demand for an organization %s, polls and cancels without another status read',
+	async (role): Promise<void> => {
+		const ceremonyId = firstOperationId;
+		const central = scriptedCentral({
+			reply: ({ call, body }) => {
+				if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
+				if (call === 'listOrganizationMachines') return { kind: 'answer', body: first };
+				const ready = body.operation === 'readStatus';
+				return {
+					kind: 'answer',
+					body: {
+						result: 'status',
+						ceremonyId,
+						state: ready
+							? 'challengeReady'
+							: body.operation === 'cancel'
+								? 'cancelled'
+								: 'pendingChallenge',
+						challenge: ready ? { kind: 'localCliInstruction', commandHint: 'example login' } : null,
+						expiresAtMs: 4_000_000_000_000,
+						lastErrorCode: null,
+					},
+				};
+			},
+		});
+		await mount(central, organizationId, role);
+		if (role === 'member')
+			expect(
+				element('[data-machine-row] [data-sb-confirm-phase]', HTMLButtonElement).disabled,
+			).toBe(true);
+		expect(document.querySelector('[role="dialog"]')).toBeNull();
+		await click('Onboard harness');
+		await act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		const field = element('input[name="label"]', HTMLInputElement);
+		field.value = 'Build';
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		await click('Start onboarding');
+		expect(central.sent.at(-1)?.body).toEqual({
+			operation: 'begin',
+			operationId: expect.any(String),
+			machineId,
+			harness: 'codex',
+			method: 'deviceCode',
+			profileLabel: 'Build',
+			targetProfileId: null,
+			expiresInSeconds: 300,
+		});
+		await act(async () => vi.advanceTimersByTimeAsync(500).then(() => undefined));
+		expect(document.body.textContent).toContain('example login');
+		expect(central.sent.at(-1)?.body).toEqual({ operation: 'readStatus', ceremonyId });
+		await click('Cancel');
+		await act(async () => vi.advanceTimersByTimeAsync(2000).then(() => undefined));
+		expect(central.sent.at(-1)?.body).toEqual({
+			operation: 'cancel',
+			operationId: expect.any(String),
+			ceremonyId,
+		});
+		expect(central.sent.filter((request) => request.call === 'machineOnboarding')).toHaveLength(3);
+	},
+);

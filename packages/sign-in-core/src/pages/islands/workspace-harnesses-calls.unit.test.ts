@@ -138,6 +138,63 @@ it('totals personal and commercial usage across pages in harness order and drops
 	expect(central.sent).toHaveLength(3);
 	link.close();
 });
+
+it('displays each skill’s SHA-512 over its path-sorted files and preserves the received file order', async (): Promise<void> => {
+	const sibling = {
+		name: 'guide',
+		relativeFiles: [
+			{ path: 'guide.txt', content: 'Résumé' },
+			{ path: 'SKILL.md', content: 'Review changes' },
+		],
+	};
+	const central = scriptedCentral({
+		reply: ({ body }) => ({
+			kind: 'answer',
+			body:
+				body.operation === 'readBundle'
+					? { result: 'bundle', bundle: { ...bundle, skills: [...skills, sibling] } }
+					: { result: 'projections', projections: [], next: null },
+		}),
+	});
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	try {
+		const result = await loadWorkspaceExtensions({ ...workspace, link });
+		if (result.kind !== 'ready') throw new Error(result.message);
+		expect(result.bundle.sha512Digest).toBe(bundle.digest);
+		expect(result.bundle.skills.map((skill) => skill.sha512)).toEqual([
+			'5f3b5de9a5f23201a50ef6516aa8988b58dfa5a613f045de27c8f15620d293d4643df9102f959adcda686de73814aaf49cb0fa08334a7f3b0504d228908b646e',
+			'1cb8881d4471bea46081d854c8e91453b01ae070d202a2804c694c69c0024db08c6518656a5ed44a6ec0026cafd1d0181709cba8c0db1acd1e793fb6096fbb65',
+		]);
+		expect(result.skills[1]).toEqual(sibling);
+	} finally {
+		link.close();
+	}
+});
+
+it('explains the manager requirement when Central refuses a skills update', async (): Promise<void> => {
+	const central = scriptedCentral({
+		reply: () => ({
+			kind: 'answer',
+			body: { result: 'refused', reason: { kind: 'notWorkspaceManager' } },
+		}),
+	});
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	try {
+		expect(
+			await upsertWorkspaceExtensionsBundleWithStepUp({
+				link,
+				nextId: central.ports.nextId,
+				confirmSecondFactor: async () => true,
+				workspaceId,
+				expectedRevision: 2,
+				skills,
+			}),
+		).toEqual({ kind: 'failed', message: 'Only a workspace manager can update skills.' });
+		expect(central.sent.map((item) => item.body.operation)).toEqual(['upsertBundle']);
+	} finally {
+		link.close();
+	}
+});
 it('treats a missing bundle as empty, preserves files and binds projections to individual harnesses', async (): Promise<void> => {
 	let exists = false;
 	const central = scriptedCentral({

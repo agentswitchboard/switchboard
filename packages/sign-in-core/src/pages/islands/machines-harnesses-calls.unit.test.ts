@@ -202,3 +202,31 @@ it('loads all pages and retries only the requested policy field with the same op
 	expect(central.sent[2]?.body.weeklyQuotaFloorBps).toBeNull();
 	client.link.close();
 });
+
+it('refuses an HTTP device link even when the pinned machine signed that exact URI', async (): Promise<void> => {
+	const machine = ml_dsa65.keygen();
+	const kid = await deriveMachineSigningKid(machine.publicKey, crypto.subtle);
+	const device = {
+		...target,
+		kind: 'signedDeviceCode',
+		kid,
+		verificationUri: 'http://auth.example.invalid/device',
+		userCode: 'DEV-CODE',
+	} as const;
+	const transcript = buildDeviceCodeTranscriptV2(device);
+	const signature = ml_dsa65.sign(transcript, machine.secretKey);
+	expect(ml_dsa65.verify(signature, transcript, machine.publicKey)).toBe(true);
+	const result = await verifyAndPrepareOnboardingChallenge({
+		...target,
+		handoffKey: {
+			kid,
+			enrollmentId: target.enrollmentId,
+			mlDsa65PublicKeyB64: b64(machine.publicKey),
+		},
+		challenge: { ...device, mlDsa65SignatureB64: b64(signature) },
+	});
+	expect(result).toEqual({
+		kind: 'failed',
+		message: 'Signed device-code verification failed. Do not enter this code.',
+	});
+});

@@ -424,6 +424,46 @@ it('keys reads by semantic parameters and session, never by wire IDs', () => {
 	client.clear();
 });
 
+it('evicts only the refused workspace usage until authority lapses for the entire organization', (): void => {
+	const client = createSignedInQueryClient();
+	const scope = { sessionGeneration: 1, organizationId };
+	const call = 'readWorkspaceHarnessUsage';
+	const request = {
+		call,
+		body: { workspaceId: firstOperationId, operationId: organizationId, limit: 100, after: null },
+	} as const;
+	const selected = centralQueryKey(1, organizationId, call, {
+		workspaceId: firstOperationId,
+		shape: 'all',
+	});
+	const other = centralQueryKey(1, organizationId, call, {
+		workspaceId: organizationId,
+		shape: 'all',
+	});
+	const machines = centralQueryKey(1, organizationId, 'listMachineHarnessSnapshots', {
+		shape: 'all',
+	});
+	const anotherSession = centralQueryKey(2, organizationId, call, {
+		workspaceId: firstOperationId,
+		shape: 'all',
+	});
+	try {
+		for (const key of [selected, other, machines, anotherSession])
+			client.setQueryData(key, 'private');
+		evictProtectedReads(client, scope, request, 'notPermitted');
+		expect(client.getQueryState(selected)).toBeUndefined();
+		for (const key of [other, machines, anotherSession])
+			expect(client.getQueryData(key)).toBe('private');
+		client.setQueryData(selected, 'reloaded');
+		evictProtectedReads(client, scope, request, 'authorityLapsed');
+		for (const key of [selected, other, machines])
+			expect(client.getQueryState(key)).toBeUndefined();
+		expect(client.getQueryData(anotherSession)).toBe('private');
+	} finally {
+		client.clear();
+	}
+});
+
 it('invalidates post-related reads without invalidating approvals or another session', async () => {
 	const central = scriptedCentral({
 		reply: () => ({ kind: 'answer', body: { result: 'posted', postId: firstOperationId } }),

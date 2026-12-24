@@ -226,7 +226,9 @@ export const onboardingCeremonyStateSchema = z.discriminatedUnion('kind', [
 ]);
 export type OnboardingCeremonyState = z.infer<typeof onboardingCeremonyStateSchema>;
 
-export const WEEKLY_QUOTA_FLOOR_OPTIONS = [0, 500, 1000, 1500] as const;
+export const WEEKLY_QUOTA_FLOOR_OPTIONS = [
+	0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500,
+] as const;
 
 export function supportsWeeklyQuotaFloor(harness: AccountHarnessKind): boolean {
 	return harness !== 'cursor';

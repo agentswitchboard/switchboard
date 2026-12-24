@@ -108,12 +108,20 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 		'Rev 4',
 		'Review',
 		'Read the changes',
-		'Drifted',
-		'Failed',
-		'Syncing',
-		'syncFailed',
 	])
 		expect(screen.getByText(label)).toBeTruthy();
+	for (const region of [
+		screen.getByRole('list', { name: 'Skills projections' }),
+		screen.getByRole('table', { name: 'Skills projections' }),
+	]) {
+		for (const text of ['Drifted', 'Failed', 'Syncing', 'syncFailed'])
+			expect(within(region).getByText(text)).toBeTruthy();
+		expect(
+			within(region)
+				.getAllByRole('button', { name: 'Sync to Mac' })
+				.map((button) => button.matches(':disabled')),
+		).toEqual([false, true, true]);
+	}
 	expect(screen.getByTitle('a'.repeat(128)).textContent?.length).toBeLessThan(128);
 	expect(screen.queryByRole('button', { name: 'Update skills bundle' })).toBeNull();
 	for (const name of ['Shared', 'Laptop', 'Studio']) {

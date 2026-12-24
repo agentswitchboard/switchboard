@@ -63,6 +63,9 @@ function identifierDetail(label: string, value: string): Detail {
 	return { label, value, identifier: true };
 }
 
+const fullAccessWarning =
+	'Runs commands and edits files without per-command approval — never auto-approved.';
+
 function actionDetails(request: SessionActionApprovalCardRecord, workspace: string): ActionDetails {
 	const { subject } = request;
 	const workspaceRow: Detail = {
@@ -81,6 +84,7 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 	}
 	const { target } = subject;
 	const mode = target.yoloModeLabel ?? formatSessionMode(target.mode);
+	const summaryMode = target.yoloModeLabel ?? mode.charAt(0).toLowerCase() + mode.slice(1);
 	const harnessName = target.harness ? harnessLabels[target.harness] : undefined;
 	const context: Detail[] = [];
 	if (harnessName) context.push({ label: 'Harness', value: harnessName });
@@ -98,8 +102,8 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 			title: 'Allow full access for new session?',
 			summary: 'Full access · Create session',
 			grantSummary: harnessName
-				? `Starts a new ${harnessName} session in ${workspace}${target.cwd ? ` (${target.cwd})` : ''} with ${mode.toLowerCase()}. Runs commands and edits files without per-command approval — never auto-approved.`
-				: `Starts a new session on ${target.endpointId} in ${workspace} with ${mode.toLowerCase()} without per-command approval.`,
+				? `Starts a new ${harnessName} session in ${workspace}${target.cwd ? ` (${target.cwd})` : ''} with ${summaryMode}. ${fullAccessWarning}`
+				: `Starts a new session on ${target.endpointId} in ${workspace} with ${summaryMode}. ${fullAccessWarning}`,
 			rows: [
 				{ label: 'Action', value: 'Create session' },
 				modeRow,
@@ -113,7 +117,7 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 	return {
 		title: 'Elevate running session to full access?',
 		summary: 'Full access · Elevate session',
-		grantSummary: `Grants this running session in ${workspace} ${mode.toLowerCase()} without per-command approval.`,
+		grantSummary: `Grants this running session in ${workspace} ${summaryMode}. ${fullAccessWarning}`,
 		rows: [{ label: 'Action', value: 'Elevate session' }, modeRow, workspaceRow, ...context],
 		technicalRows: [
 			identifierDetail('Session ID', target.agentSessionId),

@@ -125,6 +125,7 @@ const fullAccessSubject = {
 	note: null,
 } satisfies SessionActionApprovalCardRecord['subject'];
 
+const warning = 'Runs commands and edits files without per-command approval — never auto-approved.';
 const yoloLabel = 'Full access (YOLO — no per-command prompts)';
 const fullAccessCases = [
 	{
@@ -200,8 +201,8 @@ it.each(fullAccessCases)(
 		expect(details?.textContent).toContain('central-1');
 		expect(screen.getByRole('heading').nextElementSibling?.textContent).toBe(
 			target.kind === 'createSession'
-				? `Starts a new session on acp-codex in release-lab with ${target.mode === 'auto' ? 'auto' : 'full access (yolo — no per-command prompts)'} without per-command approval.`
-				: 'Grants this running session in release-lab full access (bypass permissions) without per-command approval.',
+				? `Starts a new session on acp-codex in release-lab with ${target.mode === 'auto' ? 'auto' : 'full access (YOLO — no per-command prompts)'}. ${warning}`
+				: `Grants this running session in release-lab full access (bypass permissions). ${warning}`,
 		);
 		const mode = screen.getByText('Mode').nextElementSibling;
 		expect(mode?.classList.contains('font-mono')).toBe(false);
@@ -554,17 +555,14 @@ it('shows Grok admission and indexes the exact full-access target', (): void => 
 				profileLabel: 'Shipping',
 				credentialClass: 'orgCommercial',
 				cwd: '/work/repo',
-				yoloModeLabel: 'Unrestricted',
+				yoloModeLabel: 'YOLO — Unrestricted',
 			},
 		},
 	});
 	const onDecide = vi.fn();
 	rerender(card({ request, onDecide }));
-	expect(
-		screen.getByText(
-			'Starts a new Grok Build session in release-lab (/work/repo) with unrestricted. Runs commands and edits files without per-command approval — never auto-approved.',
-		),
-	).toBeTruthy();
+	const grantSummary = `Starts a new Grok Build session in release-lab (/work/repo) with YOLO — Unrestricted. ${warning}`;
+	expect(screen.getByText(grantSummary)).toBeTruthy();
 	expect(screen.getByText('Shipping (Org commercial)')).toBeTruthy();
 	expect(screen.getByText('/work/repo')).toBeTruthy();
 	expect(onDecide).not.toHaveBeenCalled();
@@ -594,4 +592,6 @@ it('shows the profile on elevation without assuming an ownership class', (): voi
 	for (const label of ['Cursor', 'Team', '/work', yoloLabel])
 		expect(screen.getByText(label)).toBeTruthy();
 	expect(screen.queryByText(/Starts a new/u)).toBeNull();
+	const grantSummary = `Grants this running session in release-lab full access (YOLO — no per-command prompts). ${warning}`;
+	expect(screen.getByText(grantSummary)).toBeTruthy();
 });

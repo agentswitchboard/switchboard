@@ -160,13 +160,136 @@ function SkillsEditor({
 		</form>
 	);
 }
+type ProjectionProps = Pick<
+	WorkspaceExtensionsPanelProps,
+	'ownedMachineIds' | 'onSyncMachine' | 'syncingMachineKey'
+> & { readonly projections: readonly WorkspaceExtensionProjection[] };
+
+function SkillsProjections({
+	projections,
+	ownedMachineIds,
+	onSyncMachine,
+	syncingMachineKey,
+}: ProjectionProps): ReactElement {
+	const rows = projections.map(
+		({
+			machineId,
+			machineLabel,
+			harness,
+			state,
+			revision,
+			lastErrorCode,
+		}: WorkspaceExtensionProjection) => {
+			const { label, variant } = projectionStatus[state];
+			const key = machineId + ':' + (harness ?? 'all');
+			const canSync =
+				!syncingMachineKey &&
+				ownedMachineIds.includes(machineId) &&
+				state !== 'syncing' &&
+				onSyncMachine !== undefined;
+			return {
+				key,
+				revision,
+				machine: (
+					<>
+						<span className="min-w-0 wrap-anywhere">{machineLabel}</span>
+						{harness ? <Badge>{HARNESS_DISPLAY_LABELS[harness]}</Badge> : null}
+					</>
+				),
+				status: (
+					<>
+						<Badge variant={variant} dot>
+							{label}
+						</Badge>
+						{lastErrorCode ? (
+							<code className="block min-w-0 font-mono text-xs break-all text-muted-foreground">
+								{lastErrorCode}
+							</code>
+						) : null}
+					</>
+				),
+				action: (
+					<Button
+						type="button"
+						size="xs"
+						variant="secondary"
+						disabled={!canSync}
+						onClick={(): void => {
+							if (canSync) onSyncMachine(machineId, harness ?? null);
+						}}
+					>
+						{syncingMachineKey === key ? 'Syncing…' : 'Sync to Mac'}
+					</Button>
+				),
+			};
+		},
+	);
+	return (
+		<>
+			<ul
+				aria-label="Skills projections"
+				data-extensions-projections-phone=""
+				className="flex min-w-0 flex-col gap-2 sm:hidden"
+			>
+				{rows.map((row) => (
+					<li
+						key={row.key}
+						className="flex min-w-0 flex-col gap-2 rounded-lg border border-border-subtle bg-input/50 p-3"
+					>
+						<div className="flex min-w-0 flex-wrap items-center gap-2 font-medium">
+							{row.machine}
+							<Badge>Rev {row.revision}</Badge>
+						</div>
+						<div className="flex min-w-0 flex-wrap items-center gap-2">{row.status}</div>
+						<div>{row.action}</div>
+					</li>
+				))}
+			</ul>
+			<div className="hidden sm:block">
+				<Table layout="fixed" aria-label="Skills projections">
+					<TableHeader>
+						<TableRow>
+							<TableHead density="compact" className="w-3/12">
+								Machine
+							</TableHead>
+							<TableHead density="compact" className="w-4/12">
+								Projection
+							</TableHead>
+							<TableHead density="compact" className="w-2/12">
+								Revision
+							</TableHead>
+							<TableHead density="compact" className="w-3/12">
+								Action
+							</TableHead>
+						</TableRow>
+					</TableHeader>
+					<TableBody>
+						{rows.map((row) => (
+							<TableRow key={row.key}>
+								<TableCell density="compact">
+									<div className="flex flex-wrap items-center gap-1">{row.machine}</div>
+								</TableCell>
+								<TableCell density="compact">
+									<div className="flex min-w-0 flex-col gap-1">{row.status}</div>
+								</TableCell>
+								<TableCell density="compact">{row.revision}</TableCell>
+								<TableCell density="compact">{row.action}</TableCell>
+							</TableRow>
+						))}
+					</TableBody>
+				</Table>
+			</div>
+		</>
+	);
+}
+
 export function WorkspaceExtensionsPanel({
 	bundle,
 	canManageBundle,
 	onUpdateBundle,
 	onSaveBundle,
 	savingBundle = false,
-	syncingMachineKey,
+	syncingMachineKey = null,
 	editableSkills,
 	ownedMachineIds,
 	onSyncMachine,
@@ -248,76 +371,12 @@ export function WorkspaceExtensionsPanel({
 						No skills attached to this workspace bundle yet.
 					</p>
 				)}
-				<div className="overflow-x-auto">
-					<div className="min-w-2xl">
-						<Table layout="fixed" aria-label="Skills projections">
-							<TableHeader>
-								<TableRow>
-									<TableHead density="compact" className="w-4/12">
-										Machine
-									</TableHead>
-									<TableHead density="compact" className="w-4/12">
-										Projection
-									</TableHead>
-									<TableHead density="compact" className="w-2/12">
-										Revision
-									</TableHead>
-									<TableHead density="compact" className="w-2/12">
-										Action
-									</TableHead>
-								</TableRow>
-							</TableHeader>
-							<TableBody>
-								{bundle.projections.map(
-									(projection: WorkspaceExtensionProjection): ReactElement => {
-										const { machineId, state, lastErrorCode } = projection;
-										const { label, variant } = projectionStatus[state];
-										const projectionKey = machineId + ':' + (projection.harness ?? 'all');
-										const canSync =
-											!syncingMachineKey &&
-											ownedMachineIds.includes(machineId) &&
-											state !== 'syncing' &&
-											onSyncMachine !== undefined;
-										return (
-											<TableRow key={projectionKey}>
-												<TableCell density="compact">
-													{projection.machineLabel}{' '}
-													{projection.harness ? (
-														<Badge>{HARNESS_DISPLAY_LABELS[projection.harness]}</Badge>
-													) : null}
-												</TableCell>
-												<TableCell density="compact">
-													<Badge variant={variant} dot>
-														{label}
-													</Badge>
-													{lastErrorCode ? (
-														<code className="mt-1 block font-mono text-xs text-muted-foreground">
-															{lastErrorCode}
-														</code>
-													) : null}
-												</TableCell>
-												<TableCell density="compact">{projection.revision}</TableCell>
-												<TableCell density="compact">
-													<Button
-														type="button"
-														size="xs"
-														variant="secondary"
-														disabled={!canSync}
-														onClick={(): void => {
-															if (canSync) onSyncMachine(machineId, projection.harness ?? null);
-														}}
-													>
-														{syncingMachineKey === projectionKey ? 'Syncing…' : 'Sync to Mac'}
-													</Button>
-												</TableCell>
-											</TableRow>
-										);
-									},
-								)}
-							</TableBody>
-						</Table>
-					</div>
-				</div>
+				<SkillsProjections
+					projections={bundle.projections}
+					ownedMachineIds={ownedMachineIds}
+					syncingMachineKey={syncingMachineKey}
+					onSyncMachine={onSyncMachine}
+				/>
 			</section>
 		</Card>
 	);

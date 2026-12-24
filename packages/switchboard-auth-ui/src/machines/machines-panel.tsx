@@ -56,6 +56,7 @@ export interface MachinesPanelProps extends Pick<
 	| 'armDelayMs'
 	| 'onCopyId'
 	| 'onToggleWorkspaceAllowance'
+	| 'canManageHarnesses'
 	| 'harnessesLoading'
 	| 'harnessesUnavailableMessage'
 	| 'policyBusyProfileIds'
@@ -87,6 +88,7 @@ export interface MachinesPanelProps extends Pick<
 }
 
 function AuthorityNotice({
+	canManageHarnesses,
 	authority,
 	stepUpSlot,
 	onRequestStepUp,
@@ -96,12 +98,19 @@ function AuthorityNotice({
 			return <>{stepUpSlot}</>;
 		case 'read_only':
 			return (
-				<Alert variant="info">
-					<div>
-						<AlertTitle>Read-only access</AlertTitle>
-						<AlertDescription>{authority.reason}</AlertDescription>
-					</div>
-				</Alert>
+				<>
+					<Alert variant="info">
+						<div>
+							<AlertTitle>
+								{canManageHarnesses
+									? 'Read-only enrollment and workspace access'
+									: 'Read-only access'}
+							</AlertTitle>
+							<AlertDescription>{authority.reason}</AlertDescription>
+						</div>
+					</Alert>
+					{canManageHarnesses ? stepUpSlot : null}
+				</>
 			);
 		case 'step_up_required':
 			return (
@@ -326,6 +335,7 @@ function MachineList(props: PanelActions): ReactElement {
 					onRequestRevoke={props.onRequestRevoke}
 					onToggleWorkspaceAllowance={props.onToggleWorkspaceAllowance}
 					onCopyId={props.onCopyId}
+					canManageHarnesses={props.canManageHarnesses}
 					harnessSnapshots={
 						props.harnessSnapshotsByMachineId?.[machine.machineId] ??
 						(props.harnessSnapshotsByMachineId !== undefined ||

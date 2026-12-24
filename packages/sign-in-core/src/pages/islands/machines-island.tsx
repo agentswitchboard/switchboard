@@ -454,6 +454,7 @@ function MachinesRoute({
 					<Suspense fallback={<RouteTransitionSkeleton label="Loading map…" />}>
 						<MachinesPanel
 							{...inventory.harnesses}
+							canManageHarnesses
 							searchQuery={searchQuery}
 							onSearchQueryChange={setSearchQuery}
 							stateFilter={stateFilter}

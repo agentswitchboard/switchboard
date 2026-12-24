@@ -1,5 +1,4 @@
 import { Alert } from '@agent-collaboration/switchboard-ui/ui/alert';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Select } from '@agent-collaboration/switchboard-ui/ui/select';
@@ -41,6 +40,13 @@ export interface OnboardHarnessDrawerProps extends OpenOnboardHarnessInput {
 	readonly onSubmitSecret: (input: { ceremonyId: string; secret: string }) => void;
 	readonly onCancelCeremony: (ceremonyId: string) => void;
 }
+const secretLabels = {
+	browserCodePaste: 'Browser authorization code',
+	setupToken: 'Setup token',
+	nativeApiKey: 'API key',
+	cloudVaultLease: 'Cloud vault token',
+} satisfies Record<Exclude<OnboardingMethod, 'deviceCode'>, string>;
+
 const methodNames = {
 	deviceCode: 'Device code',
 	browserCodePaste: 'Browser code paste',
@@ -178,11 +184,12 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 			if (ceremony.kind === 'awaitingDeviceCode')
 				return (
 					<>
-						<Badge variant="positive">
+						<Alert role="status" variant="positive">
 							<span className="wrap-anywhere whitespace-normal">
 								Verified machine signing key · {ceremony.kid}
 							</span>
-						</Badge>
+						</Alert>
+						<p>Open the link below and enter this code to complete sign-in on your Mac.</p>
 						<div className="flex flex-wrap items-center gap-2">
 							<code className="font-mono text-2xl">{ceremony.userCode}</code>
 							<Button
@@ -223,7 +230,7 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					<Alert variant="info">{`Sealed end-to-end in your browser for ${machineLabel} (${ceremony.kid}) using ${ceremony.algorithm}. Switchboard Central never sees this secret.`}</Alert>
 					{expiry}
 					<label className="flex flex-col gap-1.5">
-						Secret
+						{secretLabels[ceremony.method]}
 						<Input
 							name="secret"
 							type="password"

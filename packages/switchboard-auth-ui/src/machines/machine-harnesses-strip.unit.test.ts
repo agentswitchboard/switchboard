@@ -177,6 +177,11 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 		}),
 	);
 	expect(screen.getByText('Drawer slot')).toBeTruthy();
+	expect(screen.getByTitle('Account health').textContent).toContain('Healthy');
+	expect(screen.getByTitle('Profile runtime').textContent).toContain('Ready');
+	expect(screen.getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual(
+		Array.from({ length: 16 }, (_, index) => String(index * 100)),
+	);
 	for (const text of [
 		'All Claude Code accounts exhausted',
 		'Earliest reset: Reset time unavailable',
@@ -275,7 +280,7 @@ it('begins a Mac handoff and clears plaintext before the host callback', (): voi
 		method: 'setupToken',
 	});
 	function inputValue(): string {
-		const field = screen.getByLabelText('Secret');
+		const field = screen.getByLabelText('Setup token');
 		if (!(field instanceof HTMLInputElement)) throw Error('Missing field');
 		return field.value;
 	}
@@ -296,7 +301,7 @@ it('begins a Mac handoff and clears plaintext before the host callback', (): voi
 			},
 		}),
 	);
-	const input = screen.getByLabelText('Secret');
+	const input = screen.getByLabelText('Setup token');
 	if (!(input instanceof HTMLInputElement)) throw Error('Secret input missing');
 	expect(input.type).toBe('password');
 	expect(screen.getByText(/Studio \(Mac-key\) using PQ/u)).toBeTruthy();
@@ -334,7 +339,7 @@ it('keeps pending stages read-only and returns to a clean form after expiry', ()
 	expect(screen.getByText('Requesting signed Mac handoff challenge…')).toBeTruthy();
 	for (const kind of ['sealing', 'submitting'] as const) {
 		rerender(createElement(OnboardHarnessDrawer, { ...drawer, ceremony: { kind } }));
-		expect(screen.queryByLabelText('Secret')).toBeNull();
+		expect(document.querySelector('input[type="password"]')).toBeNull();
 		expect(screen.getByText(/Central never sees this secret/u)).toBeTruthy();
 	}
 	for (const kind of ['failed', 'expired'] as const) {
@@ -376,6 +381,9 @@ it('exposes the verified device challenge, expiry and the cancellation handle', 
 		createElement(OnboardHarnessDrawer, { ...drawer, onCopyCode, onCancelCeremony, ceremony }),
 	);
 	expect(screen.getByText('Verified machine signing key · studio-key')).toBeTruthy();
+	expect(
+		screen.getByText('Open the link below and enter this code to complete sign-in on your Mac.'),
+	).toBeTruthy();
 	expect(screen.getByText('Expires in 2m')).toBeTruthy();
 	expect(screen.getByRole('link', { name: verificationUri }).getAttribute('href')).toBe(
 		verificationUri,
@@ -401,7 +409,7 @@ it('shows only the Mac instruction or vault binding for read-only ceremonies', (
 			},
 		}),
 	);
-	expect(screen.queryByLabelText('Secret')).toBeNull();
+	expect(document.querySelector('input[type="password"]')).toBeNull();
 	fireEvent.click(screen.getByText('Copy command'));
 	expect(onCopyCode).toHaveBeenCalledExactlyOnceWith('example login');
 	rerender(
@@ -417,7 +425,84 @@ it('shows only the Mac instruction or vault binding for read-only ceremonies', (
 	);
 	expect(screen.getByText('example-vault')).toBeTruthy();
 	expect(screen.queryByText('Copy command')).toBeNull();
-	expect(screen.queryByLabelText('Secret')).toBeNull();
+	expect(document.querySelector('input[type="password"]')).toBeNull();
 	fireEvent.click(screen.getByText('Cancel'));
 	expect(onCancelCeremony).toHaveBeenCalledExactlyOnceWith('vault');
+});
+
+it('allows harness changes independently of organization administration only on active enrollments', (): void => {
+	const onSetProfilePolicy = vi.fn();
+	const onOpenOnboardHarness = vi.fn();
+	const options = {
+		authority: { kind: 'read_only', reason: 'Member' } as const,
+		onSetProfilePolicy,
+		onOpenOnboardHarness,
+		stepUpSlot: 'Confirm harness change',
+		harnessSnapshotsByMachineId: { mac: [snapshot] },
+		stateFilter: 'all' as const,
+	};
+	const machine = {
+		...identity,
+		state: 'active' as const,
+		presence: { kind: 'unknown' as const },
+		enrollmentGeneration: 1,
+		label: 'Studio',
+		allowedWorkspaces: [],
+		createdAtMillis: 1,
+		updatedAtMillis: 1,
+	};
+	const view = { kind: 'ready' as const, machines: [machine] };
+	const { rerender, getByRole, getByLabelText } = render(
+		createElement(MachinesPanel, { ...options, view }),
+	);
+	const onboard = (): HTMLElement => getByRole('button', { name: 'Onboard harness' });
+	const floor = (): HTMLElement => getByLabelText('Weekly quota floor for Team');
+	expect(onboard().matches(':disabled')).toBe(true);
+	expect(floor().matches(':disabled')).toBe(true);
+	rerender(createElement(MachinesPanel, { ...options, view, canManageHarnesses: true }));
+	expect(screen.getByText('Confirm harness change')).toBeTruthy();
+	expect(onboard().matches(':disabled')).toBe(false);
+	fireEvent.click(onboard());
+	fireEvent.change(floor(), { target: { value: '700' } });
+	expect(onOpenOnboardHarness).toHaveBeenCalledExactlyOnceWith({
+		...identity,
+		machineLabel: 'Studio',
+		initialHarness: 'claude',
+	});
+	expect(onSetProfilePolicy).toHaveBeenCalledExactlyOnceWith({
+		...identity,
+		harness: 'claude',
+		profileId: 'work',
+		weeklyQuotaFloorBps: 700,
+	});
+	rerender(
+		createElement(MachinesPanel, {
+			...options,
+			view: { kind: 'ready', machines: [{ ...machine, state: 'revoked' }] },
+			canManageHarnesses: true,
+		}),
+	);
+	expect(onboard().matches(':disabled')).toBe(true);
+	expect(floor().matches(':disabled')).toBe(true);
+});
+it.each([
+	['browserCodePaste', 'Browser authorization code'],
+	['setupToken', 'Setup token'],
+	['nativeApiKey', 'API key'],
+	['cloudVaultLease', 'Cloud vault token'],
+] as const)('names the credential needed for %s', (method, label): void => {
+	render(
+		createElement(OnboardHarnessDrawer, {
+			...drawer,
+			ceremony: {
+				kind: 'awaitingSecretInput',
+				ceremonyId: 'handoff',
+				method,
+				kid: 'key',
+				algorithm: 'PQ',
+				expiresInMs: 60000,
+			},
+		}),
+	);
+	expect(screen.getByLabelText(label).getAttribute('type')).toBe('password');
 });
