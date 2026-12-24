@@ -37,8 +37,38 @@ const workspaceName = 'Persistence workspace';
 const threadId = '019a3dce-2000-7000-8000-0000000000b2';
 const security = '[data-sb-view="security"]';
 const workspace = { workspaceId, name: workspaceName, description: '', state: 'active' };
-function directoryReply(call: string): StandInCallResult {
+function directoryReply(call: string, body: unknown): StandInCallResult {
 	switch (call) {
+		case 'readWorkspaceHarnessUsage':
+			return {
+				kind: 'handled',
+				body: personLinkCalls.readWorkspaceHarnessUsage.answer.parse({
+					result: 'page',
+					snapshots: [],
+					next: null,
+				}),
+			};
+		case 'workspaceExtensions': {
+			const { operation } = personLinkCalls.workspaceExtensions.body.parse(body);
+			if (operation === 'readBundle')
+				return {
+					kind: 'handled',
+					body: personLinkCalls.workspaceExtensions.answer.parse({
+						result: 'refused',
+						reason: { kind: 'bundleNotFound' },
+					}),
+				};
+			if (operation === 'listProjections')
+				return {
+					kind: 'handled',
+					body: personLinkCalls.workspaceExtensions.answer.parse({
+						result: 'projections',
+						projections: [],
+						next: null,
+					}),
+				};
+			return { kind: 'fallthrough' };
+		}
 		case 'listOrganizationWorkspaces':
 			return {
 				kind: 'handled',
@@ -109,9 +139,9 @@ async function exerciseHost(
 		const closed = Promise.withResolvers<void>();
 		const central = await startStandInCentralApprovals({
 			onLinkClosed: () => closed.resolve(),
-			onCall: async ({ call }) => {
+			onCall: async ({ call, body }) => {
 				if (call === 'listPersonApprovals' && holdApproval) await holdApproval();
-				return directoryReply(call);
+				return directoryReply(call, body);
 			},
 			views: [],
 			endedAt: '2030-01-01T00:00:00Z',
@@ -326,6 +356,8 @@ for (const host of selectedHosts) {
 					.getByText(workspaceName, { exact: true })
 					.first()
 					.waitFor();
+				await page.getByText('No harness accounts linked to this workspace yet.').waitFor();
+				await page.getByText('No skills attached to this workspace bundle yet.').waitFor();
 				await navigate(page, '/me');
 				await page.locator(security).waitFor();
 				const beforeBack = central.calls.length;
@@ -345,6 +377,8 @@ for (const host of selectedHosts) {
 						'listWorkspaceThreads',
 						'fetchPersonInbox',
 						'readOrganizationChangeRecords',
+						'readWorkspaceHarnessUsage',
+						'workspaceExtensions',
 					]),
 				);
 				expect(loads()).toBe(1);

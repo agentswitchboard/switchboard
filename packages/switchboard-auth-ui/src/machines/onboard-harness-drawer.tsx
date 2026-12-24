@@ -20,7 +20,6 @@ import {
 	formatCountdownMs,
 	onboardingMethodSchema,
 	type AccountHarnessKind,
-	type CredentialClassView,
 	type OnboardingCeremonyState,
 	type OnboardingMethod,
 } from './machine-harnesses-schema';
@@ -37,7 +36,6 @@ export interface OnboardHarnessDrawerProps extends OpenOnboardHarnessInput {
 		enrollmentId: string;
 		harness: AccountHarnessKind;
 		label: string;
-		credentialClass: CredentialClassView['kind'];
 		method: OnboardingMethod;
 	}) => void;
 	readonly onSubmitSecret: (input: { ceremonyId: string; secret: string }) => void;
@@ -61,19 +59,12 @@ function BeginOnboarding({
 		event.preventDefault();
 		const fields = new FormData(event.currentTarget);
 		const label = fields.get('label');
-		const credentialClass = fields.get('credentialClass');
-		if (
-			typeof label !== 'string' ||
-			!label.trim() ||
-			(credentialClass !== 'personal' && credentialClass !== 'orgCommercial')
-		)
-			return;
+		if (typeof label !== 'string' || !label.trim()) return;
 		onBeginCeremony({
 			machineId,
 			enrollmentId,
 			harness: accountHarnessKindSchema.parse(fields.get('harness')),
 			method: onboardingMethodSchema.parse(fields.get('method')),
-			credentialClass,
 			label: label.trim(),
 		});
 	};
@@ -92,13 +83,6 @@ function BeginOnboarding({
 			<label className="flex flex-col gap-1.5">
 				Profile label
 				<Input name="label" required maxLength={128} pattern=".*\S.*" />
-			</label>
-			<label className="flex flex-col gap-1.5">
-				Account ownership
-				<Select name="credentialClass">
-					<option value="personal">Personal</option>
-					<option value="orgCommercial">Org commercial</option>
-				</Select>
 			</label>
 			<label className="flex flex-col gap-1.5">
 				Method
@@ -139,6 +123,8 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					Requesting signed Mac handoff challenge…
 				</div>
 			);
+		case 'awaitingLocalCli':
+		case 'awaitingCloudVaultBind':
 		case 'awaitingDeviceCode':
 		case 'awaitingSecretInput': {
 			const { expiresInMs, ceremonyId } = ceremony;
@@ -161,6 +147,34 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					Cancel
 				</Button>
 			);
+			if (ceremony.kind === 'awaitingLocalCli')
+				return (
+					<>
+						<p>Run this command on {machineLabel}.</p>
+						<code className="font-mono">{ceremony.commandHint}</code>
+						{onCopyCode ? (
+							<Button
+								type="button"
+								variant="secondary"
+								disabled={expired}
+								onClick={(): void => onCopyCode(ceremony.commandHint)}
+							>
+								Copy command
+							</Button>
+						) : null}
+						{expiry}
+						{cancel}
+					</>
+				);
+			if (ceremony.kind === 'awaitingCloudVaultBind')
+				return (
+					<>
+						<p>Waiting for the cloud vault account to be linked.</p>
+						<code className="font-mono">{ceremony.vaultAccountId}</code>
+						{expiry}
+						{cancel}
+					</>
+				);
 			if (ceremony.kind === 'awaitingDeviceCode')
 				return (
 					<>

@@ -25,6 +25,7 @@ import {
 	organizationId,
 	firstOperationId,
 	scriptedCentral,
+	emptyWorkspaceHarnessReply,
 	secondFactorRequired,
 	workspaceEntry,
 	overviewDefaultReply,
@@ -33,6 +34,8 @@ import {
 } from './organization-admin-test-harness';
 import {
 	organizationMachinesQueryOptions,
+	evictProtectedReads,
+	retainedWriteKey,
 	setMachineWorkspaceAllowanceMutationOptions,
 	createSignedInQueryClient,
 	centralQueryKey,
@@ -92,13 +95,14 @@ it('renders a restricted audit and the accessible directory on the shared ordere
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	const entry = workspaceEntry(firstOperationId, 'Accessible');
 	const central = scriptedCentral({
-		reply: ({ call }) => ({
-			kind: 'answer',
-			body:
-				call === 'readOrganizationChangeRecords'
-					? { result: 'refused', reason: { kind: 'notPermitted' } }
-					: { workspaces: [entry], next: null },
-		}),
+		reply: (sent) =>
+			emptyWorkspaceHarnessReply(sent) ?? {
+				kind: 'answer',
+				body:
+					sent.call === 'readOrganizationChangeRecords'
+						? { result: 'refused', reason: { kind: 'notPermitted' } }
+						: { workspaces: [entry], next: null },
+			},
 	});
 	const store = createPersonLinkStore({ organizationId, ports: central.ports });
 	const options = organizationAdminOverviewQueryOptions({
@@ -152,6 +156,9 @@ it('renders a restricted audit and the accessible directory on the shared ordere
 		expect(central.sent.map((item) => item.call)).toEqual([
 			'readOrganizationChangeRecords',
 			'listOrganizationWorkspaces',
+			'readWorkspaceHarnessUsage',
+			'workspaceExtensions',
+			'workspaceExtensions',
 		]);
 	} finally {
 		await act(async () => root.unmount());
@@ -760,4 +767,182 @@ it('a late page already queued when authority lapses cannot repopulate the names
 	} finally {
 		store.close();
 	}
+});
+
+it('scopes harness refusals by machine or ceremony, and clears every protected read on lost authority', (): void => {
+	const client = createSignedInQueryClient();
+	const scope = { sessionGeneration: 1, organizationId };
+	const machines = ['listMachineHarnessSnapshots', 'machineOnboarding'] as const;
+	for (const call of machines) {
+		const request =
+			call === 'machineOnboarding'
+				? ({ call, body: { operation: 'readStatus', ceremonyId: firstOperationId } } as const)
+				: ({
+						call,
+						body: {
+							operationId: firstOperationId,
+							machineId: firstOperationId,
+							harness: null,
+							limit: 100,
+							after: null,
+						},
+					} as const);
+		const key = (id: string): ReturnType<typeof centralQueryKey> =>
+			centralQueryKey(
+				1,
+				organizationId,
+				call,
+				call === 'machineOnboarding'
+					? { operation: 'readStatus', ceremonyId: id }
+					: { machineId: id },
+			);
+		client.setQueryData(key(firstOperationId), 'private');
+		client.setQueryData(key(organizationId), 'other');
+		evictProtectedReads(
+			client,
+			scope,
+			request,
+			call === 'machineOnboarding' ? 'secondFactorRequired' : 'notPermitted',
+		);
+		expect(client.getQueryData(key(firstOperationId))).toBeUndefined();
+		expect(client.getQueryData(key(organizationId))).toBe('other');
+		evictProtectedReads(
+			client,
+			scope,
+			request,
+			call === 'machineOnboarding' ? 'authorityLapsed' : 'sessionProofNotAccepted',
+		);
+		expect(client.getQueryCache().getAll()).toHaveLength(0);
+	}
+	client.clear();
+});
+
+it.each([
+	{
+		call: 'setMachineProfilePolicy',
+		body: {
+			operationId: firstOperationId,
+			machineId: organizationId,
+			harness: 'codex',
+			profileId: firstOperationId,
+			creditPolicy: 'allow',
+		},
+		answer: { result: 'applied', profileId: firstOperationId },
+		key: [organizationId, 'codex', firstOperationId],
+	},
+	{
+		call: 'machineOnboarding',
+		body: { operationId: firstOperationId, operation: 'cancel', ceremonyId: firstOperationId },
+		answer: {
+			result: 'status',
+			ceremonyId: firstOperationId,
+			state: 'cancelled',
+			challenge: null,
+			expiresAtMs: 1,
+			lastErrorCode: null,
+		},
+		key: ['cancel', null, null, firstOperationId],
+	},
+	{
+		call: 'workspaceExtensions',
+		body: {
+			operationId: firstOperationId,
+			operation: 'triggerSync',
+			workspaceId: firstOperationId,
+			machineId: organizationId,
+			harness: 'grok',
+		},
+		answer: { result: 'syncRequested' },
+		key: ['triggerSync', firstOperationId, organizationId, 'grok'],
+	},
+] as const)(
+	'retains the write target and invalidates only dependent reads for $call',
+	async ({ call, body, answer, key }) => {
+		const central = scriptedCentral({ reply: () => ({ kind: 'answer', body: answer }) });
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		try {
+			const names = [
+				'listMachineHarnessSnapshots',
+				'readWorkspaceHarnessUsage',
+				'workspaceExtensions',
+				'listOrganizationMachines',
+			] as const;
+			const keys = names.map((name) =>
+				centralQueryKey(store.getSnapshot().sessionGeneration, organizationId, name, {}),
+			);
+			for (const query of keys) store.queryClient.setQueryData(query, 'loaded');
+			expect(retainedWriteKey({ call, body })).toBe(JSON.stringify([call, ...key]));
+			expect(await store.sendOnce({ call, body })).toMatchObject({ kind: 'answered', answer });
+			expect(keys.map((query) => store.queryClient.getQueryState(query)?.isInvalidated)).toEqual(
+				call === 'workspaceExtensions' ? [false, false, true, false] : [true, true, false, false],
+			);
+			expect(
+				retainedWriteKey({
+					call: 'listMachineHarnessSnapshots',
+					body: {
+						operationId: firstOperationId,
+						machineId: null,
+						after: null,
+						harness: null,
+						limit: 100,
+					},
+				}),
+			).toBeUndefined();
+			expect(
+				retainedWriteKey({
+					call: 'readWorkspaceHarnessUsage',
+					body: {
+						operationId: firstOperationId,
+						workspaceId: organizationId,
+						after: null,
+						limit: 100,
+					},
+				}),
+			).toBeUndefined();
+		} finally {
+			store.close();
+		}
+	},
+);
+
+it('evicts the aggregate workspace read and the matching ceremony on a refused write', (): void => {
+	const client = createSignedInQueryClient();
+	const scope = { sessionGeneration: 2, organizationId };
+	const bundle = centralQueryKey(2, organizationId, 'workspaceExtensions', {
+		workspaceId: organizationId,
+	});
+	const status = centralQueryKey(2, organizationId, 'machineOnboarding', {
+		operation: 'readStatus',
+		ceremonyId: firstOperationId,
+	});
+	client.setQueryData(bundle, 'restricted');
+	client.setQueryData(status, 'restricted');
+	evictProtectedReads(
+		client,
+		scope,
+		{
+			call: 'workspaceExtensions',
+			body: {
+				operation: 'triggerSync',
+				workspaceId: organizationId,
+				machineId: organizationId,
+				harness: null,
+				operationId: firstOperationId,
+			},
+		},
+		'notPermitted',
+	);
+	expect(client.getQueryData(bundle)).toBeUndefined();
+	expect(client.getQueryData(status)).toBe('restricted');
+	evictProtectedReads(
+		client,
+		scope,
+		{
+			call: 'machineOnboarding',
+			body: { operation: 'cancel', ceremonyId: firstOperationId, operationId: organizationId },
+		},
+		'secondFactorRequired',
+	);
+	expect(client.getQueryData(status)).toBeUndefined();
+	client.clear();
 });

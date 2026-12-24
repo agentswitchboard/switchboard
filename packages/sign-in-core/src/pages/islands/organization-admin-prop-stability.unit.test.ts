@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import {
 	render,
 	scriptedCentral,
+	emptyWorkspaceHarnessReply,
 	useAdminRoot,
 	until,
 	workspaceEntry,
@@ -17,13 +18,17 @@ useAdminRoot();
 it('G8: preserves workspace arrays, audit rows, paging props and event callbacks on an unrelated page update', async () => {
 	const panelSpy = vi.spyOn(adminUi, 'WorkspacesPanel');
 	const central = scriptedCentral({
-		reply: ({ call }) => ({
-			kind: 'answer',
-			body:
-				call === 'listOrganizationWorkspaces'
-					? { workspaces: [workspaceEntry(firstOperationId, 'Research')], next: firstOperationId }
-					: noRecords,
-		}),
+		reply: (sent) =>
+			emptyWorkspaceHarnessReply(sent) ?? {
+				kind: 'answer',
+				body:
+					sent.call === 'listOrganizationWorkspaces'
+						? {
+								workspaces: [workspaceEntry(firstOperationId, 'Research')],
+								next: firstOperationId,
+							}
+						: noRecords,
+			},
 	});
 	try {
 		await render(central);
@@ -32,6 +37,17 @@ it('G8: preserves workspace arrays, audit rows, paging props and event callbacks
 			() =>
 				document.querySelector('[data-workspace-role]')?.textContent?.includes('Manager') === true,
 		);
+		await until(
+			'workspace skills loaded',
+			() => document.body.textContent?.includes('Workspace skills bundle') === true,
+		);
+		expect(central.sent.map((item) => item.call)).toEqual([
+			'readOrganizationChangeRecords',
+			'listOrganizationWorkspaces',
+			'readWorkspaceHarnessUsage',
+			'workspaceExtensions',
+			'workspaceExtensions',
+		]);
 		const before = panelSpy.mock.calls.at(-1)?.[0];
 		if (!before) throw new Error('Panel not rendered');
 		const callsBefore = central.sent.length;

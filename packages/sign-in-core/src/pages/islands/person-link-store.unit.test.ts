@@ -13,6 +13,7 @@ import { openBrowserPersonLink } from './browser-person-link';
 import { signedInPersonLink } from './live-switchboard-shell';
 import {
 	organizationId,
+	emptyWorkspaceHarnessReply,
 	scriptedCentral,
 	secondFactorRequired,
 	noRecords,
@@ -421,7 +422,10 @@ it('shares one verified sign-out, clears tasks and cache, and discards a late an
 it('keeps the SPA transport through Approvals, Boards and Manage and closes it from Security', async () => {
 	const threadId = '019a3dce-2000-7000-8000-0000000000b2';
 	const central = scriptedCentral({
-		reply: ({ call }) => {
+		reply: (sent) => {
+			const harnessReply = emptyWorkspaceHarnessReply(sent);
+			if (harnessReply) return harnessReply;
+			const { call } = sent;
 			switch (call) {
 				case 'listPersonApprovals':
 					return { kind: 'answer', body: { kind: 'page', items: [], next: null } };

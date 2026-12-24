@@ -84,7 +84,15 @@ export default defineConfig({
 					minShareCount: 2,
 				},
 				{
+					// Ceremony and device also use step-up. Keep page controls and the
+					// person link out of this shared group.
 					name: 'signed-in-helpers',
+					test: /(?:src\/pages\/islands\/(?:step-up-notices|browser-second-factor|passkey-step-up)\.tsx?|packages\/switchboard-auth-ui\/dist\/harness-labels-[^/]+\.js)$/u,
+					minShareCount: 2,
+					priority: 14,
+				},
+				{
+					name: 'signed-in-page-helpers',
 					test: /src\/pages\/islands\/(?:agent-surface\/(?:agent-surface-workbench-bridge|agent-working-glyph|agent-surface-slots|agent-surface-browser-storage)|compose-recipient-store|signed-in-route-search|approval-step-up-freshness|route-transition-skeleton)\.tsx?$/u,
 					minShareCount: 2,
 					priority: 14,

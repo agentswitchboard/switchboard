@@ -63,6 +63,7 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 		flushSync(() =>
 			root.render(createElement(OnboardHarnessDrawer, { ...drawer, initialHarness: 'grok' })),
 		);
+		expect(container.ownerDocument.querySelector('select[name="credentialClass"]')).toBeNull();
 		await page.getByLabelText('Profile label').fill('Build');
 		await page.getByRole('button', { name: 'Start onboarding' }).click();
 		expect(onBeginCeremony).toHaveBeenCalledExactlyOnceWith({
@@ -71,7 +72,6 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 			label: 'Build',
 			harness: 'grok',
 			method: 'deviceCode',
-			credentialClass: 'personal',
 		});
 		const verificationUri = 'https://example.test/verify';
 		flushSync(() =>
@@ -96,6 +96,36 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 		expect(onCopyCode).toHaveBeenCalledExactlyOnceWith('ABCD');
 		await page.getByRole('button', { name: 'Cancel' }).click();
 		expect(onCancelCeremony).toHaveBeenCalledExactlyOnceWith('challenge');
+		flushSync(() =>
+			root.render(
+				createElement(OnboardHarnessDrawer, {
+					...drawer,
+					ceremony: {
+						kind: 'awaitingLocalCli',
+						ceremonyId: 'local',
+						commandHint: 'example login',
+						expiresInMs: 10000,
+					},
+				}),
+			),
+		);
+		await page.getByRole('button', { name: 'Copy command' }).click();
+		expect(onCopyCode).toHaveBeenLastCalledWith('example login');
+		flushSync(() =>
+			root.render(
+				createElement(OnboardHarnessDrawer, {
+					...drawer,
+					ceremony: {
+						kind: 'awaitingCloudVaultBind',
+						ceremonyId: 'vault',
+						vaultAccountId: 'demo-vault',
+						expiresInMs: 10000,
+					},
+				}),
+			),
+		);
+		await expect.element(page.getByText('demo-vault')).toBeVisible();
+		expect(document.querySelector('input[type="password"]')).toBeNull();
 	} finally {
 		root.unmount();
 		container.remove();

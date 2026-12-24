@@ -1,6 +1,7 @@
 import { Alert } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { Select } from '@agent-collaboration/switchboard-ui/ui/select';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import {
 	Table,
@@ -110,6 +111,10 @@ export interface WorkspaceOverviewProps {
 	readonly onJoinWorkspaceAsOwner?: (workspaceId: string) => void;
 	/** Workspace whose Owner self-join is in flight; its Join button is disabled. */
 	readonly joiningWorkspaceId?: string | null;
+	readonly selectedWorkspaceId?: string | undefined;
+	readonly setSelectedWorkspaceId?: ((workspaceId: string) => void) | undefined;
+	readonly extensionsUnavailableMessage?: string | undefined;
+	readonly extensionsLoading?: boolean | undefined;
 	readonly harnessUsageSummary?: WorkspaceUsageCreditsSummaryProps | undefined;
 }
 const WORKSPACE_LOADING_CELLS = ['sm', 'md', 'sm', 'badge'] as const;
@@ -288,8 +293,30 @@ export function WorkspaceOverview({
 					</div>
 				) : null}
 			</Card>
+			{props.setSelectedWorkspaceId && workspaces.length > 1 && props.selectedWorkspaceId ? (
+				<label className="flex flex-col gap-1 text-sm">
+					Workspace for usage and skills
+					<Select
+						value={props.selectedWorkspaceId}
+						onChange={(event) => props.setSelectedWorkspaceId?.(event.currentTarget.value)}
+					>
+						{workspaces
+							.filter((ws) => ws.status === 'active')
+							.map((ws) => (
+								<option key={ws.id} value={ws.id}>
+									{ws.name}
+								</option>
+							))}
+					</Select>
+				</label>
+			) : null}
 			{props.harnessUsageSummary ? (
 				<WorkspaceUsageCreditsSummary {...props.harnessUsageSummary} />
+			) : null}
+			{props.extensionsUnavailableMessage ? (
+				<Alert variant="warning">{props.extensionsUnavailableMessage}</Alert>
+			) : props.extensionsLoading ? (
+				<Skeleton size="sm" />
 			) : null}
 		</>
 	);

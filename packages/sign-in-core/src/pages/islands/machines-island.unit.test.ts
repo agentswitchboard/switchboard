@@ -15,7 +15,7 @@ import { usePublishedValue } from './island-subscriptions';
 import { SignedInAppShell } from './live-switchboard-shell';
 import { renderMachinesIsland } from './machines-island';
 import {
-	scriptedCentral,
+	scriptedCentral as scriptLink,
 	organizationId,
 	firstOperationId,
 	workspaceEntry,
@@ -35,6 +35,15 @@ vi.mock('./machines-topology-chunk', async () => {
 	return { default: () => createElement('div', null, 'Loaded topology') };
 });
 
+function scriptedCentral(options: Parameters<typeof scriptLink>[0]): ScriptedCentral {
+	return scriptLink({
+		...options,
+		reply: (request) =>
+			request.call === 'listMachineHarnessSnapshots'
+				? { kind: 'answer', body: { result: 'page', snapshots: [], next: null } }
+				: options.reply(request),
+	});
+}
 const machineId = '019a3dce-2000-7000-8000-0000000000bb';
 const workspaceId = '019a3dce-2000-7000-8000-0000000000cc';
 const machine = {
@@ -434,7 +443,10 @@ it('starts both queries before the first reply, preserves socket order and toler
 	expect(central.sent.map((sent) => sent.call)).toEqual([
 		'listOrganizationMachines',
 		'listOrganizationWorkspaces',
+		'listMachineHarnessSnapshots',
 	]);
+	expect(document.body.textContent).toContain('No harnesses configured on this Mac yet.');
+	expect(document.body.textContent).toContain('Onboard harness');
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Enrollment gen 1');
 	expect(document.querySelector('[data-machine-badges]')?.textContent).not.toContain('gen 1');
 });
@@ -511,3 +523,60 @@ it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }
 		expect(central.sent.filter((sent) => sent.call === 'listOrganizationMachines')).toHaveLength(2);
 	},
 );
+
+it('loads onboarding on demand, polls the live link and cancels without another status read', async (): Promise<void> => {
+	const ceremonyId = firstOperationId;
+	const central = scriptedCentral({
+		reply: ({ call, body }) => {
+			if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
+			if (call === 'listOrganizationMachines') return { kind: 'answer', body: first };
+			const ready = body.operation === 'readStatus';
+			return {
+				kind: 'answer',
+				body: {
+					result: 'status',
+					ceremonyId,
+					state: ready
+						? 'challengeReady'
+						: body.operation === 'cancel'
+							? 'cancelled'
+							: 'pendingChallenge',
+					challenge: ready ? { kind: 'localCliInstruction', commandHint: 'example login' } : null,
+					expiresAtMs: 4_000_000_000_000,
+					lastErrorCode: null,
+				},
+			};
+		},
+	});
+	await mount(central);
+	expect(document.querySelector('[role="dialog"]')).toBeNull();
+	await click('Onboard harness');
+	await act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	const field = element('input[name="label"]', HTMLInputElement);
+	field.value = 'Build';
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	await click('Start onboarding');
+	expect(central.sent.at(-1)?.body).toEqual({
+		operation: 'begin',
+		operationId: expect.any(String),
+		machineId,
+		harness: 'codex',
+		method: 'deviceCode',
+		profileLabel: 'Build',
+		targetProfileId: null,
+		expiresInSeconds: 300,
+	});
+	await act(async () => vi.advanceTimersByTimeAsync(500).then(() => undefined));
+	expect(document.body.textContent).toContain('example login');
+	expect(central.sent.at(-1)?.body).toEqual({ operation: 'readStatus', ceremonyId });
+	await click('Cancel');
+	await act(async () => vi.advanceTimersByTimeAsync(2000).then(() => undefined));
+	expect(central.sent.at(-1)?.body).toEqual({
+		operation: 'cancel',
+		operationId: expect.any(String),
+		ceremonyId,
+	});
+	expect(central.sent.filter((request) => request.call === 'machineOnboarding')).toHaveLength(3);
+});

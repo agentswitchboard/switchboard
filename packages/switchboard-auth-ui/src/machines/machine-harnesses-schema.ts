@@ -19,7 +19,6 @@ export const credentialClassViewSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('orgCommercial'),
 		organizationId: requiredText,
-		workspaceId: requiredText,
 	}),
 ]);
 export type CredentialClassView = z.infer<typeof credentialClassViewSchema>;
@@ -51,10 +50,13 @@ export const profileAdminStatusSchema = z.enum(['enabled', 'disabled', 'draining
 export type ProfileAdminStatus = z.infer<typeof profileAdminStatusSchema>;
 
 export const vaultLeaseStateSchema = z.enum([
-	'notRequired',
-	'active',
-	'unavailable',
+	'unconfigured',
 	'heldVaultSeamUnavailable',
+	'awaitingApproval',
+	'active',
+	'renewing',
+	'expired',
+	'revoked',
 ]);
 export type VaultLeaseState = z.infer<typeof vaultLeaseStateSchema>;
 
@@ -75,6 +77,7 @@ export const quotaRunRateConfidenceSchema = z.enum([
 	'insufficient',
 	'low',
 	'normal',
+	'high',
 	'stale',
 ]);
 export type QuotaRunRateConfidence = z.infer<typeof quotaRunRateConfidenceSchema>;
@@ -123,7 +126,10 @@ export type ProfileLoadSnapshotView = z.infer<typeof profileLoadSnapshotSchema>;
 export const profilePoolStatusEntrySchema = z.strictObject({
 	profileId: z.string().min(1),
 	principalSlotId: z.string().min(1).nullable(),
-	label: z.string().min(1).max(128),
+	label: z
+		.string()
+		.min(1)
+		.refine((value: string): boolean => Array.from(value).length <= 128),
 	harness: accountHarnessKindSchema,
 	credentialClass: credentialClassViewSchema,
 	adminStatus: profileAdminStatusSchema,
@@ -157,6 +163,7 @@ export const machineHarnessSnapshotSchema = z.strictObject({
 	machineId: z.string().min(1),
 	enrollmentId: z.string().min(1),
 	harness: accountHarnessKindSchema,
+	scopeKey: requiredText.exactOptional(),
 	snapshotRevision: z.string().min(1),
 	observedAtMs: z.number().int(),
 	profiles: z.array(profilePoolStatusEntrySchema),
@@ -181,6 +188,18 @@ const challengeFields = {
 
 export const onboardingCeremonyStateSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('idle') }),
+	z.strictObject({
+		kind: z.literal('awaitingLocalCli'),
+		ceremonyId: requiredText,
+		commandHint: requiredText,
+		expiresInMs: z.int().nullable(),
+	}),
+	z.strictObject({
+		kind: z.literal('awaitingCloudVaultBind'),
+		ceremonyId: requiredText,
+		vaultAccountId: requiredText,
+		expiresInMs: z.int().nullable(),
+	}),
 	z.strictObject({ kind: z.literal('requestingChallenge') }),
 	z.strictObject({
 		kind: z.literal('awaitingDeviceCode'),

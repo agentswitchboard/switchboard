@@ -1,0 +1,301 @@
+import { it, expect } from 'vitest';
+
+import { browserCodecs } from './browser-person-link-codecs';
+import { harnessAccountsCalls as calls } from './harness-accounts-wire';
+const id = '019a3dce-2000-7000-8000-0000000000a1';
+const scope = { machineId: id, harness: 'claude', scopeKey: 'personal:' + id };
+const page = {
+	result: 'page',
+	snapshots: [
+		{
+			...scope,
+			enrollmentId: id,
+			routerRunId: id,
+			snapshotRevision: '1',
+			observedAtMs: 1,
+			handoffKey: null,
+			profiles: [],
+			exhaustion: {
+				exhaustionEpisodeStateTag: 'available',
+				earliestResetAtMs: null,
+				timeUntilEarliestResetMs: null,
+				usableCount: 0,
+				blockedCount: 0,
+				blockedWithCreditsCount: 0,
+				reasons: [],
+			},
+		},
+	],
+	next: scope,
+};
+const policy = { operationId: id, machineId: id, harness: 'claude', profileId: id };
+const algorithm = 'ML-KEM-768+ML-DSA-65+HKDF-SHA512+AES-256-GCM-v2';
+function encoded(size: number): string {
+	return btoa('a'.repeat(size));
+}
+const fields = {
+	ceremonyId: id,
+	machineId: id,
+	harness: 'claude',
+	kid: 'mldsa65-sha512-' + 'b'.repeat(32),
+	expiresAtMs: 12,
+	mlDsa65SignatureB64: encoded(3309),
+};
+const status = {
+	result: 'status',
+	ceremonyId: id,
+	state: 'challengeReady',
+	expiresAtMs: 12,
+	challenge: null,
+	lastErrorCode: null,
+};
+const skills = [
+	{ name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'Review changes.' }] },
+];
+const bundle = {
+	result: 'bundle',
+	bundle: {
+		workspaceId: id,
+		bundleRevision: 1,
+		digest: 'a'.repeat(128),
+		updatedAt: 12,
+		updatedByPersonId: id,
+		skills,
+	},
+};
+const examples = {
+	listMachineHarnessSnapshots: [
+		[{ operationId: id, machineId: null, harness: null, limit: 100, after: null }, page],
+	],
+	readWorkspaceHarnessUsage: [
+		[{ operationId: id, workspaceId: id, after: scope, limit: 100 }, page],
+	],
+	setMachineProfilePolicy: [
+		[
+			{ ...policy, creditPolicy: 'allow' },
+			{ result: 'applied', profileId: id },
+		],
+	],
+	machineOnboarding: [
+		[
+			{
+				operation: 'begin',
+				operationId: id,
+				machineId: id,
+				harness: 'claude',
+				method: 'setupToken',
+				profileLabel: 'Demo',
+				targetProfileId: null,
+				expiresInSeconds: 300,
+			},
+			{
+				...status,
+				challenge: {
+					...fields,
+					kind: 'sealedMachineHandoff',
+					algorithm,
+					ephemeralMlKem768EkB64: encoded(1184),
+					method: 'setupToken',
+				},
+			},
+		],
+		[
+			{ operation: 'readStatus', ceremonyId: id },
+			{
+				...status,
+				challenge: {
+					...fields,
+					kind: 'signedDeviceCode',
+					verificationUri: 'https://example.invalid/device',
+					userCode: 'abc',
+				},
+			},
+		],
+		[
+			{ operation: 'cancel', operationId: id, ceremonyId: id },
+			{ ...status, challenge: { kind: 'localCliInstruction', commandHint: 'login' } },
+		],
+		[
+			{
+				operation: 'submitEnvelope',
+				operationId: id,
+				ceremonyId: id,
+				envelope: {
+					ceremonyId: id,
+					algorithm,
+					kemCiphertextB64: encoded(1088),
+					nonceB64: encoded(12),
+					aeadCiphertextB64: encoded(17),
+				},
+			},
+			{ ...status, challenge: { kind: 'cloudVaultBind', vaultAccountId: 'account' } },
+		],
+	],
+	workspaceExtensions: [
+		[{ operation: 'readBundle', workspaceId: id }, bundle],
+		[
+			{
+				operation: 'upsertBundle',
+				operationId: id,
+				workspaceId: id,
+				expectedRevision: null,
+				skills,
+			},
+			bundle,
+		],
+		[
+			{ operation: 'listProjections', workspaceId: id, machineId: null, after: null, limit: 100 },
+			{
+				result: 'projections',
+				projections: [
+					{
+						workspaceId: id,
+						machineId: id,
+						harness: 'grok',
+						targetRevision: 2,
+						observedRevision: null,
+						observedDigest: null,
+						state: 'syncing',
+						lastErrorCode: null,
+						updatedAt: 5,
+					},
+				],
+				next: null,
+			},
+		],
+		[
+			{ operation: 'triggerSync', operationId: id, workspaceId: id, machineId: id, harness: null },
+			{ result: 'syncRequested' },
+		],
+	],
+} as const;
+const reasons = {
+	listMachineHarnessSnapshots: [
+		'notPermitted',
+		'authorityLapsed',
+		'secondFactorRequired',
+		'machineNotFound',
+		'invalidCursor',
+	],
+	machineOnboarding: [
+		'notPermitted',
+		'authorityLapsed',
+		'secondFactorRequired',
+		'notMachineOwner',
+		'machineNotFound',
+		'machineOffline',
+		'machineCapabilityUnsupported',
+		'ceremonyAlreadyActive',
+		'ceremonyNotFound',
+		'ceremonyExpired',
+		'ceremonyNotReady',
+		'invalidEnvelope',
+		'unsupportedAlgorithm',
+		'handoffKeyNotRegistered',
+	],
+	readWorkspaceHarnessUsage: [
+		'notPermitted',
+		'authorityLapsed',
+		'secondFactorRequired',
+		'workspaceNotFound',
+		'workspaceArchived',
+		'invalidCursor',
+	],
+	setMachineProfilePolicy: [
+		'notPermitted',
+		'authorityLapsed',
+		'notMachineOwner',
+		'secondFactorRequired',
+		'machineNotFound',
+		'machineOffline',
+		'machineCapabilityUnsupported',
+		'invalidWeeklyQuotaFloor',
+		'cursorFloorUnsupported',
+		'profileNotFound',
+	],
+	workspaceExtensions: [
+		'notPermitted',
+		'authorityLapsed',
+		'secondFactorRequired',
+		'notWorkspaceManager',
+		'notMachineOwner',
+		'workspaceNotFound',
+		'workspaceArchived',
+		'machineNotAllowed',
+		'machineOffline',
+		'machineCapabilityUnsupported',
+		'revisionConflict',
+		'bundleNotFound',
+		'invalidSkillBundle',
+		'invalidCursor',
+	],
+} as const;
+it.each([
+	'listMachineHarnessSnapshots',
+	'setMachineProfilePolicy',
+	'machineOnboarding',
+	'readWorkspaceHarnessUsage',
+	'workspaceExtensions',
+] as const)(
+	'round trips strict %s operations, answers and every refusal through its browser codec',
+	async (call): Promise<void> => {
+		const codec = await browserCodecs[call]();
+		expect(codec).toBe(calls[call]);
+		for (const [body, answer] of examples[call]) {
+			expect(codec.body.parse(body)).toEqual(body);
+			expect(codec.answer.parse(answer)).toEqual(answer);
+			expect(() => codec.body.parse({ ...body, unexpected: 1 })).toThrow();
+			expect(() => codec.answer.parse({ ...answer, unexpected: 1 })).toThrow();
+		}
+		for (const kind of reasons[call]) {
+			const reason = kind === 'secondFactorRequired' ? { kind, withinSeconds: 300 } : { kind };
+			const refusal = { result: 'refused', reason };
+			expect(codec.answer.parse(refusal)).toEqual(refusal);
+			expect(() =>
+				codec.answer.parse({ ...refusal, reason: { ...reason, extra: true } }),
+			).toThrow();
+		}
+		expect(() => codec.answer.parse({ result: 'refused', reason: { kind: 'unknown' } })).toThrow();
+	},
+);
+it('distinguishes clearing a floor from leaving it unchanged', (): void => {
+	for (const change of [
+		{ creditPolicy: 'allow' },
+		{ weeklyQuotaFloorBps: null },
+		{ creditPolicy: null, weeklyQuotaFloorBps: 500 },
+		{ creditPolicy: 'disallow', weeklyQuotaFloorBps: null },
+	]) {
+		expect(calls.setMachineProfilePolicy.body.parse({ ...policy, ...change })).toStrictEqual({
+			...policy,
+			...change,
+		});
+	}
+	for (const change of [
+		{},
+		{ creditPolicy: null },
+		{ weeklyQuotaFloorBps: 1501 },
+		{ weeklyQuotaFloorBps: 1, harness: 'cursor' },
+	])
+		expect(calls.setMachineProfilePolicy.body.safeParse({ ...policy, ...change }).success).toBe(
+			false,
+		);
+});
+it('rejects executable bundles, unsafe paths and unknown nested fields', (): void => {
+	for (const file of [
+		{ path: '../SKILL.md', content: 'text' },
+		{ path: 'start.sh', content: 'text' },
+		{ path: 'SKILL.md', content: '#!/bin/sh' },
+		{ path: 'SKILL.md', content: 'text', command: 'run' },
+		{ path: 'SKILL.md', content: 'https://example.invalid/?token=example' },
+	]) {
+		expect(
+			calls.workspaceExtensions.body.safeParse({
+				operation: 'upsertBundle',
+				operationId: id,
+				workspaceId: id,
+				expectedRevision: null,
+				skills: [{ name: 'review', relativeFiles: [file] }],
+			}).success,
+		).toBe(false);
+	}
+});

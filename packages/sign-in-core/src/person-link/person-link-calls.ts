@@ -1,4 +1,6 @@
 import '#sign-in-core/person-link/zod-without-jit';
+import { harnessAccountsCalls } from '#sign-in-core/person-link/harness-accounts-wire';
+export type * from '#sign-in-core/person-link/harness-accounts-wire';
 import { organizationAdminCalls } from '#sign-in-core/person-link/organization-admin-wire';
 import {
 	encodeCallFrame,
@@ -117,6 +119,7 @@ export {
 } from '#sign-in-core/person-link/organization-admin-wire';
 export const personLinkCalls = {
 	...organizationAdminCalls,
+	...harnessAccountsCalls,
 	personSessionApproval: {
 		body: personSessionApprovalOpSchema,
 		answer: personSessionApprovalReplySchema,

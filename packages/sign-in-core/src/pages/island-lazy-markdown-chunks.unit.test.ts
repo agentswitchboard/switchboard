@@ -179,6 +179,8 @@ it.each(['me', 'people', 'approvals', 'organization-admin', 'machines'] as const
 			'markdown-table-scroll',
 			'react-flow__pane',
 			'data-sb-topology-canvas',
+			'switchboard.onboarding.challenge.v2',
+			'Onboard harness on ',
 			signInTopologyStylesheetPath,
 		]) {
 			expect(assetsContaining(paths, marker)).toEqual([]);

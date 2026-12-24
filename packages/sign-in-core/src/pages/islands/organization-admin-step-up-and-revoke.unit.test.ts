@@ -453,6 +453,10 @@ it('shows busy placeholders, not empty lists, until the overview answers', async
 		repliesHeld.resolve();
 	});
 	await until('workspaces were listed', () => listed('workspaces').length === 1);
+	await until(
+		'workspace usage answered',
+		() => document.body.textContent?.includes('No harness accounts linked') === true,
+	);
 
 	// Assert
 	expect(placeholdersWhileLoading).toEqual(['Loading workspaces', 'Loading change records']);

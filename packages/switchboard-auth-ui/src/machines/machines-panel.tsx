@@ -328,7 +328,11 @@ function MachineList(props: PanelActions): ReactElement {
 					onCopyId={props.onCopyId}
 					harnessSnapshots={
 						props.harnessSnapshotsByMachineId?.[machine.machineId] ??
-						(props.harnessesLoading || props.harnessesUnavailableMessage != null ? [] : undefined)
+						(props.harnessSnapshotsByMachineId !== undefined ||
+						props.harnessesLoading ||
+						props.harnessesUnavailableMessage != null
+							? []
+							: undefined)
 					}
 					harnessesLoading={props.harnessesLoading}
 					harnessesUnavailableMessage={props.harnessesUnavailableMessage}

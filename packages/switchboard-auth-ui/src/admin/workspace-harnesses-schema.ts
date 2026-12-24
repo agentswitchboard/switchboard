@@ -45,6 +45,7 @@ export type WorkspaceExtensionSkill = z.infer<typeof workspaceExtensionSkillSche
 
 export const workspaceExtensionProjectionSchema = z.strictObject({
 	machineId: z.string().min(1),
+	harness: accountHarnessKindSchema.exactOptional(),
 	machineLabel: z.string().min(1),
 	state: workspaceExtensionProjectionStateSchema,
 	revision: z.number().int().nonnegative(),

@@ -410,42 +410,59 @@ async function sealVerifiedChallenge(input: {
 	}
 }
 
+async function authenticateHandoff(input: Omit<SealSecretInput, 'secret'>): Promise<
+	| Refusal
+	| {
+			ok: true;
+			challenge: SealedMachineHandoffChallengeV2;
+			ek: Bytes;
+			challengeTranscript: Bytes;
+			subtle: SubtleCrypto;
+	  }
+> {
+	const challenge = { ...input.challenge };
+	if (challenge.algorithm !== ONBOARDING_ENVELOPE_ALGORITHM_V2)
+		return refuse('unsupported-algorithm');
+	const invalid = validateBinding(input, challenge);
+	if (invalid) return invalid;
+	if (!methodTags.includes(challenge.method)) return refuse('invalid-challenge');
+	const ek = decodeFixed(challenge.ephemeralMlKem768EkB64, ML_KEM_768_ENCAPSULATION_KEY_BYTES);
+	if (!ek) return refuse('invalid-key');
+	const challengeTranscript = buildChallengeTranscriptV2(challenge, ek);
+	const subtle = input.ports?.subtle ?? globalThis.crypto.subtle;
+	const verification = await verifyMachineSignature({
+		pinnedMachinePublicKeyB64: input.pinnedMachinePublicKeyB64,
+		challenge,
+		transcript: challengeTranscript,
+		subtle,
+	});
+	return verification.ok ? { ok: true, challenge, ek, challengeTranscript, subtle } : verification;
+}
+
+export async function verifySealedHandoffChallenge(
+	input: Omit<SealSecretInput, 'secret'>,
+): Promise<VerificationResult> {
+	try {
+		const result = await authenticateHandoff(input);
+		return result.ok ? { ok: true, kid: result.challenge.kid } : result;
+	} catch {
+		return refuse('crypto-unavailable');
+	}
+}
+
 export async function sealOnboardingSecretForChallengeV2(
 	input: SealSecretInput,
 ): Promise<SealingResult> {
 	let secretBytes: Bytes | undefined;
 	try {
-		// Keep the signed fields stable across async verification, key derivation and encryption.
-		const challenge = { ...input.challenge };
-		if (challenge.algorithm !== ONBOARDING_ENVELOPE_ALGORITHM_V2)
-			return refuse('unsupported-algorithm');
-		const invalid = validateBinding(input, challenge);
-		if (invalid) return invalid;
-		if (!methodTags.includes(challenge.method)) return refuse('invalid-challenge');
-		const { secret, ports = {}, pinnedMachinePublicKeyB64 } = input;
+		const { secret, ports = {} } = input;
 		if (!validText(secret) || secret.length > MAX_ONBOARDING_SECRET_BYTES)
 			return refuse('invalid-secret');
 		secretBytes = utf8.encode(secret);
 		if (secretBytes.length > MAX_ONBOARDING_SECRET_BYTES) return refuse('invalid-secret');
-		const ek = decodeFixed(challenge.ephemeralMlKem768EkB64, ML_KEM_768_ENCAPSULATION_KEY_BYTES);
-		if (!ek) return refuse('invalid-key');
-		const challengeTranscript = buildChallengeTranscriptV2(challenge, ek);
-		const subtle = ports.subtle ?? globalThis.crypto.subtle;
-		const verification = await verifyMachineSignature({
-			pinnedMachinePublicKeyB64,
-			challenge,
-			transcript: challengeTranscript,
-			subtle,
-		});
-		if (!verification.ok) return verification;
-		return await sealVerifiedChallenge({
-			challenge,
-			ek,
-			challengeTranscript,
-			plaintext: secretBytes,
-			subtle,
-			ports,
-		});
+		const result = await authenticateHandoff(input);
+		if (!result.ok) return result;
+		return await sealVerifiedChallenge({ ...result, plaintext: secretBytes, ports });
 	} catch {
 		return refuse('crypto-unavailable');
 	} finally {

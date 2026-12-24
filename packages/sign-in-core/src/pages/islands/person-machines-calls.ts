@@ -6,12 +6,19 @@ import type {
 
 import type {
 	PersonLinkCallAnswer,
+	MachineHarnessSnapshotCursor,
+	MachineHarnessSnapshotWire,
 	PersonLinkCallBody,
 } from '#sign-in-core/person-link/person-link-calls';
 import { toOrganizationMachineSummary } from '#sign-in-core/person-link/person-machine-wire';
 
-import type { OrganizationAdminLink, ConfirmSecondFactor } from './organization-admin-calls';
-import { PersonLinkQueryFailure } from './person-link-query-factories';
+import type {
+	OrganizationAdminCall,
+	OrganizationAdminCallOutcome,
+	OrganizationAdminLink,
+	ConfirmSecondFactor,
+} from './organization-admin-calls';
+import { matchesCall, PersonLinkQueryFailure } from './person-link-query-factories';
 
 interface MachineClient {
 	readonly link: OrganizationAdminLink;
@@ -176,4 +183,63 @@ export async function setMachineWorkspaceAllowanceWithStepUp({
 	} catch {
 		return uncertain;
 	}
+}
+
+export interface HarnessReader {
+	readonly link: OrganizationAdminLink;
+	readonly shouldContinue?: (() => boolean) | undefined;
+}
+type ReadName =
+	| 'listMachineHarnessSnapshots'
+	| 'readWorkspaceHarnessUsage'
+	| 'workspaceExtensions'
+	| 'machineOnboarding';
+
+// Query-owned reads use the checked link, which throws on refusals. Keep their exact domain reason.
+export async function readHarnessAccount<Name extends ReadName>(
+	reader: HarnessReader,
+	request: OrganizationAdminCall<Name>,
+): Promise<OrganizationAdminCallOutcome<Name>> {
+	if (reader.shouldContinue?.() === false) return { kind: 'not-confirmed' };
+	try {
+		return await reader.link.sendOnce(request, reader.shouldContinue);
+	} catch (error) {
+		if (matchesCall(error, request.call)) return error.outcome;
+		return { kind: 'unavailable' };
+	}
+}
+export const pageCap = 20;
+export async function readHarnessPages(
+	reader: HarnessReader & { readonly nextId: () => string; readonly workspaceId?: string },
+): Promise<readonly MachineHarnessSnapshotWire[] | null> {
+	const snapshots: MachineHarnessSnapshotWire[] = [];
+	let after: MachineHarnessSnapshotCursor | null = null;
+	for (let page = 0; page < pageCap; page++) {
+		const params: Pick<
+			PersonLinkCallBody<'readWorkspaceHarnessUsage'>,
+			'operationId' | 'after' | 'limit'
+		> = { operationId: reader.nextId(), after, limit: 100 };
+		const response: OrganizationAdminCallOutcome<
+			'listMachineHarnessSnapshots' | 'readWorkspaceHarnessUsage'
+		> =
+			reader.workspaceId === undefined
+				? await readHarnessAccount(reader, {
+						call: 'listMachineHarnessSnapshots',
+						body: { ...params, machineId: null, harness: null },
+					})
+				: await readHarnessAccount(reader, {
+						call: 'readWorkspaceHarnessUsage',
+						body: { ...params, workspaceId: reader.workspaceId },
+					});
+		if (
+			response.kind !== 'answered' ||
+			response.answer.result !== 'page' ||
+			reader.shouldContinue?.() === false
+		)
+			return null;
+		snapshots.push(...response.answer.snapshots);
+		after = response.answer.next;
+		if (after === null) return snapshots;
+	}
+	return null;
 }

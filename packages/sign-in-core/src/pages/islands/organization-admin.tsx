@@ -81,6 +81,7 @@ import {
 	machinePageFailure,
 	type MachinesPage,
 } from './person-machines-calls';
+import { useWorkspaceHarnesses } from './use-workspace-harnesses';
 
 export {
 	describeChangeRecord,
@@ -223,7 +224,8 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		if (!store) return createOrganizationAdminLink({ organizationId: props.organizationId, ports });
 		return {
 			...store.link,
-			call: (request, confirm) => store.call(request, confirm, () => mounted.current),
+			call: (request, confirm, proceed) =>
+				store.call(request, confirm, () => mounted.current && proceed?.() !== false),
 		};
 	});
 	const [status, say] = useState('');
@@ -723,6 +725,17 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			: { lookupAddMemberCandidate: props.lookupAddMemberCandidate }),
 	});
 	const { visibleWorkspaces } = membership;
+	const harnesses = useWorkspaceHarnesses({
+		organizationId: props.organizationId,
+		link,
+		nextId,
+		confirmSecondFactor,
+		visibleWorkspaces,
+		machines: machinesState.kind === 'loaded' ? machinesState.machines : [],
+		membershipStatus: membership.panelProps.membershipStatus,
+		canJoinWorkspacesAsOwner: props.canJoinWorkspacesAsOwner === true,
+		onStatus: showMembershipStatus,
+	});
 	useImperativeHandle(
 		injectedWorkspacePorts ? null : applyDirectory,
 		() => membership.applyDirectorySnapshot,
@@ -794,6 +807,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			copiedWorkspaceId={copiedWorkspaceId}
 			stepUpSlot={membership.membersSheetOpen ? undefined : stepUp}
 			{...membership.panelProps}
+			{...harnesses}
 			workspaces={panelWorkspaces}
 			workspacesPagination={workspacesPagination}
 			audit={auditRows}

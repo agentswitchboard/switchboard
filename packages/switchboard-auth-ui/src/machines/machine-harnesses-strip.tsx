@@ -230,6 +230,9 @@ function ExhaustionBanner({
 	);
 }
 
+function snapshotKey(snapshot: MachineHarnessSnapshotView): string {
+	return snapshot.harness + ':' + (snapshot.scopeKey ?? '');
+}
 export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactElement {
 	const {
 		machineId,
@@ -240,9 +243,9 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 		loading,
 		unavailableMessage,
 	} = props;
-	const [selected, setSelected] = useState<AccountHarnessKind | null>(null);
+	const [selected, setSelected] = useState<string | null>(null);
 	const active =
-		snapshots.find((item: MachineHarnessSnapshotView): boolean => item.harness === selected) ??
+		snapshots.find((item: MachineHarnessSnapshotView): boolean => snapshotKey(item) === selected) ??
 		snapshots.find((item: MachineHarnessSnapshotView): boolean =>
 			isPoolExhausted(item.exhaustion),
 		) ??
@@ -301,18 +304,24 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 			) : (
 				<>
 					<div className="flex flex-wrap gap-2">
-						{snapshots.map(
-							({ harness, exhaustion, profiles }: MachineHarnessSnapshotView): ReactElement => (
+						{snapshots.map((snapshot: MachineHarnessSnapshotView): ReactElement => {
+							const { harness, exhaustion, profiles, scopeKey } = snapshot;
+							return (
 								<Button
 									type="button"
-									key={harness}
+									key={snapshotKey(snapshot)}
 									size="xs"
-									variant={active.harness === harness ? 'secondary' : 'ghost'}
+									variant={active === snapshot ? 'secondary' : 'ghost'}
 									data-machine-harness-tab={harness}
-									aria-pressed={active.harness === harness}
-									onClick={(): void => setSelected(harness)}
+									aria-pressed={active === snapshot}
+									onClick={(): void => setSelected(snapshotKey(snapshot))}
 								>
 									{HARNESS_DISPLAY_LABELS[harness]}
+									{scopeKey
+										? scopeKey.startsWith('personal:')
+											? ' · Personal'
+											: ' · Org commercial'
+										: null}
 									<Badge
 										dot
 										variant={
@@ -326,8 +335,8 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 										{exhaustion.usableCount}/{profiles.length}
 									</Badge>
 								</Button>
-							),
-						)}
+							);
+						})}
 					</div>
 					{isPoolExhausted(active.exhaustion) ? <ExhaustionBanner snapshot={active} /> : null}
 					{active.profiles.length ? (

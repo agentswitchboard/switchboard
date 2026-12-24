@@ -8,7 +8,8 @@ import {
 	submitManualRevoke,
 	noRecords,
 	render,
-	scriptedCentral,
+	scriptedCentral as scriptLink,
+	emptyWorkspaceHarnessReply,
 	status,
 	useAdminRoot,
 	workspaceEntry,
@@ -43,6 +44,14 @@ import * as adminCalls from './organization-admin-calls';
  */
 useAdminRoot();
 
+function scriptedCentral(options: Parameters<typeof scriptLink>[0]): ReturnType<typeof scriptLink> {
+	return scriptLink({
+		...options,
+		reply: (sent: SentCall): ScriptedReply => {
+			return emptyWorkspaceHarnessReply(sent) ?? options.reply(sent);
+		},
+	});
+}
 const opsWorkspaceId = uuid7('c3');
 
 /** Central behind the page's link: the listing comes from `listing`, 0028's frames from `zeroOne`. */
@@ -152,9 +161,16 @@ it("wires 0028 over the page's own link: memberships come from the listing, with
 	expect(badge(researchWorkspaceId)).toContain('Manager');
 	// A non-owner's pending request offers no self-join.
 	expect(workspaceRow(releaseWorkspaceId)?.querySelector('button[aria-label^="Join"]')).toBeNull();
+	await until(
+		'workspace projections requested',
+		() => operationsOf(central, 'listProjections') === 1,
+	);
 	expect(central.sent.map((sent) => sent.call)).toEqual([
 		'readOrganizationChangeRecords',
 		'listOrganizationWorkspaces',
+		'readWorkspaceHarnessUsage',
+		'workspaceExtensions',
+		'workspaceExtensions',
 	]);
 
 	await click('Members of research');
@@ -162,7 +178,7 @@ it("wires 0028 over the page's own link: memberships come from the listing, with
 		central.sent.some((sent) => sent.call === 'workspaceJoinRequest'),
 	);
 
-	expect(central.sent.slice(2).map((sent) => [sent.link, sent.call, sent.body])).toEqual([
+	expect(central.sent.slice(5).map((sent) => [sent.link, sent.call, sent.body])).toEqual([
 		[
 			1,
 			'workspaceMembership',
@@ -197,6 +213,10 @@ it('an Org Member who may not read change records still reaches the roster and j
 	});
 	await render(central, false, { canJoinWorkspacesAsOwner: false });
 	await until('memberships shown', () => badge(researchWorkspaceId).includes('Manager'));
+	await until(
+		'workspace projections requested',
+		() => operationsOf(central, 'listProjections') === 1,
+	);
 	expect(status()).toBe('');
 	// The records section says access is restricted, never that there are none.
 	expect(document.getElementById('change-records')?.textContent).toContain(
@@ -211,9 +231,16 @@ it('an Org Member who may not read change records still reaches the roster and j
 		() => document.querySelector(`[data-sb-join-request="${pending.joinRequestId}"]`) !== null,
 	);
 
+	await until(
+		'workspace projections requested',
+		() => operationsOf(central, 'listProjections') === 1,
+	);
 	expect(central.sent.map((sent) => sent.call)).toEqual([
 		'readOrganizationChangeRecords',
 		'listOrganizationWorkspaces',
+		'readWorkspaceHarnessUsage',
+		'workspaceExtensions',
+		'workspaceExtensions',
 		'workspaceMembership',
 		'workspaceJoinRequest',
 	]);

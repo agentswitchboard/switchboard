@@ -43,6 +43,11 @@ type CallRefusal<Name extends PersonLinkCallName> = Extract<
 >['reason'];
 type Scope = Pick<PersonLinkSnapshot, 'organizationId' | 'sessionGeneration'>;
 // Share wire names across factories and invalidation to keep the browser bundle within budget.
+const listMachineHarnessSnapshots = 'listMachineHarnessSnapshots';
+const setMachineProfilePolicy = 'setMachineProfilePolicy';
+const machineOnboarding = 'machineOnboarding';
+const readWorkspaceHarnessUsage = 'readWorkspaceHarnessUsage';
+const workspaceExtensions = 'workspaceExtensions';
 const organizationTicketSigningKeys = 'organizationTicketSigningKeys';
 const listOrganizationMachines = 'listOrganizationMachines';
 const listOrganizationWorkspaces = 'listOrganizationWorkspaces';
@@ -189,6 +194,10 @@ export const decideSessionApprovalMutationOptions = writeFactory(personSessionAp
 export const composeSendMutationOptions = writeFactory(postToThread);
 
 const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
+	[listMachineHarnessSnapshots]: readFactory(listMachineHarnessSnapshots),
+	[machineOnboarding]: readFactory(machineOnboarding),
+	[readWorkspaceHarnessUsage]: readFactory(readWorkspaceHarnessUsage),
+	[workspaceExtensions]: readFactory(workspaceExtensions),
 	[organizationTicketSigningKeys]: readFactory(organizationTicketSigningKeys),
 	[listOrganizationMachines]: organizationMachinesQueryOptions,
 	[listOrganizationWorkspaces]: boardsDirectoryQueryOptions,
@@ -204,6 +213,9 @@ const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
 	[workspaceMembership]: readFactory(workspaceMembership),
 };
 const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
+	[setMachineProfilePolicy]: writeFactory(setMachineProfilePolicy),
+	[machineOnboarding]: writeFactory(machineOnboarding),
+	[workspaceExtensions]: writeFactory(workspaceExtensions),
 	[organizationTicketSigningKeys]: writeFactory(organizationTicketSigningKeys),
 	[setMachineWorkspaceAllowance]: setMachineWorkspaceAllowanceMutationOptions,
 	[createOrganizationWorkspace]: createWorkspaceMutationOptions,
@@ -220,6 +232,11 @@ function invalidationTargetsForMutation(
 	call: PersonLinkCallName,
 ): 'organization-namespace' | readonly PersonLinkCallName[] {
 	switch (call) {
+		case setMachineProfilePolicy:
+		case machineOnboarding:
+			return [listMachineHarnessSnapshots, readWorkspaceHarnessUsage];
+		case workspaceExtensions:
+			return [workspaceExtensions];
 		case organizationTicketSigningKeys:
 			return [organizationTicketSigningKeys, readOrganizationChangeRecords];
 		case postToThread:
@@ -236,6 +253,8 @@ function invalidationTargetsForMutation(
 		case workspaceMembership:
 		case workspaceJoinRequest:
 			return 'organization-namespace';
+		case readWorkspaceHarnessUsage:
+		case listMachineHarnessSnapshots:
 		case listOrganizationMachines:
 		case fetchPersonInbox:
 		case listOrganizationWorkspaces:
@@ -273,6 +292,30 @@ export function retainedWriteKey(
 			return 'operationId' in body && 'operation' in body
 				? JSON.stringify([call, body.operation, 'kid' in body ? body.kid : null])
 				: undefined;
+		case setMachineProfilePolicy:
+			return 'profileId' in body && 'machineId' in body && 'harness' in body
+				? JSON.stringify([call, body.machineId, body.harness, body.profileId])
+				: undefined;
+		case machineOnboarding:
+			return 'operation' in body
+				? JSON.stringify([
+						call,
+						body.operation,
+						'machineId' in body ? body.machineId : null,
+						'harness' in body ? body.harness : null,
+						'ceremonyId' in body ? body.ceremonyId : null,
+					])
+				: undefined;
+		case workspaceExtensions:
+			return 'operation' in body && 'workspaceId' in body
+				? JSON.stringify([
+						call,
+						body.operation,
+						body.workspaceId,
+						'machineId' in body ? body.machineId : null,
+						'harness' in body ? body.harness : null,
+					])
+				: undefined;
 		case decidePersonApproval:
 			return 'requestId' in body ? call + body.requestId : undefined;
 		case personSessionApproval:
@@ -294,6 +337,8 @@ export function retainedWriteKey(
 				: undefined;
 		case revokeOrganizationMachineEnrollment:
 			return 'enrollmentId' in body ? call + ':' + body.enrollmentId : undefined;
+		case readWorkspaceHarnessUsage:
+		case listMachineHarnessSnapshots:
 		case listOrganizationMachines:
 		case createOrganizationWorkspace:
 		case postToThread:
@@ -322,22 +367,30 @@ class RefusedAnswer<Name extends PersonLinkCallName> extends PersonLinkQueryFail
 	}
 }
 
-function matchesCall<Name extends PersonLinkCallName>(
+export function matchesCall<Name extends PersonLinkCallName>(
 	error: unknown,
 	call: Name,
 ): error is RefusedAnswer<Name> {
 	return error instanceof RefusedAnswer && error.call === call;
 }
 
-function protectedResource({ body }: OrganizationAdminCall<PersonLinkCallName>): object {
+const protectedFields = new Set([
+	'machineId',
+	'ceremonyId',
+	'workspaceId',
+	'threadId',
+	'requestId',
+	'approvalId',
+	'filter',
+	'operation',
+]);
+function protectedResource({ call, body }: OrganizationAdminCall<PersonLinkCallName>): object {
+	// The bundle and projections share one workspace query. A cancel or submission protects the same ceremony as its status read.
+	if (call === workspaceExtensions && 'workspaceId' in body)
+		return { workspaceId: body.workspaceId };
+	if (call === machineOnboarding && 'ceremonyId' in body) return { ceremonyId: body.ceremonyId };
 	return Object.fromEntries(
-		Object.entries(body).filter(
-			([field, value]) =>
-				value !== null &&
-				['workspaceId', 'threadId', 'requestId', 'approvalId', 'filter', 'operation'].includes(
-					field,
-				),
-		),
+		Object.entries(body).filter(([field, value]) => value !== null && protectedFields.has(field)),
 	);
 }
 function rejectsAuthority(reason: string): boolean {

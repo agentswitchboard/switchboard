@@ -8,6 +8,21 @@ import { sendCallFrame, type CallCodec } from '#sign-in-core/person-link/person-
 export const browserCodecs: {
 	readonly [Name in PersonLinkCallName]: () => Promise<CallCodec<Name>>;
 } = {
+	listMachineHarnessSnapshots: async () =>
+		(await import('#sign-in-core/person-link/harness-accounts-wire')).harnessAccountsCalls
+			.listMachineHarnessSnapshots,
+	setMachineProfilePolicy: async () =>
+		(await import('#sign-in-core/person-link/harness-accounts-wire')).harnessAccountsCalls
+			.setMachineProfilePolicy,
+	machineOnboarding: async () =>
+		(await import('#sign-in-core/person-link/harness-accounts-wire')).harnessAccountsCalls
+			.machineOnboarding,
+	readWorkspaceHarnessUsage: async () =>
+		(await import('#sign-in-core/person-link/harness-accounts-wire')).harnessAccountsCalls
+			.readWorkspaceHarnessUsage,
+	workspaceExtensions: async () =>
+		(await import('#sign-in-core/person-link/harness-accounts-wire')).harnessAccountsCalls
+			.workspaceExtensions,
 	organizationTicketSigningKeys: async () =>
 		(await import('#sign-in-core/person-link/organization-ticket-signing-keys-wire'))
 			.organizationTicketSigningKeysCalls.organizationTicketSigningKeys,

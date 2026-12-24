@@ -122,7 +122,7 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 		expect(action.matches(':disabled')).toBe(name !== 'Studio');
 		fireEvent.click(action);
 	}
-	expect(onSyncMachine).toHaveBeenCalledExactlyOnceWith('first');
+	expect(onSyncMachine).toHaveBeenCalledExactlyOnceWith('first', null);
 	expect(onUpdateBundle).not.toHaveBeenCalled();
 });
 it('permits manager editing without machine ownership and requires callbacks', (): void => {
@@ -196,4 +196,44 @@ it('clears local copy feedback on blur and keeps the full workspace ID in the ca
 	expect(button.querySelector('.lucide-check')).not.toBeNull();
 	fireEvent.blur(button);
 	expect(button.querySelector('.lucide-copy')).not.toBeNull();
+});
+
+it('targets one harness and preserves the other files when saving a skill', (): void => {
+	const onSaveBundle = vi.fn(),
+		onSyncMachine = vi.fn();
+	const extra = { path: 'guide.txt', content: 'Keep' };
+	render(
+		createElement(WorkspaceExtensionsPanel, {
+			bundle: {
+				...bundle,
+				projections: [
+					{ ...projection, harness: 'codex' },
+					{ ...projection, harness: 'grok' },
+				],
+			},
+			editableSkills: [
+				{ name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'Before' }, extra] },
+			],
+			onSaveBundle,
+			onSyncMachine,
+			ownedMachineIds: ['first'],
+			canManageBundle: true,
+		}),
+	);
+	fireEvent.click(
+		within(screen.getByRole('row', { name: /Grok Build/u })).getByRole('button', {
+			name: 'Sync to Mac',
+		}),
+	);
+	expect(onSyncMachine).toHaveBeenCalledExactlyOnceWith('first', 'grok');
+	fireEvent.click(screen.getByRole('button', { name: 'Update skills bundle' }));
+	fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: 'After' } });
+	fireEvent.click(screen.getByText('Add skill'));
+	fireEvent.click(screen.getAllByText('Remove skill')[1] ?? screen.getByText('missing'));
+	fireEvent.click(screen.getByText('Save skills bundle'));
+	expect(onSaveBundle).toHaveBeenCalledExactlyOnceWith({
+		workspaceId: 'lab',
+		expectedRevision: 4,
+		skills: [{ name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'After' }, extra] }],
+	});
 });

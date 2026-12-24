@@ -30,7 +30,7 @@ const snapshot: MachineHarnessSnapshotView = {
 			principalSlotId: null,
 			label: 'Team',
 			harness: 'claude',
-			credentialClass: { kind: 'orgCommercial', organizationId: 'org', workspaceId: 'lab' },
+			credentialClass: { kind: 'orgCommercial', organizationId: 'org' },
 			adminStatus: 'enabled',
 			healthState: 'healthy',
 			runtimeState: 'ready',
@@ -272,7 +272,6 @@ it('begins a Mac handoff and clears plaintext before the host callback', (): voi
 		...identity,
 		harness: 'grok',
 		label: 'Build',
-		credentialClass: 'personal',
 		method: 'setupToken',
 	});
 	function inputValue(): string {
@@ -385,4 +384,40 @@ it('exposes the verified device challenge, expiry and the cancellation handle', 
 	fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 	expect(onCopyCode).toHaveBeenCalledExactlyOnceWith('ABCD');
 	expect(onCancelCeremony).toHaveBeenCalledExactlyOnceWith('device');
+});
+
+it('shows only the Mac instruction or vault binding for read-only ceremonies', (): void => {
+	const onCopyCode = vi.fn(),
+		onCancelCeremony = vi.fn();
+	const options = { ...drawer, onCopyCode, onCancelCeremony };
+	const { rerender } = render(
+		createElement(OnboardHarnessDrawer, {
+			...options,
+			ceremony: {
+				kind: 'awaitingLocalCli',
+				commandHint: 'example login',
+				ceremonyId: 'local',
+				expiresInMs: 60000,
+			},
+		}),
+	);
+	expect(screen.queryByLabelText('Secret')).toBeNull();
+	fireEvent.click(screen.getByText('Copy command'));
+	expect(onCopyCode).toHaveBeenCalledExactlyOnceWith('example login');
+	rerender(
+		createElement(OnboardHarnessDrawer, {
+			...options,
+			ceremony: {
+				kind: 'awaitingCloudVaultBind',
+				vaultAccountId: 'example-vault',
+				ceremonyId: 'vault',
+				expiresInMs: 60000,
+			},
+		}),
+	);
+	expect(screen.getByText('example-vault')).toBeTruthy();
+	expect(screen.queryByText('Copy command')).toBeNull();
+	expect(screen.queryByLabelText('Secret')).toBeNull();
+	fireEvent.click(screen.getByText('Cancel'));
+	expect(onCancelCeremony).toHaveBeenCalledExactlyOnceWith('vault');
 });

@@ -7,6 +7,7 @@ import {
 	createdAtMillis,
 	creates,
 	element,
+	emptyWorkspaceHarnessReply,
 	firstOperationId,
 	listed,
 	noRecords,
@@ -23,12 +24,34 @@ import {
 	useAdminRoot,
 	workspace,
 	workspaceEntry,
+	type ScriptedCentral,
 	type ScriptedReply,
 } from '#sign-in-core/pages/islands/organization-admin-test-harness';
 import { loadViewerPersonId } from '#sign-in-core/pages/islands/sign-in-pages-island';
 import { personLinkReconnectCloseCode } from '#sign-in-core/person-link/person-link-calls';
 
 useAdminRoot();
+
+async function expectOverviewOnOneLink(central: ScriptedCentral): Promise<void> {
+	await until(
+		'workspace usage and skills loaded',
+		() =>
+			document.body.textContent.includes('No harness accounts linked to this workspace yet.') &&
+			document.querySelector('[aria-label="Skills projections"]') !== null,
+	);
+	expect(central.sent.map(({ link, call }) => [link, call])).toEqual([
+		[1, 'readOrganizationChangeRecords'],
+		[1, 'listOrganizationWorkspaces'],
+		[1, 'readWorkspaceHarnessUsage'],
+		[1, 'workspaceExtensions'],
+		[1, 'workspaceExtensions'],
+	]);
+	expect(central.sent.slice(3).map(({ body }) => body.operation)).toEqual([
+		'readBundle',
+		'listProjections',
+	]);
+	expect(central.linksClosed).toEqual([]);
+}
 
 it('lists each change record with its origin, and lists all workspaces with their IDs via listOrganizationWorkspaces', async () => {
 	// Arrange
@@ -76,6 +99,8 @@ it('lists each change record with its origin, and lists all workspaces with thei
 						next: null,
 					},
 				};
+			const harnessReply = emptyWorkspaceHarnessReply(sent);
+			if (harnessReply) return harnessReply;
 			throw new Error(`Unexpected call ${sent.call}`);
 		},
 	});
@@ -151,26 +176,28 @@ it('lists each change record with its origin, and lists all workspaces with thei
 		{ text: '…000000d2', title: '019a3dce-2000-7000-8000-0000000000d2' },
 		{ text: '…000000d3', title: '019a3dce-2000-7000-8000-0000000000d3' },
 	]);
-	expect(central.sent.map((sent) => [sent.link, sent.call])).toEqual([
-		[1, 'readOrganizationChangeRecords'],
-		[1, 'listOrganizationWorkspaces'],
-	]);
+	await expectOverviewOnOneLink(central);
 	expect(status()).toBe('');
 });
 
 it('lists the workspaces of an Org Member whose change records central refuses notPermitted, with no records and no refusal', async () => {
 	// Arrange: a member without `organization:readAudit` still has workspaces of their own.
 	const central = scriptedCentral({
-		reply: (sent): ScriptedReply =>
-			sent.call === 'readOrganizationChangeRecords'
-				? { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } }
-				: {
-						kind: 'answer',
-						body: {
-							workspaces: [workspaceEntry(firstOperationId, 'alpha', 'activeManager')],
-							next: null,
-						},
+		reply: (sent): ScriptedReply => {
+			if (sent.call === 'readOrganizationChangeRecords')
+				return { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } };
+			if (sent.call === 'listOrganizationWorkspaces')
+				return {
+					kind: 'answer',
+					body: {
+						workspaces: [workspaceEntry(firstOperationId, 'alpha', 'activeManager')],
+						next: null,
 					},
+				};
+			const harnessReply = emptyWorkspaceHarnessReply(sent);
+			if (harnessReply) return harnessReply;
+			throw new Error(`Unexpected call ${sent.call}`);
+		},
 	});
 
 	// Act
@@ -183,10 +210,7 @@ it('lists the workspaces of an Org Member whose change records central refuses n
 	expect(changeRecords).toContain('Organization change records require audit access.');
 	expect(document.body.textContent).not.toContain('No change records yet');
 	expect(status()).toBe('');
-	expect(central.sent.map((sent) => sent.call)).toEqual([
-		'readOrganizationChangeRecords',
-		'listOrganizationWorkspaces',
-	]);
+	await expectOverviewOnOneLink(central);
 });
 
 it.each([

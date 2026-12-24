@@ -4,6 +4,8 @@ import {
 	machinesViewModeSchema,
 	isMachinesOperationBusy,
 	type MachineAllowanceChange,
+	type MachineProfilePolicyChange,
+	type OpenOnboardHarnessInput,
 	type MachineStateFilter,
 	type MachinesViewMode,
 	type MachinesOperationState,
@@ -32,6 +34,10 @@ import { DeferredStepUpConfirmation } from './deferred-step-up';
 import { useMountedRef, useConfirmationQueue } from './island-subscriptions';
 import { LiveSwitchboardShell, signedInPersonLink } from './live-switchboard-shell';
 import {
+	loadMachineHarnessSnapshots,
+	setMachineProfilePolicyWithStepUp,
+} from './machines-harnesses-calls';
+import {
 	revokeOrganizationMachineEnrollment,
 	type ConfirmSecondFactor,
 	type OrganizationAdminLink,
@@ -50,6 +56,7 @@ import { RouteTransitionSkeleton } from './route-transition-skeleton';
 import type { SignedInAppState } from './sign-in-island-state';
 import { RouteSearch } from './signed-in-route-search';
 
+const LazyOnboardHarnessDrawer = lazyChunk(() => import('./machines-onboarding-chunk'));
 const Topology = lazyChunk(() => import('./machines-topology-chunk'));
 
 function distinctEnrollments(
@@ -72,6 +79,16 @@ function useInventory(
 ): {
 	readonly operation: MachinesOperationState;
 	readonly refreshing: boolean;
+	readonly harnesses: Pick<
+		MachinesPanelProps,
+		| 'harnessSnapshotsByMachineId'
+		| 'harnessesLoading'
+		| 'harnessesUnavailableMessage'
+		| 'policyBusyProfileIds'
+		| 'onSetProfilePolicy'
+		| 'onOpenOnboardHarness'
+		| 'onboardDrawerSlot'
+	>;
 	readonly view: MachinesViewState;
 } & Required<
 	Pick<MachinesPanelProps, 'onRefresh' | 'onLoadMore' | 'onRevoke' | 'onToggleWorkspaceAllowance'>
@@ -80,7 +97,8 @@ function useInventory(
 	const current = (): boolean => mounted.current && store.isActive();
 	const link: OrganizationAdminLink = {
 		...store.link,
-		call: (request, confirm) => store.call(request, confirm, current),
+		call: (request, confirm, proceed) =>
+			store.call(request, confirm, () => current() && proceed?.() !== false),
 	};
 	const client = { link, nextId: signedInPersonLink.nextId };
 	const readClient = { link: store.checked, nextId: client.nextId };
@@ -118,9 +136,31 @@ function useInventory(
 		},
 		store.queryClient,
 	);
+	const harnesses = useQuery(
+		{
+			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listMachineHarnessSnapshots', {
+				shape: 'all',
+			}),
+			enabled: inventory.isSuccess,
+			staleTime: 15_000,
+			queryFn: async ({ signal }) => {
+				const data = await loadMachineHarnessSnapshots({
+					...readClient,
+					shouldContinue: () => !signal.aborted,
+				});
+				if (data.kind === 'unavailable') throw new Error(data.message);
+				return data;
+			},
+		},
+		store.queryClient,
+	);
+	const [busyProfileIds, setBusyProfileIds] = useState<ReadonlySet<string>>(new Set());
+	const [onboardingTarget, setOnboardingTarget] = useState<OpenOnboardHarnessInput | null>(null);
 	const [operation, setOperation] = useState<MachinesOperationState>({ kind: 'idle' });
 	const refreshing =
-		(inventory.isFetching && !inventory.isFetchingNextPage) || workspaces.isFetching;
+		(inventory.isFetching && !inventory.isFetchingNextPage) ||
+		workspaces.isFetching ||
+		harnesses.isFetching;
 	const failure =
 		inventory.error instanceof PersonLinkQueryFailure &&
 		inventory.error.detail.kind === 'link-refused' &&
@@ -150,7 +190,9 @@ function useInventory(
 					pageParams: previous.pageParams.slice(0, 1),
 				},
 		);
-		void inventory.refetch({ cancelRefetch: true });
+		void inventory.refetch({ cancelRefetch: true }).then((result) => {
+			if (current() && result.isSuccess) void harnesses.refetch();
+		});
 		void workspaces.refetch();
 	}
 	async function loadMore(): Promise<void> {
@@ -226,7 +268,75 @@ function useInventory(
 			row.enrollmentId === enrollmentId ? { ...row, state: 'revoked' } : row,
 		);
 	}
+	async function changePolicy(change: MachineProfilePolicyChange): Promise<void> {
+		if (
+			busyProfileIds.has(change.profileId) ||
+			writableEnrollment(change.enrollmentId)?.machineId !== change.machineId
+		)
+			return;
+		setBusyProfileIds((previous) => new Set(previous).add(change.profileId));
+		const result = await setMachineProfilePolicyWithStepUp({
+			...client,
+			...change,
+			confirmSecondFactor,
+		});
+		if (!current()) return;
+		if (result.kind === 'applied') {
+			finishWrite({ kind: 'succeeded', summary: 'Harness policy updated.' });
+			await harnesses.refetch();
+		} else finishWrite(result);
+		if (current())
+			setBusyProfileIds((previous) => {
+				const next = new Set(previous);
+				next.delete(change.profileId);
+				return next;
+			});
+	}
+	const data = harnesses.isError ? undefined : harnesses.data;
+	const target =
+		onboardingTarget &&
+		view.kind === 'ready' &&
+		view.machines.some(
+			(machine) =>
+				machine.state === 'active' &&
+				machine.enrollmentId === onboardingTarget.enrollmentId &&
+				machine.machineId === onboardingTarget.machineId,
+		)
+			? onboardingTarget
+			: null;
+	const handoffKey = target ? (data?.handoffKeyByMachineId[target.machineId] ?? null) : null;
 	return {
+		harnesses: {
+			harnessSnapshotsByMachineId: data?.snapshotsByMachineId,
+			harnessesLoading: harnesses.isPending,
+			harnessesUnavailableMessage: harnesses.isError
+				? 'Harness accounts could not be loaded. Refresh to try again.'
+				: null,
+			policyBusyProfileIds: busyProfileIds,
+			onSetProfilePolicy: (change): void => {
+				void changePolicy(change);
+			},
+			onOpenOnboardHarness: setOnboardingTarget,
+			onboardDrawerSlot: target ? (
+				<ChunkErrorBoundary onRetry={LazyOnboardHarnessDrawer.retry}>
+					<Suspense fallback={<RouteTransitionSkeleton label="Loading onboarding…" />}>
+						<LazyOnboardHarnessDrawer
+							key={JSON.stringify([target.enrollmentId, handoffKey?.kid])}
+							{...target}
+							{...client}
+							readLink={store.checked}
+							now={Date.now}
+							handoffKey={handoffKey}
+							confirmSecondFactor={confirmSecondFactor}
+							onClose={() => setOnboardingTarget(null)}
+							onCompleted={() => {
+								void harnesses.refetch();
+							}}
+						/>
+					</Suspense>
+				</ChunkErrorBoundary>
+			) : null,
+		},
 		view,
 		operation,
 		refreshing,
@@ -343,6 +453,7 @@ function MachinesRoute({
 				<ChunkErrorBoundary onRetry={Topology.retry}>
 					<Suspense fallback={<RouteTransitionSkeleton label="Loading map…" />}>
 						<MachinesPanel
+							{...inventory.harnesses}
 							searchQuery={searchQuery}
 							onSearchQueryChange={setSearchQuery}
 							stateFilter={stateFilter}

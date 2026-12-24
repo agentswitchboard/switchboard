@@ -199,7 +199,18 @@ export function scriptedCentral(props: {
 
 export const noRecords = { result: 'records', records: [], next: null } as const;
 const noWorkspaces = { workspaces: [], next: null } as const;
+export function emptyWorkspaceHarnessReply(sent: SentCall): ScriptedReply | undefined {
+	if (sent.call === 'readWorkspaceHarnessUsage')
+		return { kind: 'answer', body: { result: 'page', snapshots: [], next: null } };
+	if (sent.call === 'workspaceExtensions' && sent.body.operation === 'readBundle')
+		return { kind: 'answer', body: { result: 'refused', reason: { kind: 'bundleNotFound' } } };
+	if (sent.call === 'workspaceExtensions' && sent.body.operation === 'listProjections')
+		return { kind: 'answer', body: { result: 'projections', projections: [], next: null } };
+	return undefined;
+}
 export function overviewDefaultReply(sent: SentCall): ScriptedReply {
+	const harnessReply = emptyWorkspaceHarnessReply(sent);
+	if (harnessReply) return harnessReply;
 	return {
 		kind: 'answer',
 		body: sent.call === 'listOrganizationWorkspaces' ? noWorkspaces : noRecords,
