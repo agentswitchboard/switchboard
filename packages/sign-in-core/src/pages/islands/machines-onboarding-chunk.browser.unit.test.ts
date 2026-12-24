@@ -5,6 +5,10 @@ import { page } from 'vitest/browser';
 
 import { harnessAccountsCalls } from '#sign-in-core/person-link/harness-accounts-wire';
 
+import {
+	reconcileMachineHandoffKeyPin,
+	clearInMemoryHandoffKeyPinsForTests,
+} from './machine-handoff-key-pin';
 import { createOrganizationAdminLink } from './organization-admin-calls';
 import {
 	organizationId,
@@ -65,14 +69,42 @@ it('seals a setup token for the signing Mac and completes only after the submitt
 			mlDsa65SignatureB64: base64(ml_dsa65.sign(transcript, signing.secretKey)),
 		};
 		const status = { result: 'status', ceremonyId, expiresAtMs, lastErrorCode: null };
+		let relayed = false;
+		let pendingReads = 0;
+		let relayedReads = 0;
+		const start = expiresAtMs - 60000;
+		let clock = start;
 		const central = scriptedCentral({
 			reply: ({ call, body }) => {
 				if (call !== 'machineOnboarding') throw new Error('Unexpected call');
 				if (body.operation === 'begin')
-					return { kind: 'answer', body: { ...status, state: 'challengeReady', challenge } };
-				if (body.operation === 'submitEnvelope')
-					return { kind: 'answer', body: { ...status, state: 'completed', challenge: null } };
-				throw new Error('Unexpected onboarding operation');
+					return {
+						kind: 'answer',
+						body: { ...status, state: 'pendingChallenge', challenge: null },
+					};
+				if (body.operation === 'submitEnvelope') {
+					relayed = true;
+					return { kind: 'answer', body: { ...status, state: 'envelopeRelayed', challenge: null } };
+				}
+				if (body.operation !== 'readStatus') throw new Error('Unexpected onboarding operation');
+				if (relayed)
+					return {
+						kind: 'answer',
+						body: {
+							...status,
+							state: ++relayedReads === 13 ? 'completed' : 'envelopeRelayed',
+							challenge: null,
+						},
+					};
+				pendingReads++;
+				if (pendingReads === 3) return { kind: 'close', code: 4104 };
+				return {
+					kind: 'answer',
+					body:
+						pendingReads === 13
+							? { ...status, state: 'challengeReady', challenge }
+							: { ...status, state: 'pendingChallenge', challenge: null },
+				};
 			},
 			holdReply: ({ body }) =>
 				body.operation === 'submitEnvelope' ? acknowledge.promise : undefined,
@@ -85,14 +117,22 @@ it('seals a setup token for the signing Mac and completes only after the submitt
 				machineLabel: 'Lab Mac',
 				enrollmentId: firstOperationId,
 				initialHarness: 'claude',
-				handoffKey: {
-					kid,
-					enrollmentId: firstOperationId,
-					mlDsa65PublicKeyB64: base64(signing.publicKey),
+				handoffKeyState: {
+					kind: 'pinned',
+					firstContact: true,
+					key: {
+						kid,
+						enrollmentId: firstOperationId,
+						mlDsa65PublicKeyB64: base64(signing.publicKey),
+					},
 				},
 				link,
 				readLink: link,
-				now: () => expiresAtMs - 60000,
+				now: () => clock,
+				pollIntervalMs: (index: number): number => {
+					clock += index < 10 ? 500 : 1000;
+					return 0;
+				},
 				nextId: central.ports.nextId,
 				confirmSecondFactor: async () => true,
 				onClose: vi.fn(),
@@ -105,6 +145,8 @@ it('seals a setup token for the signing Mac and completes only after the submitt
 		const input = page.getByLabelText('Setup token', { exact: true });
 		await expect.element(input).toBeVisible();
 		await expect.element(input).toHaveAttribute('type', 'password');
+		expect(pendingReads).toBe(13);
+		expect(clock - start).toBe(8000);
 		expect(central.sent[0]?.body).toMatchObject({
 			operation: 'begin',
 			machineId,
@@ -115,10 +157,10 @@ it('seals a setup token for the signing Mac and completes only after the submitt
 		const secret = 'synthetic-π-token';
 		await input.fill(secret);
 		await page.getByRole('button', { name: 'Seal & send to Mac' }).click();
-		await expect.poll(() => central.sent.length).toBe(2);
+		await expect.poll(() => central.sent.at(-1)?.body.operation).toBe('submitEnvelope');
 		expect(onCompleted).not.toHaveBeenCalled();
 		expect(JSON.stringify(central.sent)).not.toContain(secret);
-		const submit = harnessAccountsCalls.machineOnboarding.body.parse(central.sent[1]?.body);
+		const submit = harnessAccountsCalls.machineOnboarding.body.parse(central.sent.at(-1)?.body);
 		if (submit.operation !== 'submitEnvelope') throw new Error('Expected an envelope submission');
 		const { envelope } = submit;
 		expect(envelope.ceremonyId).toBe(ceremonyId);
@@ -150,9 +192,13 @@ it('seals a setup token for the signing Mac and completes only after the submitt
 			.element(page.getByText('"Build" (Claude Code) is ready on Lab Mac.', { exact: true }))
 			.toBeVisible();
 		expect(onCompleted).toHaveBeenCalledTimes(1);
+		expect(relayedReads).toBe(13);
+		expect(clock - start).toBe(16000);
 		expect(central.sent.map((request) => request.body.operation)).toEqual([
 			'begin',
+			...Array<string>(13).fill('readStatus'),
 			'submitEnvelope',
+			...Array<string>(13).fill('readStatus'),
 		]);
 		expect(violations).toEqual([]);
 		expect(errors).not.toHaveBeenCalled();
@@ -165,3 +211,133 @@ it('seals a setup token for the signing Mac and completes only after the submitt
 		errors.mockRestore();
 	}
 });
+
+it.each(['swap', 'close'] as const)(
+	'protects a pending signed setup token on %s',
+	async (action): Promise<void> => {
+		const { default: MachinesOnboardingChunk } = await import('./machines-onboarding-chunk');
+		const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js');
+		const { ml_kem768 } = await import('@noble/post-quantum/ml-kem.js');
+		const {
+			buildChallengeTranscriptV2,
+			deriveMachineSigningKid,
+			ONBOARDING_ENVELOPE_ALGORITHM_V2,
+		} = await import('./pq-handoff-crypto');
+		const machineId = '019a3dce-2000-7000-8000-0000000000b2';
+		const ceremonyId = '019a3dce-2000-7000-8000-0000000000c2';
+		const enrollmentId = firstOperationId;
+		const expiresAtMs = 1_900_000_000_000;
+		const pinScope = {
+			organizationId,
+			machineId,
+			enrollmentId,
+			storage: null,
+			nowMs: expiresAtMs - 60000,
+		};
+		const signedPrompt = async (): Promise<{
+			key: import('#sign-in-core/person-link/person-link-calls').MachineHandoffPublicKeyWire;
+			challenge: import('#sign-in-core/person-link/person-link-calls').OnboardingChallengeWire;
+		}> => {
+			const signing = ml_dsa65.keygen();
+			const kem = ml_kem768.keygen();
+			const kid = await deriveMachineSigningKid(signing.publicKey, crypto.subtle);
+			const context = {
+				machineId,
+				ceremonyId,
+				expiresAtMs,
+				kid,
+				harness: 'claude',
+				method: 'setup_token',
+				algorithm: ONBOARDING_ENVELOPE_ALGORITHM_V2,
+			} as const;
+			const transcript = buildChallengeTranscriptV2(context, kem.publicKey);
+			const signature = ml_dsa65.sign(transcript, signing.secretKey);
+			expect(ml_dsa65.verify(signature, transcript, signing.publicKey)).toBe(true);
+			return {
+				key: { kid, enrollmentId, mlDsa65PublicKeyB64: base64(signing.publicKey) },
+				challenge: {
+					...context,
+					kind: 'sealedMachineHandoff',
+					method: 'setupToken',
+					ephemeralMlKem768EkB64: base64(kem.publicKey),
+					mlDsa65SignatureB64: base64(signature),
+				},
+			};
+		};
+		clearInMemoryHandoffKeyPinsForTests();
+		const first = await signedPrompt();
+		let observed = first;
+		const central = scriptedCentral({
+			reply: ({ body }) => ({
+				kind: 'answer',
+				body: {
+					result: 'status',
+					ceremonyId,
+					expiresAtMs,
+					lastErrorCode: null,
+					state: body.operation === 'cancel' ? 'cancelled' : 'challengeReady',
+					challenge: body.operation === 'cancel' ? null : observed.challenge,
+				},
+			}),
+		});
+		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+		const container = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(container);
+		const onClose = vi.fn();
+		function show(): void {
+			const handoffKeyState = reconcileMachineHandoffKeyPin({
+				...pinScope,
+				observedKey: observed.key,
+			});
+			root.render(
+				createElement(MachinesOnboardingChunk, {
+					machineId,
+					machineLabel: 'Studio',
+					enrollmentId,
+					initialHarness: 'claude',
+					link,
+					readLink: link,
+					nextId: central.ports.nextId,
+					now: () => pinScope.nowMs,
+					handoffKeyState,
+					onClose,
+					confirmSecondFactor: async () => true,
+					onCompleted: vi.fn(),
+				}),
+			);
+		}
+		try {
+			show();
+			await page.getByLabelText('Profile label').fill('Build');
+			await page.getByLabelText('Method').selectOptions('setupToken');
+			await page.getByRole('button', { name: 'Start onboarding' }).click();
+			await expect.element(page.getByLabelText('Setup token', { exact: true })).toBeVisible();
+			if (action === 'swap') {
+				observed = await signedPrompt();
+				show();
+				await expect
+					.element(page.getByText('MachineHandoffKeyChanged', { exact: true }))
+					.toBeVisible();
+				await expect.element(page.getByText(first.key.kid, { exact: true })).toBeVisible();
+				await expect.element(page.getByText(observed.key.kid, { exact: true })).toBeVisible();
+				expect(document.querySelector('[role="dialog"] input,[role="dialog"] form')).toBeNull();
+				expect(central.sent.map((call) => call.body.operation)).toEqual(['begin']);
+			} else {
+				await page.getByRole('button', { name: 'Close', exact: true }).click();
+				await expect.poll(() => central.sent.length).toBe(2);
+				expect(central.sent[1]?.body).toEqual({
+					operation: 'cancel',
+					operationId: expect.any(String),
+					ceremonyId,
+				});
+				expect(onClose).toHaveBeenCalledTimes(1);
+			}
+			expect(central.sent.some((call) => call.body.operation === 'submitEnvelope')).toBe(false);
+		} finally {
+			root.unmount();
+			container.remove();
+			link.close();
+			clearInMemoryHandoffKeyPinsForTests();
+		}
+	},
+);

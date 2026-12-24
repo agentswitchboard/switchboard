@@ -8,6 +8,8 @@ export {
 	type AccountHarnessKind,
 } from '../shared/harness-labels';
 
+export { formatCountdownMs } from '../shared/harness-countdown';
+
 z.config({ jitless: true });
 
 export const accountHarnessKindSchema = z.enum(ACCOUNT_HARNESS_KINDS);
@@ -126,6 +128,9 @@ export type ProfileLoadSnapshotView = z.infer<typeof profileLoadSnapshotSchema>;
 export const profilePoolStatusEntrySchema = z.strictObject({
 	profileId: z.string().min(1),
 	principalSlotId: z.string().min(1).nullable(),
+	principalState: z
+		.enum(['authenticated', 'principalMismatch', 'signedOut', 'reauthRequired', 'unavailable'])
+		.optional(),
 	label: z
 		.string()
 		.min(1)
@@ -187,6 +192,12 @@ const challengeFields = {
 };
 
 export const onboardingCeremonyStateSchema = z.discriminatedUnion('kind', [
+	z.strictObject({
+		kind: z.literal('keyChanged'),
+		previousKid: requiredText,
+		observedKid: requiredText,
+		message: requiredText,
+	}),
 	z.strictObject({ kind: z.literal('idle') }),
 	z.strictObject({
 		kind: z.literal('awaitingLocalCli'),
@@ -232,18 +243,6 @@ export const WEEKLY_QUOTA_FLOOR_OPTIONS = [
 
 export function supportsWeeklyQuotaFloor(harness: AccountHarnessKind): boolean {
 	return harness !== 'cursor';
-}
-
-export function formatCountdownMs(ms: number | null): string {
-	if (ms === null) return 'Reset time unavailable';
-	if (ms <= 0) return 'Resetting now';
-	if (ms < 60_000) return '<1m';
-	if (ms < 3_600_000) return `${Math.ceil(ms / 60_000)}m`;
-	const hours = Math.floor(ms / 3_600_000);
-	const minutes = Math.floor(ms / 60_000) % 60;
-	if (hours < 24) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
-	const days = Math.floor(hours / 24);
-	return hours % 24 ? `${days}d ${hours % 24}h` : `${days}d`;
 }
 
 export function formatCreditsSummary(summary: CreditsSummaryView): string {
@@ -293,8 +292,11 @@ export function formatIneligibilityReason(reason: ProfileIneligibilityReason): s
 }
 
 export function isPoolExhausted(exhaustion: PoolExhaustionSummaryView): boolean {
+	return exhaustion.exhaustionEpisodeState === 'exhausted';
+}
+
+export function hasNoUsableAccounts(exhaustion: PoolExhaustionSummaryView): boolean {
 	return (
-		exhaustion.exhaustionEpisodeState === 'exhausted' ||
-		(exhaustion.usableCount === 0 && exhaustion.blockedCount > 0)
+		isPoolExhausted(exhaustion) || (exhaustion.usableCount === 0 && exhaustion.blockedCount > 0)
 	);
 }

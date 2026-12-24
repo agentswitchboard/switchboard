@@ -61,6 +61,51 @@ function ShortDigest({ value }: { readonly value: string }): ReactElement {
 	);
 }
 
+// Match the Person Link credential URL check before submitting the draft.
+function hasNoCredentialUrls(content: string): boolean {
+	return content
+		.split('://')
+		.slice(1)
+		.every((tail: string): boolean => {
+			const address = tail.split(/\s/u)[0] ?? '';
+			return (
+				!address.split(/[/?#]/u)[0]?.includes('@') &&
+				!address
+					.split(/[?&#;]/u)
+					.slice(1)
+					.some(
+						(field: string): boolean =>
+							field.includes('=') &&
+							/(%.*|token|password|secret|key|signature|auth|sig|code)$/iu.test(
+								field.slice(0, field.indexOf('=')),
+							),
+					)
+			);
+		});
+}
+
+function skillDraftError(skills: readonly WorkspaceSkillDraft[]): string | null {
+	const names = new Set<string>();
+	for (const skill of skills) {
+		if (
+			!/^[a-z0-9_-][a-z0-9_.-]{0,63}$/u.test(skill.name) ||
+			skill.name.endsWith('.') ||
+			skill.name.includes('..')
+		)
+			return 'Skill names must use 1–64 lowercase letters, numbers, underscores, hyphens or single interior dots.';
+		if (names.has(skill.name)) return 'Each skill needs a unique name.';
+		names.add(skill.name);
+		const content = skill.relativeFiles.find((file) => file.path === 'SKILL.md')?.content;
+		if (!content) return 'Enter the SKILL.md content for each skill.';
+		if (!content.isWellFormed() || content.includes('\0'))
+			return 'SKILL.md must contain valid text without a null character.';
+		if (content.trimStart().startsWith('#!'))
+			return 'SKILL.md cannot start with an executable shebang.';
+		if (!hasNoCredentialUrls(content)) return 'Remove URLs with credentials from SKILL.md.';
+	}
+	return null;
+}
+
 function SkillsEditor({
 	initial,
 	save,
@@ -73,13 +118,16 @@ function SkillsEditor({
 	readonly cancel: () => void;
 }): ReactElement {
 	const [skills, setSkills] = useState(initial);
-	const unique = new Set(skills.map((skill) => skill.name)).size === skills.length;
+	const [attempted, setAttempted] = useState(false);
+	const error = skillDraftError(skills);
 	return (
 		<form
+			noValidate
 			className="flex flex-col gap-3"
 			onSubmit={(event) => {
 				event.preventDefault();
-				if (unique && !saving) save(skills);
+				setAttempted(true);
+				if (!error && !saving) save(skills);
 			}}
 		>
 			{skills.map((skill, index) => (
@@ -93,7 +141,7 @@ function SkillsEditor({
 						<Input
 							required
 							maxLength={64}
-							pattern="[a-z0-9_.\-]+"
+
 							value={skill.name}
 							onChange={(event) =>
 								setSkills(
@@ -137,7 +185,7 @@ function SkillsEditor({
 					</Button>
 				</fieldset>
 			))}
-			{unique ? null : <Alert variant="warning">Each skill needs a unique name.</Alert>}
+			{attempted && error ? <Alert variant="destructive">{error}</Alert> : null}
 			<div className="flex flex-wrap gap-2">
 				<Button
 					type="button"
@@ -150,7 +198,7 @@ function SkillsEditor({
 				>
 					Add skill
 				</Button>
-				<Button type="submit" size="sm" disabled={saving || !unique}>
+				<Button type="submit" size="sm" disabled={saving}>
 					Save skills bundle
 				</Button>
 				<Button type="button" size="sm" variant="ghost" disabled={saving} onClick={cancel}>

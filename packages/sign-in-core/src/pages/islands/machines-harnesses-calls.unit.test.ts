@@ -6,7 +6,10 @@ import {
 	loadMachineHarnessSnapshots,
 	setMachineProfilePolicyWithStepUp,
 } from './machines-harnesses-calls';
-import { verifyAndPrepareOnboardingChallenge } from './machines-onboarding-chunk';
+import {
+	onboardingStatusUpdates,
+	verifyAndPrepareOnboardingChallenge,
+} from './machines-onboarding-chunk';
 import { createOrganizationAdminLink } from './organization-admin-calls';
 import {
 	organizationId,
@@ -127,7 +130,15 @@ it('authenticates both signed prompts against the pinned enrollment before displ
 	});
 });
 it('prepares read-only local and vault instructions without creating a secret prompt', async (): Promise<void> => {
-	const input = { ...target, handoffKey: null };
+	const input = {
+		...target,
+		method: 'cloudVaultLease' as const,
+		handoffKey: {
+			kid: 'registered',
+			enrollmentId: target.enrollmentId,
+			mlDsa65PublicKeyB64: b64(new Uint8Array(1952)),
+		},
+	};
 	expect(
 		await verifyAndPrepareOnboardingChallenge({
 			...input,
@@ -229,4 +240,147 @@ it('refuses an HTTP device link even when the pinned machine signed that exact U
 		kind: 'failed',
 		message: 'Signed device-code verification failed. Do not enter this code.',
 	});
+});
+
+it.each([
+	'deviceCode',
+	'setupToken',
+	'browserCodePaste',
+	'nativeApiKey',
+	'cloudVaultLease',
+] as const)(
+	'rejects unsigned CLI instructions for %s without a matching permitted handoff',
+	async (method): Promise<void> => {
+		const handoffKey =
+			method === 'cloudVaultLease'
+				? null
+				: {
+						kid: 'registered',
+						enrollmentId: target.enrollmentId,
+						mlDsa65PublicKeyB64: b64(new Uint8Array(1952)),
+					};
+		const result = await verifyAndPrepareOnboardingChallenge({
+			...target,
+			method,
+			handoffKey,
+			challenge: { kind: 'localCliInstruction', commandHint: 'untrusted' },
+		});
+		expect(result.kind).toBe('failed');
+		expect(result).not.toHaveProperty('commandHint');
+	},
+);
+
+function simulatedTimeMs(): number {
+	const clock = vi.getMockedSystemTime();
+	if (!clock) throw new Error('Expected a controlled clock');
+	return clock.getTime();
+}
+
+it.each(['pendingChallenge', 'envelopeRelayed'] as const)(
+	'polls %s beyond five seconds and recovers from transient status loss',
+	async (state): Promise<void> => {
+		vi.useFakeTimers({ now: 0 });
+		const initial = {
+			result: 'status',
+			state,
+			ceremonyId: firstOperationId,
+			expiresAtMs: 15000,
+			challenge: null,
+			lastErrorCode: null,
+		} as const;
+		const central = scriptedCentral({
+			reply: () => ({
+				kind: 'answer',
+				body: {
+					...initial,
+					state: state === 'pendingChallenge' ? 'challengeReady' : 'completed',
+					challenge:
+						state === 'pendingChallenge'
+							? { kind: 'cloudVaultBind', vaultAccountId: 'demo' }
+							: null,
+				},
+			}),
+		});
+		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+		const times: number[] = [];
+
+		const send = vi.spyOn(link, 'sendOnce');
+		for (let poll = 1; poll <= 12; poll++) {
+			if (poll === 3 || poll === 4 || poll === 5 || poll === 10)
+				send.mockResolvedValueOnce({ kind: 'unavailable' });
+			else if (poll === 11) send.mockRejectedValueOnce(new Error('transient'));
+			else send.mockResolvedValueOnce({ kind: 'answered', answer: initial });
+		}
+		try {
+			const updates = onboardingStatusUpdates({
+				initial,
+				signal: new AbortController().signal,
+				readLink: link,
+				now: simulatedTimeMs,
+			});
+			for (let count = 0; count < 9; count++) {
+				const step = updates.next();
+				await vi.runAllTimersAsync();
+				const entry = await step;
+				if (entry.done) throw new Error('Stopped polling before the deadline');
+				times.push(simulatedTimeMs());
+				if (count === 8)
+					expect(entry.value).toMatchObject({
+						result: 'status',
+						state: state === 'pendingChallenge' ? 'challengeReady' : 'completed',
+					});
+				else expect(entry.value).toMatchObject(initial);
+			}
+			expect(times).toEqual([0, 500, 1000, 3000, 3500, 4000, 4500, 7000, 8000]);
+			expect(send).toHaveBeenCalledTimes(13);
+			expect(central.sent[0]?.body).toEqual({
+				operation: 'readStatus',
+				ceremonyId: firstOperationId,
+			});
+		} finally {
+			send.mockRestore();
+			link.close();
+			vi.useRealTimers();
+		}
+	},
+);
+
+it.each([
+	['expiry', 1200, 2, 'expired'],
+	['four consecutive failures', 20000, 4, 'failed'],
+] as const)('stops polling at %s', async (_, expiresAtMs, count, kind): Promise<void> => {
+	vi.useFakeTimers({ now: 0 });
+	const central = scriptedCentral({
+		linkOpens: false,
+		reply: () => {
+			throw new Error('No open link');
+		},
+	});
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	const reads = vi.spyOn(link, 'sendOnce');
+	try {
+		const updates = onboardingStatusUpdates({
+			initial: {
+				result: 'status',
+				state: 'pendingChallenge',
+				ceremonyId: firstOperationId,
+				expiresAtMs,
+				challenge: null,
+				lastErrorCode: null,
+			},
+			readLink: link,
+			now: simulatedTimeMs,
+			signal: new AbortController().signal,
+		});
+		await updates.next();
+		const terminal = updates.next();
+		await vi.runAllTimersAsync();
+		expect(await terminal).toMatchObject({ value: { result: 'error', state: { kind } } });
+		expect(reads).toHaveBeenCalledTimes(count);
+		expect((await updates.next()).done).toBe(true);
+	} finally {
+		reads.mockRestore();
+		link.close();
+		vi.useRealTimers();
+	}
 });

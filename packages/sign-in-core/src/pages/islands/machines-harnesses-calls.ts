@@ -35,7 +35,7 @@ export function toMachineHarnessSnapshotView(
 		snapshotRevision,
 		observedAtMs,
 		scopeKey,
-		profiles: wire.profiles.map(({ principalState: _, ...profile }) => profile),
+		profiles: wire.profiles,
 		exhaustion: { ...counts, exhaustionEpisodeState: exhaustionEpisodeStateTag },
 	});
 }

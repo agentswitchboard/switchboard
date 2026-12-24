@@ -14,6 +14,7 @@ import {
 	formatCreditsSummary,
 	formatIneligibilityReason,
 	isPoolExhausted,
+	hasNoUsableAccounts,
 	supportsWeeklyQuotaFloor,
 	type MachineHarnessSnapshotView,
 	type AccountHarnessKind,
@@ -119,6 +120,33 @@ function ProfileControls({
 
 const windowLabels = { short: 'Short', weekly: 'Weekly', rolling: 'Rolling' };
 
+const principalLabels = {
+	authenticated: 'Authenticated',
+	principalMismatch: 'Identity mismatch',
+	signedOut: 'Signed out',
+	reauthRequired: 'Sign in again',
+	unavailable: 'Unavailable',
+} satisfies Record<NonNullable<ProfilePoolStatusEntryView['principalState']>, string>;
+const vaultLabels = {
+	heldVaultSeamUnavailable: 'Lease unavailable',
+	awaitingApproval: 'Awaiting approval',
+	active: 'Active',
+	renewing: 'Renewing',
+	expired: 'Expired',
+	revoked: 'Revoked',
+} satisfies Record<Exclude<ProfilePoolStatusEntryView['vaultLeaseState'], 'unconfigured'>, string>;
+
+function UpdatedTime({ observedAtMs }: { readonly observedAtMs: number }): ReactElement {
+	const observed = new Date(observedAtMs);
+	if (!Number.isFinite(observed.getTime())) return <span>Update time unavailable</span>;
+	const iso = observed.toISOString();
+	return (
+		<time dateTime={iso} className="text-xs text-muted-foreground">
+			Updated {iso.slice(0, 19).replace('T', ' ')} UTC
+		</time>
+	);
+}
+
 function ProfileRow({
 	profile,
 	strip,
@@ -167,6 +195,21 @@ function ProfileRow({
 						Runtime · {profile.runtimeState.charAt(0).toUpperCase() + profile.runtimeState.slice(1)}
 					</span>
 				</Badge>
+				{profile.principalState ? (
+					<Badge variant={profile.principalState === 'authenticated' ? 'positive' : 'warning'}>
+						Principal · {principalLabels[profile.principalState]}
+					</Badge>
+				) : null}
+				{profile.principalSlotId !== null ? (
+					<Badge mono title={profile.principalSlotId}>
+						Slot …{profile.principalSlotId.slice(-4)}
+					</Badge>
+				) : null}
+				{profile.vaultLeaseState !== 'unconfigured' ? (
+					<Badge variant={profile.vaultLeaseState === 'active' ? 'positive' : 'warning'}>
+						Vault · {vaultLabels[profile.vaultLeaseState]}
+					</Badge>
+				) : null}
 			</div>
 			{profile.vaultLeaseState === 'heldVaultSeamUnavailable' ? (
 				<p data-profile-vault-seam-unavailable="" className="text-xs text-warning">
@@ -176,9 +219,30 @@ function ProfileRow({
 			{profile.windows.length ? (
 				<div className="flex flex-wrap gap-2">
 					{profile.windows.map((window: WindowExhaustionSummaryView): ReactElement => (
-						<Badge key={`${window.kind}-${window.windowMinutes}`}>
+						<div
+							className="flex min-w-0 flex-1 basis-44 flex-col gap-1 text-xs"
+							key={`${window.kind}-${window.windowMinutes}`}
+						>
 							<span className="whitespace-normal">{`${windowLabels[window.kind]} · ${window.remainingPercent}% left · ${formatCountdownMs(window.resetsAtMs === null ? null : window.timeUntilResetMs)}`}</span>
-						</Badge>
+							<svg
+								role="progressbar"
+								aria-label={`${windowLabels[window.kind]} quota remaining for ${profile.label}`}
+								aria-valuenow={window.remainingPercent}
+								aria-valuemin={0}
+								aria-valuemax={100}
+								className="h-1.5 w-full overflow-hidden rounded-full bg-border-subtle"
+							>
+								<rect
+									width={`${window.remainingPercent}%`}
+									height="100%"
+									className={
+										window.remainingPercent <= 15
+											? 'fill-current text-warning'
+											: 'fill-current text-positive'
+									}
+								/>
+							</svg>
+						</div>
 					))}
 				</div>
 			) : null}
@@ -216,7 +280,11 @@ function ExhaustionBanner({
 	return (
 		<Alert variant="warning" data-machine-pool-exhausted="">
 			<div>
-				<AlertTitle>{`All ${HARNESS_DISPLAY_LABELS[harness]} accounts exhausted`}</AlertTitle>
+				<AlertTitle>
+					{isPoolExhausted(exhaustion)
+						? `All ${HARNESS_DISPLAY_LABELS[harness]} accounts exhausted`
+						: `No ${HARNESS_DISPLAY_LABELS[harness]} accounts currently usable`}
+				</AlertTitle>
 				<AlertDescription>
 					<p>
 						Earliest reset:{' '}
@@ -250,7 +318,7 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 	const active =
 		snapshots.find((item: MachineHarnessSnapshotView): boolean => snapshotKey(item) === selected) ??
 		snapshots.find((item: MachineHarnessSnapshotView): boolean =>
-			isPoolExhausted(item.exhaustion),
+			hasNoUsableAccounts(item.exhaustion),
 		) ??
 		snapshots[0];
 	const mismatched = snapshots.some(
@@ -328,7 +396,7 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 									<Badge
 										dot
 										variant={
-											isPoolExhausted(exhaustion)
+											hasNoUsableAccounts(exhaustion)
 												? 'warning'
 												: exhaustion.usableCount > 0
 													? 'positive'
@@ -341,7 +409,8 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 							);
 						})}
 					</div>
-					{isPoolExhausted(active.exhaustion) ? <ExhaustionBanner snapshot={active} /> : null}
+					<UpdatedTime observedAtMs={active.observedAtMs} />
+					{hasNoUsableAccounts(active.exhaustion) ? <ExhaustionBanner snapshot={active} /> : null}
 					{active.profiles.length ? (
 						<ul className="flex min-w-0 flex-col gap-2">
 							{active.profiles.map((profile: ProfilePoolStatusEntryView): ReactElement => (

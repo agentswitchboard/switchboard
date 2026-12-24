@@ -1,4 +1,4 @@
-import { Alert } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { Alert, AlertTitle, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Select } from '@agent-collaboration/switchboard-ui/ui/select';
@@ -29,6 +29,7 @@ export interface OnboardHarnessDrawerProps extends OpenOnboardHarnessInput {
 	readonly onOpenChange: (open: boolean) => void;
 	readonly ceremony: OnboardingCeremonyState;
 	readonly stepUpSlot?: ReactNode;
+	readonly beginDisabled?: boolean;
 	readonly onCopyCode?: (code: string) => void;
 	readonly onBeginCeremony: (input: {
 		machineId: string;
@@ -108,6 +109,21 @@ function BeginOnboarding({
 function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 	const { ceremony, machineLabel, onCopyCode, onSubmitSecret, onCancelCeremony } = props;
 	switch (ceremony.kind) {
+		case 'keyChanged':
+			return (
+				<Alert variant="destructive" data-handoff-key-changed="">
+					<div className="flex min-w-0 flex-col gap-2">
+						<AlertTitle>MachineHandoffKeyChanged</AlertTitle>
+						<AlertDescription>{ceremony.message}</AlertDescription>
+						<dl className="flex flex-col gap-1 text-xs">
+							<dt>Previously trusted key</dt>
+							<dd className="font-mono break-all">{ceremony.previousKid}</dd>
+							<dt>Observed key</dt>
+							<dd className="font-mono break-all">{ceremony.observedKid}</dd>
+						</dl>
+					</div>
+				</Alert>
+			);
 		case 'idle':
 		case 'cancelled':
 		case 'failed':
@@ -119,7 +135,7 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 							{ceremony.message}
 						</Alert>
 					) : null}
-					<BeginOnboarding {...props} />
+					{props.beginDisabled ? null : <BeginOnboarding {...props} />}
 				</>
 			);
 		case 'requestingChallenge':

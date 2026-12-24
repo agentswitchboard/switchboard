@@ -733,7 +733,8 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		visibleWorkspaces,
 		machines: machinesState.kind === 'loaded' ? machinesState.machines : [],
 		membershipStatus: membership.panelProps.membershipStatus,
-		canJoinWorkspacesAsOwner: props.canJoinWorkspacesAsOwner === true,
+		machinesHref: props.machines?.href,
+		onOpenMachines: props.machines?.onOpenMachines,
 		onStatus: showMembershipStatus,
 	});
 	useImperativeHandle(

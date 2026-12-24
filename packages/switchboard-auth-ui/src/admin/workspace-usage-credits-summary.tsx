@@ -1,5 +1,7 @@
+import { isUnmodifiedPrimaryClick } from '@agent-collaboration/switchboard-ui/shell';
 import { Alert } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Button, buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Select } from '@agent-collaboration/switchboard-ui/ui/select';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
@@ -11,8 +13,9 @@ import {
 	TableHead,
 	TableHeader,
 } from '@agent-collaboration/switchboard-ui/ui/table';
-import type { ReactElement, ReactNode } from 'react';
+import type { MouseEvent, ReactElement, ReactNode } from 'react';
 
+import { formatCountdownMs } from '../shared/harness-countdown';
 import { HARNESS_DISPLAY_LABELS } from '../shared/harness-labels';
 import { LoadMoreFooter, type LoadMorePaginationProps } from './load-more-pagination';
 import type { WorkspaceHarnessUsageSummary } from './workspace-harnesses-schema';
@@ -20,6 +23,8 @@ import { WorkspaceMembershipCell, WorkspaceViewerRole } from './workspace-member
 import type { WorkspaceMembershipStatus } from './workspace-membership-schema';
 
 export interface WorkspaceUsageCreditsSummaryProps {
+	readonly machinesHref?: string | undefined;
+	readonly onOpenMachines?: (() => void) | undefined;
 	readonly view:
 		| { readonly kind: 'loading' }
 		| { readonly kind: 'unavailable'; readonly message: string }
@@ -52,6 +57,19 @@ function UsageCounts({ view }: WorkspaceUsageCreditsSummaryProps): ReactElement 
 						<Badge variant={summary.creditsBlockedProfiles > 0 ? 'warning' : 'neutral'}>
 							Credits blocked {summary.creditsBlockedProfiles}
 						</Badge>
+						{summary.earliestResetAtMs !== undefined ? (
+							<Badge>
+								Earliest reset ·{' '}
+								{formatCountdownMs(
+									summary.earliestResetAtMs === null
+										? null
+										: (summary.timeUntilEarliestResetMs ?? null),
+								)}
+							</Badge>
+						) : null}
+						{summary.floorProtectedProfiles !== undefined ? (
+							<Badge>Floor protected · {summary.floorProtectedProfiles}</Badge>
+						) : null}
 						<Badge>Personal {summary.personalProfiles}</Badge>
 						<Badge variant="info">Org commercial {summary.orgCommercialProfiles}</Badge>
 					</div>
@@ -86,7 +104,26 @@ export function WorkspaceUsageCreditsSummary(
 	return (
 		<Card padding="md">
 			<section aria-label="Usage and credits" className="flex min-w-0 flex-col gap-3">
-				<h2 className="text-sm font-semibold text-foreground">Usage &amp; credits</h2>
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<h2 className="text-sm font-semibold text-foreground">Usage &amp; credits</h2>
+					{props.machinesHref ? (
+						<a
+							href={props.machinesHref}
+							className={buttonVariants({ variant: 'secondary', size: 'xs' })}
+							onClick={(event: MouseEvent<HTMLAnchorElement>): void => {
+								if (!props.onOpenMachines || !isUnmodifiedPrimaryClick(event)) return;
+								event.preventDefault();
+								props.onOpenMachines();
+							}}
+						>
+							Manage on Machines
+						</a>
+					) : props.onOpenMachines ? (
+						<Button type="button" size="xs" variant="secondary" onClick={props.onOpenMachines}>
+							Manage on Machines
+						</Button>
+					) : null}
+				</div>
 				<UsageCounts {...props} />
 			</section>
 		</Card>

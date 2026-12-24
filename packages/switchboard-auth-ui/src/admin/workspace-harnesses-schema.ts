@@ -8,6 +8,9 @@ const accountHarnessKindSchema = z.enum(ACCOUNT_HARNESS_KINDS);
 
 export const workspaceHarnessUsageSummarySchema = z.strictObject({
 	workspaceId: z.string().min(1),
+	earliestResetAtMs: z.int().nullable().optional(),
+	timeUntilEarliestResetMs: z.int().nullable().optional(),
+	floorProtectedProfiles: z.int().nonnegative().optional(),
 	totalProfiles: z.number().int().nonnegative(),
 	usableProfiles: z.number().int().nonnegative(),
 	blockedProfiles: z.number().int().nonnegative(),

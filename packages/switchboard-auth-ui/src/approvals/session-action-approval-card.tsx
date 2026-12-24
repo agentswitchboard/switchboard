@@ -45,6 +45,7 @@ function workspaceLabel(request: SessionActionApprovalCardRecord): string {
 }
 
 interface ActionDetails {
+	readonly approveLabel: string;
 	readonly title: string;
 	readonly summary: string;
 	readonly grantSummary: string;
@@ -64,7 +65,7 @@ function identifierDetail(label: string, value: string): Detail {
 }
 
 const fullAccessWarning =
-	'Runs commands and edits files without per-command approval — never auto-approved.';
+	'Runs commands and edits files without per-command approval. This approval is never granted automatically.';
 
 function actionDetails(request: SessionActionApprovalCardRecord, workspace: string): ActionDetails {
 	const { subject } = request;
@@ -75,6 +76,7 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 	if (subject.kind === 'sessionAdmission') {
 		const harness = harnessLabels[subject.harness];
 		return {
+			approveLabel: 'Approve admission',
 			title: 'Admit local chat session to workspace?',
 			summary: `Session admission · ${harness}`,
 			grantSummary: `Lets this local ${harness} session read and post in ${workspace}.`,
@@ -99,6 +101,8 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 	const modeRow: Detail = { label: 'Mode', value: mode, identifier: mode === target.mode };
 	if (target.kind === 'createSession') {
 		return {
+			approveLabel:
+				target.yoloModeLabel === undefined ? 'Approve full access' : 'Approve YOLO start',
 			title: 'Allow full access for new session?',
 			summary: 'Full access · Create session',
 			grantSummary: harnessName
@@ -115,6 +119,7 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 		};
 	}
 	return {
+		approveLabel: 'Approve full access',
 		title: 'Elevate running session to full access?',
 		summary: 'Full access · Elevate session',
 		grantSummary: `Grants this running session in ${workspace} ${summaryMode}. ${fullAccessWarning}`,
@@ -334,7 +339,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 										}}
 									/>
 									<ArmedActionButton
-										label={fullAccess ? 'Approve full access' : 'Approve admission'}
+										label={action.approveLabel}
 										armedLabel={armed.approveArmedLabel}
 										pendingLabel="Confirming…"
 										confirmedLabel="Approved"
@@ -390,7 +395,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 									}}
 								>
 									<CheckIcon className="size-3.5" aria-hidden="true" />
-									<span>{fullAccess ? 'Approve full access' : 'Approve admission'}</span>
+									<span>{action.approveLabel}</span>
 								</ConfirmActionButton>
 							</div>
 						)

@@ -125,7 +125,8 @@ const fullAccessSubject = {
 	note: null,
 } satisfies SessionActionApprovalCardRecord['subject'];
 
-const warning = 'Runs commands and edits files without per-command approval — never auto-approved.';
+const warning =
+	'Runs commands and edits files without per-command approval. This approval is never granted automatically.';
 const yoloLabel = 'Full access (YOLO — no per-command prompts)';
 const fullAccessCases = [
 	{
@@ -563,6 +564,7 @@ it('shows Grok admission and indexes the exact full-access target', (): void => 
 	rerender(card({ request, onDecide }));
 	const grantSummary = `Starts a new Grok Build session in release-lab (/work/repo) with YOLO — Unrestricted. ${warning}`;
 	expect(screen.getByText(grantSummary)).toBeTruthy();
+	expect(buttonNamed('Approve YOLO start')).toBeTruthy();
 	expect(screen.getByText('Shipping (Org commercial)')).toBeTruthy();
 	expect(screen.getByText('/work/repo')).toBeTruthy();
 	expect(onDecide).not.toHaveBeenCalled();
@@ -591,6 +593,7 @@ it('shows the profile on elevation without assuming an ownership class', (): voi
 	render(card({ request, onDecide: vi.fn() }));
 	for (const label of ['Cursor', 'Team', '/work', yoloLabel])
 		expect(screen.getByText(label)).toBeTruthy();
+	expect(buttonNamed('Approve full access')).toBeTruthy();
 	expect(screen.queryByText(/Starts a new/u)).toBeNull();
 	const grantSummary = `Grants this running session in release-lab full access (YOLO — no per-command prompts). ${warning}`;
 	expect(screen.getByText(grantSummary)).toBeTruthy();

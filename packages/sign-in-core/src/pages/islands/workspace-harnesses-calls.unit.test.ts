@@ -30,7 +30,7 @@ const profile = {
 	creditPolicy: 'disallow',
 	creditsSummary: { kind: 'none' },
 	creditsBlockedByPolicy: false,
-	weeklyQuotaFloorBps: null,
+	weeklyQuotaFloorBps: 300,
 	windows: [],
 	ineligibilityReason: null,
 	load: {
@@ -51,8 +51,8 @@ const row = {
 	profiles: [profile],
 	exhaustion: {
 		exhaustionEpisodeStateTag: 'available',
-		earliestResetAtMs: null,
-		timeUntilEarliestResetMs: null,
+		earliestResetAtMs: 60010,
+		timeUntilEarliestResetMs: 60000,
 		usableCount: 1,
 		blockedCount: 0,
 		blockedWithCreditsCount: 0,
@@ -71,7 +71,14 @@ const commercial = {
 			creditsBlockedByPolicy: true,
 		},
 	],
-	exhaustion: { ...row.exhaustion, usableCount: 0, blockedCount: 1, blockedWithCreditsCount: 1 },
+	exhaustion: {
+		...row.exhaustion,
+		earliestResetAtMs: 90010,
+		timeUntilEarliestResetMs: 90000,
+		usableCount: 0,
+		blockedCount: 1,
+		blockedWithCreditsCount: 1,
+	},
 };
 const skills = [
 	{ name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'Review changes' }] },
@@ -119,6 +126,9 @@ it('totals personal and commercial usage across pages in harness order and drops
 		summary: {
 			workspaceId,
 			totalProfiles: 2,
+			earliestResetAtMs: 60010,
+			timeUntilEarliestResetMs: 60000,
+			floorProtectedProfiles: 2,
 			usableProfiles: 1,
 			blockedProfiles: 1,
 			creditsBlockedProfiles: 1,

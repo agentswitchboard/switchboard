@@ -30,9 +30,14 @@ import {
 
 import { AgentPageLocation } from './agent-surface/use-agent-location';
 import { verifySecondFactor } from './browser-second-factor';
+import { usableLocalStorage } from './browser-storage';
 import { DeferredStepUpConfirmation } from './deferred-step-up';
 import { useMountedRef, useConfirmationQueue } from './island-subscriptions';
 import { LiveSwitchboardShell, signedInPersonLink } from './live-switchboard-shell';
+import {
+	reconcileMachineHandoffKeyPin,
+	type MachineHandoffKeyPinState,
+} from './machine-handoff-key-pin';
 import {
 	loadMachineHarnessSnapshots,
 	setMachineProfilePolicyWithStepUp,
@@ -70,6 +75,39 @@ function distinctEnrollments(
 	});
 }
 
+async function loadPinnedHarnesses(
+	client: Parameters<typeof loadMachineHarnessSnapshots>[0],
+	organizationId: string,
+	signal: AbortSignal,
+	now: () => number,
+): Promise<{
+	readonly snapshotsByMachineId: NonNullable<MachinesPanelProps['harnessSnapshotsByMachineId']>;
+	readonly pins: Readonly<Record<string, MachineHandoffKeyPinState>>;
+}> {
+	const data = await loadMachineHarnessSnapshots({
+		...client,
+		shouldContinue: () => !signal.aborted,
+	});
+	if (data.kind === 'unavailable') throw new Error(data.message);
+	signal.throwIfAborted();
+	const storage = usableLocalStorage();
+	const nowMs = now();
+	const pins: Record<string, MachineHandoffKeyPinState> = {};
+	for (const [machineId, observedKey] of Object.entries(data.handoffKeyByMachineId)) {
+		if (!observedKey) continue;
+		const { enrollmentId } = observedKey;
+		pins[machineId + ':' + enrollmentId] = reconcileMachineHandoffKeyPin({
+			storage,
+			organizationId,
+			machineId,
+			enrollmentId,
+			observedKey,
+			nowMs,
+		});
+	}
+	return { snapshotsByMachineId: data.snapshotsByMachineId, pins };
+}
+
 function initialCursor(): string | null {
 	return null;
 }
@@ -79,6 +117,7 @@ function useInventory(
 ): {
 	readonly operation: MachinesOperationState;
 	readonly refreshing: boolean;
+	readonly harnessesStale: boolean;
 	readonly harnesses: Pick<
 		MachinesPanelProps,
 		| 'harnessSnapshotsByMachineId'
@@ -144,12 +183,7 @@ function useInventory(
 			enabled: inventory.isSuccess,
 			staleTime: 15_000,
 			queryFn: async ({ signal }) => {
-				const data = await loadMachineHarnessSnapshots({
-					...readClient,
-					shouldContinue: () => !signal.aborted,
-				});
-				if (data.kind === 'unavailable') throw new Error(data.message);
-				return data;
+				return loadPinnedHarnesses(readClient, organizationId, signal, Date.now);
 			},
 		},
 		store.queryClient,
@@ -292,7 +326,8 @@ function useInventory(
 				return next;
 			});
 	}
-	const data = harnesses.isError ? undefined : harnesses.data;
+	// Query retains the last successful snapshot on a transient refetch error.
+	const data = harnesses.data;
 	const target =
 		onboardingTarget &&
 		view.kind === 'ready' &&
@@ -304,14 +339,16 @@ function useInventory(
 		)
 			? onboardingTarget
 			: null;
-	const handoffKey = target ? (data?.handoffKeyByMachineId[target.machineId] ?? null) : null;
+
 	return {
+		harnessesStale: harnesses.isRefetchError && data !== undefined,
 		harnesses: {
 			harnessSnapshotsByMachineId: data?.snapshotsByMachineId,
 			harnessesLoading: harnesses.isPending,
-			harnessesUnavailableMessage: harnesses.isError
-				? 'Harness accounts could not be loaded. Refresh to try again.'
-				: null,
+			harnessesUnavailableMessage:
+				harnesses.isError && !data
+					? 'Harness accounts could not be loaded. Refresh to try again.'
+					: null,
 			policyBusyProfileIds: busyProfileIds,
 			onSetProfilePolicy: (change): void => {
 				void changePolicy(change);
@@ -321,12 +358,14 @@ function useInventory(
 				<ChunkErrorBoundary onRetry={LazyOnboardHarnessDrawer.retry}>
 					<Suspense fallback={<RouteTransitionSkeleton label="Loading onboarding…" />}>
 						<LazyOnboardHarnessDrawer
-							key={JSON.stringify([target.enrollmentId, handoffKey?.kid])}
+							key={target.enrollmentId}
 							{...target}
 							{...client}
 							readLink={store.checked}
 							now={Date.now}
-							handoffKey={handoffKey}
+							handoffKeyState={
+								data?.pins[target.machineId + ':' + target.enrollmentId] ?? { kind: 'missing' }
+							}
 							confirmSecondFactor={confirmSecondFactor}
 							onClose={() => setOnboardingTarget(null)}
 							onCompleted={() => {
@@ -418,6 +457,11 @@ function MachinesRoute({
 			phoneTopbarRightSlot={<TopbarRefreshButton {...refreshProps} iconOnly />}
 		>
 			<div aria-busy={isViewTransitionPending}>
+				{inventory.harnessesStale ? (
+					<Alert variant="warning">
+						Harness refresh failed. Showing the last loaded snapshots.
+					</Alert>
+				) : null}
 				{isViewTransitionPending ? <RouteTransitionSkeleton label="Loading map…" /> : null}
 				<AgentPageLocation
 					page="machines"

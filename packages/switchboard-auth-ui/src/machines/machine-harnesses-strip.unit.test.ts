@@ -27,7 +27,8 @@ const snapshot: MachineHarnessSnapshotView = {
 	profiles: [
 		{
 			profileId: 'work',
-			principalSlotId: null,
+			principalSlotId: 'abcd1234',
+			principalState: 'authenticated',
 			label: 'Team',
 			harness: 'claude',
 			credentialClass: { kind: 'orgCommercial', organizationId: 'org' },
@@ -177,13 +178,22 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 		}),
 	);
 	expect(screen.getByText('Drawer slot')).toBeTruthy();
+	expect(screen.getByText('Principal · Authenticated')).toBeTruthy();
+	expect(screen.getByText('Slot …1234')).toBeTruthy();
+	expect(screen.getByText('Vault · Lease unavailable')).toBeTruthy();
+	expect(
+		screen
+			.getByRole('progressbar', { name: 'Weekly quota remaining for Team' })
+			.getAttribute('aria-valuenow'),
+	).toBe('12');
+	expect(screen.getByText(/^Updated /u).getAttribute('datetime')).toBe('1970-01-01T00:00:00.042Z');
 	expect(screen.getByTitle('Account health').textContent).toContain('Healthy');
 	expect(screen.getByTitle('Profile runtime').textContent).toContain('Ready');
 	expect(screen.getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual(
 		Array.from({ length: 16 }, (_, index) => String(index * 100)),
 	);
 	for (const text of [
-		'All Claude Code accounts exhausted',
+		'No Claude Code accounts currently usable',
 		'Earliest reset: Reset time unavailable',
 		'Org commercial vault lease unavailable on this Mac host',
 		'Weekly · 12% left · 2d 4h',
@@ -203,7 +213,7 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 		target: { value: '1500' },
 	});
 	fireEvent.click(screen.getByRole('button', { name: /Cursor/u }));
-	expect(screen.queryByText('All Claude Code accounts exhausted')).toBeNull();
+	expect(screen.queryByText('No Claude Code accounts currently usable')).toBeNull();
 	expect(screen.getByLabelText('Weekly quota floor for Team').matches(':disabled')).toBe(true);
 	expect(screen.getByText('Not supported on Cursor')).toBeTruthy();
 	fireEvent.click(screen.getByRole('button', { name: 'Credits allowed' }));
@@ -505,4 +515,38 @@ it.each([
 		}),
 	);
 	expect(screen.getByLabelText(label).getAttribute('type')).toBe('password');
+});
+
+it('calls the pool exhausted only during an explicit exhaustion episode', (): void => {
+	render(
+		createElement(MachineHarnessesStrip, {
+			...props,
+			snapshots: [
+				{
+					...snapshot,
+					exhaustion: { ...snapshot.exhaustion, exhaustionEpisodeState: 'exhausted' },
+				},
+			],
+		}),
+	);
+	expect(screen.getByText('All Claude Code accounts exhausted')).toBeTruthy();
+});
+
+it('blocks every credential and begin control on a changed signing key', (): void => {
+	render(
+		createElement(OnboardHarnessDrawer, {
+			...drawer,
+			ceremony: {
+				kind: 'keyChanged',
+				previousKid: 'key A',
+				observedKid: 'key B',
+				message: 'Signing key changed.',
+			},
+		}),
+	);
+	const warning = screen.getByRole('alert');
+	expect(warning.textContent).toContain('MachineHandoffKeyChanged');
+	expect(warning.textContent).toContain('key A');
+	expect(warning.textContent).toContain('key B');
+	expect(document.querySelector('form, input, select, a')).toBeNull();
 });

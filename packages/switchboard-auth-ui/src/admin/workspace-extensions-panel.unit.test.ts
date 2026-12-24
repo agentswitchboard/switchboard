@@ -50,6 +50,9 @@ const bundle: WorkspaceExtensionBundleView = {
 const summary: WorkspaceHarnessUsageSummary = {
 	workspaceId: 'lab',
 	totalProfiles: 4,
+	earliestResetAtMs: 90042,
+	timeUntilEarliestResetMs: 90000,
+	floorProtectedProfiles: 2,
 	usableProfiles: 2,
 	blockedProfiles: 2,
 	creditsBlockedProfiles: 1,
@@ -79,6 +82,7 @@ it('rejects executable and MCP fields at each skills boundary and negative usage
 it('keeps machine-owner sync separate from manager edits inside the workspace panel', (): void => {
 	const onSyncMachine = vi.fn(),
 		onUpdateBundle = vi.fn();
+	const onOpenMachines = vi.fn();
 	const extensionsBundle = {
 		bundle,
 		canManageBundle: false,
@@ -91,13 +95,19 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 			workspaces: [],
 			audit: [],
 			extensionsBundle,
-			harnessUsageSummary: { view: { kind: 'ready', summary } },
+			harnessUsageSummary: {
+				machinesHref: '/machines',
+				onOpenMachines,
+				view: { kind: 'ready', summary },
+			},
 		}),
 	);
 	for (const label of [
 		'Codex 2/2',
 		'Claude Code 0/2 · credits blocked',
 		'Usable 2',
+		'Earliest reset · 2m',
+		'Floor protected · 2',
 		'Blocked 2',
 		'Credits blocked 1',
 		'Personal 3',
@@ -110,6 +120,8 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 		'Read the changes',
 	])
 		expect(screen.getByText(label)).toBeTruthy();
+	fireEvent.click(screen.getByRole('link', { name: 'Manage on Machines' }));
+	expect(onOpenMachines).toHaveBeenCalledTimes(1);
 	for (const region of [
 		screen.getByRole('list', { name: 'Skills projections' }),
 		screen.getByRole('table', { name: 'Skills projections' }),
@@ -244,4 +256,31 @@ it('targets one harness and preserves the other files when saving a skill', (): 
 		expectedRevision: 4,
 		skills: [{ name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'After' }, extra] }],
 	});
+});
+
+it.each([
+	['bad name', 'Guide', 'Skill names'],
+	['bad..name', 'Guide', 'Skill names'],
+	['bad.', 'Guide', 'Skill names'],
+	['review', '  #!/bin/sh', 'shebang'],
+	['review', 'bad\0content', 'null character'],
+	['review', '[Guide](https://example.invalid/?access_token=sample)', 'credentials'],
+	['review', 'https://example:sample@example.invalid/docs', 'credentials'],
+] as const)('keeps invalid skill drafts off the link %#', (name, content, message): void => {
+	const onSaveBundle = vi.fn();
+	render(
+		createElement(WorkspaceExtensionsPanel, {
+			bundle: { ...bundle, skills: [] },
+			canManageBundle: true,
+			ownedMachineIds: [],
+			onSaveBundle,
+		}),
+	);
+	fireEvent.click(screen.getByText('Update skills bundle'));
+	fireEvent.click(screen.getByText('Add skill'));
+	fireEvent.change(screen.getByLabelText('Skill name'), { target: { value: name } });
+	fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: content } });
+	fireEvent.click(screen.getByText('Save skills bundle'));
+	expect(onSaveBundle).not.toHaveBeenCalled();
+	expect(screen.getByRole('alert').textContent).toContain(message);
 });

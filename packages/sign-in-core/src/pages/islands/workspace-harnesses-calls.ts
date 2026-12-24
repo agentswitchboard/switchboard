@@ -31,6 +31,9 @@ export function summarizeWorkspaceHarnessUsage(
 	workspaceId: string,
 	snapshots: readonly MachineHarnessSnapshotWire[],
 ): WorkspaceHarnessUsageSummary {
+	let floorProtectedProfiles = 0;
+	let earliestResetAtMs: number | null = null;
+	let timeUntilEarliestResetMs: number | null = null;
 	const summary: WorkspaceHarnessUsageSummary = {
 		workspaceId,
 		totalProfiles: 0,
@@ -50,7 +53,13 @@ export function summarizeWorkspaceHarnessUsage(
 			counts.usableCount += exhaustion.usableCount;
 			counts.creditsBlockedCount += exhaustion.blockedWithCreditsCount;
 			summary.blockedProfiles += exhaustion.blockedCount;
+			const reset = exhaustion.earliestResetAtMs;
+			if (reset !== null && (earliestResetAtMs === null || reset < earliestResetAtMs)) {
+				earliestResetAtMs = reset;
+				timeUntilEarliestResetMs = exhaustion.timeUntilEarliestResetMs;
+			}
 			for (const profile of profiles) {
+				if ((profile.weeklyQuotaFloorBps ?? 0) > 0) floorProtectedProfiles++;
 				if (profile.credentialClass.kind === 'personal') summary.personalProfiles++;
 				else summary.orgCommercialProfiles++;
 			}
@@ -60,7 +69,7 @@ export function summarizeWorkspaceHarnessUsage(
 		summary.creditsBlockedProfiles += counts.creditsBlockedCount;
 		summary.harnesses.push(counts);
 	}
-	return summary;
+	return { ...summary, earliestResetAtMs, timeUntilEarliestResetMs, floorProtectedProfiles };
 }
 
 export async function loadWorkspaceHarnessUsage(

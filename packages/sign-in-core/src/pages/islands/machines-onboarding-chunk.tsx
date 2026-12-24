@@ -18,8 +18,9 @@ import type {
 } from '#sign-in-core/person-link/person-link-calls';
 
 import { noSnapshot } from './island-subscriptions';
+import type { MachineHandoffKeyPinState } from './machine-handoff-key-pin';
 import type { ConfirmSecondFactor, OrganizationAdminLink } from './organization-admin-calls';
-import { readHarnessAccount } from './person-machines-calls';
+import { matchesCall, PersonLinkQueryFailure } from './person-link-query-factories';
 import {
 	verifySignedDeviceCodeChallengeV2,
 	verifySealedHandoffChallenge,
@@ -85,13 +86,20 @@ export async function verifyAndPrepareOnboardingChallenge(input: {
 			'expiresAtMs' in challenge ? challenge.expiresAtMs : input.expiresAtMs,
 		) - nowMs;
 	if (expiresInMs <= 0) return expired();
-	if (challenge.kind === 'localCliInstruction')
+	if (challenge.kind === 'localCliInstruction') {
+		if (
+			input.method !== 'cloudVaultLease' ||
+			!handoffKey ||
+			handoffKey.enrollmentId !== enrollmentId
+		)
+			return failure(invalidKey);
 		return {
 			kind: 'awaitingLocalCli',
 			ceremonyId,
 			commandHint: challenge.commandHint,
 			expiresInMs,
 		};
+	}
 	if (challenge.kind === 'cloudVaultBind')
 		return {
 			kind: 'awaitingCloudVaultBind',
@@ -150,7 +158,8 @@ interface DrawerProps extends OpenOnboardHarnessInput {
 	readonly readLink: OrganizationAdminLink;
 	readonly nextId: () => string;
 	readonly now: () => number;
-	readonly handoffKey: MachineHandoffPublicKeyWire | null;
+	readonly handoffKeyState: MachineHandoffKeyPinState;
+	readonly pollIntervalMs?: (pollIndex: number) => number;
 	readonly confirmSecondFactor: ConfirmSecondFactor;
 	readonly onClose: () => void;
 	readonly onCompleted: () => void;
@@ -161,6 +170,7 @@ interface Ceremony {
 	id?: string;
 	sealed?: SealedChallenge;
 	deadline?: number;
+	relayed?: boolean;
 }
 function pause(signal: AbortSignal, ms: number): Promise<void> {
 	return new Promise((resolve) => {
@@ -175,7 +185,116 @@ function pause(signal: AbortSignal, ms: number): Promise<void> {
 }
 type Operation = PersonLinkCallBody<'machineOnboarding'>;
 type Reply = MachineOnboardingStatus | { result: 'error'; state: OnboardingCeremonyState };
+function checkedReply(
+	answer: MachineOnboardingStatus | { result: 'refused'; reason: MachineOnboardingRefusal },
+	expectedId?: string,
+): Reply {
+	if (answer.result === 'refused')
+		return {
+			result: 'error',
+			state:
+				answer.reason.kind === 'ceremonyExpired' ? expired() : failure(reasons[answer.reason.kind]),
+		};
+	if (expectedId !== undefined && expectedId !== answer.ceremonyId)
+		return { result: 'error', state: failure(invalidKey) };
+	return answer;
+}
+
+function defaultInterval(index: number): number {
+	return index < 10 ? 500 : 1000;
+}
+
+export async function* onboardingStatusUpdates(
+	input: Pick<DrawerProps, 'readLink' | 'now' | 'pollIntervalMs'> & {
+		readonly initial: Reply;
+		readonly signal: AbortSignal;
+	},
+): AsyncGenerator<Reply> {
+	const { initial, signal, now, readLink, pollIntervalMs = defaultInterval } = input;
+	if (signal.aborted) return;
+	yield initial;
+	if (initial.result === 'error') return;
+	const { ceremonyId } = initial;
+	let deadline = initial.expiresAtMs;
+	let failures = 0;
+	let pollIndex = 0;
+	const current = (): boolean => !signal.aborted && now() < deadline;
+	while (current()) {
+		await pause(signal, Math.min(pollIntervalMs(pollIndex++), Math.max(0, deadline - now())));
+		if (!current()) break;
+		let reply: Reply | undefined;
+		try {
+			const result = await readLink.sendOnce(
+				{ call: 'machineOnboarding', body: { operation: 'readStatus', ceremonyId } },
+				current,
+			);
+			if (result.kind === 'answered') reply = checkedReply(result.answer, ceremonyId);
+			else if (result.kind !== 'unavailable')
+				reply = { result: 'error', state: failure(unknownOutcome) };
+		} catch (error) {
+			if (matchesCall(error, 'machineOnboarding'))
+				reply = checkedReply(error.outcome.answer, ceremonyId);
+			else if (error instanceof PersonLinkQueryFailure && error.detail.kind !== 'unavailable')
+				reply = { result: 'error', state: failure(unknownOutcome) };
+		}
+		if (!current()) break;
+		if (!reply) {
+			if (++failures <= 3) continue;
+			yield { result: 'error', state: failure(unknownOutcome) };
+			return;
+		}
+		failures = 0;
+		if (reply.result === 'error') {
+			yield reply;
+			return;
+		}
+		deadline = Math.min(
+			deadline,
+			reply.expiresAtMs,
+			reply.challenge && 'expiresAtMs' in reply.challenge ? reply.challenge.expiresAtMs : deadline,
+		);
+		yield { ...reply, expiresAtMs: deadline };
+	}
+	if (!signal.aborted) yield { result: 'error', state: expired() };
+}
+
 export default function MachinesOnboardingChunk(props: DrawerProps): ReactElement {
+	const { handoffKeyState } = props;
+	if (
+		handoffKeyState.kind === 'pinned' &&
+		handoffKeyState.key.enrollmentId === props.enrollmentId
+	) {
+		return <PinnedOnboarding {...props} handoffKey={handoffKeyState.key} />;
+	}
+	const ceremony: OnboardingCeremonyState =
+		handoffKeyState.kind === 'keyChanged'
+			? {
+					...handoffKeyState,
+					message:
+						'This Mac’s signing key changed since first contact (MachineHandoffKeyChanged). Onboarding is blocked to protect your credentials. Verify the Mac’s key fingerprint or re-enroll the Mac before trying again.',
+				}
+			: failure(
+					'No verified signing key is registered for this Mac yet. Reconnect the Mac and refresh before onboarding.',
+				);
+	return (
+		<OnboardHarnessDrawer
+			{...props}
+			open
+			ceremony={ceremony}
+			beginDisabled
+			onOpenChange={(open) => {
+				if (!open) props.onClose();
+			}}
+			onBeginCeremony={() => {}}
+			onSubmitSecret={() => {}}
+			onCancelCeremony={() => {}}
+		/>
+	);
+}
+
+function PinnedOnboarding(
+	props: DrawerProps & { readonly handoffKey: MachineHandoffPublicKeyWire },
+): ReactElement {
 	const [state, setState] = useState<OnboardingCeremonyState>({ kind: 'idle' });
 	const active = useRef<Ceremony | null>(null);
 	const stop = useCallback((): void => {
@@ -189,26 +308,13 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 	);
 
 	async function send(session: Ceremony, body: Operation): Promise<Reply> {
-		const shouldContinue = (): boolean => !session.controller.signal.aborted;
-		const request = { call: 'machineOnboarding', body } as const;
 		try {
-			const result =
-				body.operation === 'readStatus'
-					? await readHarnessAccount({ link: props.readLink, shouldContinue }, request)
-					: await props.link.call(request, props.confirmSecondFactor, shouldContinue);
-			if (result.kind === 'answered') {
-				const answer = result.answer;
-				if (answer.result === 'refused')
-					return {
-						result: 'error',
-						state:
-							answer.reason.kind === 'ceremonyExpired'
-								? expired()
-								: failure(reasons[answer.reason.kind]),
-					};
-				if (!session.id || session.id === answer.ceremonyId) return answer;
-				return { result: 'error', state: failure(invalidKey) };
-			}
+			const result = await props.link.call(
+				{ call: 'machineOnboarding', body },
+				props.confirmSecondFactor,
+				() => !session.controller.signal.aborted,
+			);
+			if (result.kind === 'answered') return checkedReply(result.answer, session.id);
 		} catch {
 			return { result: 'error', state: failure(unknownOutcome) };
 		}
@@ -219,10 +325,10 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 			begin,
 			controller: { signal },
 		} = session;
-		let reply = await send(session, operation);
-		let polls = 0;
+		const initial = await send(session, operation);
 		let displayed: OnboardingCeremonyState | undefined;
-		while (!signal.aborted) {
+		for await (const reply of onboardingStatusUpdates({ ...props, signal, initial })) {
+			if (signal.aborted) return;
 			if (reply.result === 'error') {
 				setState(reply.state);
 				return;
@@ -249,9 +355,13 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 				case 'failed':
 					setState(failure('Onboarding failed on this Mac. Check the account and try again.'));
 					return;
+				case 'envelopeRelayed':
+					session.relayed = true;
+					setState({ kind: 'submitting' });
+					displayed = undefined;
+					break;
 				case 'pendingChallenge':
 				case 'challengeReady':
-				case 'envelopeRelayed':
 					break;
 				default:
 					return reply satisfies never;
@@ -260,12 +370,7 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 				setState(expired());
 				return;
 			}
-			if (
-				challenge &&
-				!displayed &&
-				operation.operation === 'begin' &&
-				reply.state !== 'envelopeRelayed'
-			) {
+			if (challenge && !displayed && operation.operation === 'begin' && !session.relayed) {
 				const prepared = await verifyAndPrepareOnboardingChallenge({
 					...begin,
 					challenge,
@@ -307,13 +412,6 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 				}
 				setState({ ...displayed, expiresInMs: remaining });
 			}
-			if (++polls > (displayed ? 300 : 10)) {
-				setState(failure(unknownOutcome));
-				return;
-			}
-			await pause(signal, displayed ? 1000 : 500);
-			if (signal.aborted) return;
-			reply = await send(session, { operation: 'readStatus', ceremonyId });
 		}
 	}
 	function startCeremony(input: BeginInput): void {
@@ -334,7 +432,7 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 	}
 	async function submit(input: { ceremonyId: string; secret: string }): Promise<void> {
 		const session = active.current;
-		if (!session?.sealed || session.id !== input.ceremonyId || !props.handoffKey) return;
+		if (!session?.sealed || session.id !== input.ceremonyId) return;
 		const challenge = session.sealed;
 		delete session.sealed;
 		if (props.now() >= (session.deadline ?? 0)) {
@@ -362,6 +460,7 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 			setState(expired());
 			return;
 		}
+		session.relayed = true;
 		setState({ kind: 'submitting' });
 		await advance(session, {
 			operation: 'submitEnvelope',
@@ -390,6 +489,23 @@ export default function MachinesOnboardingChunk(props: DrawerProps): ReactElemen
 			ceremony={state}
 			onOpenChange={(open: boolean): void => {
 				if (!open) {
+					const session = active.current;
+					if (
+						session?.id &&
+						!session.relayed &&
+						(state.kind === 'requestingChallenge' ||
+							state.kind === 'awaitingDeviceCode' ||
+							state.kind === 'awaitingSecretInput' ||
+							state.kind === 'awaitingLocalCli' ||
+							state.kind === 'awaitingCloudVaultBind')
+					) {
+						void props.link
+							.sendOnce({
+								call: 'machineOnboarding',
+								body: { operation: 'cancel', ceremonyId: session.id, operationId: props.nextId() },
+							})
+							.catch(() => undefined);
+					}
 					stop();
 					props.onClose();
 				}

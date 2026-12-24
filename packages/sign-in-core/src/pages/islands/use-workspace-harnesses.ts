@@ -33,7 +33,8 @@ interface WorkspaceHarnessInput {
 	readonly visibleWorkspaces: readonly OrganizationWorkspace[];
 	readonly machines: readonly OrganizationMachineSummary[];
 	readonly membershipStatus: Readonly<Record<string, WorkspaceMembershipStatus>> | undefined;
-	readonly canJoinWorkspacesAsOwner: boolean;
+	readonly machinesHref?: string | undefined;
+	readonly onOpenMachines?: (() => void) | undefined;
 	readonly onStatus: (message: string, tone: 'info' | 'destructive') => void;
 }
 type WorkspaceHarnessProps = Pick<
@@ -172,6 +173,8 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 		selectedWorkspaceId: workspaceId,
 		setSelectedWorkspaceId,
 		harnessUsageSummary: {
+			machinesHref: input.machinesHref,
+			onOpenMachines: input.onOpenMachines,
 			view: usage.isError
 				? { kind: 'unavailable', message: 'Workspace usage could not be loaded.' }
 				: (usage.data ?? { kind: 'loading' }),
