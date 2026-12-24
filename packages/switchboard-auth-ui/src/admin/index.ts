@@ -73,3 +73,23 @@ export {
 	type WorkspaceListItem,
 	type WorkspacesPanelProps,
 } from './workspaces-panel';
+export {
+	workspaceExtensionBundleViewSchema,
+	workspaceExtensionProjectionSchema,
+	workspaceExtensionProjectionStateSchema,
+	workspaceExtensionSkillSchema,
+	workspaceHarnessUsageSummarySchema,
+	type WorkspaceExtensionBundleView,
+	type WorkspaceExtensionProjection,
+	type WorkspaceExtensionProjectionState,
+	type WorkspaceExtensionSkill,
+	type WorkspaceHarnessUsageSummary,
+} from './workspace-harnesses-schema';
+export {
+	WorkspaceUsageCreditsSummary,
+	type WorkspaceUsageCreditsSummaryProps,
+} from './workspace-usage-credits-summary';
+export {
+	WorkspaceExtensionsPanel,
+	type WorkspaceExtensionsPanelProps,
+} from './workspace-extensions-panel';

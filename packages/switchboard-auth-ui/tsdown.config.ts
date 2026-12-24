@@ -13,6 +13,7 @@ export default defineConfig({
 		composer: 'src/composer/index.ts',
 		icons: 'src/icons/index.ts',
 		'key-lifecycle': 'src/key-lifecycle/index.ts',
+		'machine-onboarding': 'src/machines/onboard-harness-drawer.tsx',
 		machines: 'src/machines/index.ts',
 		'machines-topology': 'src/machines/machines-topology-map.tsx',
 		'markdown-text': 'src/shared/lazy-markdown-text.tsx',
@@ -51,7 +52,7 @@ export default defineConfig({
 				},
 				{
 					name: 'admin-workspaces-panel',
-					test: /[/\\]src[/\\]admin[/\\](?:workspaces-panel|workspace-membership-cell)\.tsx$/u,
+					test: /[/\\]src[/\\]admin[/\\](?:workspaces-panel|workspace-membership-cell|workspace-usage-credits-summary|workspace-extensions-panel|workspace-harnesses-schema)\.tsx?$/u,
 					minSize: 0,
 				},
 				{

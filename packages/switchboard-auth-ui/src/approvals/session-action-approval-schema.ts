@@ -1,7 +1,17 @@
 import { z } from 'zod';
 
+import { ACCOUNT_HARNESS_KINDS } from '../shared/harness-labels';
+
 z.config({ jitless: true });
 
+const accountHarnessKindSchema = z.enum(ACCOUNT_HARNESS_KINDS);
+const fullAccessDisplayFields = {
+	harness: accountHarnessKindSchema.exactOptional(),
+	profileLabel: z.string().min(1).exactOptional(),
+	credentialClass: z.enum(['personal', 'orgCommercial']).exactOptional(),
+	cwd: z.string().min(1).exactOptional(),
+	yoloModeLabel: z.string().min(1).exactOptional(),
+};
 const sessionActionApprovalStatusSchema = z.enum([
 	'waiting',
 	'approved',
@@ -15,7 +25,7 @@ const sessionActionApprovalSubjectSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('sessionAdmission'),
 		agentSessionId: z.string().min(1),
-		harness: z.enum(['codex', 'claude', 'cursor', 'antigravity']),
+		harness: accountHarnessKindSchema,
 	}),
 	z.strictObject({
 		kind: z.literal('sessionFullAccess'),
@@ -25,12 +35,14 @@ const sessionActionApprovalSubjectSchema = z.discriminatedUnion('kind', [
 				endpointId: z.string().min(1),
 				operationId: z.string().min(1),
 				mode: z.string().min(1),
+				...fullAccessDisplayFields,
 			}),
 			z.strictObject({
 				kind: z.literal('elevateSession'),
 				centralSessionId: z.string().min(1),
 				agentSessionId: z.string().min(1),
 				mode: z.string().min(1),
+				...fullAccessDisplayFields,
 			}),
 		]),
 		requestedBySessionId: z.string().min(1).nullable(),

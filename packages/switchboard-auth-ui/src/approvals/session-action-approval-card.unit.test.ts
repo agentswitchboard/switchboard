@@ -1,16 +1,36 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { createElement } from 'react';
+import { createElement, type ReactElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { armWithRapidPresses } from '../confirmation-test-harness';
-import { SessionActionApprovalCard } from './session-action-approval-card';
+import { buildApprovalWorkbenchItems } from './approvals-workbench-model';
+import {
+	SessionActionApprovalCard,
+	type SessionActionApprovalCardProps,
+	formatSessionMode,
+} from './session-action-approval-card';
 import {
 	sessionActionApprovalCardRecordSchema,
 	type SessionActionApprovalCardRecord,
 } from './session-action-approval-schema';
 
-afterEach(cleanup);
+afterEach((): void => {
+	cleanup();
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
+function advanceTime(ms: number): void {
+	act((): void => {
+		vi.advanceTimersByTime(ms);
+	});
+}
+function buttonNamed(name: string | RegExp): HTMLElement {
+	return screen.getByRole('button', { name });
+}
+function card(props: SessionActionApprovalCardProps): ReactElement {
+	return createElement(SessionActionApprovalCard, props);
+}
 
 const baseRequest = {
 	kind: 'sessionAction',
@@ -29,8 +49,8 @@ it('renders the admission context and dispatches both decisions immediately', ()
 	const onDecide = vi.fn();
 	const request = sessionActionApprovalCardRecordSchema.parse(baseRequest);
 	const onSelectWorkspace = vi.fn();
-	render(createElement(SessionActionApprovalCard, { request, onDecide, onSelectWorkspace }));
-	const workspaceFilter = screen.getByRole('button', { name: 'Filter by workspace: release-lab' });
+	render(card({ request, onDecide, onSelectWorkspace }));
+	const workspaceFilter = buttonNamed('Filter by workspace: release-lab');
 	expect([...workspaceFilter.classList]).toEqual(
 		expect.arrayContaining(['font-mono', 'text-primary-text', 'bg-primary-tint']),
 	);
@@ -56,8 +76,8 @@ it('renders the admission context and dispatches both decisions immediately', ()
 	expect(details?.open).toBe(true);
 	expect(details?.querySelector('dt')?.textContent).toBe('Session ID');
 	expect(details?.querySelector('dd')?.textContent).toBe('chat-1');
-	fireEvent.click(screen.getByRole('button', { name: 'Approve admission' }));
-	fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+	fireEvent.click(buttonNamed('Approve admission'));
+	fireEvent.click(buttonNamed('Decline'));
 	expect(onDecide.mock.calls).toEqual([
 		[request.requestId, 'approve'],
 		[request.requestId, 'decline'],
@@ -66,74 +86,56 @@ it('renders the admission context and dispatches both decisions immediately', ()
 
 it('in armed-passkey mode, arms each decision for 180 ms and decides only on the second press', () => {
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-	try {
-		const onDecide = vi.fn();
-		const { rerender } = render(
-			createElement(SessionActionApprovalCard, {
-				request: baseRequest,
-				stepUpMode: 'armed-passkey',
-				onDecide,
-			}),
-		);
-		expect(screen.queryByText('Click to arm, then confirm with your passkey.')).toBeNull();
-		expect(screen.queryByText('Confirm with your passkey to finish.')).toBeNull();
+	const onDecide = vi.fn();
+	const props = { request: baseRequest, stepUpMode: 'armed-passkey', onDecide } as const;
+	const { rerender } = render(card(props));
+	expect(screen.queryByText('Click to arm, then confirm with your passkey.')).toBeNull();
+	expect(screen.queryByText('Confirm with your passkey to finish.')).toBeNull();
 
-		const approve = screen.getByRole('button', { name: 'Approve admission' });
-		expect(approve.parentElement?.parentElement?.querySelector('p')).toBeNull();
-		fireEvent.click(approve);
-		expect(approve.getAttribute('data-sb-confirm-phase')).toBe('arming');
-		expect(screen.queryByText('Confirm with your passkey to finish.')).toBeNull();
-		fireEvent.click(approve);
-		expect(onDecide).not.toHaveBeenCalled();
-		act(() => {
-			vi.advanceTimersByTime(180);
-		});
-		expect(screen.getByRole('button', { name: 'Confirm with passkey' })).toBe(approve);
-		expect(screen.getByText('Confirm with your passkey to finish.')).toBeTruthy();
+	const approve = buttonNamed('Approve admission');
+	expect(approve.parentElement?.parentElement?.querySelector('p')).toBeNull();
+	fireEvent.click(approve);
+	expect(approve.getAttribute('data-sb-confirm-phase')).toBe('arming');
+	expect(screen.queryByText('Confirm with your passkey to finish.')).toBeNull();
+	fireEvent.click(approve);
+	expect(onDecide).not.toHaveBeenCalled();
+	advanceTime(180);
+	expect(buttonNamed('Confirm with passkey')).toBe(approve);
+	expect(screen.getByText('Confirm with your passkey to finish.')).toBeTruthy();
 
-		fireEvent.click(approve);
-		expect(onDecide.mock.calls).toEqual([[baseRequest.requestId, 'approve']]);
+	fireEvent.click(approve);
+	expect(onDecide.mock.calls).toEqual([[baseRequest.requestId, 'approve']]);
 
-		// While the decision runs, only its own button shows it confirming.
-		rerender(
-			createElement(SessionActionApprovalCard, {
-				request: baseRequest,
-				stepUpMode: 'armed-passkey',
-				busy: true,
-				pendingDecision: 'approve',
-				onDecide,
-			}),
-		);
-		expect(approve.textContent).toBe('Confirming…');
-		expect(approve.getAttribute('data-sb-confirm-phase')).toBe('pending');
-		expect(
-			screen.getByRole('button', { name: 'Decline' }).getAttribute('data-sb-confirm-phase'),
-		).toBe('idle');
-	} finally {
-		vi.useRealTimers();
-	}
+	// While the decision runs, only its own button shows it confirming.
+	rerender(card({ ...props, busy: true, pendingDecision: 'approve' }));
+	expect(approve.textContent).toBe('Confirming…');
+	expect(approve.getAttribute('data-sb-confirm-phase')).toBe('pending');
+	expect(buttonNamed('Decline').getAttribute('data-sb-confirm-phase')).toBe('idle');
 });
 
+const fullAccessSubject = {
+	kind: 'sessionFullAccess',
+	target: {
+		kind: 'createSession',
+		endpointId: 'acp-codex',
+		mode: 'fullAccess',
+		operationId: 'op-1',
+	},
+	requestedBySessionId: null,
+	note: null,
+} satisfies SessionActionApprovalCardRecord['subject'];
+
+const yoloLabel = 'Full access (YOLO — no per-command prompts)';
 const fullAccessCases = [
 	{
-		target: {
-			kind: 'createSession',
-			endpointId: 'acp-codex',
-			mode: 'auto',
-			operationId: 'create-auto',
-		},
+		target: { ...fullAccessSubject.target, mode: 'auto', operationId: 'create-auto' },
 		title: 'Allow full access for new session?',
 		labels: ['Create session', 'acp-codex', 'Auto', 'create-auto'],
 	},
 	{
-		target: {
-			kind: 'createSession',
-			endpointId: 'acp-codex',
-			mode: 'fullAccess',
-			operationId: 'create-ops',
-		},
+		target: { ...fullAccessSubject.target, operationId: 'create-ops' },
 		title: 'Allow full access for new session?',
-		labels: ['Create session', 'acp-codex', 'fullAccess', 'create-ops'],
+		labels: ['Create session', 'acp-codex', yoloLabel, 'create-ops'],
 	},
 	{
 		target: {
@@ -159,7 +161,7 @@ it.each(fullAccessCases)(
 	({ target, title, labels }) => {
 		const onDecide = vi.fn();
 		render(
-			createElement(SessionActionApprovalCard, {
+			card({
 				request: {
 					...baseRequest,
 					subject: {
@@ -198,12 +200,12 @@ it.each(fullAccessCases)(
 		expect(details?.textContent).toContain('central-1');
 		expect(screen.getByRole('heading').nextElementSibling?.textContent).toBe(
 			target.kind === 'createSession'
-				? `Starts a new session on acp-codex in release-lab with ${target.mode === 'auto' ? 'auto' : 'fullaccess'} without per-command approval.`
+				? `Starts a new session on acp-codex in release-lab with ${target.mode === 'auto' ? 'auto' : 'full access (yolo — no per-command prompts)'} without per-command approval.`
 				: 'Grants this running session in release-lab full access (bypass permissions) without per-command approval.',
 		);
 		const mode = screen.getByText('Mode').nextElementSibling;
-		expect(mode?.classList.contains('font-mono')).toBe(target.mode === 'fullAccess');
-		const approve = screen.getByRole('button', { name: 'Approve full access' });
+		expect(mode?.classList.contains('font-mono')).toBe(false);
+		const approve = buttonNamed('Approve full access');
 		expect(approve.classList.contains('bg-warning-tint')).toBe(true);
 		expect(approve.classList.contains('text-warning')).toBe(true);
 		expect(approve.className).not.toContain('destructive');
@@ -211,18 +213,6 @@ it.each(fullAccessCases)(
 		expect(onDecide).toHaveBeenCalledWith(baseRequest.requestId, 'approve');
 	},
 );
-
-const fullAccessSubject = {
-	kind: 'sessionFullAccess',
-	target: {
-		kind: 'createSession',
-		endpointId: 'acp-codex',
-		mode: 'fullAccess',
-		operationId: 'op-1',
-	},
-	requestedBySessionId: null,
-	note: null,
-} satisfies SessionActionApprovalCardRecord['subject'];
 
 it.each([
 	{
@@ -243,15 +233,15 @@ it.each([
 	'in armed-passkey mode, colors $label approve by risk and Decline as a red outline that arms solid red',
 	({ subject, approveLabel, resting, armed }) => {
 		render(
-			createElement(SessionActionApprovalCard, {
+			card({
 				request: { ...baseRequest, subject },
 				stepUpMode: 'armed-passkey',
 				armDelayMs: 0,
 				onDecide: vi.fn(),
 			}),
 		);
-		const approve = screen.getByRole('button', { name: approveLabel });
-		const decline = screen.getByRole('button', { name: 'Decline' });
+		const approve = buttonNamed(approveLabel);
+		const decline = buttonNamed('Decline');
 		expect([...approve.classList]).toEqual(expect.arrayContaining(resting));
 		expect(approve.className).not.toContain('destructive');
 		expect(screen.queryByText('Decline with your passkey to finish.')).toBeNull();
@@ -261,13 +251,13 @@ it.each([
 		expect(decline.classList.contains('bg-destructive-tint')).toBe(false);
 
 		fireEvent.click(approve);
-		expect(screen.getByRole('button', { name: 'Confirm with passkey' })).toBe(approve);
+		expect(buttonNamed('Confirm with passkey')).toBe(approve);
 		expect([...approve.classList]).toEqual(expect.arrayContaining(armed));
 		expect(approve.className).not.toContain('destructive');
 
 		fireEvent.click(decline);
 		expect(screen.getByText('Decline with your passkey to finish.')).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Decline with passkey' })).toBe(decline);
+		expect(buttonNamed('Decline with passkey')).toBe(decline);
 		expect([...decline.classList]).toEqual(
 			expect.arrayContaining(['bg-destructive-solid', 'text-destructive-foreground']),
 		);
@@ -283,15 +273,13 @@ it.each([
 	({ stepUpMode, presses }) => {
 		const onDecide = vi.fn();
 		const props = { stepUpMode, armDelayMs: 0, onDecide };
-		const { container, rerender } = render(
-			createElement(SessionActionApprovalCard, { ...props, request: baseRequest }),
-		);
-		const decline = screen.getByRole('button', { name: 'Decline' });
+		const { container, rerender } = render(card({ ...props, request: baseRequest }));
+		const decline = buttonNamed('Decline');
 		for (let press = 0; press < presses; press += 1) fireEvent.click(decline);
 		expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, 'decline');
 
 		rerender(
-			createElement(SessionActionApprovalCard, {
+			card({
 				...props,
 				request: { ...baseRequest, status: 'declined', decidedAt: '2026-11-23T12:05:00Z' },
 			}),
@@ -310,9 +298,7 @@ it('keeps the pane open through expiry and leaves card chrome to standalone card
 		surface: 'pane' as const,
 		metaLine: createElement('span', null, 'Requested by Jamie'),
 	};
-	const { container, rerender } = render(
-		createElement(SessionActionApprovalCard, { ...props, request: baseRequest }),
-	);
+	const { container, rerender } = render(card({ ...props, request: baseRequest }));
 	const pane = container.querySelector('[data-sb-approval-surface="pane"]');
 	expect(pane).not.toBeNull();
 	expect(container.querySelector('[data-slot="card"]')).toBeNull();
@@ -320,7 +306,7 @@ it('keeps the pane open through expiry and leaves card chrome to standalone card
 	expect(screen.queryByText(baseRequest.expiresLabel)).toBeNull();
 	expect(screen.getByRole('heading').nextElementSibling?.textContent).toBe('Requested by Jamie');
 	rerender(
-		createElement(SessionActionApprovalCard, {
+		card({
 			...props,
 			request: { ...baseRequest, status: 'expired' },
 		}),
@@ -346,76 +332,59 @@ it.each([
 	'confirms %s with the waiting header for 400 ms and then collapses for 300 ms',
 	(actionLabel, decision, status, label) => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		try {
-			const onDecide = vi.fn();
-			const { container, rerender } = render(
-				createElement(SessionActionApprovalCard, { request: baseRequest, onDecide }),
-			);
-			const grid = container.querySelector('.approval-details-grid');
-			const action = screen.getByRole('button', { name: actionLabel });
-			const waitingExpiry = screen.getByText(baseRequest.expiresLabel);
-			const waitingHeader = waitingExpiry.parentElement;
-			const waitingHeaderText = waitingHeader?.textContent;
-			fireEvent.click(action);
-			expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, decision);
-			expect(action.getAttribute('data-confirm-state')).toBe('idle');
+		const onDecide = vi.fn();
+		const { container, rerender } = render(card({ request: baseRequest, onDecide }));
+		const grid = container.querySelector('.approval-details-grid');
+		const action = buttonNamed(actionLabel);
+		const waitingExpiry = screen.getByText(baseRequest.expiresLabel);
+		const waitingHeader = waitingExpiry.parentElement;
+		const waitingHeaderText = waitingHeader?.textContent;
+		fireEvent.click(action);
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, decision);
+		expect(action.getAttribute('data-confirm-state')).toBe('idle');
 
-			rerender(
-				createElement(SessionActionApprovalCard, {
-					request: {
-						...baseRequest,
-						status,
-						expiresLabel: 'Ended',
-						decidedAt: '2026-11-23T12:05:00Z',
-					},
-					onDecide,
-				}),
-			);
-			expect(screen.getByText(baseRequest.expiresLabel)).toBe(waitingExpiry);
-			expect(screen.queryByRole('button', { name: /(?:Details|Hide)/u })).toBeNull();
-			expect(action.getAttribute('data-confirm-state')).toBe('confirmed');
-			expect(action.textContent).toBe(label);
-			expect(
-				container.querySelector('[data-confirm-state="sibling"]')?.hasAttribute('disabled'),
-			).toBe(true);
-			expect(
-				container.querySelector('[data-confirm-state="sibling"]')?.getAttribute('aria-hidden'),
-			).toBe('true');
-			fireEvent.click(action);
-			expect(onDecide).toHaveBeenCalledTimes(1);
-			act(() => {
-				vi.advanceTimersByTime(399);
-			});
-			expect(screen.getByText(baseRequest.expiresLabel).parentElement).toBe(waitingHeader);
-			expect(waitingHeader?.textContent).toBe(waitingHeaderText);
-			expect(screen.queryByRole('button', { name: /(?:Details|Hide)/u })).toBeNull();
-			expect(grid?.hasAttribute('inert')).toBe(false);
-			act(() => {
-				vi.advanceTimersByTime(1);
-			});
-			const details = screen.getByRole('button', {
-				name: /Session admission · Claude Code.*Details/u,
-			});
-			expect(screen.queryByText(baseRequest.expiresLabel)).toBeNull();
-			expect(details.textContent).toContain(label);
-			expect(details.querySelector('time')?.dateTime).toBe('2026-11-23T12:05:00Z');
-			expect(details.getAttribute('aria-expanded')).toBe('false');
-			expect(grid?.hasAttribute('inert')).toBe(true);
-			expect(grid?.contains(action)).toBe(true);
-			act(() => {
-				vi.advanceTimersByTime(299);
-			});
-			expect(details.hasAttribute('disabled')).toBe(true);
-			expect(grid?.contains(action)).toBe(true);
-			act(() => {
-				vi.advanceTimersByTime(1);
-			});
-			expect(grid?.contains(action)).toBe(false);
-			expect(details.hasAttribute('disabled')).toBe(false);
-		} finally {
-			cleanup();
-			vi.useRealTimers();
-		}
+		rerender(
+			card({
+				request: {
+					...baseRequest,
+					status,
+					expiresLabel: 'Ended',
+					decidedAt: '2026-11-23T12:05:00Z',
+				},
+				onDecide,
+			}),
+		);
+		expect(screen.getByText(baseRequest.expiresLabel)).toBe(waitingExpiry);
+		expect(screen.queryByRole('button', { name: /(?:Details|Hide)/u })).toBeNull();
+		expect(action.getAttribute('data-confirm-state')).toBe('confirmed');
+		expect(action.textContent).toBe(label);
+		expect(
+			container.querySelector('[data-confirm-state="sibling"]')?.hasAttribute('disabled'),
+		).toBe(true);
+		expect(
+			container.querySelector('[data-confirm-state="sibling"]')?.getAttribute('aria-hidden'),
+		).toBe('true');
+		fireEvent.click(action);
+		expect(onDecide).toHaveBeenCalledTimes(1);
+		advanceTime(399);
+		expect(screen.getByText(baseRequest.expiresLabel).parentElement).toBe(waitingHeader);
+		expect(waitingHeader?.textContent).toBe(waitingHeaderText);
+		expect(screen.queryByRole('button', { name: /(?:Details|Hide)/u })).toBeNull();
+		expect(grid?.hasAttribute('inert')).toBe(false);
+		advanceTime(1);
+		const details = buttonNamed(/Session admission · Claude Code.*Details/u);
+		expect(screen.queryByText(baseRequest.expiresLabel)).toBeNull();
+		expect(details.textContent).toContain(label);
+		expect(details.querySelector('time')?.dateTime).toBe('2026-11-23T12:05:00Z');
+		expect(details.getAttribute('aria-expanded')).toBe('false');
+		expect(grid?.hasAttribute('inert')).toBe(true);
+		expect(grid?.contains(action)).toBe(true);
+		advanceTime(299);
+		expect(details.hasAttribute('disabled')).toBe(true);
+		expect(grid?.contains(action)).toBe(true);
+		advanceTime(1);
+		expect(grid?.contains(action)).toBe(false);
+		expect(details.hasAttribute('disabled')).toBe(false);
 	},
 );
 
@@ -423,30 +392,22 @@ it.each(['already decided', 'reduced motion'])(
 	'shows collapsed details immediately for %s',
 	(scenario) => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		try {
-			const onDecide = vi.fn();
-			const settled: SessionActionApprovalCardRecord = { ...baseRequest, status: 'approved' };
-			if (scenario === 'already decided') {
-				render(createElement(SessionActionApprovalCard, { request: settled, onDecide }));
-			} else {
-				vi.stubGlobal('matchMedia', (query: string) => ({
-					matches: query === '(prefers-reduced-motion: reduce)',
-				}));
-				const { rerender } = render(
-					createElement(SessionActionApprovalCard, { request: baseRequest, onDecide }),
-				);
-				fireEvent.click(screen.getByRole('button', { name: 'Approve admission' }));
-				rerender(createElement(SessionActionApprovalCard, { request: settled, onDecide }));
-			}
-			const details = screen.getByRole('button', { name: /Details/u });
-			expect(details.getAttribute('aria-expanded')).toBe('false');
-			expect(details.hasAttribute('disabled')).toBe(false);
-			expect(document.querySelector('[data-confirm-state]')).toBeNull();
-		} finally {
-			cleanup();
-			vi.unstubAllGlobals();
-			vi.useRealTimers();
+		const onDecide = vi.fn();
+		const settled: SessionActionApprovalCardRecord = { ...baseRequest, status: 'approved' };
+		if (scenario === 'already decided') {
+			render(card({ request: settled, onDecide }));
+		} else {
+			vi.stubGlobal('matchMedia', (query: string) => ({
+				matches: query === '(prefers-reduced-motion: reduce)',
+			}));
+			const { rerender } = render(card({ request: baseRequest, onDecide }));
+			fireEvent.click(buttonNamed('Approve admission'));
+			rerender(card({ request: settled, onDecide }));
 		}
+		const details = buttonNamed(/Details/u);
+		expect(details.getAttribute('aria-expanded')).toBe('false');
+		expect(details.hasAttribute('disabled')).toBe(false);
+		expect(document.querySelector('[data-confirm-state]')).toBeNull();
 	},
 );
 
@@ -454,24 +415,18 @@ it.each(terminalStates)(
 	'collapses %s in place and keeps the receipt accessible through Details',
 	(status, label) => {
 		const onDecide = vi.fn();
-		const { container, rerender } = render(
-			createElement(SessionActionApprovalCard, {
-				request: baseRequest,
-				onDecide,
-				collapseDelayMs: 0,
-			}),
-		);
+		const props = { onDecide, collapseDelayMs: 0 };
+		const { container, rerender } = render(card({ ...props, request: baseRequest }));
 		const grid = container.querySelector('.approval-details-grid');
 		const consumedAt = status === 'approved' ? '2026-11-23T12:10:00Z' : null;
 		rerender(
-			createElement(SessionActionApprovalCard, {
+			card({
 				request: { ...baseRequest, status, decidedAt: '2026-11-23T12:05:00Z', consumedAt },
-				onDecide,
-				collapseDelayMs: 0,
+				...props,
 			}),
 		);
 		expect(container.querySelector('.approval-details-grid')).toBe(grid);
-		const details = screen.getByRole('button', { name: /Details/u });
+		const details = buttonNamed(/Details/u);
 		expect(details.textContent).toContain(label);
 		const badge = within(details).getByText('release-lab').closest('[data-slot="badge"]');
 		expect(badge?.classList.contains('bg-primary-tint')).toBe(true);
@@ -484,9 +439,7 @@ it.each(terminalStates)(
 		);
 		expect(screen.queryByText('Decline')).toBeNull();
 		fireEvent.click(details);
-		expect(screen.getByRole('button', { name: /Hide/u }).getAttribute('aria-expanded')).toBe(
-			'true',
-		);
+		expect(buttonNamed(/Hide/u).getAttribute('aria-expanded')).toBe('true');
 		expect(grid?.hasAttribute('inert')).toBe(false);
 		if (consumedAt !== null) {
 			expect(
@@ -506,7 +459,7 @@ it('shows the machine name on the card and retains its full ID in Technical deta
 		machineId,
 		machineLabel: 'Build host A',
 	});
-	render(createElement(SessionActionApprovalCard, { request, onDecide: vi.fn() }));
+	render(card({ request, onDecide: vi.fn() }));
 	const primary = screen.getByText('Machine');
 	expect(primary.nextElementSibling?.textContent).toBe('Build host A');
 	expect(primary.closest('details')).toBeNull();
@@ -520,7 +473,7 @@ it('keeps UUID machine and session identifiers out of the primary admission rows
 	const machineLabel = '019a3dce-2000-7000-8000-0000000000a1';
 	const agentSessionId = '019a3dce-2000-7000-8000-0000000000b2';
 	const { container } = render(
-		createElement(SessionActionApprovalCard, {
+		card({
 			request: {
 				...baseRequest,
 				machineLabel,
@@ -546,28 +499,21 @@ it.each([
 	'arms %s with honest fresh-confirmation copy',
 	(label, armedLabel, decision, caption) => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		try {
-			const onDecide = vi.fn();
-			render(
-				createElement(SessionActionApprovalCard, {
-					request: baseRequest,
-					stepUpMode: 'armed-confirm',
-					onDecide,
-				}),
-			);
-			fireEvent.click(screen.getByRole('button', { name: label }));
-			expect(onDecide).not.toHaveBeenCalled();
-			act(() => {
-				vi.advanceTimersByTime(180);
-			});
-			expect(screen.getByText(caption)).toBeTruthy();
-			expect(screen.queryByText(/passkey/u)).toBeNull();
-			fireEvent.click(screen.getByRole('button', { name: armedLabel }));
-			expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, decision);
-		} finally {
-			cleanup();
-			vi.useRealTimers();
-		}
+		const onDecide = vi.fn();
+		render(
+			card({
+				request: baseRequest,
+				stepUpMode: 'armed-confirm',
+				onDecide,
+			}),
+		);
+		fireEvent.click(buttonNamed(label));
+		expect(onDecide).not.toHaveBeenCalled();
+		advanceTime(180);
+		expect(screen.getByText(caption)).toBeTruthy();
+		expect(screen.queryByText(/passkey/u)).toBeNull();
+		fireEvent.click(buttonNamed(armedLabel));
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, decision);
 	},
 );
 
@@ -580,10 +526,8 @@ it.each([
 	'guards %s %s against rapid press and Enter',
 	(stepUpMode, label, armed, decision, icon) => {
 		const onDecide = vi.fn();
-		render(
-			createElement(SessionActionApprovalCard, { request: baseRequest, stepUpMode, onDecide }),
-		);
-		const trigger = screen.getByRole('button', { name: label });
+		render(card({ request: baseRequest, stepUpMode, onDecide }));
+		const trigger = buttonNamed(label);
 		armWithRapidPresses(trigger);
 		expect(trigger.textContent).toBe(armed);
 		expect(trigger.querySelector('svg.lucide-' + icon)).not.toBeNull();
@@ -592,3 +536,62 @@ it.each([
 		expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, decision);
 	},
 );
+
+it('shows Grok admission and indexes the exact full-access target', (): void => {
+	const grok = sessionActionApprovalCardRecordSchema.parse({
+		...baseRequest,
+		subject: { ...baseRequest.subject, harness: 'grok' },
+	});
+	const { rerender } = render(card({ request: grok, onDecide: vi.fn() }));
+	expect(screen.getByText('Grok Build')).toBeTruthy();
+	const request = sessionActionApprovalCardRecordSchema.parse({
+		...baseRequest,
+		subject: {
+			...fullAccessSubject,
+			target: {
+				...fullAccessSubject.target,
+				harness: 'grok',
+				profileLabel: 'Shipping',
+				credentialClass: 'orgCommercial',
+				cwd: '/work/repo',
+				yoloModeLabel: 'Unrestricted',
+			},
+		},
+	});
+	const onDecide = vi.fn();
+	rerender(card({ request, onDecide }));
+	expect(
+		screen.getByText(
+			'Starts a new Grok Build session in release-lab (/work/repo) with unrestricted. Runs commands and edits files without per-command approval — never auto-approved.',
+		),
+	).toBeTruthy();
+	expect(screen.getByText('Shipping (Org commercial)')).toBeTruthy();
+	expect(screen.getByText('/work/repo')).toBeTruthy();
+	expect(onDecide).not.toHaveBeenCalled();
+	const [item] = buildApprovalWorkbenchItems({ sessionActions: [request] });
+	expect(item?.harness).toBe('Grok Build');
+	for (const term of ['shipping', '/work/repo', 'unrestricted'])
+		expect(item?.searchText).toContain(term);
+	for (const mode of ['yolo', 'dangerouslySkipPermissions'])
+		expect(formatSessionMode(mode)).toBe(yoloLabel);
+});
+
+it('shows the profile on elevation without assuming an ownership class', (): void => {
+	const target = {
+		kind: 'elevateSession',
+		agentSessionId: 'chat',
+		centralSessionId: 'central',
+		mode: 'yolo',
+		harness: 'cursor',
+		profileLabel: 'Team',
+		cwd: '/work',
+	};
+	const request = sessionActionApprovalCardRecordSchema.parse({
+		...baseRequest,
+		subject: { ...fullAccessSubject, target },
+	});
+	render(card({ request, onDecide: vi.fn() }));
+	for (const label of ['Cursor', 'Team', '/work', yoloLabel])
+		expect(screen.getByText(label)).toBeTruthy();
+	expect(screen.queryByText(/Starts a new/u)).toBeNull();
+});

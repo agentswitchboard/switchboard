@@ -8,6 +8,7 @@ import { CheckIcon, LayersIcon, ShieldAlertIcon, TerminalIcon, XIcon } from 'luc
 import { useCallback, useState, type ReactElement, type ReactNode } from 'react';
 
 import { formatShortId } from '../admin/format-short-id';
+import { HARNESS_DISPLAY_LABELS as harnessLabels } from '../shared/harness-labels';
 import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	ApprovalCardDetails,
@@ -29,18 +30,6 @@ import type {
 } from './session-action-approval-schema';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 export type { SessionActionStepUpMode } from './approval-status-presentation';
-
-const harnessLabels: Readonly<
-	Record<
-		Extract<SessionActionApprovalCardRecord['subject'], { kind: 'sessionAdmission' }>['harness'],
-		string
-	>
-> = {
-	codex: 'Codex',
-	claude: 'Claude Code',
-	cursor: 'Cursor',
-	antigravity: 'Antigravity',
-};
 
 interface Detail {
 	readonly label: string;
@@ -65,6 +54,8 @@ interface ActionDetails {
 
 export function formatSessionMode(mode: string): string {
 	if (mode === 'bypassPermissions') return 'Full access (bypass permissions)';
+	if (mode === 'yolo' || mode === 'fullAccess' || mode === 'dangerouslySkipPermissions')
+		return 'Full access (YOLO — no per-command prompts)';
 	return mode === 'auto' ? 'Auto' : mode;
 }
 
@@ -89,17 +80,31 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 		};
 	}
 	const { target } = subject;
-	const mode = formatSessionMode(target.mode);
+	const mode = target.yoloModeLabel ?? formatSessionMode(target.mode);
+	const harnessName = target.harness ? harnessLabels[target.harness] : undefined;
+	const context: Detail[] = [];
+	if (harnessName) context.push({ label: 'Harness', value: harnessName });
+	if (target.profileLabel) {
+		const owner = target.credentialClass === 'orgCommercial' ? 'Org commercial' : 'Personal';
+		context.push({
+			label: 'Account profile',
+			value: target.credentialClass ? `${target.profileLabel} (${owner})` : target.profileLabel,
+		});
+	}
+	if (target.cwd) context.push(identifierDetail('Working directory', target.cwd));
 	const modeRow: Detail = { label: 'Mode', value: mode, identifier: mode === target.mode };
 	if (target.kind === 'createSession') {
 		return {
 			title: 'Allow full access for new session?',
 			summary: 'Full access · Create session',
-			grantSummary: `Starts a new session on ${target.endpointId} in ${workspace} with ${mode.toLowerCase()} without per-command approval.`,
+			grantSummary: harnessName
+				? `Starts a new ${harnessName} session in ${workspace}${target.cwd ? ` (${target.cwd})` : ''} with ${mode.toLowerCase()}. Runs commands and edits files without per-command approval — never auto-approved.`
+				: `Starts a new session on ${target.endpointId} in ${workspace} with ${mode.toLowerCase()} without per-command approval.`,
 			rows: [
 				{ label: 'Action', value: 'Create session' },
 				modeRow,
 				workspaceRow,
+				...context,
 				{ label: 'Endpoint', value: target.endpointId, identifier: true },
 			],
 			technicalRows: [identifierDetail('Operation ID', target.operationId)],
@@ -109,7 +114,7 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 		title: 'Elevate running session to full access?',
 		summary: 'Full access · Elevate session',
 		grantSummary: `Grants this running session in ${workspace} ${mode.toLowerCase()} without per-command approval.`,
-		rows: [{ label: 'Action', value: 'Elevate session' }, modeRow, workspaceRow],
+		rows: [{ label: 'Action', value: 'Elevate session' }, modeRow, workspaceRow, ...context],
 		technicalRows: [
 			identifierDetail('Session ID', target.agentSessionId),
 			identifierDetail('Switchboard session', target.centralSessionId),

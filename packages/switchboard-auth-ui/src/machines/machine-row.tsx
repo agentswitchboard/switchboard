@@ -17,6 +17,12 @@ import {
 import { useState, type ReactElement } from 'react';
 
 import { formatShortId } from '../admin/format-short-id';
+import type { MachineHarnessSnapshotView } from './machine-harnesses-schema';
+import {
+	MachineHarnessesStrip,
+	type MachineProfilePolicyChange,
+	type OpenOnboardHarnessInput,
+} from './machine-harnesses-strip';
 import {
 	describeMachinePresence,
 	evaluateMachineRevokeEligibility,
@@ -41,6 +47,12 @@ export interface MachineAllowanceChange {
 
 export interface MachineRowProps {
 	readonly machine: OrganizationMachineSummary;
+	readonly harnessSnapshots?: readonly MachineHarnessSnapshotView[] | undefined;
+	readonly harnessesLoading?: boolean | undefined;
+	readonly harnessesUnavailableMessage?: string | null | undefined;
+	readonly policyBusyProfileIds?: ReadonlySet<string> | undefined;
+	readonly onSetProfilePolicy?: ((input: MachineProfilePolicyChange) => void) | undefined;
+	readonly onOpenOnboardHarness?: ((input: OpenOnboardHarnessInput) => void) | undefined;
 	readonly authority: MachinesAuthority;
 	readonly operation?: MachinesOperationState;
 	readonly knownWorkspaces?: readonly MachineWorkspaceOption[] | undefined;
@@ -251,6 +263,22 @@ export function MachineRow(props: MachineRowProps): ReactElement {
 				<RevokeButton {...props} />
 			</div>
 			<WorkspaceAccess {...props} />
+			{props.harnessSnapshots !== undefined ? (
+				<MachineHarnessesStrip
+					key={machine.enrollmentId}
+					machineId={machine.machineId}
+					enrollmentId={machine.enrollmentId}
+					machineLabel={machine.label}
+					machineActive={machine.state === 'active'}
+					canManagePolicy={props.authority.kind === 'can_manage'}
+					snapshots={props.harnessSnapshots}
+					loading={props.harnessesLoading}
+					unavailableMessage={props.harnessesUnavailableMessage}
+					busyProfileIds={props.policyBusyProfileIds}
+					onSetProfilePolicy={props.onSetProfilePolicy}
+					onOpenOnboardHarness={props.onOpenOnboardHarness}
+				/>
+			) : null}
 		</li>
 	);
 }

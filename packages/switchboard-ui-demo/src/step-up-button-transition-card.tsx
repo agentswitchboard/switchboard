@@ -93,6 +93,7 @@ const harnessLabels: Readonly<
 	claude: 'Claude Code',
 	cursor: 'Cursor',
 	antigravity: 'Antigravity',
+	grok: 'Grok Build',
 };
 
 const uuidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;

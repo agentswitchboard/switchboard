@@ -1,0 +1,199 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createElement } from 'react';
+import { afterEach, it, expect, vi } from 'vitest';
+
+import { WorkspaceExtensionsPanel } from './workspace-extensions-panel';
+import {
+	workspaceExtensionBundleViewSchema,
+	workspaceHarnessUsageSummarySchema,
+	type WorkspaceExtensionBundleView,
+	type WorkspaceHarnessUsageSummary,
+} from './workspace-harnesses-schema';
+import { WorkspaceUsageCreditsSummary } from './workspace-usage-credits-summary';
+import { WorkspacesPanel } from './workspaces-panel';
+
+afterEach(cleanup);
+const projection = {
+	machineId: 'first',
+	machineLabel: 'Studio',
+	state: 'drifted',
+	revision: 3,
+	observedDigest: 'previous',
+	lastErrorCode: 'revisionChanged',
+} as const;
+const skill = { name: 'Review', description: 'Read the changes', sha512: 'skill-digest' };
+const bundle: WorkspaceExtensionBundleView = {
+	workspaceId: 'lab',
+	workspaceName: 'Lab',
+	revision: 4,
+	sha512Digest: 'a'.repeat(128),
+	skills: [skill],
+	projections: [
+		projection,
+		{
+			...projection,
+			machineId: 'other',
+			machineLabel: 'Shared',
+			state: 'failed',
+			lastErrorCode: 'syncFailed',
+		},
+		{
+			...projection,
+			machineId: 'busy',
+			machineLabel: 'Laptop',
+			state: 'syncing',
+			lastErrorCode: null,
+		},
+	],
+};
+const summary: WorkspaceHarnessUsageSummary = {
+	workspaceId: 'lab',
+	totalProfiles: 4,
+	usableProfiles: 2,
+	blockedProfiles: 2,
+	creditsBlockedProfiles: 1,
+	personalProfiles: 3,
+	orgCommercialProfiles: 1,
+	harnesses: [
+		{ harness: 'codex', totalCount: 2, usableCount: 2, creditsBlockedCount: 0 },
+		{ harness: 'claude', totalCount: 2, usableCount: 0, creditsBlockedCount: 1 },
+	],
+};
+it('rejects executable and MCP fields at each skills boundary and negative usage', (): void => {
+	expect(workspaceExtensionBundleViewSchema.parse(bundle)).toEqual(bundle);
+	for (const change of [
+		{ mcpServers: [] },
+		{ skills: [{ ...skill, command: 'code' }] },
+		{ projections: [{ ...projection, mcpServerId: 'unexpected' }] },
+		{ revision: -1 },
+	])
+		expect(workspaceExtensionBundleViewSchema.safeParse({ ...bundle, ...change }).success).toBe(
+			false,
+		);
+	expect(workspaceHarnessUsageSummarySchema.parse(summary)).toEqual(summary);
+	expect(
+		workspaceHarnessUsageSummarySchema.safeParse({ ...summary, blockedProfiles: -1 }).success,
+	).toBe(false);
+});
+it('keeps machine-owner sync separate from manager edits inside the workspace panel', (): void => {
+	const onSyncMachine = vi.fn(),
+		onUpdateBundle = vi.fn();
+	const extensionsBundle = {
+		bundle,
+		canManageBundle: false,
+		ownedMachineIds: ['first', 'busy'],
+		onSyncMachine,
+		onUpdateBundle,
+	};
+	render(
+		createElement(WorkspacesPanel, {
+			workspaces: [],
+			audit: [],
+			extensionsBundle,
+			harnessUsageSummary: { view: { kind: 'ready', summary } },
+		}),
+	);
+	for (const label of [
+		'Codex 2/2',
+		'Claude Code 0/2 · credits blocked',
+		'Usable 2',
+		'Blocked 2',
+		'Credits blocked 1',
+		'Personal 3',
+		'Org commercial 1',
+		'Workspace skills bundle',
+		'Workspace Manager role with passkey step-up required to edit skills.',
+		'Non-executable skills only. Workspace MCP servers remain managed under Workspace MCP attachments.',
+		'Rev 4',
+		'Review',
+		'Read the changes',
+		'Drifted',
+		'Failed',
+		'Syncing',
+		'syncFailed',
+	])
+		expect(screen.getByText(label)).toBeTruthy();
+	expect(screen.getByTitle('a'.repeat(128)).textContent?.length).toBeLessThan(128);
+	expect(screen.queryByRole('button', { name: 'Update skills bundle' })).toBeNull();
+	for (const name of ['Shared', 'Laptop', 'Studio']) {
+		const row = screen.getByRole('row', { name: new RegExp(name, 'u') });
+		const action = within(row).getByRole('button', { name: 'Sync to Mac' });
+		expect(action.matches(':disabled')).toBe(name !== 'Studio');
+		fireEvent.click(action);
+	}
+	expect(onSyncMachine).toHaveBeenCalledExactlyOnceWith('first');
+	expect(onUpdateBundle).not.toHaveBeenCalled();
+});
+it('permits manager editing without machine ownership and requires callbacks', (): void => {
+	const onUpdateBundle = vi.fn();
+	const { rerender } = render(
+		createElement(WorkspaceExtensionsPanel, {
+			bundle: { ...bundle, skills: [] },
+			canManageBundle: true,
+			ownedMachineIds: [],
+			onUpdateBundle,
+		}),
+	);
+	expect(screen.getByText('No skills attached to this workspace bundle yet.')).toBeTruthy();
+	fireEvent.click(screen.getByRole('button', { name: 'Update skills bundle' }));
+	expect(onUpdateBundle).toHaveBeenCalledExactlyOnceWith('lab');
+	rerender(
+		createElement(WorkspaceExtensionsPanel, {
+			bundle,
+			canManageBundle: true,
+			ownedMachineIds: ['first'],
+		}),
+	);
+	expect(screen.queryByRole('button', { name: 'Update skills bundle' })).toBeNull();
+	for (const button of screen.getAllByRole('button', { name: 'Sync to Mac' }))
+		expect(button.matches(':disabled')).toBe(true);
+});
+it('distinguishes loading, unavailable and known zero profiles', (): void => {
+	const { rerender } = render(
+		createElement(WorkspaceUsageCreditsSummary, { view: { kind: 'loading' } }),
+	);
+	expect(screen.getByRole('status').getAttribute('aria-busy')).toBe('true');
+	rerender(
+		createElement(WorkspaceUsageCreditsSummary, {
+			view: { kind: 'unavailable', message: 'Read failed' },
+		}),
+	);
+	expect(screen.getByRole('alert').textContent).toBe('Read failed');
+	expect(screen.queryByText(/No harness accounts/u)).toBeNull();
+	rerender(
+		createElement(WorkspaceUsageCreditsSummary, {
+			view: {
+				kind: 'ready',
+				summary: {
+					...summary,
+					totalProfiles: 0,
+					usableProfiles: 0,
+					blockedProfiles: 0,
+					creditsBlockedProfiles: 0,
+					personalProfiles: 0,
+					orgCommercialProfiles: 0,
+					harnesses: [],
+				},
+			},
+		}),
+	);
+	expect(screen.getByText('No harness accounts linked to this workspace yet.')).toBeTruthy();
+});
+
+it('clears local copy feedback on blur and keeps the full workspace ID in the callback', (): void => {
+	const onCopyWorkspaceId = vi.fn();
+	render(
+		createElement(WorkspacesPanel, {
+			workspaces: [{ id: 'workspace-example', name: 'Lab', description: '', status: 'Active' }],
+			audit: [],
+			onCopyWorkspaceId,
+		}),
+	);
+	const button = screen.getByRole('button', { name: 'Copy workspace ID workspace-example' });
+	fireEvent.click(button);
+	expect(onCopyWorkspaceId).toHaveBeenCalledExactlyOnceWith('workspace-example');
+	expect(button.querySelector('.lucide-check')).not.toBeNull();
+	fireEvent.blur(button);
+	expect(button.querySelector('.lucide-copy')).not.toBeNull();
+});

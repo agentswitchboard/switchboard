@@ -266,6 +266,7 @@ describe('isolated machine topology renderer', () => {
 			'icons',
 			'index',
 			'key-lifecycle',
+			'machine-onboarding',
 			'machines',
 			'markdown-text',
 			'registry',

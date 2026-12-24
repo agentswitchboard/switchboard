@@ -1,5 +1,6 @@
 import { formatShortId } from '../admin/format-short-id';
 import type { ComposerApprovalSummaryItem } from '../registry/switchboard-registry';
+import { HARNESS_DISPLAY_LABELS as harnessLabels } from '../shared/harness-labels';
 import { approvalOutcomeLabel } from './approval-card-details';
 import type { ApprovalRequestRecord } from './approval-schema';
 import type { PendingMachineLoginRow } from './device-approval-cards';
@@ -85,13 +86,6 @@ export interface ApprovalWorkbenchSources {
 	readonly nowMs?: number;
 }
 
-const harnessLabels = {
-	codex: 'Codex',
-	claude: 'Claude Code',
-	cursor: 'Cursor',
-	antigravity: 'Antigravity',
-};
-
 function workspaceList(
 	id: string | undefined,
 	name: string | undefined,
@@ -139,6 +133,7 @@ function summarize(
 			return {
 				...common,
 				label: 'Full access',
+				harness: target.harness ? harnessLabels[target.harness] : null,
 				question:
 					target.kind === 'createSession'
 						? 'Allow full access for new session?'
@@ -147,6 +142,9 @@ function summarize(
 				requester: requestedBySessionId ? formatShortId(requestedBySessionId) : 'Machine session',
 				searchTerms: [
 					subject.note ?? '',
+					target.profileLabel ?? '',
+					target.cwd ?? '',
+					target.yoloModeLabel ?? '',
 					target.mode,
 					formatSessionMode(target.mode),
 					...(target.kind === 'createSession'

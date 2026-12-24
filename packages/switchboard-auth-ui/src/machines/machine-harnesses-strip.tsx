@@ -1,0 +1,348 @@
+import { Alert, AlertTitle, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Select } from '@agent-collaboration/switchboard-ui/ui/select';
+import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { ToggleChip } from '@agent-collaboration/switchboard-ui/ui/toggle-chip';
+import { useState, type ReactElement, type ChangeEvent } from 'react';
+
+import {
+	HARNESS_DISPLAY_LABELS,
+	WEEKLY_QUOTA_FLOOR_OPTIONS,
+	formatWeeklyQuotaFloor,
+	formatCountdownMs,
+	formatCreditsSummary,
+	formatIneligibilityReason,
+	isPoolExhausted,
+	supportsWeeklyQuotaFloor,
+	type MachineHarnessSnapshotView,
+	type AccountHarnessKind,
+	type CreditUsagePolicy,
+	type ProfilePoolStatusEntryView,
+	type WindowExhaustionSummaryView,
+} from './machine-harnesses-schema';
+
+interface MachineEnrollment {
+	readonly machineId: string;
+	readonly enrollmentId: string;
+}
+
+export interface MachineProfilePolicyChange extends MachineEnrollment {
+	readonly harness: AccountHarnessKind;
+	readonly profileId: string;
+	readonly creditPolicy?: CreditUsagePolicy;
+	readonly weeklyQuotaFloorBps?: number | null;
+}
+
+export interface OpenOnboardHarnessInput extends MachineEnrollment {
+	readonly machineLabel: string;
+	readonly initialHarness?: AccountHarnessKind;
+}
+
+export interface MachineHarnessesStripProps extends MachineEnrollment {
+	readonly machineLabel: string;
+	readonly machineActive: boolean;
+	readonly snapshots: readonly MachineHarnessSnapshotView[];
+	readonly loading?: boolean | undefined;
+	readonly unavailableMessage?: string | null | undefined;
+	readonly canManagePolicy: boolean;
+	readonly busyProfileIds?: ReadonlySet<string> | undefined;
+	readonly onSetProfilePolicy?: ((input: MachineProfilePolicyChange) => void) | undefined;
+	readonly onOpenOnboardHarness?: ((input: OpenOnboardHarnessInput) => void) | undefined;
+}
+
+function ProfileControls({
+	profile,
+	busy,
+	onChange,
+	machineId,
+	enrollmentId,
+}: MachineEnrollment & {
+	readonly profile: ProfilePoolStatusEntryView;
+	readonly busy: boolean;
+	readonly onChange: MachineHarnessesStripProps['onSetProfilePolicy'];
+}): ReactElement {
+	const { harness, profileId, weeklyQuotaFloorBps } = profile;
+	const target = { machineId, enrollmentId, harness, profileId };
+	const allowed = profile.creditPolicy === 'allow';
+	const supported = supportsWeeklyQuotaFloor(harness);
+	const disabled = busy || !onChange;
+	const floor = weeklyQuotaFloorBps ?? 0;
+	return (
+		<div className="flex flex-wrap items-center gap-3">
+			<ToggleChip
+				phoneHitbox
+				label={allowed ? 'Credits allowed' : 'Allow credits'}
+				checked={allowed}
+				pending={busy}
+				disabled={disabled}
+				onToggle={(): void =>
+					onChange?.({ ...target, creditPolicy: allowed ? 'disallow' : 'allow' })
+				}
+			/>
+			<label className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+				Weekly quota floor
+				<span className="w-28">
+					<Select
+						selectSize="sm"
+						surface="elevated"
+
+						aria-label={`Weekly quota floor for ${profile.label}`}
+						disabled={disabled || !supported}
+						value={floor}
+						onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
+							const value = Number(event.currentTarget.value);
+							if (
+								supported &&
+								!disabled &&
+								WEEKLY_QUOTA_FLOOR_OPTIONS.some((option: number): boolean => option === value)
+							)
+								onChange({ ...target, weeklyQuotaFloorBps: value });
+						}}
+					>
+						{!WEEKLY_QUOTA_FLOOR_OPTIONS.some((option: number): boolean => option === floor) ? (
+							<option disabled value={floor}>
+								{formatWeeklyQuotaFloor(floor)}
+							</option>
+						) : null}
+						{WEEKLY_QUOTA_FLOOR_OPTIONS.map((option: number): ReactElement => (
+							<option key={option} value={option}>
+								{formatWeeklyQuotaFloor(option)}
+							</option>
+						))}
+					</Select>
+				</span>
+				{supported ? null : <span>Not supported on Cursor</span>}
+			</label>
+		</div>
+	);
+}
+
+const windowLabels = { short: 'Short', weekly: 'Weekly', rolling: 'Rolling' };
+
+function ProfileRow({
+	profile,
+	strip,
+}: {
+	readonly profile: ProfilePoolStatusEntryView;
+	readonly strip: MachineHarnessesStripProps;
+}): ReactElement {
+	const personal = profile.credentialClass.kind === 'personal';
+	const reason = profile.ineligibilityReason;
+	const credits = formatCreditsSummary(profile.creditsSummary);
+	return (
+		<li
+			data-machine-profile-row={profile.profileId}
+			className="flex min-w-0 flex-col gap-2 rounded-lg border border-border-subtle bg-input/50 p-3"
+		>
+			<div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+				<span className="truncate font-medium text-foreground" title={profile.label}>
+					{profile.label}
+				</span>
+				<Badge variant={personal ? 'neutral' : 'info'}>
+					{personal ? 'Personal' : 'Org commercial'}
+				</Badge>
+				<Badge
+					variant={
+						profile.healthState === 'healthy'
+							? 'positive'
+							: profile.healthState === 'unknown'
+								? 'neutral'
+								: 'warning'
+					}
+				>
+					<span className="capitalize">{profile.healthState}</span>
+				</Badge>
+				<Badge
+					variant={
+						profile.runtimeState === 'ready'
+							? 'positive'
+							: profile.runtimeState === 'unhealthy'
+								? 'warning'
+								: 'neutral'
+					}
+				>
+					<span className="capitalize">{profile.runtimeState}</span>
+				</Badge>
+			</div>
+			{profile.vaultLeaseState === 'heldVaultSeamUnavailable' ? (
+				<p data-profile-vault-seam-unavailable="" className="text-xs text-warning">
+					Org commercial vault lease unavailable on this Mac host
+				</p>
+			) : null}
+			{profile.windows.length ? (
+				<div className="flex flex-wrap gap-2">
+					{profile.windows.map((window: WindowExhaustionSummaryView): ReactElement => (
+						<Badge key={`${window.kind}-${window.windowMinutes}`}>
+							<span className="whitespace-normal">{`${windowLabels[window.kind]} · ${window.remainingPercent}% left · ${formatCountdownMs(window.resetsAtMs === null ? null : window.timeUntilResetMs)}`}</span>
+						</Badge>
+					))}
+				</div>
+			) : null}
+			{profile.creditsBlockedByPolicy || reason === 'creditsBlockedByPolicy' ? (
+				<p
+					data-profile-credits-blocked=""
+					className="text-xs text-warning"
+				>{`${profile.creditsSummary.kind === 'availableUnknownBalance' ? credits : `${credits} available`} — blocked by credit policy`}</p>
+			) : null}
+			{reason && reason !== 'creditsBlockedByPolicy' ? (
+				<Badge variant="warning">
+					<span className="whitespace-normal">{formatIneligibilityReason(reason)}</span>
+				</Badge>
+			) : null}
+			<ProfileControls
+				machineId={strip.machineId}
+				enrollmentId={strip.enrollmentId}
+				profile={profile}
+				busy={strip.busyProfileIds?.has(profile.profileId) ?? false}
+				onChange={
+					strip.machineActive && strip.canManagePolicy ? strip.onSetProfilePolicy : undefined
+				}
+			/>
+		</li>
+	);
+}
+
+function ExhaustionBanner({
+	snapshot,
+}: {
+	readonly snapshot: MachineHarnessSnapshotView;
+}): ReactElement {
+	const { exhaustion, harness } = snapshot;
+	const count = exhaustion.blockedWithCreditsCount;
+	return (
+		<Alert variant="warning" data-machine-pool-exhausted="">
+			<div>
+				<AlertTitle>{`All ${HARNESS_DISPLAY_LABELS[harness]} accounts exhausted`}</AlertTitle>
+				<AlertDescription>
+					<p>
+						Earliest reset:{' '}
+						{formatCountdownMs(
+							exhaustion.earliestResetAtMs === null ? null : exhaustion.timeUntilEarliestResetMs,
+						)}
+					</p>
+					{count > 0 ? (
+						<p>{`${count} ${count === 1 ? 'profile has' : 'profiles have'} credits blocked by policy — allow credits below to resume immediately.`}</p>
+					) : null}
+				</AlertDescription>
+			</div>
+		</Alert>
+	);
+}
+
+export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactElement {
+	const {
+		machineId,
+		enrollmentId,
+		machineLabel,
+		onOpenOnboardHarness,
+		snapshots,
+		loading,
+		unavailableMessage,
+	} = props;
+	const [selected, setSelected] = useState<AccountHarnessKind | null>(null);
+	const active =
+		snapshots.find((item: MachineHarnessSnapshotView): boolean => item.harness === selected) ??
+		snapshots.find((item: MachineHarnessSnapshotView): boolean =>
+			isPoolExhausted(item.exhaustion),
+		) ??
+		snapshots[0];
+	const mismatched = snapshots.some(
+		(item: MachineHarnessSnapshotView): boolean =>
+			item.machineId !== machineId ||
+			item.enrollmentId !== enrollmentId ||
+			item.profiles.some(
+				(profile: ProfilePoolStatusEntryView): boolean => profile.harness !== item.harness,
+			),
+	);
+	const error =
+		unavailableMessage ??
+		(mismatched ? 'Harness information unavailable for this enrollment.' : null);
+	return (
+		<section
+			aria-label={`Harnesses & accounts on ${machineLabel}`}
+			className="flex min-w-0 flex-col gap-3 border-t border-border-subtle pt-3"
+		>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<h5 className="text-sm font-semibold text-foreground">Harnesses &amp; accounts</h5>
+				{onOpenOnboardHarness ? (
+					<Button
+						type="button"
+						size="xs"
+						variant="secondary"
+						disabled={!props.machineActive || !props.canManagePolicy}
+						onClick={(): void =>
+							onOpenOnboardHarness({
+								machineId,
+								enrollmentId,
+								machineLabel,
+								...(active && !error && !loading ? { initialHarness: active.harness } : {}),
+							})
+						}
+					>
+						Onboard harness
+					</Button>
+				) : null}
+			</div>
+			{error !== null ? (
+				<Alert variant="warning">{error}</Alert>
+			) : loading ? (
+				<div
+					role="status"
+					aria-label="Loading harnesses"
+					aria-busy="true"
+					className="flex flex-col gap-2"
+				>
+					<Skeleton size="sm" />
+					<Skeleton size="sm" />
+				</div>
+			) : !active ? (
+				<p className="text-xs text-muted-foreground">No harnesses configured on this Mac yet.</p>
+			) : (
+				<>
+					<div className="flex flex-wrap gap-2">
+						{snapshots.map(
+							({ harness, exhaustion, profiles }: MachineHarnessSnapshotView): ReactElement => (
+								<Button
+									type="button"
+									key={harness}
+									size="xs"
+									variant={active.harness === harness ? 'secondary' : 'ghost'}
+									data-machine-harness-tab={harness}
+									aria-pressed={active.harness === harness}
+									onClick={(): void => setSelected(harness)}
+								>
+									{HARNESS_DISPLAY_LABELS[harness]}
+									<Badge
+										dot
+										variant={
+											isPoolExhausted(exhaustion)
+												? 'warning'
+												: exhaustion.usableCount > 0
+													? 'positive'
+													: 'neutral'
+										}
+									>
+										{exhaustion.usableCount}/{profiles.length}
+									</Badge>
+								</Button>
+							),
+						)}
+					</div>
+					{isPoolExhausted(active.exhaustion) ? <ExhaustionBanner snapshot={active} /> : null}
+					{active.profiles.length ? (
+						<ul className="flex min-w-0 flex-col gap-2">
+							{active.profiles.map((profile: ProfilePoolStatusEntryView): ReactElement => (
+								<ProfileRow key={profile.profileId} profile={profile} strip={props} />
+							))}
+						</ul>
+					) : (
+						<p className="text-xs text-muted-foreground">
+							No {HARNESS_DISPLAY_LABELS[active.harness]} profiles onboarded on this Mac.
+						</p>
+					)}
+				</>
+			)}
+		</section>
+	);
+}

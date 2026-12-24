@@ -1,0 +1,276 @@
+import { Alert } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
+import { Select } from '@agent-collaboration/switchboard-ui/ui/select';
+import {
+	Sheet,
+	SheetHeader,
+	SheetContent,
+	SheetDescription,
+	SheetTitle,
+} from '@agent-collaboration/switchboard-ui/ui/sheet';
+import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { type ReactNode, type ReactElement, type FormEvent } from 'react';
+
+import {
+	ACCOUNT_HARNESS_KINDS,
+	HARNESS_DISPLAY_LABELS,
+	accountHarnessKindSchema,
+	formatCountdownMs,
+	onboardingMethodSchema,
+	type AccountHarnessKind,
+	type CredentialClassView,
+	type OnboardingCeremonyState,
+	type OnboardingMethod,
+} from './machine-harnesses-schema';
+import type { OpenOnboardHarnessInput } from './machine-harnesses-strip';
+
+export interface OnboardHarnessDrawerProps extends OpenOnboardHarnessInput {
+	readonly open: boolean;
+	readonly onOpenChange: (open: boolean) => void;
+	readonly ceremony: OnboardingCeremonyState;
+	readonly stepUpSlot?: ReactNode;
+	readonly onCopyCode?: (code: string) => void;
+	readonly onBeginCeremony: (input: {
+		machineId: string;
+		enrollmentId: string;
+		harness: AccountHarnessKind;
+		label: string;
+		credentialClass: CredentialClassView['kind'];
+		method: OnboardingMethod;
+	}) => void;
+	readonly onSubmitSecret: (input: { ceremonyId: string; secret: string }) => void;
+	readonly onCancelCeremony: (ceremonyId: string) => void;
+}
+const methodNames = {
+	deviceCode: 'Device code',
+	browserCodePaste: 'Browser code paste',
+	setupToken: 'Setup token',
+	nativeApiKey: 'Native API key',
+	cloudVaultLease: 'Cloud vault lease',
+} satisfies Record<OnboardingMethod, string>;
+
+function BeginOnboarding({
+	machineId,
+	enrollmentId,
+	initialHarness,
+	onBeginCeremony,
+}: OnboardHarnessDrawerProps): ReactElement {
+	const handleBegin = (event: FormEvent<HTMLFormElement>): void => {
+		event.preventDefault();
+		const fields = new FormData(event.currentTarget);
+		const label = fields.get('label');
+		const credentialClass = fields.get('credentialClass');
+		if (
+			typeof label !== 'string' ||
+			!label.trim() ||
+			(credentialClass !== 'personal' && credentialClass !== 'orgCommercial')
+		)
+			return;
+		onBeginCeremony({
+			machineId,
+			enrollmentId,
+			harness: accountHarnessKindSchema.parse(fields.get('harness')),
+			method: onboardingMethodSchema.parse(fields.get('method')),
+			credentialClass,
+			label: label.trim(),
+		});
+	};
+	return (
+		<form className="flex flex-col gap-4 text-sm" onSubmit={handleBegin}>
+			<label className="flex flex-col gap-1.5">
+				Harness
+				<Select name="harness" defaultValue={initialHarness ?? 'codex'}>
+					{ACCOUNT_HARNESS_KINDS.map((harness: AccountHarnessKind): ReactElement => (
+						<option key={harness} value={harness}>
+							{HARNESS_DISPLAY_LABELS[harness]}
+						</option>
+					))}
+				</Select>
+			</label>
+			<label className="flex flex-col gap-1.5">
+				Profile label
+				<Input name="label" required maxLength={128} pattern=".*\S.*" />
+			</label>
+			<label className="flex flex-col gap-1.5">
+				Account ownership
+				<Select name="credentialClass">
+					<option value="personal">Personal</option>
+					<option value="orgCommercial">Org commercial</option>
+				</Select>
+			</label>
+			<label className="flex flex-col gap-1.5">
+				Method
+				<Select name="method">
+					{onboardingMethodSchema.options.map((method: OnboardingMethod): ReactElement => (
+						<option key={method} value={method}>
+							{methodNames[method]}
+						</option>
+					))}
+				</Select>
+			</label>
+			<Button type="submit">Start onboarding</Button>
+		</form>
+	);
+}
+
+function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
+	const { ceremony, machineLabel, onCopyCode, onSubmitSecret, onCancelCeremony } = props;
+	switch (ceremony.kind) {
+		case 'idle':
+		case 'cancelled':
+		case 'failed':
+		case 'expired':
+			return (
+				<>
+					{ceremony.kind === 'failed' || ceremony.kind === 'expired' ? (
+						<Alert variant={ceremony.kind === 'failed' ? 'destructive' : 'warning'}>
+							{ceremony.message}
+						</Alert>
+					) : null}
+					<BeginOnboarding {...props} />
+				</>
+			);
+		case 'requestingChallenge':
+			return (
+				<div role="status" className="flex items-center gap-2">
+					<Spinner />
+					Requesting signed Mac handoff challenge…
+				</div>
+			);
+		case 'awaitingDeviceCode':
+		case 'awaitingSecretInput': {
+			const { expiresInMs, ceremonyId } = ceremony;
+			const expired = expiresInMs !== null && expiresInMs <= 0;
+			const expiry = (
+				<p className="text-xs text-muted-foreground">
+					{expiresInMs === null
+						? 'Expiry time unavailable'
+						: expired
+							? 'Challenge expired'
+							: `Expires in ${formatCountdownMs(expiresInMs)}`}
+				</p>
+			);
+			const cancel = (
+				<Button
+					type="button"
+					variant="secondary"
+					onClick={(): void => onCancelCeremony(ceremonyId)}
+				>
+					Cancel
+				</Button>
+			);
+			if (ceremony.kind === 'awaitingDeviceCode')
+				return (
+					<>
+						<Badge variant="positive">
+							<span className="wrap-anywhere whitespace-normal">
+								Verified machine signing key · {ceremony.kid}
+							</span>
+						</Badge>
+						<div className="flex flex-wrap items-center gap-2">
+							<code className="font-mono text-2xl">{ceremony.userCode}</code>
+							<Button
+								variant="secondary"
+								type="button"
+								size="sm"
+								disabled={!onCopyCode || expired}
+								onClick={(): void => onCopyCode?.(ceremony.userCode)}
+							>
+								Copy code
+							</Button>
+						</div>
+						<a
+							href={ceremony.verificationUri}
+							target="_blank"
+							rel="noopener noreferrer"
+							className="font-mono break-all underline"
+						>
+							{ceremony.verificationUri}
+						</a>
+						{expiry}
+						{cancel}
+					</>
+				);
+			return (
+				<form
+					className="flex flex-col gap-3"
+					key={ceremonyId}
+					onSubmit={(event: FormEvent<HTMLFormElement>): void => {
+						event.preventDefault();
+						const field = event.currentTarget.elements.namedItem('secret');
+						if (!(field instanceof HTMLInputElement)) return;
+						const secret = field.value;
+						field.value = '';
+						if (secret && !expired) onSubmitSecret({ ceremonyId, secret });
+					}}
+				>
+					<Alert variant="info">{`Sealed end-to-end in your browser for ${machineLabel} (${ceremony.kid}) using ${ceremony.algorithm}. Switchboard Central never sees this secret.`}</Alert>
+					{expiry}
+					<label className="flex flex-col gap-1.5">
+						Secret
+						<Input
+							name="secret"
+							type="password"
+							required
+							autoComplete="off"
+							spellCheck={false}
+							disabled={expired}
+						/>
+					</label>
+					<Button type="submit" disabled={expired}>
+						Seal &amp; send to Mac
+					</Button>
+					{cancel}
+				</form>
+			);
+		}
+		case 'sealing':
+		case 'submitting':
+			return (
+				<Alert variant="info" role="status">
+					<Spinner />
+					<span>
+						{ceremony.kind === 'sealing' ? 'Sealing in your browser' : 'Sending the sealed secret'}{' '}
+						for {machineLabel}… Switchboard Central never sees this secret.
+					</span>
+				</Alert>
+			);
+		case 'completed':
+			return (
+				<>
+					<Alert variant="positive">{`"${ceremony.profileLabel}" (${HARNESS_DISPLAY_LABELS[ceremony.harness]}) is ready on ${machineLabel}.`}</Alert>
+					<Button type="button" onClick={(): void => props.onOpenChange(false)}>
+						Done
+					</Button>
+				</>
+			);
+		default:
+			return ceremony satisfies never;
+	}
+}
+
+export function OnboardHarnessDrawer(props: OnboardHarnessDrawerProps): ReactElement {
+	return (
+		<Sheet open={props.open} onOpenChange={props.onOpenChange}>
+			<SheetContent side="right">
+				<SheetHeader>
+					<SheetTitle>Onboard harness on {props.machineLabel}</SheetTitle>
+					<SheetDescription>
+						Mac only. Secrets are sealed end-to-end in your browser for this Mac.
+					</SheetDescription>
+				</SheetHeader>
+				<div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto text-sm wrap-anywhere">
+					{props.stepUpSlot}
+					{props.open ? (
+						<CeremonyStage
+							key={`${props.enrollmentId}:${props.initialHarness ?? 'codex'}`}
+							{...props}
+						/>
+					) : null}
+				</div>
+			</SheetContent>
+		</Sheet>
+	);
+}

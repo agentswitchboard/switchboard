@@ -27,3 +27,5 @@ export {
 	type MachinesPanelProps,
 	type MachinesTopologyRenderContext,
 } from './machines-panel';
+export * from './machine-harnesses-schema';
+export * from './machine-harnesses-strip';

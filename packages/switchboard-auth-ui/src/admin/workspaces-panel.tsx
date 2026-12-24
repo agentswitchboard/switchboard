@@ -1,7 +1,6 @@
 import { useWorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
@@ -14,7 +13,6 @@ import {
 	SheetHeader,
 	SheetTitle,
 } from '@agent-collaboration/switchboard-ui/ui/sheet';
-import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import {
 	Table,
@@ -43,22 +41,23 @@ import {
 	type MachineRevokePickerProps,
 } from '../machines/machine-revoke-picker';
 import { formatShortId } from './format-short-id';
-import { LoadMoreFooter, type LoadMorePaginationProps } from './load-more-pagination';
-import { WorkspaceMembershipCell, WorkspaceViewerRole } from './workspace-membership-cell';
-import type { WorkspaceMembershipStatus } from './workspace-membership-schema';
+import {
+	WorkspaceOverview,
+	TableLoadingRows,
+	tableHeading,
+	type WorkspaceOverviewProps,
+} from './workspace-usage-credits-summary';
+export type { WorkspaceListItem } from './workspace-usage-credits-summary';
+import {
+	WorkspaceExtensionsPanel,
+	type WorkspaceExtensionsPanelProps,
+} from './workspace-extensions-panel';
 import {
 	WorkspacesMachinesSummary,
 	type WorkspacesMachinesSummaryProps,
 } from './workspaces-machines-summary';
 
 export type { LoadMorePaginationProps } from './load-more-pagination';
-
-export interface WorkspaceListItem {
-	readonly id: string;
-	readonly name: string;
-	readonly description: string;
-	readonly status: string;
-}
 
 export interface AuditChangeRow {
 	readonly id: string;
@@ -93,7 +92,8 @@ export interface MachineRevokeControlProps {
 	readonly onSubmit: (enrollmentId: string) => void;
 }
 
-export interface WorkspacesPanelProps {
+export interface WorkspacesPanelProps extends WorkspaceOverviewProps {
+	readonly extensionsBundle?: WorkspaceExtensionsPanelProps | undefined;
 	readonly organizationName?: string;
 	/** Use the phone layout inside a fixed-width preview. */
 	readonly isPhone?: boolean;
@@ -101,9 +101,6 @@ export interface WorkspacesPanelProps {
 	readonly peopleHref?: string;
 	/** The host page (the shell's sub-tab header) already titles it Workspaces: render no `<h1>`. */
 	readonly pageTitleFromHost?: boolean;
-	readonly workspaces: readonly WorkspaceListItem[];
-	/** On-demand pagination for Active Workspaces. Omit when all workspaces are loaded. */
-	readonly workspacesPagination?: LoadMorePaginationProps | undefined;
 	readonly audit: readonly AuditChangeRow[];
 	/**
 	 * The viewer may not read change records (no `organization:readAudit`): the section says so
@@ -135,47 +132,8 @@ export interface WorkspacesPanelProps {
 	readonly machineRevokePicker?: MachineRevokePickerProps;
 	readonly machinesSummary?: WorkspacesMachinesSummaryProps | undefined;
 	readonly onCopyWorkspaceId?: (workspaceId: string) => void;
-	/** Viewer membership keyed by workspace ID; when provided, the role and access columns are shown. */
-	readonly membershipStatus?: Readonly<Record<string, WorkspaceMembershipStatus>>;
-	/** Opens the members sheet for a joined workspace. */
-	readonly onOpenMembers?: (workspaceId: string) => void;
-	/** Org Owner explicit, audited self-join of an unjoined workspace (R6). */
-	readonly onJoinWorkspaceAsOwner?: (workspaceId: string) => void;
-	/** Workspace whose Owner self-join is in flight; its Join button is disabled. */
-	readonly joiningWorkspaceId?: string | null;
 	/** Caller-owned `WorkspaceMembersSheet` rendered by the panel. */
 	readonly membersSheetSlot?: ReactNode;
-}
-
-const WORKSPACE_LOADING_CELLS = ['sm', 'md', 'sm', 'badge'] as const;
-const WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS = ['sm', 'sm', 'badge', 'badge'] as const;
-
-function TableLoadingRows(props: {
-	readonly label: string;
-	readonly cells: readonly ('sm' | 'md' | 'badge')[];
-	readonly secondColumnClass?: string;
-	readonly colSpan?: number;
-}): ReactElement {
-	return (
-		<>
-			{[0, 1].map((row) => (
-				<TableRow
-					key={row}
-					{...(row === 0 ? { 'aria-busy': true, 'aria-label': props.label } : {})}
-				>
-					{props.cells.map((size, index) => (
-						<TableCell
-							key={index}
-							colSpan={props.colSpan}
-							className={index === 1 ? props.secondColumnClass : undefined}
-						>
-							<Skeleton size={size} />
-						</TableCell>
-					))}
-				</TableRow>
-			))}
-		</>
-	);
 }
 
 function fieldLabel(id: string, label: string): ReactElement {
@@ -183,22 +141,6 @@ function fieldLabel(id: string, label: string): ReactElement {
 		<label htmlFor={id} className="text-xs font-medium text-muted-foreground">
 			{label}
 		</label>
-	);
-}
-
-function tableHeading(label: ReactNode): ReactElement {
-	return (
-		<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
-			{label}
-		</div>
-	);
-}
-
-function workspaceStatus(status: string): ReactElement {
-	return (
-		<Badge variant="positive" dot data-workspace-status="">
-			{status}
-		</Badge>
 	);
 }
 
@@ -233,8 +175,6 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 		createSheetOpen: sheetOpen = internalSheetOpen,
 		statusMessage,
 		isPhone,
-		workspaces,
-		workspacesPagination,
 		audit,
 		loading,
 	} = props;
@@ -260,19 +200,12 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	};
 
 	const handleCopy = (workspaceId: string): void => {
-		if (props.copiedWorkspaceId === undefined) {
-			setInternalCopiedId(workspaceId);
-			window.setTimeout(() => {
-				setInternalCopiedId((prev) => (prev === workspaceId ? null : prev));
-			}, 1500);
-		}
+		if (props.copiedWorkspaceId === undefined) setInternalCopiedId(workspaceId);
 		props.onCopyWorkspaceId?.(workspaceId);
 	};
 
 	const auditRestricted = props.auditRestricted === true;
 	const creatingWorkspace = props.creatingWorkspace === true;
-	const showMembership = props.membershipStatus !== undefined;
-	const hasMoreWorkspaces = loading !== true && workspacesPagination?.hasMore === true;
 	const phoneAudit = useWorkbenchTier(isPhone === true ? 'phone' : undefined) === 'phone';
 	const desktopColumnClass = isPhone === true ? 'hidden' : 'hidden sm:table-cell';
 	const mobileAuditMetaClass =
@@ -289,6 +222,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 				type="button"
 				aria-label={`Copy ${workspace ? 'workspace' : 'change record'} ID ${id}`}
 				onClick={(): void => handleCopy(id)}
+				onBlur={(): void => setInternalCopiedId(null)}
 				className={cn(
 					'inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground',
 					placement === 'phone-meta' && 'pl-0 pr-1.5',
@@ -362,119 +296,8 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 
 			{sheetOpen ? null : props.stepUpSlot}
 
-			<Card padding="flush">
-				{tableHeading(
-					<>
-						Active Workspaces ({workspaces.length}
-						{hasMoreWorkspaces ? '+' : null})
-					</>,
-				)}
-				<Table id="workspaces" aria-label="Workspaces">
-					<TableHeader>
-						<TableRow>
-							<TableHead>{showMembership ? 'Workspace' : 'Name'}</TableHead>
-							{showMembership ? (
-								<>
-									<TableHead className={desktopColumnClass}>ID</TableHead>
-									<TableHead aria-label="Your role">
-										{isPhone === true ? (
-											'Role'
-										) : (
-											<>
-												<span className="sm:hidden">Role</span>
-												<span className="hidden sm:inline">Your role</span>
-											</>
-										)}
-									</TableHead>
-									<TableHead className="text-right">Access</TableHead>
-								</>
-							) : (
-								<>
-									<TableHead>Description</TableHead>
-									<TableHead>ID</TableHead>
-									<TableHead>Status</TableHead>
-								</>
-							)}
-						</TableRow>
-					</TableHeader>
-					<TableBody>
-						{loading === true ? (
-							<TableLoadingRows
-								label="Loading workspaces"
-								{...(showMembership ? { secondColumnClass: desktopColumnClass } : {})}
-								cells={
-									showMembership ? WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS : WORKSPACE_LOADING_CELLS
-								}
-							/>
-						) : workspaces.length === 0 ? (
-							<TableRow>
-								<TableCell colSpan={4} tone="muted">
-									{hasMoreWorkspaces ? 'No workspaces on this page.' : 'No active workspaces yet.'}
-								</TableCell>
-							</TableRow>
-						) : (
-							workspaces.map((ws) => (
-								<TableRow key={ws.id} data-workspace-row={ws.id}>
-									<TableCell weight="semibold">
-										<span data-workspace-name="" className="block wrap-anywhere">
-											{ws.name}
-										</span>
-										{showMembership ? (
-											<div className={isPhone === true ? undefined : 'sm:hidden'}>
-												{renderCopyId(ws.id, 'workspace')}
-											</div>
-										) : null}
-										{showMembership && isPhone !== true ? (
-											<div className="mt-1 hidden flex-wrap items-center gap-2 font-normal sm:flex">
-												{workspaceStatus(ws.status)}
-												<span className="text-xs wrap-anywhere text-muted-foreground">
-													{ws.description}
-												</span>
-											</div>
-										) : null}
-									</TableCell>
-									{showMembership ? (
-										<>
-											<TableCell className={desktopColumnClass}>
-												{renderCopyId(ws.id, 'workspace')}
-											</TableCell>
-											<TableCell data-workspace-role="">
-												<WorkspaceViewerRole status={props.membershipStatus?.[ws.id]} />
-											</TableCell>
-											<TableCell className="text-right">
-												<WorkspaceMembershipCell
-													workspaceId={ws.id}
-													workspaceName={ws.name}
-													status={props.membershipStatus?.[ws.id]}
-													joining={props.joiningWorkspaceId === ws.id}
-													onOpenMembers={props.onOpenMembers}
-													onJoinWorkspaceAsOwner={props.onJoinWorkspaceAsOwner}
-												/>
-											</TableCell>
-										</>
-									) : (
-										<>
-											<TableCell tone="muted">{ws.description}</TableCell>
-											<TableCell>{renderCopyId(ws.id, 'workspace')}</TableCell>
-											<TableCell>{workspaceStatus(ws.status)}</TableCell>
-										</>
-									)}
-								</TableRow>
-							))
-						)}
-					</TableBody>
-				</Table>
-				{hasMoreWorkspaces ? (
-					<div className="border-t border-border-subtle px-4 py-3">
-						<LoadMoreFooter
-							pagination={workspacesPagination}
-							idleLabel="Load more workspaces"
-							loadingLabel="Loading more workspaces…"
-							placement="workspaces"
-						/>
-					</div>
-				) : null}
-			</Card>
+			<WorkspaceOverview overview={props} renderCopyId={renderCopyId} />
+			{props.extensionsBundle ? <WorkspaceExtensionsPanel {...props.extensionsBundle} /> : null}
 
 			{props.machinesSummary !== undefined ? (
 				<WorkspacesMachinesSummary {...props.machinesSummary} />

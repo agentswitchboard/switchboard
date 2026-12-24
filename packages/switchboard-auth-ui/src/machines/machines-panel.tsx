@@ -51,9 +51,22 @@ export interface MachinesTopologyRenderContext {
 
 export interface MachinesPanelProps extends Pick<
 	MachineRowProps,
-	'authority' | 'operation' | 'armDelayMs' | 'onCopyId' | 'onToggleWorkspaceAllowance'
+	| 'authority'
+	| 'operation'
+	| 'armDelayMs'
+	| 'onCopyId'
+	| 'onToggleWorkspaceAllowance'
+	| 'harnessesLoading'
+	| 'harnessesUnavailableMessage'
+	| 'policyBusyProfileIds'
+	| 'onSetProfilePolicy'
+	| 'onOpenOnboardHarness'
 > {
 	readonly title?: string;
+	readonly harnessSnapshotsByMachineId?:
+		| Readonly<Record<string, NonNullable<MachineRowProps['harnessSnapshots']>>>
+		| undefined;
+	readonly onboardDrawerSlot?: ReactNode;
 	readonly viewMode?: MachinesViewMode | undefined;
 	readonly onViewModeChange?: ((next: MachinesViewMode) => void) | undefined;
 	readonly renderTopologyMap?: ((context: MachinesTopologyRenderContext) => ReactNode) | undefined;
@@ -313,6 +326,15 @@ function MachineList(props: PanelActions): ReactElement {
 					onRequestRevoke={props.onRequestRevoke}
 					onToggleWorkspaceAllowance={props.onToggleWorkspaceAllowance}
 					onCopyId={props.onCopyId}
+					harnessSnapshots={
+						props.harnessSnapshotsByMachineId?.[machine.machineId] ??
+						(props.harnessesLoading || props.harnessesUnavailableMessage != null ? [] : undefined)
+					}
+					harnessesLoading={props.harnessesLoading}
+					harnessesUnavailableMessage={props.harnessesUnavailableMessage}
+					policyBusyProfileIds={props.policyBusyProfileIds}
+					onSetProfilePolicy={props.onSetProfilePolicy}
+					onOpenOnboardHarness={props.onOpenOnboardHarness}
 				/>
 			);
 			return (
@@ -505,6 +527,7 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 				viewMode={activeViewMode}
 				onRequestRevoke={onRevoke ? requestRevoke : undefined}
 			/>
+			{props.onboardDrawerSlot}
 			{target && onRevoke && view.kind === 'ready' ? (
 				<MachineRevokeDialog
 					target={target}

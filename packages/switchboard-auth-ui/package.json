@@ -50,6 +50,10 @@
 			"types": "./dist/key-lifecycle.d.ts",
 			"import": "./dist/key-lifecycle.js"
 		},
+		"./machine-onboarding": {
+			"types": "./dist/machine-onboarding.d.ts",
+			"import": "./dist/machine-onboarding.js"
+		},
 		"./machines": {
 			"types": "./dist/machines.d.ts",
 			"import": "./dist/machines.js"
