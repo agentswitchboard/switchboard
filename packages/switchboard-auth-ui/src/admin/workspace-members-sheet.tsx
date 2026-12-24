@@ -555,11 +555,16 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 										<TableCell density="compact">
 											<div className="flex min-w-0 flex-col gap-0.5">
 												<span className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
-													<span className="truncate">{member.displayName}</span>
+													<span className="truncate" title={member.displayName}>
+														{member.displayName}
+													</span>
 													{member.isSelf ? <Badge variant="neutral">You</Badge> : null}
 												</span>
 												{member.email !== null ? (
-													<span className="truncate text-xs text-faint-foreground">
+													<span
+														className="truncate text-xs text-faint-foreground"
+														title={member.email}
+													>
 														{member.email}
 													</span>
 												) : null}
