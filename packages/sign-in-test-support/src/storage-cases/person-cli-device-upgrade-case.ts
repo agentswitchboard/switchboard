@@ -45,50 +45,47 @@ export async function seedClientsBeforeDeviceLogin(
 		redirectUris: JSON.stringify([configuration.ownerCliRedirectUri]),
 	};
 	const enrollmentId = ids.nextId();
-	await context
-		.openDatabase()
-		.insert(oauthClient)
-		.values([
-			{ ...fleet, id: ids.nextId(), clientId: configuration.ownerFleetCliClientId },
-			{ ...fleet, id: ids.nextId(), clientId: 'disabled-fleet', disabled: true },
-			{
-				...native,
-				id: ids.nextId(),
-				clientId: configuration.adminPageClientId,
-				name: 'Organization admin page',
-				redirectUris: JSON.stringify([configuration.issuer + '/organization-admin/callback']),
-				scopes: '["fleet:admin"]',
-				grantTypes: '["authorization_code"]',
-			},
-			{
-				id: ids.nextId(),
-				clientId: enrollmentId,
-				createdAt,
-				updatedAt: createdAt,
-				tokenEndpointAuthMethod: 'none',
-				skipConsent: true,
-				redirectUris: '[]',
-				grantTypes: '["refresh_token"]',
-				scopes: '["offline_access"]',
-				metadata: JSON.stringify({
-					kind: 'machineEnrollment',
-					organizationId: ids.nextId(),
-					enrollmentId,
-				}),
-			},
-			{
-				...native,
-				id: ids.nextId(),
-				clientId: 'web-client',
-				name: 'First-party web application',
-				tokenEndpointAuthMethod: 'client_secret_basic',
-				applicationType: 'web',
-				enableEndSession: true,
-				redirectUris: '["https://app.example.invalid/callback"]',
-				scopes: '["web:session"]',
-				grantTypes: '["authorization_code"]',
-			},
-		]);
+	const clients: (typeof oauthClient.$inferInsert)[] = [
+		{ ...fleet, id: ids.nextId(), clientId: configuration.ownerFleetCliClientId },
+		{ ...fleet, id: ids.nextId(), clientId: 'disabled-fleet', disabled: true },
+		{
+			...native,
+			id: ids.nextId(),
+			clientId: configuration.adminPageClientId,
+			name: 'Organization admin page',
+			redirectUris: JSON.stringify([configuration.issuer + '/organization-admin/callback']),
+			scopes: '["fleet:admin"]',
+			grantTypes: '["authorization_code"]',
+		},
+		{
+			id: ids.nextId(),
+			clientId: enrollmentId,
+			createdAt,
+			updatedAt: createdAt,
+			tokenEndpointAuthMethod: 'none',
+			skipConsent: true,
+			redirectUris: '[]',
+			grantTypes: '["refresh_token"]',
+			scopes: '["offline_access"]',
+			metadata: JSON.stringify({
+				kind: 'machineEnrollment',
+				organizationId: ids.nextId(),
+				enrollmentId,
+			}),
+		},
+		{
+			...native,
+			id: ids.nextId(),
+			clientId: 'web-client',
+			name: 'First-party web application',
+			tokenEndpointAuthMethod: 'client_secret_basic',
+			applicationType: 'web',
+			enableEndSession: true,
+			redirectUris: '["https://app.example.invalid/callback"]',
+			scopes: '["web:session"]',
+			grantTypes: '["authorization_code"]',
+		},
+	];
 	// Each near match differs in just one field of the migration predicate.
 	const nearMatches = [
 		{ grantTypes: '["refresh_token","authorization_code"]' },
@@ -98,11 +95,15 @@ export async function seedClientsBeforeDeviceLogin(
 		{ requirePKCE: false },
 		{ skipConsent: false },
 	];
-	const otherClients: (typeof oauthClient.$inferInsert)[] = [];
 	for (const change of nearMatches) {
-		otherClients.push({ ...fleet, ...change, id: ids.nextId(), clientId: ids.nextId() });
+		clients.push({ ...fleet, ...change, id: ids.nextId(), clientId: ids.nextId() });
 	}
-	await context.openDatabase().insert(oauthClient).values(otherClients);
+	// Six fleet profiles in one statement exceed D1's 100-parameter limit.
+	const database = context.openDatabase();
+	await clients.reduce<Promise<void>>(async (previous, client) => {
+		await previous;
+		await database.insert(oauthClient).values(client);
+	}, Promise.resolve());
 	return readDeviceLoginClients(context);
 }
 
