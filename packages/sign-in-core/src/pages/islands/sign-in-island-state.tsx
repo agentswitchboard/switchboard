@@ -145,6 +145,7 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 	}),
 	z.strictObject({
 		kind: z.literal('device-sign-in'),
+		purpose: z.enum(['machine-login', 'enter-code']),
 		signInLocation: sameOriginPathSchema,
 	}),
 	z.strictObject({

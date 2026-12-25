@@ -5,7 +5,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { pageNonceSchema } from '#sign-in-core/contracts/page-nonce';
 import { signInRouteBundleKeys } from '#sign-in-core/contracts/sign-in-route-bundles';
+import { renderDeviceApprovalSignIn } from '#sign-in-core/pages/device-approval-page';
 import { unmountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
 import { signInIslandAttribute } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
@@ -197,6 +199,45 @@ it('mounts the signed-in /device approval island inside CeremonyFrame rather tha
 	expect(document.querySelector('[data-sb-view="device-approval"]')).not.toBeNull();
 });
 
+it.each([
+	{
+		purpose: 'enter-code',
+		userCode: null,
+		title: 'Approve a sign-in',
+		description:
+			'Sign in to Switchboard first and finish every step until you see Approvals. Then open this page again and type the code from your terminal.',
+		label: 'Sign in',
+		href: '/sign-in',
+	},
+	{
+		purpose: 'machine-login',
+		userCode: 'ABCD1234',
+		title: 'Approve a machine login',
+		description: 'Sign in to Switchboard before reviewing or approving this machine.',
+		label: 'Sign in to approve this machine',
+		href: '/sign-in?device=ABCD1234',
+	},
+])(
+	'renders the signed-out device ceremony for $purpose',
+	async ({ userCode, title, description, label, href }) => {
+		const response = renderDeviceApprovalSignIn({
+			userCode,
+			nonce: pageNonceSchema.parse('a'.repeat(32)),
+		});
+		document.open();
+		document.write(await response.text());
+		document.close();
+		mountSignInIslands(document);
+		const selector = '[data-sb-frame="ceremony-frame"] [data-sb-view="device-sign-in"]';
+		await vi.waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
+		const view = document.querySelector(selector);
+		expect(view?.textContent).toContain(title);
+		expect(view?.textContent).toContain(description);
+		expect(view?.querySelector('a')?.textContent).toBe(label);
+		expect(view?.querySelector('a')?.getAttribute('href')).toBe(href);
+	},
+);
+
 it.each<{
 	readonly name: string;
 	readonly state: Record<string, unknown>;
@@ -237,14 +278,6 @@ it.each<{
 			ownerReadyLocation: '/owner-ready',
 		},
 		expectedView: 'factor-refusal',
-	},
-	{
-		name: 'device-sign-in',
-		state: {
-			kind: 'device-sign-in',
-			signInLocation: '/sign-in?device=ABCD1234',
-		},
-		expectedView: 'device-sign-in',
 	},
 	{
 		name: 'organization-people',

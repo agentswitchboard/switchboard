@@ -1,6 +1,25 @@
 // Independent literal expectations from the approved 7aab7380 migration and the
 // unchanged 0000 baseline. They are not derived from the current Drizzle schema.
 export const organizationColumnExpectations = {
+	personCliDeviceCode: [
+		['id', 'TEXT', 1, 1],
+		['deviceCode', 'TEXT', 1, 0],
+		['userCode', 'TEXT', 1, 0],
+		['clientId', 'TEXT', 1, 0],
+		['organizationId', 'TEXT', 1, 0],
+		['resource', 'TEXT', 1, 0],
+		['scope', 'TEXT', 1, 0],
+		['status', 'TEXT', 1, 0],
+		['userId', 'TEXT', 0, 0],
+		['approverSessionId', 'TEXT', 0, 0],
+		['requestIp', 'TEXT', 0, 0],
+		['requestUserAgent', 'TEXT', 0, 0],
+		['expiresAt', 'INTEGER', 1, 0],
+		['lastPolledAt', 'INTEGER', 0, 0],
+		['pollingInterval', 'INTEGER', 1, 0],
+		['createdAt', 'INTEGER', 1, 0],
+		['updatedAt', 'INTEGER', 1, 0],
+	],
 	twoFactor: [
 		['id', 'TEXT', 1, 1],
 		['secret', 'TEXT', 1, 0],
@@ -104,6 +123,7 @@ export const expectedServiceTables = [
 	'organization',
 	'organization_authorization_revisions',
 	'passkey',
+	'personCliDeviceCode',
 	'person_organization_authorization_revisions',
 	'session',
 	'sign_in_audit',

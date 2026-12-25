@@ -13,6 +13,7 @@ const reviewFacts = {
 export const deviceApprovalPageStateSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('enter'),
+		canApproveMachines: z.boolean().optional(),
 		pending: z.array(z.strictObject({ userCode: z.string(), machineLabel: z.string() })).readonly(),
 	}),
 	z.strictObject({ kind: z.literal('approved'), ...reviewFacts }),

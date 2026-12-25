@@ -411,7 +411,12 @@ it('organization admin: the owner bootstrap creates the admin page and fleet CLI
 		await harness.database
 			.update(signInSchema.oauthClient)
 			.set({
-				grantTypes: JSON.stringify(['authorization_code', 'refresh_token', 'client_credentials']),
+				grantTypes: JSON.stringify([
+					'authorization_code',
+					'refresh_token',
+					'urn:ietf:params:oauth:grant-type:device_code',
+					'client_credentials',
+				]),
 			})
 			.where(eq(signInSchema.oauthClient.clientId, 'owner-fleet-cli-local'));
 		const extraGrant = await bootstrap();
@@ -447,7 +452,11 @@ it('organization admin: the owner bootstrap creates the admin page and fleet CLI
 					tokenEndpointAuthMethod: 'none',
 					requirePKCE: true,
 					skipConsent: true,
-					grantTypes: JSON.stringify(['authorization_code', 'refresh_token']),
+					grantTypes: JSON.stringify([
+						'authorization_code',
+						'refresh_token',
+						'urn:ietf:params:oauth:grant-type:device_code',
+					]),
 				},
 			],
 			links: [

@@ -13,7 +13,9 @@ type ConsentNoticeState = Extract<SignInIslandState, { readonly kind: 'consent-n
 type DeviceSignInState = Extract<SignInIslandState, { readonly kind: 'device-sign-in' }>;
 
 export function DeviceSignInRouteView(props: { readonly state: DeviceSignInState }): ReactElement {
-	return <DeviceSignInView signInLocation={props.state.signInLocation} />;
+	return (
+		<DeviceSignInView purpose={props.state.purpose} signInLocation={props.state.signInLocation} />
+	);
 }
 
 interface AuthErrorCopy {

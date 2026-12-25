@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { expectedDeviceCodeAfterUpgrade } from '#sign-in-test-support/storage-cases/device-code-upgrade-case';
 import { createStorageTestHost } from '#sign-in-test-support/storage-cases/dual-storage-test-host';
@@ -111,6 +112,31 @@ function assertApprovedOrganizationSchema(snapshot: SchemaReadback): void {
 	expect(snapshot.entries.find((entry) => entry.name === 'user_lower_email_uidx')?.sql).toBe(
 		'CREATE UNIQUE INDEX `user_lower_email_uidx` ON `user` (lower(`email`))',
 	);
+	const cli = requireTable(snapshot, 'personCliDeviceCode');
+	expect(cli.foreignKeys).toEqual([]);
+	expect(cli.indexes.filter((index) => index.origin === 'c')).toEqual([
+		{
+			name: 'personCliDeviceCode_deviceCode_uidx',
+			columns: ['deviceCode'],
+			unique: 1,
+			origin: 'c',
+			partial: 0,
+		},
+		{
+			name: 'personCliDeviceCode_org_status_expires_idx',
+			columns: ['organizationId', 'status', 'expiresAt'],
+			unique: 0,
+			origin: 'c',
+			partial: 0,
+		},
+		{
+			name: 'personCliDeviceCode_userCode_uidx',
+			columns: ['userCode'],
+			unique: 1,
+			origin: 'c',
+			partial: 0,
+		},
+	]);
 	const device = requireTable(snapshot, 'deviceCode');
 	expect(device.columns.map((column) => column.name)).toEqual([
 		'id',
@@ -178,6 +204,26 @@ it('Wrangler D1 migrations and the Drizzle SQLite migrator install the same appr
 						details: leg === 'd1-workerd' ? 'catalog' : 'metadata',
 					}),
 				);
+				expect(
+					snapshot.entries
+						.filter(
+							(entry) =>
+								entry.type === 'trigger' &&
+								['deviceCode', 'personCliDeviceCode'].includes(entry.table),
+						)
+						.map((entry) => entry.name),
+				).toEqual([
+					'deviceCode_unique_userCode_insert',
+					'deviceCode_unique_userCode_update',
+					'personCliDeviceCode_unique_userCode_insert',
+					'personCliDeviceCode_unique_userCode_update',
+				]);
+				expect(await host.runCommand({ kind: 'device-code-constraints' })).toEqual([
+					true,
+					true,
+					true,
+					true,
+				]);
 				const metadataNames = snapshot.tables
 					.filter((table) => !serviceNames.has(table.name))
 					.map((table) => table.name);
@@ -209,6 +255,54 @@ it.each(['d1-workerd', 'better-sqlite3'] as const)(
 			expect(await host.runCommand({ kind: 'read-device-code-0005' })).toEqual(
 				expectedDeviceCodeAfterUpgrade,
 			);
+		} finally {
+			await host.close();
+		}
+	},
+);
+
+it.each(['d1-workerd', 'better-sqlite3'] as const)(
+	'upgrades only the matching 0007 fleet CLI grants and accepts bootstrap and device start on %s',
+	async (leg): Promise<void> => {
+		const host = await createStorageTestHost(leg, 'before-cli-device-login');
+		try {
+			const clients = z.array(z.looseObject({ clientId: z.string(), grantTypes: z.string() }));
+			const before = clients.parse(await host.runCommand({ kind: 'seed-clients-0007' }));
+			expect(before).toHaveLength(11);
+			expect(before).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						clientId: 'owner-fleet-cli-local',
+						disabled: false,
+						grantTypes: '["authorization_code","refresh_token"]',
+					}),
+					expect.objectContaining({ clientId: 'disabled-fleet', disabled: true }),
+					expect.objectContaining({ clientId: 'admin-page-local' }),
+					expect.objectContaining({ grantTypes: '["refresh_token"]' }),
+					expect.objectContaining({ clientId: 'web-client' }),
+				]),
+			);
+
+			await host.upgrade();
+
+			const after = clients.parse(await host.runCommand({ kind: 'read-clients-0008' }));
+			expect(after).toStrictEqual(
+				before.map((client) =>
+					client.clientId === 'owner-fleet-cli-local' || client.clientId === 'disabled-fleet'
+						? {
+								...client,
+								grantTypes:
+									'["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:device_code"]',
+							}
+						: client,
+				),
+			);
+			expect(await host.runCommand({ kind: 'exercise-upgraded-fleet-client' })).toEqual({
+				bootstrapStatus: 200,
+				complete: true,
+				startStatus: 200,
+				issued: true,
+			});
 		} finally {
 			await host.close();
 		}
