@@ -14,7 +14,10 @@ import {
 import MachinesOnboardingChunk, {
 	verifyAndPrepareOnboardingChallenge,
 } from './machines-onboarding-chunk';
-import { createOrganizationAdminLink } from './organization-admin-calls';
+import {
+	createOrganizationAdminLink,
+	type OrganizationAdminLink,
+} from './organization-admin-calls';
 import {
 	organizationId,
 	firstOperationId,
@@ -24,6 +27,7 @@ import {
 	type ScriptedReply,
 	secondFactorRequired,
 } from './organization-admin-test-harness';
+import { createPersonLinkStore } from './person-link-store';
 import {
 	deriveMachineSigningKid,
 	buildChallengeTranscriptV2,
@@ -369,14 +373,17 @@ async function mountOnboarding(
 	reply: Parameters<typeof scriptedCentral>[0]['reply'],
 	prompt: Awaited<ReturnType<typeof signedDevicePrompt>>,
 	holdReply?: Parameters<typeof scriptedCentral>[0]['holdReply'],
+	readMode: 'direct' | 'checked' = 'direct',
 ): Promise<{
 	central: ReturnType<typeof scriptedCentral>;
-	link: ReturnType<typeof createOrganizationAdminLink>;
+	link: OrganizationAdminLink;
 	dispose: () => Promise<void>;
 }> {
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	const central = scriptedCentral({ reply, ...(holdReply ? { holdReply } : {}) });
-	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	const options = { organizationId, ports: central.ports };
+	const store = readMode === 'checked' ? createPersonLinkStore(options) : undefined;
+	const link = store?.link ?? createOrganizationAdminLink(options);
 	const container = document.body.appendChild(document.createElement('div'));
 	const root = createRoot(container);
 	await act(async () =>
@@ -388,7 +395,7 @@ async function mountOnboarding(
 				initialHarness: 'codex',
 				handoffKey: prompt.handoffKey,
 				link,
-				readLink: link,
+				readLink: store?.checked ?? link,
 				now: simulatedTimeMs,
 				nextId: central.ports.nextId,
 				confirmSecondFactor: async () => true,
@@ -514,6 +521,58 @@ it('coalesces a click and tab returns, then retries a lost check only on request
 		]);
 	} finally {
 		hold.resolve();
+		await dispose();
+	}
+});
+
+it.each([
+	['direct', 'centralFault'],
+	['checked', 'centralFault'],
+	['direct', 'notPermitted'],
+	['checked', 'notPermitted'],
+] as const)('handles a %s status refusal of %s', async (readMode, reason): Promise<void> => {
+	const prompt = await signedDevicePrompt('DEVICE-42');
+	vi.useFakeTimers({
+		now: pendingStatus.expiresAtMs - 60_000,
+		toFake: ['Date', 'setInterval', 'clearInterval'],
+	});
+	let reads = 0;
+	const { central, link, dispose } = await mountOnboarding(
+		({ body }) => {
+			if (body.operation !== 'readStatus') return { kind: 'answer', body: pendingStatus };
+			if (++reads === 1) return { kind: 'refuse', reason: { kind: reason } };
+			return { kind: 'answer', body: { ...pendingStatus, state: 'completed' } };
+		},
+		prompt,
+		undefined,
+		readMode,
+	);
+	try {
+		await click('Start onboarding');
+		await click('Check now');
+		await link.renewLink();
+		if (reason === 'centralFault') {
+			expect(document.body.textContent).toContain('Could not check. Try again.');
+			expect(central.sent.map(({ body }) => body.operation)).toEqual(['begin', 'readStatus']);
+			await click('Check now');
+			expect(document.body.textContent).toContain('"Lab" (Codex) is ready on Studio.');
+			expect(central.sent.map(({ body }) => body.operation)).toEqual([
+				'begin',
+				'readStatus',
+				'readStatus',
+			]);
+		} else {
+			expect(document.body.textContent).toContain(
+				'Could not confirm the onboarding result. Check the Mac before trying again.',
+			);
+			expect(central.sent.map(({ body }) => body.operation)).toEqual([
+				'begin',
+				'readStatus',
+				'cancel',
+			]);
+			expect(central.sent.at(-1)?.body.ceremonyId).toBe(firstOperationId);
+		}
+	} finally {
 		await dispose();
 	}
 });

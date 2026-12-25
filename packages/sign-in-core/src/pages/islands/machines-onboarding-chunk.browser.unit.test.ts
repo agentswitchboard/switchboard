@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { it, expect, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import { harnessAccountsCalls } from '#sign-in-core/person-link/harness-accounts-wire';
 
@@ -37,6 +37,91 @@ const checkNow = (): ReturnType<typeof page.getByRole> =>
 	page.getByRole('button', { name: 'Check now' });
 const closeDrawer = (): Promise<void> =>
 	page.getByRole('button', { name: 'Close', exact: true }).click();
+
+it.each([
+	['pendingChallenge', 'Check now'],
+	['challengeReady', 'I’ve signed in'],
+	['envelopeRelayed', 'Check result'],
+] as const)(
+	'keeps focus on %s through two keyboard checks',
+	async (state, action): Promise<void> => {
+		const { default: MachinesOnboardingChunk } = await import('./machines-onboarding-chunk');
+		const { challenge, handoffKey } = await signedDevicePrompt('DEVICE-42');
+		const { machineId, ceremonyId, expiresAtMs } = challenge;
+		let now = expiresAtMs - 60000;
+		const hold = Promise.withResolvers<void>();
+		const central = scriptedCentral({
+			reply: () => ({
+				kind: 'answer',
+				body: {
+					result: 'status',
+					state,
+					ceremonyId,
+					expiresAtMs,
+					challenge: state === 'challengeReady' ? challenge : null,
+					lastErrorCode: null,
+				},
+			}),
+			holdReply: ({ body }) => (body.operation === 'readStatus' ? hold.promise : undefined),
+		});
+		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+		const container = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(container);
+		try {
+			root.render(
+				createElement(MachinesOnboardingChunk, {
+					machineId,
+					machineLabel: 'Studio',
+					enrollmentId: firstOperationId,
+					initialHarness: 'codex',
+					handoffKey,
+					link,
+					readLink: link,
+					nextId: central.ports.nextId,
+					now: () => now,
+					onClose: vi.fn(),
+					confirmSecondFactor: async () => true,
+					onCompleted: vi.fn(),
+				}),
+			);
+			await startOnboarding('deviceCode');
+			const check = page.getByRole('button', { name: action });
+			await expect.element(check).toBeVisible();
+			const button = check.element();
+			const lostFocus = vi.fn();
+			button.focus();
+			button.addEventListener('blur', lostFocus);
+			await userEvent.keyboard('{Enter}');
+			await expect.element(check).toHaveAttribute('aria-disabled', 'true');
+			await expect.poll((): string => getComputedStyle(button).opacity).toBe('0.45');
+			expect(document.activeElement).toBe(button);
+			await userEvent.keyboard('{Enter}');
+			hold.resolve();
+			await expect.element(page.getByText(/Not ready yet\. Checked at/u)).toBeVisible();
+			await link.renewLink();
+			expect(central.sent.map(({ body }) => body.operation)).toEqual(['begin', 'readStatus']);
+			expect(document.activeElement).toBe(button);
+			now += 1000;
+			await userEvent.keyboard('{Enter}');
+			const time = new Date(now).toLocaleTimeString(undefined, { timeStyle: 'medium' });
+			await expect
+				.element(page.getByText(`Not ready yet. Checked at ${time}.`, { exact: true }))
+				.toBeVisible();
+			expect(central.sent.map(({ body }) => body.operation)).toEqual([
+				'begin',
+				'readStatus',
+				'readStatus',
+			]);
+			expect(document.activeElement).toBe(button);
+			expect(lostFocus).not.toHaveBeenCalled();
+		} finally {
+			hold.resolve();
+			root.unmount();
+			container.remove();
+			link.close();
+		}
+	},
+);
 
 const insecureUri = 'http://sign-in.example/auth';
 const pasteUri = 'https://Sign-In.example:443/auth?state=%2f';
@@ -129,7 +214,8 @@ it.each([
 			let relayed = false;
 			let pendingReads = 0;
 			let relayedReads = 0;
-			const clock = expiresAtMs - 60000;
+			let clock = expiresAtMs - 121000;
+			vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
 			const central = scriptedCentral({
 				reply: ({ call, body }) => {
 					if (call !== 'machineOnboarding') throw new Error('Unexpected call');
@@ -210,7 +296,7 @@ it.each([
 				button.click();
 				returnToPage();
 				await expect.element(page.getByText('Checking…')).toBeVisible();
-				await expect.element(checkNow()).toBeDisabled();
+				await expect.element(checkNow()).toHaveAttribute('aria-disabled', 'true');
 				await expect.poll(() => pendingReads).toBe(1);
 				returnToPage();
 				firstCheck.resolve();
@@ -256,6 +342,22 @@ it.each([
 				await expect.element(signIn).toBeVisible();
 				expect(signIn.element().getAttribute('href')).toBe(authorizationUri);
 			}
+			await expect.element(authorizationUri === null ? input : signIn).toHaveFocus();
+			const cancel = page.getByRole('button', { name: 'Cancel' }).element();
+			cancel.focus();
+			const lostFocus = vi.fn();
+			cancel.addEventListener('blur', lostFocus);
+			await expect.element(page.getByText('Expires in 3m')).toBeVisible();
+			const tick = async (): Promise<void> => {
+				clock += 1000;
+				await vi.advanceTimersByTimeAsync(1000);
+				expect(document.activeElement).toBe(cancel);
+			};
+			await tick();
+			await tick();
+			await tick();
+			await expect.element(page.getByText('Expires in 2m')).toBeVisible();
+			expect(lostFocus).not.toHaveBeenCalled();
 			expect(pendingReads).toBe(2);
 			expect(central.sent[0]?.body).toMatchObject({
 				operation: 'begin',
@@ -314,6 +416,7 @@ it.each([
 			await expect
 				.element(page.getByText('"Build" (Claude Code) is ready on Lab Mac.', { exact: true }))
 				.toBeVisible();
+			await expect.element(page.getByRole('button', { name: 'Done' })).toHaveFocus();
 			expect(onCompleted).toHaveBeenCalledTimes(1);
 			returnToPage();
 			await link.renewLink();
@@ -336,6 +439,7 @@ it.each([
 			container.remove();
 			document.removeEventListener('securitypolicyviolation', recordViolation);
 			errors.mockRestore();
+			vi.useRealTimers();
 		}
 	},
 );
@@ -611,8 +715,10 @@ it.each([
 					await expect.element(page.getByLabelText('Method')).toHaveValue(method);
 					await expect.element(page.getByLabelText('Profile label')).toHaveValue('Build');
 					await page.getByRole('button', { name: 'Start onboarding' }).click();
-					if (action === 'retry') await expect.element(prompt).toBeVisible();
-					else
+					if (action === 'retry') {
+						await expect.element(prompt).toBeVisible();
+						await expect.element(prompt).toHaveFocus();
+					} else
 						await expect
 							.element(
 								page.getByText(
@@ -716,15 +822,16 @@ it.each(['expired device', 'bad signature', 'close preparing'] as const)(
 			);
 			await startOnboarding('deviceCode');
 			if (scenario === 'expired device') {
-				await expect.element(page.getByText('DEVICE-42')).toBeVisible();
+				await expect.element(page.getByText('DEVICE-42', { exact: true })).toBeVisible();
 				now = expiresAtMs + 1;
 				returnToPage();
 				await expect.element(page.getByText('Challenge expired')).toBeVisible();
 				await expect.element(page.getByText(/Not ready yet\. Checked at/u)).toBeVisible();
-				await expect.element(page.getByText('DEVICE-42')).toBeVisible();
+				await expect.element(page.getByText('DEVICE-42', { exact: true })).toBeVisible();
 				expect(reads).toBe(1);
 				await page.getByRole('button', { name: 'I’ve signed in' }).click();
 				await expect.element(page.getByText('"Build" (Codex) is ready on Studio.')).toBeVisible();
+				await expect.element(page.getByRole('button', { name: 'Done' })).toHaveFocus();
 				expect(onCompleted).toHaveBeenCalledTimes(1);
 				expect(central.sent.map(({ body }) => body.operation)).toEqual([
 					'begin',

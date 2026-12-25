@@ -188,11 +188,20 @@ async function readStatus(
 			() => !signal.aborted,
 		);
 		if (result.kind === 'answered') return checkedReply(result.answer, ceremonyId);
-		if (result.kind === 'unavailable') return null;
+		if (
+			result.kind === 'unavailable' ||
+			(result.kind === 'link-refused' && result.reason.kind === 'centralFault')
+		)
+			return null;
 	} catch (error) {
 		if (matchesCall(error, 'machineOnboarding'))
 			return checkedReply(error.outcome.answer, ceremonyId);
-		if (!(error instanceof PersonLinkQueryFailure) || error.detail.kind === 'unavailable')
+		if (!(error instanceof PersonLinkQueryFailure)) return null;
+		const { detail } = error;
+		if (
+			detail.kind === 'unavailable' ||
+			(detail.kind === 'link-refused' && detail.reason.kind === 'centralFault')
+		)
 			return null;
 	}
 	return { result: 'error', state: failure(unknownOutcome) };

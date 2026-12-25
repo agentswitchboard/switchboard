@@ -159,6 +159,38 @@ function checkFeedback(check: OnboardingCheck): string | null {
 	}
 }
 
+function focusOnArrival(node: HTMLElement | null): void {
+	node?.focus();
+}
+
+function stepAnnouncement({ ceremony, machineLabel }: OnboardHarnessDrawerProps): string {
+	switch (ceremony.kind) {
+		case 'preparingPrompt':
+			return 'Your Mac is preparing the sign-in.';
+		case 'awaitingDeviceCode':
+			return `Verified signing key for ${machineLabel}. Open the link and enter the code ${ceremony.userCode}. When you have signed in, come back to this page.`;
+		case 'awaitingSecretInput':
+			return {
+				browserCodePaste: 'Open the sign-in page, then paste the code it gives you.',
+				setupToken: 'Enter the setup token.',
+				nativeApiKey: 'Enter the API key.',
+			}[ceremony.method];
+		case 'awaitingResult':
+			return 'Sent to your Mac. It is checking the sign-in.';
+		case 'idle':
+		case 'requestingChallenge':
+		case 'sealing':
+		case 'submitting':
+		case 'completed':
+		case 'expired':
+		case 'cancelled':
+		case 'failed':
+			return '';
+		default:
+			return ceremony satisfies never;
+	}
+}
+
 function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 	const { ceremony, machineLabel, onCopyCode, onSubmitSecret, onCancelCeremony } = props;
 	switch (ceremony.kind) {
@@ -220,7 +252,7 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 							</p>
 						) : (
 							<>
-								<Alert variant="positive">
+								<Alert variant="positive" role="none">
 									<span className="wrap-anywhere whitespace-normal">
 										Verified signing key for {machineLabel}.
 									</span>
@@ -250,11 +282,12 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 							</>
 						)}
 						{ceremony.kind !== 'awaitingResult' ? expiry : null}
-						<p role="status" className="text-sm">
+						<p role="status" className="min-h-5 text-sm">
 							{checkFeedback(ceremony.check)}
 						</p>
 						<Button
 							type="button"
+							focusableWhenDisabled
 							disabled={ceremony.check.kind === 'checking'}
 							onClick={(): void => props.onCheckStatus(ceremonyId)}
 						>
@@ -286,6 +319,7 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 						<>
 							<p>Sign in on the page below, then paste the code it gives you.</p>
 							<a
+								ref={focusOnArrival}
 								className={cn(buttonVariants({ variant: 'secondary' }))}
 								href={ceremony.authorizationUri}
 								target="_blank"
@@ -309,6 +343,7 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 					<label className="flex flex-col gap-1.5">
 						{secretLabels[ceremony.method]}
 						<Input
+							ref={ceremony.method === 'browserCodePaste' ? undefined : focusOnArrival}
 							name="secret"
 							type="password"
 							required
@@ -339,7 +374,11 @@ function CeremonyStage(props: OnboardHarnessDrawerProps): ReactElement {
 			return (
 				<>
 					<Alert variant="positive">{`"${ceremony.profileLabel}" (${HARNESS_DISPLAY_LABELS[ceremony.harness]}) is ready on ${machineLabel}.`}</Alert>
-					<Button type="button" onClick={(): void => props.onOpenChange(false)}>
+					<Button
+						ref={focusOnArrival}
+						type="button"
+						onClick={(): void => props.onOpenChange(false)}
+					>
 						Done
 					</Button>
 				</>
@@ -361,6 +400,9 @@ export function OnboardHarnessDrawer(props: OnboardHarnessDrawerProps): ReactEle
 				</SheetHeader>
 				<div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto text-sm wrap-anywhere">
 					{props.stepUpSlot}
+					<p role="status" className="sr-only">
+						{stepAnnouncement(props)}
+					</p>
 					{props.open ? (
 						<CeremonyStage
 							key={`${props.enrollmentId}:${props.initialHarness ?? 'codex'}`}
