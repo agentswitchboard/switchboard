@@ -170,7 +170,7 @@ export function DeviceSignInView(props: DeviceSignInViewProps): ReactElement {
 					description={
 						machineLogin
 							? 'Sign in to Switchboard before reviewing or approving this machine.'
-							: 'Sign in to Switchboard first. Then open this page again and type the code from your terminal.'
+							: 'Sign in to Switchboard first and finish every step until you see Approvals. Then open this page again and type the code from your terminal.'
 					}
 				/>
 				<div className="mt-7 flex flex-col">

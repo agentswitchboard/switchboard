@@ -452,7 +452,9 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 			<div className="flex flex-col gap-0.5">
 				<h1 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h1>
 				<p className="text-xs text-muted-foreground">
-					{props.canApproveMachines ? (
+					{props.showManualCodeEntry ? (
+						'Enter the code shown in your terminal or on your machine.'
+					) : props.canApproveMachines ? (
 						<>Machine login requests in {props.organizationName}.</>
 					) : (
 						'Enter the code from your terminal to review a CLI sign-in.'
@@ -463,7 +465,7 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 			{props.canApproveMachines &&
 				(props.pendingLogins.length > 0 ? (
 					<PendingMachineLoginsCard pendingLogins={props.pendingLogins} deviceHref={deviceHref} />
-				) : (
+				) : props.showManualCodeEntry ? null : (
 					<Card padding="md">
 						<div className="flex items-start gap-3">
 							<span className="grid size-9 shrink-0 place-items-center rounded-lg border border-positive-border bg-positive-tint text-positive">

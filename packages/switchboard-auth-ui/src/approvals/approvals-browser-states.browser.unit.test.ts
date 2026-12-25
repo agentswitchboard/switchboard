@@ -557,6 +557,9 @@ describe('/approvals machine logins versus /device code entry in real Chromium',
 		);
 
 		await expect.element(page.getByRole('heading', { name: 'No pending approvals' })).toBeVisible();
+		await expect
+			.element(page.getByText('Machine login requests in Example Org.', { exact: true }))
+			.toBeVisible();
 		expect(container.querySelector('input[name="user_code"]')).toBeNull();
 		expect(container.textContent).not.toContain('Code shown on your machine');
 		await expect

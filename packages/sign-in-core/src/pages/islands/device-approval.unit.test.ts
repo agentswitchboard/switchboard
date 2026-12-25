@@ -162,14 +162,31 @@ async function render(state: DeviceApprovalPageState, mode: DeviceApprovalMode):
 	});
 }
 
-/** Lets the island's chained replies run, one act-wrapped microtask turn at a time. */
-async function until(description: string, condition: () => boolean, turns = 200): Promise<void> {
-	if (condition()) return;
-	if (turns === 0) throw new Error(`Never happened: ${description}`);
+/** Lets the modules the island loads on demand finish loading. */
+async function settleDynamicImports(): Promise<void> {
+	await React.act(async (): Promise<void> => {
+		await vi.dynamicImportSettled();
+	});
+}
+
+/** Runs one act-wrapped microtask turn at a time; true once the condition holds. */
+async function holdsWithinTurns(condition: () => boolean, turns = 200): Promise<boolean> {
+	if (condition()) return true;
+	if (turns === 0) return false;
 	await React.act(async (): Promise<void> => {
 		await Promise.resolve();
 	});
-	await until(description, condition, turns - 1);
+	return holdsWithinTurns(condition, turns - 1);
+}
+
+/** Lets the island's imports settle and its chained replies run; settles a later import once more. */
+async function until(description: string, condition: () => boolean): Promise<void> {
+	if (condition()) return;
+	await settleDynamicImports();
+	if (await holdsWithinTurns(condition)) return;
+	await settleDynamicImports();
+	if (await holdsWithinTurns(condition)) return;
+	throw new Error(`Never happened: ${description}`);
 }
 
 function button(id: string): HTMLButtonElement {
@@ -722,3 +739,59 @@ it.each([
 		expect(calls).toHaveLength(afterStepUp ? 3 : 2);
 	},
 );
+
+function alreadyDecided(status: 403 | 409): Response {
+	return Response.json(
+		{ error: 'already_decided', reason: { kind: 'alreadyDecided' } },
+		{ status },
+	);
+}
+
+it.each([
+	{ name: 'a 409 on lookup', action: null, replies: [alreadyDecided(409)] },
+	{
+		name: 'a 409 on approve',
+		action: 'cli-device-approve',
+		replies: [Response.json(cliReview), alreadyDecided(409)],
+	},
+	{
+		name: 'a 409 on deny',
+		action: 'cli-device-deny',
+		replies: [Response.json(cliReview), alreadyDecided(409)],
+	},
+	{
+		name: 'a refused approval',
+		action: 'cli-device-approve',
+		replies: [Response.json(cliReview), alreadyDecided(403)],
+	},
+])('says the code was already used after $name', async ({ action, replies }) => {
+	const calls = await enterCliCode(replies);
+	if (action !== null) {
+		await React.act(async () => {
+			button(action).click();
+		});
+	}
+	expect(calls).toHaveLength(action === null ? 1 : 2);
+	expect(pageText()).toContain('This code was already used');
+	expect(pageText()).toContain(
+		'It was approved or denied before. If your terminal is still waiting, run the command again for a new code.',
+	);
+	expect(pageText()).not.toContain("This code can't be used");
+	const retry = Array.from(document.querySelectorAll('button')).find(
+		(candidate) => candidate.textContent === 'Enter a different code',
+	);
+	if (!retry) throw new Error('Missing code entry action');
+	await React.act(async () => {
+		retry.click();
+	});
+	expect(document.querySelector<HTMLInputElement>('#device-code-entry')?.value).toBe('');
+});
+
+it('keeps the unusable-code words for an expired or unknown code', async () => {
+	await enterCliCode([
+		Response.json({ error: 'expired_token', reason: { kind: 'expired' } }, { status: 400 }),
+	]);
+	expect(pageText()).toContain("This code can't be used");
+	expect(pageText()).toContain('Check the code or start sign-in again.');
+	expect(pageText()).not.toContain('This code was already used');
+});

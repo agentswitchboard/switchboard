@@ -5,6 +5,7 @@ import { afterEach, it, expect, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 import {
+	ApprovalsHomeView,
 	CliDeviceLoginApprovalCard,
 	CliDeviceWrongOrganizationCard,
 	CliDeviceApprovedCard,
@@ -96,3 +97,41 @@ it('offers only a permitted organization switch and confirms the approved organi
 	await expect.element(page.getByText('CLI sign-in approved')).toBeVisible();
 	await expect.element(page.getByText('Research · ABCD-EFGH')).toBeVisible();
 });
+it.each([
+	{ name: 'no pending login', canApproveMachines: true, pendingLogins: [] },
+	{ name: 'no machine approval permission', canApproveMachines: false, pendingLogins: [] },
+	{
+		name: 'one pending login',
+		canApproveMachines: true,
+		pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'Laptop' }],
+	},
+])(
+	'asks for the code without looking finished with $name',
+	async ({ canApproveMachines, pendingLogins }) => {
+		render(
+			createElement(ApprovalsHomeView, {
+				organizationName: 'Research',
+				canApproveMachines,
+				pendingLogins,
+				showManualCodeEntry: true,
+				codeEntryLabel: 'Code shown in your terminal or machine',
+			}),
+		);
+		const codeField = page.getByRole('textbox', { name: 'Code shown in your terminal or machine' });
+		await expect.element(codeField).toBeVisible();
+		await expect
+			.element(page.getByText('Enter the code shown in your terminal or on your machine.'))
+			.toBeVisible();
+		await expect.element(page.getByText('No pending approvals')).not.toBeInTheDocument();
+		await expect.element(page.getByText('Machine login requests in')).not.toBeInTheDocument();
+		const pendingTable = page.getByRole('table', { name: 'Pending logins' });
+		if (pendingLogins.length === 0) {
+			await expect.element(pendingTable).not.toBeInTheDocument();
+			return;
+		}
+		await expect.element(pendingTable).toBeVisible();
+		expect(pendingTable.element().getBoundingClientRect().bottom).toBeLessThan(
+			codeField.element().getBoundingClientRect().top,
+		);
+	},
+);

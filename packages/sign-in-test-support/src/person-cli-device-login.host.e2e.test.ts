@@ -366,7 +366,7 @@ it('tells a signed-out visitor to reopen /device and enter the terminal code in 
 				await page.getByRole('heading', { name: 'Approve a sign-in', exact: true }).waitFor();
 				await page
 					.getByText(
-						'Sign in to Switchboard first. Then open this page again and type the code from your terminal.',
+						'Sign in to Switchboard first and finish every step until you see Approvals. Then open this page again and type the code from your terminal.',
 						{ exact: true },
 					)
 					.waitFor();

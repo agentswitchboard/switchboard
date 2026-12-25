@@ -29,7 +29,7 @@ type EntryView =
 	| { kind: 'step-up'; review: Review; attempt: number }
 	| { kind: 'approved'; userCode: string; organizationName: string }
 	| { kind: 'denied' }
-	| { kind: 'expired' | 'unavailable' | 'not-member' | 'organization-changed' };
+	| { kind: 'expired' | 'already-decided' | 'unavailable' | 'not-member' | 'organization-changed' };
 
 async function post(path: string, body: Record<string, string>): Promise<Response> {
 	return fetch('/api/auth/' + path, {
@@ -100,16 +100,20 @@ export function ManualDeviceEntry(props: {
 							setView({ kind: 'organization-changed' });
 							return;
 						case 'expired':
-						case 'alreadyDecided':
 							setView({ kind: 'expired' });
+							return;
+						case 'alreadyDecided':
+							setView({ kind: 'already-decided' });
 							return;
 					}
 				}
 			}
+			if (response.status === 409) {
+				setView({ kind: 'already-decided' });
+				return;
+			}
 			if (response.status !== 200) {
-				setView({
-					kind: response.status === 400 || response.status === 409 ? 'expired' : 'unavailable',
-				});
+				setView({ kind: response.status === 400 ? 'expired' : 'unavailable' });
 				return;
 			}
 			if (action === 'lookup') {
@@ -236,6 +240,17 @@ export function ManualDeviceEntry(props: {
 							: 'Your active organization changed. Enter the code again to switch and review.'
 					}
 					tone={view.kind === 'not-member' ? 'destructive' : 'info'}
+					actionLabel="Enter a different code"
+					onAction={enter}
+				/>
+			);
+		case 'already-decided':
+			return (
+				<DeviceDecisionMessageCard
+					state="already-decided"
+					title="This code was already used"
+					message="It was approved or denied before. If your terminal is still waiting, run the command again for a new code."
+					tone="info"
 					actionLabel="Enter a different code"
 					onAction={enter}
 				/>
