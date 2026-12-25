@@ -319,6 +319,12 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 	expect(
 		routes.filter((route) => route.path === cookieOnlySignOutPath && route.method === 'POST'),
 	).toHaveLength(1);
+	const cookieOnlyCliDeviceMethods = new Map([
+		['/api/auth/cli-device/lookup', 'POST'],
+		['/api/auth/cli-device/approve', 'POST'],
+		['/api/auth/cli-device/deny', 'POST'],
+	]);
+	const cliDeviceRefusalBody = z.strictObject({ error: z.literal('access_denied') });
 	const cookieSnapshot = harness.cookie();
 	const cookieOwner = await readCurrentBrowserSession({
 		cookie: cookieSnapshot,
@@ -335,7 +341,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 		['/api/auth/organization/people-list', 'GET'],
 		['/api/auth/organization/people', 'GET'],
 	]);
-	for (const [path, method] of organizationReadMethods)
+	for (const [path, method] of [...organizationReadMethods, ...cookieOnlyCliDeviceMethods])
 		expect(routes.filter((route) => route.path === path && route.method === method)).toHaveLength(
 			1,
 		);
@@ -427,6 +433,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 					// Only these exact method/path pairs are public; all other inventory rows keep 404.
 					const organizationRead = organizationReadMethods.get(route.path) === route.method;
 					const cookieOnlySignOut = route.path === cookieOnlySignOutPath && route.method === 'POST';
+					const cookieOnlyCliDevice = cookieOnlyCliDeviceMethods.get(route.path) === route.method;
 					const authErrorPage = route.path === '/api/auth/error' && route.method === 'GET';
 					let requestPath = route.path;
 					let requestBody: Readonly<Record<string, unknown>> = {
@@ -470,6 +477,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 						expectedStatus = 403;
 						expectedBody = { error: 'not-allowed' };
 					}
+					if (cookieOnlyCliDevice) expectedStatus = 403;
 					if (authErrorPage) {
 						expectedStatus = 200;
 						expectedBody = '';
@@ -497,6 +505,10 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 								? await response.text()
 								: await response.json();
 					expectNoIssuedCredentials(body);
+					if (cookieOnlyCliDevice) {
+						expect(response.headers.getSetCookie()).toEqual([]);
+						expect(response.headers.get('cache-control')).toBe('no-store');
+					}
 					if (organizationRead || cookieOnlySignOut) {
 						expect(body).toEqual(expectedBody);
 						if (cookieOnlySignOut) expect(response.headers.getSetCookie()).toEqual([]);
@@ -515,11 +527,12 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 						identity: token === agent ? 'E10' : 'no-sid',
 						status: response.status,
 						expectedStatus,
-						exactRefusal:
-							route.method === 'HEAD' ||
-							(organizationRead || cookieOnlySignOut || authErrorPage
-								? response.status === expectedStatus
-								: z.strictObject({ error: z.literal('not-found') }).safeParse(body).success),
+						exactRefusal: cookieOnlyCliDevice
+							? response.status === expectedStatus && cliDeviceRefusalBody.safeParse(body).success
+							: route.method === 'HEAD' ||
+								(organizationRead || cookieOnlySignOut || authErrorPage
+									? response.status === expectedStatus
+									: z.strictObject({ error: z.literal('not-found') }).safeParse(body).success),
 					};
 				}),
 			),
