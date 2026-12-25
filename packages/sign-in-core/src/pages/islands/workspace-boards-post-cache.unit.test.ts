@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { notifyManager, defaultScheduler } from '@tanstack/react-query';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -93,6 +94,7 @@ describe('selected thread', () => {
 	afterEach(async () => {
 		await act(async () => root.unmount());
 		document.body.replaceChildren();
+		notifyManager.setScheduler(defaultScheduler);
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 	});
@@ -114,6 +116,7 @@ describe('selected thread', () => {
 		return mountWithPorts(central.ports);
 	}
 	async function mountWithPorts(ports: PersonLinkCallPorts): Promise<() => Promise<void>> {
+		notifyManager.setScheduler(queueMicrotask);
 		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 		root = createRoot(document.body.appendChild(document.createElement('div')));
 		const renderBoards = async (): Promise<void> => {

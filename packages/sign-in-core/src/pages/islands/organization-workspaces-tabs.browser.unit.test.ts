@@ -302,10 +302,9 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await expect
 			.element(page.getByRole('tab', { name: 'Manage' }))
 			.toHaveAttribute('aria-selected', 'false');
-		expect(central.sent.map((frame) => frame.request.call)).toEqual([
-			'listWorkspaceThreads',
-			'fetchPersonInbox',
-		]);
+		await expect
+			.poll(() => central.sent.map((frame) => frame.request.call))
+			.toEqual(['listWorkspaceThreads', 'fetchPersonInbox']);
 		// Manage is mounted (hidden) from the start, so its listing and `#status` load under Boards.
 		expect(document.querySelectorAll('#status')).toHaveLength(1);
 		expect(document.querySelector('[data-sb-view="workspaces"]')?.checkVisibility()).toBe(false);
@@ -331,10 +330,9 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await userEvent.click(page.getByRole('tab', { name: 'Boards & Inbox' }));
 
 		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
-		expect(central.sent.map((frame) => frame.request.call)).toEqual([
-			'listWorkspaceThreads',
-			'fetchPersonInbox',
-		]);
+		await expect
+			.poll(() => central.sent.map((frame) => frame.request.call))
+			.toEqual(['listWorkspaceThreads', 'fetchPersonInbox']);
 		// Manage stays mounted (hidden), so its status and sheets keep their state.
 		expect(document.querySelectorAll('#status')).toHaveLength(1);
 		const manage = document.querySelector('[data-sb-view="workspaces"]');
