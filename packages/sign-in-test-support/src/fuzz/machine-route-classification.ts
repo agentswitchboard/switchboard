@@ -32,7 +32,7 @@ export const machineRouteGroups: readonly ReachableRouteGroup[] = [
 		requestParts: ['form', 'json'],
 		documentedAnswers: [200, 400, 401, 403, 415, 429],
 		disclosure:
-			'A successful Router client request receives only its new device code, user code and verification metadata.',
+			'A device start returns the requesting client’s code pair and verification metadata. Only machine enrollment may include a complete verification URI.',
 		permittedRefusalEffects: ['none'],
 		evidence:
 			'machine-login-plugin.ts; machine-device-response.ts; machine-device-login.host.e2e.test.ts',
@@ -48,6 +48,21 @@ export const machineRouteGroups: readonly ReachableRouteGroup[] = [
 		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
 		evidence:
 			'machine-login-plugin.ts; machine-login-provider-context.ts; machine-device-response.ts',
+	},
+	{
+		method: 'POST',
+		paths: [
+			'/api/auth/cli-device/lookup',
+			'/api/auth/cli-device/approve',
+			'/api/auth/cli-device/deny',
+		],
+		exposure: ['member', 'owner'],
+		requestParts: ['json'],
+		documentedAnswers: [200, 400, 401, 403, 409, 429],
+		disclosure:
+			'An authenticated manual code lookup returns review details to a member in the active organization, a switch prompt, or a machine code. Decisions return only their confirmation.',
+		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
+		evidence: 'person-cli-device-decisions.ts and person-cli-device-login.host.e2e.test.ts',
 	},
 	{
 		method: 'POST',

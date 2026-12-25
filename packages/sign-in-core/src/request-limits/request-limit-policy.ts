@@ -132,12 +132,15 @@ export function classifySignInRequest(
 	)
 		return 'second-factor-code';
 	if (
+		pathname === '/api/auth/cli-device/lookup' ||
 		pathname === '/device' ||
 		pathname === '/api/auth/device' ||
 		pathname === '/api/auth/device/verify'
 	)
 		return 'device-code-entry';
 	if (
+		pathname === '/api/auth/cli-device/approve' ||
+		pathname === '/api/auth/cli-device/deny' ||
 		pathname === '/api/auth/device/approve' ||
 		pathname === '/api/auth/device/deny' ||
 		pathname === '/api/auth/machine-login/approve' ||

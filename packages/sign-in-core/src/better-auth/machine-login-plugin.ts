@@ -4,6 +4,8 @@ import {
 	extendOAuthProvider,
 	getOAuthProviderApi,
 	type OAuthProviderExtension,
+	type OAuthExtensionGrantHandlerInput,
+	type OAuthTokenResponse,
 } from '@better-auth/oauth-provider';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import {
@@ -92,58 +94,6 @@ export function createMachineLoginPlugin(login: MachineLoginProviderProps): Bett
 			device_authorization_endpoint: `${ctx.context.baseURL}/device/code`,
 		}),
 		claims: { accessToken: (input) => contributeMachineTokenClaims(login, input) },
-		grants: {
-			[DEVICE_CODE_GRANT_TYPE]: async ({ ctx, provider }) => {
-				const body = z.object({ device_code: z.string(), client_id: z.string() }).parse(ctx.body);
-				const calling = await provider.authenticateClient({ requireCredentials: false });
-				if (
-					calling.clientId !== login.configuration.routerClientId ||
-					body.client_id !== calling.clientId
-				)
-					throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
-				const redeemed = await redeemDeviceCode({
-					ctx,
-					deviceCode: body.device_code,
-					authorizeRedemption: (record) => {
-						const code = machineDeviceRecordSchema.parse(record);
-						if (code.clientId !== calling.clientId)
-							throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-						return {
-							ownershipWhere: { field: 'clientId', value: calling.clientId },
-							context: code,
-						};
-					},
-					prepareRedemption: (_record, code) => {
-						if (code.expiresAt.getTime() <= login.platform.clock.now())
-							throw new APIError('BAD_REQUEST', { error: 'expired_token' });
-						if (code.enrollmentId === undefined || code.enrollmentId === null)
-							throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-						return { organizationId: code.organizationId, enrollmentId: code.enrollmentId };
-					},
-				});
-				const reference = redeemed.redemptionContext;
-				await createMachineEnrollmentClient({
-					...login,
-					...reference,
-					ids: login.platform.ids,
-					clock: login.platform.clock,
-					machineAudience: login.configuration.machineAudience,
-				});
-				const client = await provider.getClient(reference.enrollmentId);
-				if (client === null || client.disabled)
-					throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
-				return provider.issueTokens({
-					client,
-					user: redeemed.user,
-					scopes: ['offline_access'],
-					resources: [login.configuration.machineAudience],
-					referenceId: `${reference.organizationId}:${reference.enrollmentId}`,
-					tokenResponse: {
-						machine_client_id: reference.enrollmentId,
-					},
-				});
-			},
-		},
 	};
 	return {
 		...native,
@@ -191,4 +141,58 @@ export function createMachineLoginPlugin(login: MachineLoginProviderProps): Bett
 			],
 		},
 	};
+}
+
+export async function redeemMachineDeviceGrant(
+	login: MachineLoginProviderProps,
+	{ ctx, provider }: OAuthExtensionGrantHandlerInput,
+): Promise<OAuthTokenResponse> {
+	const body = z.object({ device_code: z.string(), client_id: z.string() }).parse(ctx.body);
+	const calling = await provider.authenticateClient({ requireCredentials: false });
+	if (
+		calling.clientId !== login.configuration.routerClientId ||
+		body.client_id !== calling.clientId
+	)
+		throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
+	const redeemed = await redeemDeviceCode({
+		ctx,
+		deviceCode: body.device_code,
+		authorizeRedemption: (record) => {
+			const code = machineDeviceRecordSchema.parse(record);
+			if (code.clientId !== calling.clientId)
+				throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
+			return {
+				ownershipWhere: { field: 'clientId', value: calling.clientId },
+				context: code,
+			};
+		},
+		prepareRedemption: (_record, code) => {
+			if (code.expiresAt.getTime() <= login.platform.clock.now())
+				throw new APIError('BAD_REQUEST', { error: 'expired_token' });
+			if (code.enrollmentId === undefined || code.enrollmentId === null)
+				throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
+			return { organizationId: code.organizationId, enrollmentId: code.enrollmentId };
+		},
+	});
+	const reference = redeemed.redemptionContext;
+	await createMachineEnrollmentClient({
+		...login,
+		...reference,
+		ids: login.platform.ids,
+		clock: login.platform.clock,
+		machineAudience: login.configuration.machineAudience,
+	});
+	const client = await provider.getClient(reference.enrollmentId);
+	if (client === null || client.disabled)
+		throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
+	return provider.issueTokens({
+		client,
+		user: redeemed.user,
+		scopes: ['offline_access'],
+		resources: [login.configuration.machineAudience],
+		referenceId: `${reference.organizationId}:${reference.enrollmentId}`,
+		tokenResponse: {
+			machine_client_id: reference.enrollmentId,
+		},
+	});
 }

@@ -154,25 +154,31 @@ export function FactorRefusalView(props: FactorRefusalViewProps): ReactElement {
 
 export interface DeviceSignInViewProps {
 	readonly isPhone?: boolean;
+	readonly purpose: 'machine-login' | 'enter-code';
 	readonly signInLocation: string;
 }
 
 export function DeviceSignInView(props: DeviceSignInViewProps): ReactElement {
 	const isPhone = props.isPhone === true;
+	const machineLogin = props.purpose === 'machine-login';
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="device-sign-in" className="flex flex-1 flex-col">
 				<CeremonyHeader
 					icon={<ShieldCheckIcon className="size-5" aria-hidden="true" />}
-					title="Approve a machine login"
-					description="Sign in to Switchboard before reviewing or approving this machine."
+					title={machineLogin ? 'Approve a machine login' : 'Approve a sign-in'}
+					description={
+						machineLogin
+							? 'Sign in to Switchboard before reviewing or approving this machine.'
+							: 'Sign in to Switchboard first. Then open this page again and type the code from your terminal.'
+					}
 				/>
 				<div className="mt-7 flex flex-col">
 					<a
 						href={props.signInLocation}
 						className={buttonVariants({ size: isPhone ? 'xl' : 'lg' })}
 					>
-						Sign in to approve this machine
+						{machineLogin ? 'Sign in to approve this machine' : 'Sign in'}
 					</a>
 				</div>
 			</div>
