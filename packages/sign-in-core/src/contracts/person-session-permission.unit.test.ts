@@ -26,6 +26,7 @@ describe('K5 names the permission checked for this request', () => {
 		'machine:setTokenLifetime',
 		'organization:view',
 		'organization:readAudit',
+		'organization:repairWork',
 		'approval:decide',
 	])('carries the checked permission %s', (permission) => {
 		// Arrange / Act

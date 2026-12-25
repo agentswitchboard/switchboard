@@ -43,13 +43,14 @@ useControlledSignInClock();
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 const adminAudience = 'https://central.example.invalid/admin';
 // PD 2530c3a3's route permissions, Sign-in D8's approval grant and M2b's org-wide workspace
-// governance grants, sorted.
+// governance grants, plus Sign-in D13's engine repair grant, sorted.
 const ownerPermissions = [
 	'approval:decide',
 	'machine:enroll',
 	'machine:revoke',
 	'machine:setTokenLifetime',
 	'organization:readAudit',
+	'organization:repairWork',
 	'organization:view',
 	'workspace:create',
 	'workspace:discover',
@@ -299,19 +300,22 @@ it('person-fleet token: a member holds no Fleet permissions', async () => {
 	}
 });
 
-it.each(['no-proof', 'old-policy', 'removed-pair', 'stopped-organization'] as const)(
+it.each(['no-proof', 'old-policy', 'pre-D13', 'removed-pair', 'stopped-organization'] as const)(
 	'person-fleet token: refused with no credential: %s',
 	async (mode) => {
 		// Arrange: each mode removes one authority the snapshot requires.
 		const { harness, ownerId, organizationId, ownerCookie, clientId } = await setup();
 		try {
-			if (mode === 'old-policy')
+			const policyMismatch = mode === 'old-policy' || mode === 'pre-D13';
+			if (policyMismatch)
 				await harness.database
 					.update(organizationFence)
 					.set({
-						// The digest on active organization fences created by 79d4b4a.
+						// Active organization fences from 79d4b4a and the last policy before repairWork.
 						permissionPolicyDigest:
-							'2d31b5d72716e64e255d8858c231f593155289fb03ed354c4b762890667a3c22',
+							mode === 'old-policy'
+								? '2d31b5d72716e64e255d8858c231f593155289fb03ed354c4b762890667a3c22'
+								: '400908eedfbfa65a63633f953eb4fea781cd3be8e20080ce2be61b44a20e9839',
 					})
 					.where(eq(organizationFence.id, organizationId));
 			if (mode === 'removed-pair')
@@ -338,12 +342,11 @@ it.each(['no-proof', 'old-policy', 'removed-pair', 'stopped-organization'] as co
 					? { error: 'invalid_dpop_proof' }
 					: {
 							error: 'invalid_grant',
-							message:
-								mode === 'old-policy'
-									? 'policy-mismatch'
-									: mode === 'removed-pair'
-										? 'subject-inactive'
-										: 'organization-inactive',
+							message: policyMismatch
+								? 'policy-mismatch'
+								: mode === 'removed-pair'
+									? 'subject-inactive'
+									: 'organization-inactive',
 						},
 			);
 		} finally {

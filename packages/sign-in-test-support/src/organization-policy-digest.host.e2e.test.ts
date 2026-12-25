@@ -21,8 +21,14 @@ import {
 } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { mintedToken, mintWebToken } from '#sign-in-test-support/test-fixtures/direct-person-link';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
-import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
-import { signInConfirmedPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
+import {
+	ensureLocalOwnerOrganization,
+	inviteLocalPerson,
+} from '#sign-in-test-support/test-fixtures/local-owner-organization';
+import {
+	peoplePost,
+	signInConfirmedPeopleBrowser,
+} from '#sign-in-test-support/test-fixtures/people-browser-login';
 
 useControlledSignInClock();
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
@@ -123,7 +129,8 @@ async function seedOldPolicy(harness: Harness, organizationId: string): Promise<
 	const db = harness.database;
 	const now = controlledSignInClock.now();
 	const old = {
-		permissionPolicyDigest: 'a'.repeat(64),
+		// The 13-grant policy immediately before organization:repairWork.
+		permissionPolicyDigest: '400908eedfbfa65a63633f953eb4fea781cd3be8e20080ce2be61b44a20e9839',
 		revision: 1,
 		acknowledgedRevision: 1,
 		acknowledgedAt: now,
@@ -162,21 +169,34 @@ it('restores authenticated web issuance only after advancing the active policy a
 	try {
 		harness.centralProvisioning.replyWith('provisioned');
 		const operations = await hostOperations(harness);
-		await signInConfirmedPeopleBrowser({ harness, email: 'owner@example.invalid' });
+		const ownerId = await signInConfirmedPeopleBrowser({ harness, email: 'owner@example.invalid' });
 		const organizationId = await ensureLocalOwnerOrganization(harness);
-		const mint = (): ReturnType<typeof mintWebToken> =>
-			mintWebToken({ issuer: harness.issuer, organizationId, cookie: harness.cookie() });
-		// Finish setup and establish that this session can mint before isolating the mismatch.
-		expect((await mint()).status).toBe(200);
+		const ownerCookie = harness.cookie();
+		const mint = (cookie: string): ReturnType<typeof mintWebToken> =>
+			mintWebToken({ issuer: harness.issuer, organizationId, cookie });
+		// Establish that both sessions can mint before isolating the mismatch.
+		expect((await mint(ownerCookie)).status).toBe(200);
+		const email = 'member@example.invalid';
+		const invitationId = await inviteLocalPerson({
+			auth: harness.auth,
+			database: harness.database,
+			email,
+		});
+		const memberId = await signInConfirmedPeopleBrowser({ harness, email });
+		expect((await peoplePost(harness, 'accept-invitation', { invitationId })).status).toBe(200);
+		const memberCookie = harness.cookie();
+		expect((await mint(memberCookie)).status).toBe(200);
+		await harness.settleDeferredWork();
 		await seedOldPolicy(harness, organizationId);
 		const terminalRows = async (): Promise<(typeof fence.$inferSelect)[]> =>
 			harness.database.select().from(fence).where(ne(fence.id, organizationId)).orderBy(fence.id);
 		const before = await terminalRows();
 		expect(before).toHaveLength(2);
 		if (harness.signInHost === 'cloudflare') await expectNoPublicOperatorRoutes(harness);
-		const refused = await mint();
-		expect(refused.status).toBe(503);
-		expect(refused.body).toEqual({ error: 'authorization-unavailable' });
+		for (const refused of [await mint(ownerCookie), await mint(memberCookie)]) {
+			expect(refused.status).toBe(503);
+			expect(refused.body).toEqual({ error: 'authorization-unavailable' });
+		}
 		const pushes = harness.centralProvisioning.pushes;
 		const start = pushes.length;
 		const complete = {
@@ -240,12 +260,22 @@ it('restores authenticated web issuance only after advancing the active policy a
 		).toMatchObject([
 			{ revision: 2, acknowledgedRevision: 2, permissionPolicyDigest: fleetPermissionPolicyDigest },
 		]);
-		const restored = await mint();
-		expect(restored.status).toBe(200);
-		expect(decodeJwt(mintedToken(restored).token)).toMatchObject({
+		const advancedPolicy = {
 			organization_id: organizationId,
 			organization_revision: 2,
 			permission_policy_digest: fleetPermissionPolicyDigest,
+		};
+		const restored = await mint(ownerCookie);
+		expect(restored.status).toBe(200);
+		const ownerClaims = decodeJwt(mintedToken(restored).token);
+		expect(ownerClaims).toMatchObject({ ...advancedPolicy, sub: ownerId });
+		expect(ownerClaims.permissions).toContain('organization:repairWork');
+		const memberToken = await mint(memberCookie);
+		expect(memberToken.status).toBe(200);
+		expect(decodeJwt(mintedToken(memberToken).token)).toMatchObject({
+			...advancedPolicy,
+			sub: memberId,
+			permissions: [],
 		});
 	} finally {
 		await harness.close();

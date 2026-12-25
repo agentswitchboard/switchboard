@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 // The Fleet route permissions from PD 2530c3a3, the owner approval grant from Sign-in D8, and
-// M2b's org-wide workspace governance grants (join any, discover, manage org settings).
+// M2b's org-wide workspace governance grants. Sign-in D13 adds engine repair over the person link.
 export const fleetPermissionSchema = z.enum([
 	'workspace:create',
 	'workspace:joinAny',
@@ -15,6 +15,7 @@ export const fleetPermissionSchema = z.enum([
 	'machine:setTokenLifetime',
 	'organization:view',
 	'organization:readAudit',
+	'organization:repairWork',
 	'approval:decide',
 ]);
 export type FleetPermission = z.infer<typeof fleetPermissionSchema>;

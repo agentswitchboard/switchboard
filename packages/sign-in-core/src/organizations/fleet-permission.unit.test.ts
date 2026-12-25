@@ -32,7 +32,7 @@ describe('Fleet route permissions from the adopted PD table', () => {
 		'workspace:delete',
 		'machine:Enroll',
 		'unknown:action',
-		'organization:repairWork',
+		'organization:RepairWork',
 	])('refuses the non-permission %j', (permission) => {
 		// Arrange / Act / Assert
 		expect(fleetPermissionSchema.safeParse(permission).success).toBe(false);
@@ -41,6 +41,12 @@ describe('Fleet route permissions from the adopted PD table', () => {
 		// Arrange / Act / Assert: device-code approval is a verified service action, never a forwarded body.
 		for (const operation of ['DecideDeviceLogin', 'DecideMachineToken', 'ProvisionOrganization'])
 			expect(fleetAdminOperationSchema.safeParse(operation).success).toBe(false);
-		expect(fleetPermissionSchema.options).toHaveLength(13);
+		expect(fleetPermissionSchema.options).toHaveLength(14);
+	});
+	it('recognizes engine repair without assigning it to a Fleet admin operation', () => {
+		expect(fleetPermissionSchema.parse('organization:repairWork')).toBe('organization:repairWork');
+		expect(fleetAdminOperationSchema.options.map(permissionForFleetAdminOperation)).not.toContain(
+			'organization:repairWork',
+		);
 	});
 });
