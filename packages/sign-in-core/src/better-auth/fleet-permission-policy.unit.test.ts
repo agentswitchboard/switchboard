@@ -13,15 +13,15 @@ it('the pinned digest is the SHA-256 of the canonical policy, so a changed mappi
 	);
 });
 
-it('owners hold all thirteen Fleet permissions and members hold none', (): void => {
-	// PD 2530c3a3 defines the route grants. Sign-in D8 adds approval:decide for the owner, and
-	// M2b adds the org-wide workspace governance grants (joinAny, discover, manageOrgSettings).
+it('owners hold all fourteen Fleet permissions and members hold none', (): void => {
+	// Sign-in D13 reserves engine repair and audit access for owners.
 	expect(fleetPermissionsForRole('owner')).toEqual([
 		'approval:decide',
 		'machine:enroll',
 		'machine:revoke',
 		'machine:setTokenLifetime',
 		'organization:readAudit',
+		'organization:repairWork',
 		'organization:view',
 		'workspace:create',
 		'workspace:discover',

@@ -4,7 +4,7 @@ import { defaultStatements, ownerAc } from 'better-auth/plugins/organization/acc
 // Keep the native plugin permissions: its endpoints check these names before our hooks run.
 export const organizationAccessControl = createAccessControl({
 	...defaultStatements,
-	organization: [...defaultStatements.organization, 'view', 'readAudit'],
+	organization: [...defaultStatements.organization, 'view', 'readAudit', 'repairWork'],
 	machine: ['enroll', 'revoke', 'setTokenLifetime'],
 	workspace: ['create', 'joinAny', 'discover', 'manageOrgSettings'],
 	workspaceAdmin: ['allowMachine', 'withdrawMachine', 'removeSession'],
@@ -14,7 +14,7 @@ export const organizationAccessControl = createAccessControl({
 export const organizationRoles = {
 	owner: organizationAccessControl.newRole({
 		...ownerAc.statements,
-		organization: [...ownerAc.statements.organization, 'view', 'readAudit'],
+		organization: [...ownerAc.statements.organization, 'view', 'readAudit', 'repairWork'],
 		machine: ['enroll', 'revoke', 'setTokenLifetime'],
 		workspace: ['create', 'joinAny', 'discover', 'manageOrgSettings'],
 		workspaceAdmin: ['allowMachine', 'withdrawMachine', 'removeSession'],
