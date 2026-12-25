@@ -31,6 +31,9 @@ import {
 	type SealedMachineHandoffChallengeV2,
 } from './pq-handoff-crypto';
 
+// Central's own maximum (MAX_ONBOARDING_EXPIRY_SECONDS).
+const onboardingExpirySeconds = 900;
+
 const reasons = {
 	notPermitted: 'You cannot onboard accounts on this Mac.',
 	authorityLapsed: 'Your access changed. Sign in again.',
@@ -40,7 +43,7 @@ const reasons = {
 	machineOffline: 'Reconnect this Mac to onboard an account.',
 	machineCapabilityUnsupported: 'This Mac does not support onboarding.',
 	ceremonyAlreadyActive:
-		'A sign-in for this harness is already open on this Mac. Finish it there, or wait a few minutes for it to close by itself.',
+		'A sign-in for this harness is already open on this Mac. Finish it there, or wait up to 15 minutes for it to close by itself.',
 	ceremonyNotFound: 'This onboarding session no longer exists.',
 	ceremonyExpired: 'The onboarding session expired.',
 	ceremonyNotReady: 'The Mac is not ready for this step.',
@@ -443,7 +446,7 @@ function EnrolledOnboarding(
 			method: input.method,
 			profileLabel: input.label,
 			targetProfileId: null,
-			expiresInSeconds: 300,
+			expiresInSeconds: onboardingExpirySeconds,
 		});
 	}
 	async function submit(input: { ceremonyId: string; secret: string }): Promise<void> {

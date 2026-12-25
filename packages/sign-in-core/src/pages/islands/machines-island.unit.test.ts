@@ -529,7 +529,7 @@ it.each(['owner', 'member'] as const)(
 			method: 'deviceCode',
 			profileLabel: 'Build',
 			targetProfileId: null,
-			expiresInSeconds: 300,
+			expiresInSeconds: 900,
 		});
 		await act(async () => vi.advanceTimersByTimeAsync(500).then(() => undefined));
 		expect(document.body.textContent).toContain('Your Mac is preparing the sign-in.');

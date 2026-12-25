@@ -722,7 +722,7 @@ it.each([
 						await expect
 							.element(
 								page.getByText(
-									'A sign-in for this harness is already open on this Mac. Finish it there, or wait a few minutes for it to close by itself.',
+									'A sign-in for this harness is already open on this Mac. Finish it there, or wait up to 15 minutes for it to close by itself.',
 								),
 							)
 							.toBeVisible();
