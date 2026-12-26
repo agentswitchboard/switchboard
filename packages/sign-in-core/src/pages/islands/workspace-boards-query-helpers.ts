@@ -229,7 +229,6 @@ function stalePosts(
 
 type BoardOptions<Data> = UseQueryOptions<Data, Error, Data, BoardKey>;
 interface BoardQueries {
-	readonly clearAuthorityRefusal: (key?: BoardKey) => void;
 	readonly clearPostsRefusal: (thread: ThreadSelection) => void;
 	readonly threads: (workspace: BoardWorkspace) => BoardOptions<WorkspaceThreadsCacheEntry>;
 	readonly inbox: (input: InboxInput) => BoardOptions<PersonInboxCacheEntry>;
@@ -272,11 +271,10 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 	let readSequence = 0;
 	// A manual refusal removes the observed entry. Deliver it to its replacement once.
 	const pageRefusals = new Map<string, BoardReadFailure>();
-	function clearAuthorityRefusal(key?: BoardKey): void {
-		for (const failures of [authorityRefusals, pageRefusals]) {
-			if (key) failures.delete(hashKey(key));
-			else failures.clear();
-		}
+	function clearAuthorityRefusal(key: BoardKey): void {
+		const hash = hashKey(key);
+		authorityRefusals.delete(hash);
+		pageRefusals.delete(hash);
 	}
 	function boardReader(
 		key: BoardKey,
@@ -317,6 +315,13 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 							for (const [sequence, sibling] of pending)
 								if (sequence <= queuedThrough) authorityRefusals.set(sibling, signInFailure);
 						} else if (manual && reason === 'notPermitted') {
+							// The fallback loader can continue with the other workspaces.
+							if (
+								request.call === 'fetchPersonInbox' &&
+								'workspaceId' in request.body &&
+								typeof request.body.workspaceId === 'string'
+							)
+								return outcome;
 							const failure: BoardReadFailure = {
 								kind: 'failed',
 								refused: true,
@@ -471,12 +476,15 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 	async function moreInbox(input: InboxInput, cursor: PersonInboxCursor): Promise<void> {
 		try {
 			const page = await readInbox(input, cursor);
-			if (store.isActive())
-				writePage<PersonInboxCacheEntry>(inboxKey, (previous) => ({
-					...page,
-					items: mergeInboxItems(previous?.items ?? [], page.items),
-					deeper: true,
-				}));
+			if (!store.isActive()) return;
+			writePage<PersonInboxCacheEntry>(inboxKey, (previous) => {
+				const items = mergeInboxItems(previous?.items ?? [], page.items);
+				const failures = new Map(
+					previous?.failedWorkspaces.map((item) => [item.workspaceId, item]),
+				);
+				for (const failure of page.failedWorkspaces) failures.set(failure.workspaceId, failure);
+				return { ...page, items, failedWorkspaces: [...failures.values()], deeper: true };
+			});
 		} catch (error) {
 			if (!(error instanceof BoardQueryFailure)) throw error;
 			if (store.isActive()) setQueryError(inboxKey, error);
@@ -573,7 +581,6 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 	}
 
 	return {
-		clearAuthorityRefusal,
 		clearPostsRefusal: (thread) => clearAuthorityRefusal(postKey(thread)),
 		threads: (workspace: BoardWorkspace) =>
 			queryOptions({

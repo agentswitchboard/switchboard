@@ -151,6 +151,97 @@ function boards(
 	};
 }
 
+it('F7 keeps other mentions and names the denied workspace when paging the fallback inbox', async () => {
+	const central = scriptedCentral({
+		reply: (request) => {
+			if (request.call !== 'fetchPersonInbox') return reply(request);
+			const workspaceId = request.body['workspaceId'];
+			if (workspaceId === null) return { kind: 'refuse', reason: { kind: 'centralFault' } };
+			const research = workspaceId === alpha.workspaceId;
+			const more = request.body['after'] !== null;
+			if (research && more) return { kind: 'refuse', reason: { kind: 'notPermitted' } };
+			const item = {
+				workspaceId,
+				threadId: research ? threadA : threadB,
+				postId: uuid7(research ? 'd2' : more ? 'd1' : 'd3'),
+				authorActorId: cursor,
+				authorIdentity: { kind: 'person', personId: cursor },
+				body: research ? 'Research one' : more ? 'Docs two' : 'Docs one',
+				createdAtMs: 1,
+				read: false,
+			};
+			return { kind: 'answer', body: { items: [item], next: more ? null : item.postId } };
+		},
+	});
+	await boards(central, [alpha, beta]).render();
+	await until('fallback inbox cursors', () => panel().inboxPagination?.hasMore === true);
+	expect(panel().inbox).toMatchObject({
+		kind: 'loaded',
+		value: [{ markdown: 'Docs one' }, { markdown: 'Research one' }],
+	});
+
+	await act(async () => panel().inboxPagination?.onLoadMore());
+	await until('fallback pagination settled', () => !panel().inboxPagination?.loadingMore);
+
+	expect(panel().inbox).toMatchObject({
+		kind: 'loaded',
+		value: [{ markdown: 'Docs one' }, { markdown: 'Research one' }, { markdown: 'Docs two' }],
+	});
+	expect(panel().inboxFailures).toEqual([
+		{
+			workspaceId: alpha.workspaceId,
+			workspaceName: 'Research',
+			message: 'You do not have permission to read this board.',
+		},
+	]);
+	expect(
+		central.sent
+			.filter(({ call }) => call === 'fetchPersonInbox')
+			.map(({ body }) => [body['workspaceId'], body['after']]),
+	).toEqual([
+		[null, null],
+		[alpha.workspaceId, null],
+		[beta.workspaceId, null],
+		[alpha.workspaceId, uuid7('d2')],
+		[beta.workspaceId, uuid7('d3')],
+	]);
+});
+
+it('V2 keeps a pending thread invalidation when loading page two without a refetch', async () => {
+	const central = scriptedCentral({ reply });
+	await boards(central).render();
+	await until('thread cursor', () => panel().threadsPagination?.hasMore === true);
+	const queryKey = [
+		'central',
+		store.getSnapshot().sessionGeneration,
+		organizationId,
+		'listWorkspaceThreads',
+		{ shape: 'boards-pages', workspaceId: alpha.workspaceId },
+	];
+	const client = store.queryClient;
+	const cache = client.getQueryCache();
+	expect(cache.find({ queryKey })?.state.isInvalidated).toBe(false);
+	await act(async () => client.invalidateQueries({ queryKey, refetchType: 'none' }));
+	expect(cache.find({ queryKey })?.state).toMatchObject({
+		isInvalidated: true,
+		fetchStatus: 'idle',
+	});
+
+	await act(async () => panel().threadsPagination?.onLoadMore());
+	await until('thread pagination settled', () => !panel().threadsPagination?.loadingMore);
+
+	expect(panel().threads).toMatchObject({
+		kind: 'loaded',
+		value: [{ title: 'Original' }, { title: 'Deeper' }],
+	});
+	expect(cache.find({ queryKey })?.state.isInvalidated).toBe(true);
+	expect(
+		central.sent
+			.filter(({ call }) => call === 'listWorkspaceThreads')
+			.map(({ body }) => body['after']),
+	).toEqual([null, { threadId: threadA, lastActivityAtMs: 10 }]);
+});
+
 it.each(['authorityLapsed', 'sessionProofNotAccepted'] as const)(
 	'settles persistent %s without reopening the same reads',
 	async (kind) => {
