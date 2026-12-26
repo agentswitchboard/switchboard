@@ -2,7 +2,7 @@ import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import { approvalRequestRecordSchema } from './approval-schema';
 import { M2ApprovalsInboxView } from './m2-approvals-inbox-view';
@@ -157,5 +157,52 @@ describe('approval and question text in real Chromium', () => {
 			expect(element.innerText).toBe(text);
 			expect(element.scrollHeight).toBeLessThanOrEqual(element.clientHeight + 1);
 		}
+	});
+
+	it('preserves the title and command in the confirmation of a lasting permission', async () => {
+		const title = 'Run *two*  commands\n  in order';
+		const command = 'ls build/*.tmp  cache/*\n\n  cat __init__.py';
+		mountInBrowser(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-acme',
+				organizationName: 'Acme',
+				requests: [
+					approvalRequestRecordSchema.parse({
+						kind: 'providerApproval',
+						requestId: 'approval',
+						expiresLabel: 'Expires in 5 min',
+						status: 'waiting',
+						workspaceId: 'ws-alpha',
+						workspace: 'alpha',
+						originKind: 'machine_session',
+						machineId: 'mac-studio',
+						offer: {
+							title,
+							subject: command,
+							options: [
+								{
+									id: 1,
+									label: 'Always allow',
+									effect: 'allow',
+									lasts: { kind: 'keptUntilChanged', kept: 'agentRulesFile' },
+								},
+							],
+						},
+					}),
+				],
+				nextOperationId: (): string => 'op-1',
+				onDecide: vi.fn(),
+			}),
+		);
+
+		await userEvent.click(page.getByRole('button', { name: 'Always allow' }));
+
+		const dialog = page.getByRole('alertdialog');
+		await expect.element(dialog).toBeVisible();
+		const shown = [...dialog.element().querySelectorAll<HTMLElement>('p, dd')].map(
+			(element) => element.innerText,
+		);
+		expect(shown).toContain(title);
+		expect(shown).toContain(command);
 	});
 });

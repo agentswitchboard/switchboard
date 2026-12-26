@@ -122,7 +122,7 @@ export function DestructiveConfirmDialog(props: DestructiveConfirmDialogProps): 
 					</AlertDialogHeader>
 					{target === undefined ? null : (
 						<div className="rounded-lg border border-border-subtle bg-input px-3.5 py-2.5">
-							<p className="font-semibold">{target.label}</p>
+							<p className="font-semibold whitespace-pre-wrap">{target.label}</p>
 							{target.subtitle === undefined ? null : (
 								<p className="text-muted-foreground">{target.subtitle}</p>
 							)}
@@ -131,7 +131,9 @@ export function DestructiveConfirmDialog(props: DestructiveConfirmDialogProps): 
 									{target.metadata.map((row: DestructiveConfirmDialogMetadataRow): ReactElement => (
 										<div key={row.label} className="flex flex-wrap justify-between gap-1">
 											<dt className="text-muted-foreground">{row.label}</dt>
-											<dd className={cn(row.mono === true && 'font-mono')}>{row.value}</dd>
+											<dd className={cn('whitespace-pre-wrap', row.mono === true && 'font-mono')}>
+												{row.value}
+											</dd>
 										</div>
 									))}
 								</dl>
