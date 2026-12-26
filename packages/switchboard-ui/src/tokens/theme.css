@@ -117,11 +117,6 @@
 	max-width: min(var(--available-width), 20rem);
 }
 
-@utility approval-link-popup {
-	width: min(var(--available-width), 22rem);
-	max-width: min(var(--available-width), 22rem);
-}
-
 @utility phone-top-bar-safe-area {
 	padding-top: env(safe-area-inset-top);
 }
