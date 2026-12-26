@@ -238,7 +238,7 @@ export async function verifyPersonLinkMintProof(props: {
  * A JWKS read the token verifier may start, and whether one it started never answered a key
  * set: the store failed, timed out or answered something that is not a key set.
  */
-function observedJwksRead(read: () => Promise<PublishedJwks>): {
+export function observedJwksRead(read: () => Promise<PublishedJwks>): {
 	readonly read: () => Promise<PublishedJwks>;
 	readonly startedWithoutAnswer: () => boolean;
 } {

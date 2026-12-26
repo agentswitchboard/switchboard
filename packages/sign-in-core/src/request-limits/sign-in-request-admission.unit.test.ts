@@ -115,3 +115,37 @@ it.each([
 	expect(result.response.headers.get('x-content-type-options')).toBe('nosniff');
 	expect(result.response.headers.get('retry-after')).toBe(status === 429 ? '9' : null);
 });
+
+it.each([
+	{ kind: 'limited', retryAfterSeconds: 9, status: 429, error: 'rate-limited', retryAfter: '9' },
+	{ kind: 'unavailable', status: 503, error: 'sign-in-unavailable', retryAfter: '5' },
+] as const)(
+	'a machine session mint that is $kind at ingress always says when to retry',
+	async ({ status, error, retryAfter, ...decision }) => {
+		const counted: unknown[] = [];
+		const result = await admitSignInRequest({
+			request: new Request(
+				'https://sign-in.invalid/api/fleet/organizations/org/workspaces/ws/mcp-session-token',
+				{ method: 'POST', headers: { 'x-sign-in-client-address': '192.0.2.7' } },
+			),
+			platform: {
+				requestLimiter: {
+					allow: async (request) => {
+						counted.push(request);
+						return decision;
+					},
+				},
+				log: (): void => undefined,
+			},
+		});
+		if (result.kind !== 'refused') throw new Error('The request was admitted');
+		expect(result.response.status).toBe(status);
+		expect(await result.response.json()).toEqual({ error });
+		expect(Object.fromEntries(result.response.headers)).toMatchObject({
+			'retry-after': retryAfter,
+			'cache-control': 'no-store',
+			'x-content-type-options': 'nosniff',
+		});
+		expect(counted).toEqual([{ requestClass: 'mcp-session-token-ingress', address: '192.0.2.7' }]);
+	},
+);

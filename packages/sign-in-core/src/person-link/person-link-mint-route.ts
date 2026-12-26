@@ -285,7 +285,7 @@ function cliRequestShape(headers: Headers): RequestShape {
 }
 
 /** Whether any `Sec-Fetch-*` header is present; `Headers` iterates names lowercased. */
-function hasFetchMetadata(headers: Headers): boolean {
+export function hasFetchMetadata(headers: Headers): boolean {
 	for (const [name] of headers) if (name.startsWith('sec-fetch-')) return true;
 	return false;
 }
@@ -297,7 +297,7 @@ function hasFetchMetadata(headers: Headers): boolean {
  */
 const jsonContentTypePattern =
 	/^application\/json(?:[ \t]*;[ \t]*[!#$%&'*+.^`|~\w-]+=(?:[!#$%&'*+.^`|~\w-]+|"[^"\\,]*"))*$/iu;
-function isJsonContentType(value: string | null): boolean {
+export function isJsonContentType(value: string | null): boolean {
 	return value !== null && jsonContentTypePattern.test(value.trim());
 }
 

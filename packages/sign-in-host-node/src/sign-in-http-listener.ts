@@ -4,6 +4,7 @@ import {
 	isLoopbackListenHost,
 	isStagingVerificationTailnetIssuer,
 	matchMcpPortalMintPath,
+	matchMcpSessionMintPath,
 	matchPersonLinkTokenPath,
 	personLinkMintBodyLimitBytes,
 	privateResponseHeaders,
@@ -235,14 +236,20 @@ function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | n
 	}
 	// Node keeps only the first of a repeated Authorization or Content-Type. On the staging
 	// verification entry every line goes on, comma-joined as a Worker sees them, so the shared
-	// decision refuses the ambiguity itself; a host that does not offer it still answers 404.
-	if (stagingVerificationRequest)
-		for (const name of ['authorization', 'content-type'] as const) {
-			const lines = props.request.headersDistinct[name] ?? [];
-			if (lines.length < 2) continue;
-			headers.delete(name);
-			for (const line of lines) headers.append(name, line);
-		}
+	// decision refuses the ambiguity itself; a host that does not offer it still answers 404. The
+	// machine session mint needs the same for Authorization; its repeated Content-Type is refused
+	// before the body is read.
+	const repeatableHeaders = stagingVerificationRequest
+		? (['authorization', 'content-type'] as const)
+		: matchMcpSessionMintPath(issuerUrl.pathname) === null
+			? []
+			: (['authorization'] as const);
+	for (const name of repeatableHeaders) {
+		const lines = props.request.headersDistinct[name] ?? [];
+		if (lines.length < 2) continue;
+		headers.delete(name);
+		for (const line of lines) headers.append(name, line);
+	}
 	const normalizedAddress =
 		address.kind === 'available'
 			? getIPFromHeader(address.address, { ipv6Subnet: signInClientIpv6SubnetBits })

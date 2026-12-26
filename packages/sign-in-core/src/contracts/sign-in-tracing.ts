@@ -1,3 +1,10 @@
+import {
+	matchMcpPortalMintPath,
+	mcpConnectGrantPath,
+	mcpPortalTokenPath,
+	mcpSessionTokenPath,
+	type McpMintRoute,
+} from '#sign-in-core/contracts/mcp-portal-mint';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import { connectorOAuthCallbackPath } from '#sign-in-core/mcp-portal-callback/connector-callback-path';
 
@@ -93,10 +100,26 @@ export function scrubSignInSpanRoute(pathname: string): string {
 	if (staticSpanRoutes.has(path)) return path;
 	const mint = matchPersonLinkTokenPath(path);
 	if (mint?.kind === 'mint') return `/api/fleet/organizations/:id/ws/${mint.client}-token`;
+	const mcpMint = matchMcpPortalMintPath(path);
+	if (mcpMint !== null) return mcpMintSpanRoute(mcpMint.route.kind);
 	if (/^\/approvals\/[^/]+$/u.test(path)) return '/approvals/:id';
 	if (/^\/api\/auth\/organization\/[^/]+\/.+$/u.test(path)) return '/api/auth/organization/:id/*';
 	if (/^\/api\/auth\/organization\/[^/]+$/u.test(path)) return '/api/auth/organization/:id';
 	return '/unknown';
+}
+
+function mcpMintSpanRoute(kind: McpMintRoute['kind']): string {
+	const labels = { organizationId: ':id', workspaceId: ':workspaceId' };
+	switch (kind) {
+		case 'portal':
+			return mcpPortalTokenPath(labels);
+		case 'machine-session':
+			return mcpSessionTokenPath(labels);
+		case 'connect':
+			return mcpConnectGrantPath(labels.organizationId);
+		default:
+			return kind satisfies never;
+	}
 }
 
 export interface ServerTimingEntry {

@@ -1,5 +1,6 @@
 import {
 	matchMcpPortalMintPath,
+	matchMcpSessionMintPath,
 	matchPersonLinkTokenPath,
 	parseApprovalsDeeplinkPath,
 } from '@agent-collaboration/sign-in-core';
@@ -9,6 +10,7 @@ import ts from 'typescript';
 import {
 	mcpPortalMintPath,
 	mcpGrantMintPath,
+	mcpSessionMintPath,
 } from '#sign-in-test-support/fuzz/request-families/mcp-portal-mint';
 import {
 	personLinkCliMintPath,
@@ -36,8 +38,13 @@ interface ImportedRouteMatcher {
 export const importedRouteMatchers: Readonly<Record<string, ImportedRouteMatcher>> = {
 	matchMcpPortalMintPath: {
 		declaredIn: 'packages/sign-in-core/src/contracts/mcp-portal-mint.ts',
-		templates: [mcpPortalMintPath, mcpGrantMintPath],
+		templates: [mcpPortalMintPath, mcpGrantMintPath, mcpSessionMintPath],
 		run: matchMcpPortalMintPath,
+	},
+	matchMcpSessionMintPath: {
+		declaredIn: 'packages/sign-in-core/src/contracts/mcp-portal-mint.ts',
+		templates: [mcpSessionMintPath],
+		run: matchMcpSessionMintPath,
 	},
 	matchPersonLinkTokenPath: {
 		declaredIn: 'packages/sign-in-core/src/contracts/person-link-mint.ts',

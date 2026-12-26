@@ -389,3 +389,37 @@ it('isolates nested device sign-in cleanup and forwards its committed fence to t
 	expect(deferred).toHaveLength(1);
 	expect(drainOrganization).toHaveBeenCalledExactlyOnceWith(organizationId);
 });
+
+const sessionMintPath = `/api/fleet/organizations/${organizationId}/workspaces/33333333-3333-7333-8333-333333333333/mcp-session-token`;
+
+it('offers the machine session mint only where machine login is configured', async () => {
+	const request = (): Request => new Request(issuer + sessionMintPath, { method: 'PUT' });
+	const absent = await createTestHandler()(request());
+	expect(absent.status).toBe(404);
+	expect(await absent.json()).toEqual({ error: 'not-found' });
+	expect(absent.headers.get('cache-control')).toBe('no-store');
+	expect(absent.headers.get('x-content-type-options')).toBe('nosniff');
+	// The empty store cannot keep the Router's own login client, which no mint reads. The refusal
+	// does not wait for that setup, so this case does, before its stub is restored.
+	const setUp = Promise.withResolvers<void>();
+	vi.spyOn(machineClientStore, 'initializeRouterDeviceLoginClient').mockImplementation(async () =>
+		setUp.resolve(),
+	);
+	const offered = await createTestHandler({}, undefined, true)(request());
+	expect(offered.status).toBe(405);
+	expect(offered.headers.get('allow')).toBe('POST');
+	await setUp.promise;
+});
+
+it('says when to retry a machine session mint that an unexpected fault ended', async () => {
+	const handler = createTestHandler({}, undefined, true);
+	vi.spyOn(providerConfiguration, 'createSignInProvider').mockImplementation(() => {
+		throw new Error('Controlled provider fault');
+	});
+	const response = await handler(new Request(issuer + sessionMintPath, { method: 'POST' }));
+	expect(response.status).toBe(503);
+	expect(await response.json()).toEqual({ error: 'sign-in-unavailable' });
+	expect(response.headers.get('retry-after')).toBe('5');
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+});
