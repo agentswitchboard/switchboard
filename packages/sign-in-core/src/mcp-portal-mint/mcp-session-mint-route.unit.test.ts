@@ -6,6 +6,7 @@ import {
 	type MachineEnrollmentDecision,
 	type McpSessionMintPorts,
 } from '#sign-in-core/mcp-portal-mint/mcp-session-mint-route';
+import type { PersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
 
 const issuer = 'https://sign-in.example.invalid';
 const machineAudience = 'https://central.example.invalid/machine';
@@ -51,6 +52,8 @@ function mintScenario(
 		readonly organizationSegment?: string;
 		readonly workspaceSegment?: string;
 		readonly body?: unknown;
+		/** What the bounded read answers when it has no JSON to give. */
+		readonly unreadable?: Exclude<PersonLinkMintBody, { kind: 'json' }>;
 		readonly payload?: unknown;
 		readonly accessTokenSeconds?: number;
 		/** Seconds Central's decision takes. */
@@ -59,17 +62,20 @@ function mintScenario(
 			readonly enrollment?: MachineEnrollmentDecision;
 		} = {},
 ): {
-	readonly readBody: Mock;
+	readonly readBody: Mock<() => Promise<PersonLinkMintBody>>;
 	readonly verifyMachineToken: Mock<McpSessionMintPorts['verifyMachineToken']>;
 	readonly chargeRequestLimit: Mock<McpSessionMintPorts['chargeRequestLimit']>;
 	readonly decideEnrollment: Mock<McpSessionMintPorts['decideEnrollment']>;
 	readonly mint: () => ReturnType<typeof decideMcpSessionMint>;
 } {
 	let seconds = now;
-	const readBody = vi.fn(async () => ({
-		kind: 'json' as const,
-		value: Object.hasOwn(overrides, 'body') ? overrides.body : body,
-	}));
+	const readBody = vi.fn<() => Promise<PersonLinkMintBody>>(
+		async () =>
+			overrides.unreadable ?? {
+				kind: 'json',
+				value: Object.hasOwn(overrides, 'body') ? overrides.body : body,
+			},
+	);
 	const verifyMachineToken = vi.fn<McpSessionMintPorts['verifyMachineToken']>(
 		overrides.verifyMachineToken ??
 			(async () => ({ kind: 'verified', payload: overrides.payload ?? machineClaims })),
@@ -188,6 +194,21 @@ it.each([
 	expect(await scenario.mint()).toEqual({ kind: 'refuse', reason: 'invalid-request' });
 	expect(scenario.verifyMachineToken).not.toHaveBeenCalled();
 });
+
+it.each([
+	['too-large', 'request-too-large'],
+	['not-json', 'invalid-request'],
+] as const)(
+	'refuses a body that is %s as %s before it verifies the token',
+	async (kind, reason) => {
+		const scenario = mintScenario({ unreadable: { kind } });
+		expect(await scenario.mint()).toEqual({ kind: 'refuse', reason });
+		expect(scenario.readBody).toHaveBeenCalledOnce();
+		expect(scenario.verifyMachineToken).not.toHaveBeenCalled();
+		expect(scenario.chargeRequestLimit).not.toHaveBeenCalled();
+		expect(scenario.decideEnrollment).not.toHaveBeenCalled();
+	},
+);
 
 const { principal, ...claimsWithoutPrincipal } = machineClaims;
 it.each([

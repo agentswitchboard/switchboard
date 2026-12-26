@@ -289,6 +289,31 @@ describe('the machine session mint', () => {
 		expect(machines.decisions()).toBe(before);
 	});
 
+	it('refuses an oversized or malformed body beside a valid machine token', async () => {
+		const machine = await machines.enroll();
+		const before = machines.decisions();
+		const send = (body: string): Promise<MintAnswer> =>
+			sendExactly({
+				url: new URL(
+					mcpSessionTokenPath({ organizationId: machines.organizationId, workspaceId }),
+					machines.harness.issuer,
+				),
+				method: 'POST',
+				headers: {
+					authorization: `Bearer ${machine.accessToken}`,
+					'content-type': 'application/json',
+				},
+				body,
+			});
+		expectRefusal(await send('{'), 400, 'invalid-request');
+		// Node's listener refuses >1024 bytes before the route. See sign-in-http-listener.integration.test.ts.
+		if (machines.harness.signInHost === 'cloudflare')
+			expectRefusal(await send(' '.repeat(1025)), 413, 'request-too-large');
+		expect(machines.decisions()).toBe(before);
+		// The control: the same machine with the body it should send.
+		expect((await send(JSON.stringify(machines.session))).status).toBe(200);
+	});
+
 	it('refuses a valid machine token sent beside another credential, or for another organization', async () => {
 		const machine = await machines.enroll();
 		const before = machines.decisions();
