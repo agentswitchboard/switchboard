@@ -1,9 +1,16 @@
 import { constants, accessSync, statSync } from 'node:fs';
 import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { request as sendHttpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+	mcpPortalTokenAnswerSchema,
+	mcpSessionTokenPath,
+	type PersonLinkCallBody,
+	type PersonLinkCallName,
+} from '@agent-collaboration/sign-in-core';
 import {
 	fleetLoginDiscoveryResponseSchema,
 	machineTokenClaimsSchema,
@@ -251,6 +258,208 @@ function readMachineClaims(token: string): z.infer<typeof machineTokenClaimsSche
 	return machineTokenClaimsSchema.parse(JSON.parse(Buffer.from(payload, 'base64url').toString()));
 }
 
+/** One Mac as it leaves a real device login: its Central enrollment and its machine token. */
+interface PairMac {
+	readonly machineId: string;
+	readonly enrollmentId: string;
+	readonly accessToken: string;
+}
+
+async function enrollPairMac(props: {
+	readonly issuer: string;
+	readonly organizationId: string;
+	readonly cookie: string;
+	readonly allowedWorkspaces: readonly string[];
+}): Promise<PairMac> {
+	const { issuer, organizationId, cookie, allowedWorkspaces } = props;
+	const machineId = nextPairId();
+	const device = await requestDevice(issuer, organizationId, machineId);
+	const page = await pairHttp(
+		new URL(`/device?user_code=${encodeURIComponent(device.user_code)}`, issuer),
+		{ headers: { cookie } },
+	);
+	expect(page.status, 'device approval page').toBe(200);
+	const approved = await pairOwnerJson(issuer, cookie, '/api/auth/machine-login/approve', {
+		userCode: device.user_code,
+		allowedWorkspaces,
+	});
+	expect(approved.status, 'Central device approval').toBe(200);
+	const granted = await pairDeviceForm(issuer, '/api/auth/oauth2/token', {
+		grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+		client_id: routerClientId,
+		device_code: device.device_code,
+	});
+	expect(granted.status, 'device token granted').toBe(200);
+	const tokens = machineTokenResponseSchema.parse(JSON.parse(granted.body));
+	return {
+		machineId,
+		enrollmentId: tokens.machine_client_id,
+		accessToken: tokens.access_token,
+	};
+}
+
+/**
+ * Session and Router run rows as Central's own Tokio portal test writes them: a Router registers
+ * these over its link, which this pair does not run. Everything that reads them is Central's own.
+ */
+function openCentralSessionRows(
+	root: string,
+	organizationId: string,
+): {
+	readonly addSession: (mac: PairMac, workspaceId: string) => string;
+	readonly addRouterRun: (mac: PairMac, order: number, state: 'live' | 'retired') => string;
+	readonly endSession: (centralSessionId: string) => void;
+	readonly close: () => void;
+} {
+	const at = '2030-03-17T17:46:40.000Z';
+	const database = new Database(join(root, 'central', `${organizationId}.sqlite`), {
+		fileMustExist: true,
+	});
+	return {
+		addSession(mac, workspaceId): string {
+			const centralSessionId = nextPairId();
+			database
+				.prepare(
+					`INSERT INTO actor_identities (actor_id, actor_kind, created_at, updated_at)
+					 VALUES (?, 'session', ?, ?)`,
+				)
+				.run(centralSessionId, at, at);
+			database
+				.prepare(
+					`INSERT INTO actor_machine_sessions (
+						central_session_id, launch_machine_id, launch_enrollment_id, launch_agent_session_id,
+						current_machine_id, current_enrollment_id, current_agent_session_id,
+						attachment_generation, workspace_id, agent_program, session_kind, creator_kind,
+						secret_hash, secret_binding_state, session_state, registered_at, created_at, updated_at)
+					 VALUES (@session, @machine, @enrollment, @session, @machine, @enrollment, @session,
+						1, @workspace, 'claude', 'ordinary', 'operator', 'hash', 'confirmed', 'active',
+						@at, @at, @at)`,
+				)
+				.run({
+					session: centralSessionId,
+					machine: mac.machineId,
+					enrollment: mac.enrollmentId,
+					workspace: workspaceId,
+					at,
+				});
+			return centralSessionId;
+		},
+		addRouterRun(mac, order, state): string {
+			const routerRunId = nextPairId();
+			database
+				.prepare(
+					`INSERT INTO approval_router_runs (
+						router_run_id, organization_id, machine_id, enrollment_id, registration_order,
+						registered_at, retired_at, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(
+					routerRunId,
+					organizationId,
+					mac.machineId,
+					mac.enrollmentId,
+					order,
+					at,
+					state === 'retired' ? at : null,
+					at,
+					at,
+				);
+			return routerRunId;
+		},
+		endSession(centralSessionId): void {
+			const ended = database
+				.prepare(
+					`UPDATE actor_machine_sessions
+					 SET session_state = 'ended', settled_cause = 'given_up', settled_at = ?
+					 WHERE central_session_id = ? AND session_state = 'active'`,
+				)
+				.run(at, centralSessionId);
+			expect(ended.changes).toBe(1);
+		},
+		close(): void {
+			database.close();
+		},
+	};
+}
+
+/** `listTools` on Central's private listener, exactly as the Portal asks it. */
+function listPortalTools(props: {
+	readonly socketPath: string;
+	readonly organizationId: string;
+	readonly workspaceId: string;
+	readonly callerToken: string;
+}): Promise<unknown> {
+	const { socketPath, organizationId, workspaceId, callerToken } = props;
+	const body = JSON.stringify({
+		organizationId,
+		call: { operation: 'listTools', callerToken, workspaceId },
+	});
+	return new Promise((resolve, reject): void => {
+		const outgoing = sendHttpRequest(
+			{
+				socketPath,
+				path: '/internal/mcp-portal',
+				method: 'POST',
+				agent: false,
+				signal: AbortSignal.timeout(8_000),
+				headers: {
+					'content-type': 'application/json',
+					'content-length': Buffer.byteLength(body),
+					'x-central-entry': 'private-mcp-portal',
+				},
+			},
+			(answer): void => {
+				let text = '';
+				answer.setEncoding('utf8');
+				answer.on('data', (chunk: string): void => {
+					text += chunk;
+				});
+				answer.once('error', reject);
+				answer.once('end', (): void => {
+					if (answer.statusCode === 200) resolve(JSON.parse(text));
+					else reject(new Error(`Central answered the portal ${String(answer.statusCode)}`));
+				});
+			},
+		);
+		outgoing.once('error', reject);
+		outgoing.end(body);
+	});
+}
+
+/** One POST whose `Authorization` goes out on as many header lines as there are values. */
+function sendAuthorizationLines(
+	url: URL,
+	authorization: readonly string[],
+	body: string,
+): Promise<{ readonly status: number; readonly body: string }> {
+	return new Promise((resolve, reject): void => {
+		const outgoing = sendHttpRequest(
+			url,
+			{
+				method: 'POST',
+				agent: false,
+				signal: AbortSignal.timeout(8_000),
+				headers: {
+					'content-type': 'application/json',
+					'content-length': Buffer.byteLength(body),
+				},
+			},
+			(answer): void => {
+				let text = '';
+				answer.setEncoding('utf8');
+				answer.on('data', (chunk: string): void => {
+					text += chunk;
+				});
+				answer.once('error', reject);
+				answer.once('end', (): void => resolve({ status: answer.statusCode ?? 0, body: text }));
+			},
+		);
+		outgoing.setHeader('authorization', authorization);
+		outgoing.once('error', reject);
+		outgoing.end(body);
+	});
+}
+
 const centralBinary = executableCentral();
 describe.skipIf(centralBinary === undefined)(
 	centralBinary === undefined
@@ -463,6 +672,208 @@ describe.skipIf(centralBinary === undefined)(
 					expect(pendingGrantBody).not.toHaveProperty('access_token');
 				},
 			);
+		}, 60_000);
+
+		it('mints a session token Central admits only for a live session of this Mac, in this workspace, under its live run', async (): Promise<void> => {
+			await withTokioPair(centralBinary, async ({ root, settings }): Promise<void> => {
+				const { issuer } = settings.configuration;
+				const { organizationId, cookie } = await createPairOrganization(issuer);
+				const callAsOwner = async <Name extends PersonLinkCallName>(
+					call: Name,
+					body: PersonLinkCallBody<Name>,
+				): ReturnType<typeof callPairOrganization<Name>> =>
+					callPairOrganization({
+						link: readMintedPersonLink(await mintWebPersonLink(issuer, organizationId, cookie)),
+						origin: issuer,
+						organizationId,
+						call,
+						body,
+					});
+				const createWorkspace = async (name: string): Promise<string> => {
+					const operationId = nextPairId();
+					const created = await callAsOwner('createOrganizationWorkspace', {
+						operationId,
+						name,
+						description: '',
+					});
+					expect(created).toMatchObject({ result: 'created' });
+					return operationId;
+				};
+				const workspace = await createWorkspace('Connector workspace');
+				const otherWorkspace = await createWorkspace('Other workspace');
+				const both = [workspace, otherWorkspace];
+				const enrolled = { issuer, organizationId, cookie };
+				const mac = await enrollPairMac({ ...enrolled, allowedWorkspaces: both });
+				const otherMac = await enrollPairMac({ ...enrolled, allowedWorkspaces: both });
+
+				const rows = openCentralSessionRows(root, organizationId);
+				try {
+					const retiredRun = rows.addRouterRun(mac, 1, 'retired');
+					const liveRun = rows.addRouterRun(mac, 2, 'live');
+					const otherMacRun = rows.addRouterRun(otherMac, 1, 'live');
+					const session = rows.addSession(mac, workspace);
+					const endingSession = rows.addSession(mac, workspace);
+					const otherWorkspaceSession = rows.addSession(mac, otherWorkspace);
+					const otherMacSession = rows.addSession(otherMac, workspace);
+
+					interface MintRequest {
+						readonly from?: PairMac;
+						readonly workspaceId?: string;
+						readonly organization?: string;
+						readonly centralSessionId?: string;
+						readonly routerRunId?: string;
+						readonly headers?: Readonly<Record<string, string>>;
+					}
+					const post = (request: MintRequest): ReturnType<typeof pairHttp> =>
+						pairHttp(
+							new URL(
+								mcpSessionTokenPath({
+									organizationId: request.organization ?? organizationId,
+									workspaceId: request.workspaceId ?? workspace,
+								}),
+								issuer,
+							),
+							{
+								method: 'POST',
+								headers: {
+									authorization: `Bearer ${(request.from ?? mac).accessToken}`,
+									'content-type': 'application/json',
+									...request.headers,
+								},
+								body: JSON.stringify({
+									centralSessionId: request.centralSessionId ?? session,
+									routerRunId: request.routerRunId ?? liveRun,
+								}),
+							},
+						);
+					/** Sign-in always mints here: whether the session is the Mac's is Central's to say. */
+					const mint = async (request: MintRequest = {}): Promise<string> => {
+						const answer = await post(request);
+						expect(answer.status, answer.body).toBe(200);
+						return mcpPortalTokenAnswerSchema.parse(JSON.parse(answer.body)).token;
+					};
+					const ask = (callerToken: string, workspaceId = workspace): Promise<unknown> =>
+						listPortalTools({
+							socketPath: settings.centralSocketPath,
+							organizationId,
+							workspaceId,
+							callerToken,
+						});
+					const admitted = { result: 'tools', tools: [] };
+					const notPermitted = { result: 'refused', reason: { kind: 'notPermitted' } };
+					const unauthenticated = { result: 'refused', reason: { kind: 'unauthenticated' } };
+
+					const live = await mint();
+					expect(await ask(live), 'a live session of this Mac').toEqual(admitted);
+					expect(await ask(live, otherWorkspace), 'the token elsewhere').toEqual(unauthenticated);
+					expect(await ask(mac.accessToken), 'the machine token itself').toEqual(unauthenticated);
+
+					expect(
+						await ask(await mint({ centralSessionId: otherMacSession })),
+						'the session of another Mac',
+					).toEqual(notPermitted);
+					expect(
+						await ask(
+							await mint({
+								from: otherMac,
+								centralSessionId: otherMacSession,
+								routerRunId: otherMacRun,
+							}),
+						),
+						'the same session from its own Mac',
+					).toEqual(admitted);
+
+					expect(
+						await ask(await mint({ centralSessionId: otherWorkspaceSession })),
+						'the session of another workspace',
+					).toEqual(notPermitted);
+					const elsewhere = await mint({
+						workspaceId: otherWorkspace,
+						centralSessionId: otherWorkspaceSession,
+					});
+					expect(await ask(elsewhere, otherWorkspace), 'that session at home').toEqual(admitted);
+
+					expect(
+						await ask(await mint({ routerRunId: retiredRun })),
+						'a retired Router run',
+					).toEqual(notPermitted);
+					expect(
+						await ask(await mint({ routerRunId: otherMacRun })),
+						'the run of another Mac',
+					).toEqual(notPermitted);
+
+					const beforeEnd = await mint({ centralSessionId: endingSession });
+					expect(await ask(beforeEnd), 'a session about to end').toEqual(admitted);
+					rows.endSession(endingSession);
+					expect(await ask(beforeEnd), 'its token after it ended').toEqual(notPermitted);
+					expect(
+						await ask(await mint({ centralSessionId: endingSession })),
+						'a new token for it',
+					).toEqual(notPermitted);
+
+					expect(
+						await callAsOwner('setMachineWorkspaceAllowance', {
+							operationId: nextPairId(),
+							machineId: mac.machineId,
+							workspaceId: otherWorkspace,
+							state: 'withdrawn',
+						}),
+					).toMatchObject({ result: 'applied' });
+					expect(
+						await ask(elsewhere, otherWorkspace),
+						'its token after the Mac lost the workspace',
+					).toEqual(notPermitted);
+					expect(await ask(live), 'the workspace the Mac kept').toEqual(admitted);
+
+					const expectRefusal = async (
+						request: MintRequest,
+						status: number,
+						error: string,
+					): Promise<void> => {
+						const answer = await post(request);
+						expect(answer.body).toBe(JSON.stringify({ error }));
+						expect(answer.status).toBe(status);
+						expect(answer.headers.get('cache-control')).toBe('no-store');
+					};
+					await expectRefusal({ organization: workspace }, 403, 'organization-refused');
+					await expectRefusal(
+						{ from: { ...mac, accessToken: live } },
+						401,
+						'machine-token-invalid',
+					);
+					await expectRefusal({ headers: { cookie } }, 401, 'credential-ambiguous');
+					await expectRefusal({ headers: { dpop: 'proof' } }, 401, 'credential-ambiguous');
+					expect(
+						await sendAuthorizationLines(
+							new URL(mcpSessionTokenPath({ organizationId, workspaceId: workspace }), issuer),
+							[`Bearer ${mac.accessToken}`, `Bearer ${mac.accessToken}`],
+							JSON.stringify({ centralSessionId: session, routerRunId: liveRun }),
+						),
+						'one valid token on two Authorization lines',
+					).toEqual({ status: 401, body: '{"error":"machine-token-invalid"}' });
+
+					expect(
+						await callAsOwner('revokeOrganizationMachineEnrollment', {
+							operationId: nextPairId(),
+							enrollmentId: mac.enrollmentId,
+						}),
+					).toMatchObject({ result: 'revoked' });
+					await expectRefusal({}, 403, 'enrollment-refused');
+					expect(await ask(live), 'its token after the Mac was revoked').toEqual(notPermitted);
+					expect(
+						await ask(
+							await mint({
+								from: otherMac,
+								centralSessionId: otherMacSession,
+								routerRunId: otherMacRun,
+							}),
+						),
+						'the Mac that was not revoked',
+					).toEqual(admitted);
+				} finally {
+					rows.close();
+				}
+			});
 		}, 60_000);
 	},
 );

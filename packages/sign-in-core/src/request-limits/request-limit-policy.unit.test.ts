@@ -10,6 +10,13 @@ it.each([
 	['/api/fleet/signed-in-route-context', 'service-page', 100, 10],
 	['/api/fleet/organizations/org/workspaces/ws/mcp-token', 'person-link-token', 30, 60],
 	['/api/fleet/organizations/org/mcp-connect-grant', 'person-link-token', 30, 60],
+	// Several Macs share one office address, so the address only bounds floods here.
+	[
+		'/api/fleet/organizations/org/workspaces/ws/mcp-session-token',
+		'mcp-session-token-ingress',
+		300,
+		60,
+	],
 	['/api/auth/sign-in/social', 'sign-in', 3, 10],
 	['/api/auth/sign-up/email', 'sign-in', 3, 10],
 	['/api/auth/callback/google', 'callback-passkey', 10, 60],
@@ -82,6 +89,19 @@ it('limits the workspace member lookup in the person-membership lookup’s class
 
 it('limits all mints together on their own outer binding, 30 per 60 seconds', () => {
 	expect(signInRequestPolicies['person-link-token']).toEqual({
+		binding: 'PERSON_LINK_TOKENS',
+		outer: { max: 30, windowSeconds: 60 },
+		provider: { max: 30, windowSeconds: 60 },
+	});
+});
+
+it('counts machine session mints on the existing bindings, 30 per 60 seconds for each key', () => {
+	expect(signInRequestPolicies['mcp-session-token-ingress']).toEqual({
+		binding: 'AUTH_REQUESTS',
+		outer: { max: 300, windowSeconds: 60 },
+		provider: { max: 300, windowSeconds: 60 },
+	});
+	expect(signInRequestPolicies['mcp-session-token']).toEqual({
 		binding: 'PERSON_LINK_TOKENS',
 		outer: { max: 30, windowSeconds: 60 },
 		provider: { max: 30, windowSeconds: 60 },

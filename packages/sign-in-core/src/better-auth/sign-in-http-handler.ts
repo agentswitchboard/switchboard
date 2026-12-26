@@ -4,6 +4,7 @@ import { respondToDeviceApprovalPage } from '#sign-in-core/better-auth/device-ap
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
 import { readFirstPartyWebAuthorization } from '#sign-in-core/better-auth/first-party-web-authorization';
 import { respondToMcpPortalMint } from '#sign-in-core/better-auth/mcp-portal-mint-edge';
+import { respondToMcpSessionMint } from '#sign-in-core/better-auth/mcp-session-mint-edge';
 import { ownerAuthorizationContinuation } from '#sign-in-core/better-auth/minimal-owner-pages';
 import { respondToOrganizationAdminPage } from '#sign-in-core/better-auth/organization-admin-http-route';
 import { organizationAdminPagePath } from '#sign-in-core/better-auth/organization-admin-page';
@@ -70,7 +71,10 @@ import {
 	type ComposerProxyTarget,
 } from '#sign-in-core/composer-edge/sign-in-compose-route';
 import { deriveOriginTopology } from '#sign-in-core/contracts/deployment-configuration';
-import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint';
+import {
+	matchMcpPortalMintPath,
+	matchMcpSessionMintPath,
+} from '#sign-in-core/contracts/mcp-portal-mint';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import { organizationPeoplePermission } from '#sign-in-core/contracts/sign-in-navigation';
@@ -80,10 +84,14 @@ import type { StagingVerificationSecret } from '#sign-in-core/contracts/staging-
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
 import { machineDeviceRequestIsValid } from '#sign-in-core/machine-login/machine-device-requests';
-import { fleetLoginDiscoveryResponseSchema } from '#sign-in-core/machine-login/machine-login-contracts';
+import {
+	fleetLoginDiscoveryResponseSchema,
+	unavailableMachineLoginDecisions,
+} from '#sign-in-core/machine-login/machine-login-contracts';
 import * as connectorCallback from '#sign-in-core/mcp-portal-callback/connector-callback-contracts';
 import { connectorOAuthCallbackPath } from '#sign-in-core/mcp-portal-callback/connector-callback-path';
 import { respondToConnectorOAuthCallback } from '#sign-in-core/mcp-portal-callback/connector-oauth-callback-route';
+import { mcpSessionMintRefusalResponse } from '#sign-in-core/mcp-portal-mint/mcp-session-mint-refusal';
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
 import { renderAuthErrorPage, renderConsentPage } from '#sign-in-core/pages/auth-error-page';
 import { pageAssetResponse } from '#sign-in-core/pages/page-document';
@@ -93,7 +101,10 @@ import {
 } from '#sign-in-core/request-limits/sign-in-request-admission';
 import { temporarilyUnavailableMachineTokenResponse } from '#sign-in-core/response-release/machine-device-response';
 import { organizationReadResponse } from '#sign-in-core/response-release/organization-request-errors';
-import { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
+import {
+	privateResponseHeaders,
+	signInUnavailableResponse,
+} from '#sign-in-core/response-release/private-response';
 import { isPublicSignInRoute } from '#sign-in-core/response-release/sign-in-request-handler';
 import {
 	isStagingVerificationRequest,
@@ -273,7 +284,13 @@ export function createSignInHttpHandler(
 					contribution !== undefined,
 				)
 			)
-				return Response.json({ error: 'not-found' }, { status: 404 });
+				return Response.json(
+					{ error: 'not-found' },
+					// The session mint promises a private answer even where it is not offered.
+					matchMcpSessionMintPath(url.pathname) === null
+						? { status: 404 }
+						: { status: 404, headers: privateResponseHeaders },
+				);
 			if (topology.kind === 'split-origin') {
 				const target = resolveSignedInNavigationTarget(url.pathname);
 				if (
@@ -385,8 +402,21 @@ export function createSignInHttpHandler(
 					runFleetCall,
 					tracer,
 				};
-				if (mcpMint?.kind === 'mint')
-					return await respondToMcpPortalMint({ ...edge, route: mcpMint.route });
+				if (mcpMint?.kind === 'mint') {
+					const { route } = mcpMint;
+					if (route.kind !== 'machine-session')
+						return await respondToMcpPortalMint({ ...edge, route });
+					// Route admission already refused this mint where machine login is not configured.
+					if (machineLogin !== undefined)
+						return await respondToMcpSessionMint({
+							...edge,
+							route,
+							platform: configuration.platform,
+							openDatabase: configuration.openDatabase,
+							machineAudience: machineLogin.machineAudience,
+							decisions: configuration.machineLoginDecisions ?? unavailableMachineLoginDecisions,
+						});
+				}
 				if (personLinkMint?.kind === 'mint')
 					return await respondToPersonLinkMint({
 						...edge,
@@ -633,6 +663,8 @@ export function createSignInHttpHandler(
 						method: 'passkey',
 					}),
 				]);
+			if (matchMcpSessionMintPath(new URL(incomingRequest.url).pathname) !== null)
+				return mcpSessionMintRefusalResponse({ kind: 'refuse', reason: 'sign-in-unavailable' });
 			return machineToken
 				? temporarilyUnavailableMachineTokenResponse()
 				: organizationReadResponse(incomingRequest, signInUnavailableResponse());
