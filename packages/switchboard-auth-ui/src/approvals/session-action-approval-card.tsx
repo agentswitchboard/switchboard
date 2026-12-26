@@ -8,7 +8,6 @@ import { CheckIcon, LayersIcon, ShieldAlertIcon, TerminalIcon, XIcon } from 'luc
 import { useCallback, useState, type ReactElement, type ReactNode } from 'react';
 
 import { formatShortId } from '../admin/format-short-id';
-import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
@@ -23,6 +22,7 @@ import {
 	SESSION_ACTION_ARMED_STEP_UP_PRESENTATION,
 	type SessionActionStepUpMode,
 } from './approval-status-presentation';
+import { LiteralText } from './literal-text';
 import type {
 	SessionActionApprovalCardRecord,
 	SessionActionApprovalDecision,
@@ -277,12 +277,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 							className="rounded-lg border border-border-subtle bg-input/60 px-3.5 py-2.5 text-sm text-foreground"
 						>
 							<div className="mb-1 text-xs font-medium text-faint-foreground">Note</div>
-							<LazyMarkdownText
-								markdown={request.subject.note}
-								profile="approval"
-								size="sm"
-								tone="default"
-							/>
+							<LiteralText place="full-access-note" text={request.subject.note} look="prose" />
 						</div>
 					) : null}
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">

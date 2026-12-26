@@ -6,7 +6,6 @@ import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { CheckIcon, HelpCircleIcon, LayersIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
-import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
@@ -23,6 +22,7 @@ import {
 	type QuestionField,
 } from './approval-schema';
 import { requestPresentation } from './approval-status-presentation';
+import { LiteralText } from './literal-text';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 
 type ProviderQuestionRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }>;
@@ -133,20 +133,28 @@ function QuestionFieldHeading(props: {
 		<div className="flex flex-col gap-0.5">
 			<div className="flex items-baseline justify-between gap-2">
 				{props.labelFor !== undefined ? (
-					<label htmlFor={props.labelFor} className="text-xs font-medium text-muted-foreground">
+					<label
+						htmlFor={props.labelFor}
+						data-sb-literal-text="question-field-label"
+						className="min-w-0 text-xs font-medium whitespace-pre-wrap wrap-anywhere text-muted-foreground"
+					>
 						{props.label}
 					</label>
 				) : (
-					<span id={props.labelId} className="text-xs font-medium text-muted-foreground">
+					<span
+						id={props.labelId}
+						data-sb-literal-text="question-field-label"
+						className="min-w-0 text-xs font-medium whitespace-pre-wrap wrap-anywhere text-muted-foreground"
+					>
 						{props.label}
 					</span>
 				)}
 				{props.hint !== undefined ? (
-					<span className="text-xs text-faint-foreground">{props.hint}</span>
+					<span className="shrink-0 text-xs text-faint-foreground">{props.hint}</span>
 				) : null}
 			</div>
 			{props.description !== undefined ? (
-				<LazyMarkdownText markdown={props.description} profile="approval" size="xs" tone="faint" />
+				<LiteralText place="question-field-description" text={props.description} look="hint" />
 			) : null}
 		</div>
 	);
@@ -419,7 +427,10 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 							machineId={request.machineId}
 						/>
 					) : null}
-					<p className="text-base font-semibold tracking-tight text-foreground">
+					<p
+						data-sb-literal-text="question-prompt"
+						className="text-base font-semibold tracking-tight whitespace-pre-wrap wrap-anywhere text-foreground"
+					>
 						{request.offer.prompt}
 					</p>
 					{props.metaLine}

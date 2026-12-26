@@ -1,15 +1,12 @@
 import { cn } from 'cn';
 import { CheckIcon, CircleIcon } from 'lucide-react';
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-
-import { ApprovalLinkPopover } from './approval-link-popover';
 
 export interface MarkdownViewProps {
 	readonly markdown: string;
 	readonly className?: string;
-	readonly profile?: 'full' | 'approval';
 }
 
 const EXTERNAL_LINK_PATTERN = /^https?:\/\//iu;
@@ -123,52 +120,11 @@ const markdownComponents: Components = {
 	),
 };
 
-function ApprovalHeading({
-	children,
-	className,
-}: {
-	readonly children?: ReactNode;
-	readonly className?: string | undefined;
-}): ReactElement {
-	return <p className={cn('my-2 font-semibold text-foreground', className)}>{children}</p>;
-}
-
-// Approval prose cannot imitate card headings or status icons. Links open a preview first.
-const approvalMarkdownComponents: Components = {
-	...markdownComponents,
-	h1: ApprovalHeading,
-	h2: ApprovalHeading,
-	h3: ApprovalHeading,
-	h4: ApprovalHeading,
-	h5: ApprovalHeading,
-	h6: ApprovalHeading,
-	a: ({ href, children }) =>
-		href ? (
-			<ApprovalLinkPopover href={href}>{children}</ApprovalLinkPopover>
-		) : (
-			<span>{children}</span>
-		),
-	input: ({ type, checked }) =>
-		type === 'checkbox' ? (
-			<span
-				data-slot="approval-task-marker"
-				className="mr-1.5 font-mono text-xs text-muted-foreground"
-			>
-				{checked === true ? '[x]' : '[ ]'}
-			</span>
-		) : null,
-	img: ({ alt, src }) => <span>{alt || (typeof src === 'string' ? src : '')}</span>,
-};
-
 /**
  * Renders untrusted Markdown (GFM) as React elements. Raw HTML is never interpreted (no
  * rehype-raw, no innerHTML), and react-markdown's default URL transform drops script URLs.
  */
-export function MarkdownView({
-	markdown,
-	className,
-	profile = 'full',
-}: MarkdownViewProps): ReactElement {
+export function MarkdownView({ markdown, className }: MarkdownViewProps): ReactElement {
 	return (
 		<div
 			data-slot="markdown-view"
@@ -177,10 +133,7 @@ export function MarkdownView({
 				className,
 			)}
 		>
-			<Markdown
-				remarkPlugins={[remarkGfm]}
-				components={profile === 'approval' ? approvalMarkdownComponents : markdownComponents}
-			>
+			<Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
 				{markdown}
 			</Markdown>
 		</div>
