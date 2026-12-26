@@ -7,8 +7,7 @@ import {
 } from '@agent-collaboration/switchboard-auth-ui/boards';
 import {
 	queryOptions,
-	isCancelledError,
-	type QueryClient,
+	hashKey,
 	type UseQueryOptions,
 	type UseQueryResult,
 } from '@tanstack/react-query';
@@ -16,7 +15,6 @@ import {
 import type { PersonSeatedActor } from '#sign-in-core/person-link/person-link-calls';
 
 import {
-	appendThreadPosts,
 	loadPersonInboxPage,
 	loadThreadPostsPage,
 	loadThreadPostsThroughConfirmation,
@@ -37,24 +35,18 @@ import {
 	type PersonLinkQueryError,
 } from './person-link-query-factories';
 import type { PersonLinkStore } from './person-link-store';
-import { lastPageRequest, type CachedThreadPosts } from './workspace-boards-post-cache';
+import {
+	trimPostCache,
+	recordPage,
+	refreshPostPage,
+	lastPageRequest,
+	type CachedThreadPosts,
+} from './workspace-boards-post-cache';
 
 function boardOutcome(error: unknown): Exclude<PersonLinkQueryError, { kind: 'call-refused' }> {
 	if (!(error instanceof PersonLinkQueryFailure)) throw error;
 	const detail: PersonLinkQueryError<unknown> = error.detail;
 	return detail.kind === 'call-refused' ? { kind: 'unavailable' } : detail;
-}
-
-// The checked link fences pending reads before throwing. Restore the outcomes
-// the page loaders need to distinguish aggregate faults from lost authority.
-function createBoardsOutcomeLink(checked: OrganizationAdminLink): OrganizationAdminLink {
-	return {
-		...checked,
-		call: (request, confirm, proceed) =>
-			checked.call(request, confirm, proceed).catch(boardOutcome),
-		sendOnce: (request, proceed, generation) =>
-			checked.sendOnce(request, proceed, generation).catch(boardOutcome),
-	};
 }
 
 class BoardQueryFailure extends Error {
@@ -86,6 +78,11 @@ interface ThreadSelection {
 	readonly threadId: string;
 }
 type BoardKey = ReturnType<typeof centralQueryKey>;
+const signInFailure: BoardReadFailure = {
+	kind: 'failed',
+	refused: true,
+	message: 'Sign in again to view this board.',
+};
 const readOptions = {
 	retry: false,
 	networkMode: 'always',
@@ -94,24 +91,6 @@ const readOptions = {
 	staleTime: 15_000,
 	gcTime: 300_000,
 } as const;
-
-function recordPage(
-	previous: CachedThreadPosts | undefined,
-	page: FetchedPostPage,
-): CachedThreadPosts {
-	const earlier =
-		page.lastFetchedCursor === null || !previous
-			? []
-			: page.lastFetchedCursor === previous.lastFetchedCursor
-				? previous.posts.slice(0, previous.pageBoundaryCount ?? 0)
-				: previous.posts;
-	return {
-		posts: page.lastFetchedCursor === null ? page.posts : appendThreadPosts(earlier, page.posts),
-		pageBoundaryCount: earlier.length,
-		nextCursor: page.nextCursor,
-		lastFetchedCursor: page.lastFetchedCursor,
-	};
-}
 
 interface BoardLists {
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
@@ -235,19 +214,6 @@ export function visibleInbox(
 	};
 }
 
-function trimPostCache(client: QueryClient, key: BoardKey): void {
-	const entries = client
-		.getQueryCache()
-		.findAll({ queryKey: [...key.slice(0, 4), { shape: 'boards-pages' }] })
-		.filter((query) => query.state.data !== undefined);
-	if (entries.length < 50) return;
-	const oldest = entries
-		.filter((query) => !query.getObserversCount())
-		.toSorted((left, right) => left.state.dataUpdatedAt - right.state.dataUpdatedAt);
-	for (const query of oldest.slice(0, entries.length - 49))
-		client.removeQueries({ queryKey: query.queryKey, exact: true });
-}
-
 type InboxInput = Pick<
 	Parameters<typeof loadPersonInboxPage>[0],
 	'workspaces' | 'threads' | 'seatedActors'
@@ -263,6 +229,8 @@ function stalePosts(
 
 type BoardOptions<Data> = UseQueryOptions<Data, Error, Data, BoardKey>;
 interface BoardQueries {
+	readonly clearAuthorityRefusal: (key?: BoardKey) => void;
+	readonly clearPostsRefusal: (thread: ThreadSelection) => void;
 	readonly threads: (workspace: BoardWorkspace) => BoardOptions<WorkspaceThreadsCacheEntry>;
 	readonly inbox: (input: InboxInput) => BoardOptions<PersonInboxCacheEntry>;
 	readonly posts: (thread: ThreadSelection | undefined) => BoardOptions<CachedThreadPosts>;
@@ -279,10 +247,112 @@ interface BoardQueries {
 	) => Promise<void>;
 }
 
+function mergeThreads(
+	previous: WorkspaceThreadsCacheEntry | undefined,
+	incoming: WorkspaceThreadsCacheEntry,
+	more: boolean,
+): WorkspaceThreadsCacheEntry {
+	if (!previous) return incoming;
+	const next = incoming.nextCursor;
+	const alreadyLoaded =
+		next && previous.threads.some((thread) => thread.threadId === next.next.threadId);
+	return {
+		threads: mergeLoadedThreads(previous.threads, incoming.threads),
+		seatedActors: mergeSeatedActors(previous.seatedActors, incoming.seatedActors),
+		nextCursor: more ? next : (previous.nextCursor ?? (alreadyLoaded ? null : next)),
+		refreshFailure: null,
+	};
+}
+
 export function createBoardQueries(store: PersonLinkStore, nextId: () => string): BoardQueries {
 	const { queryClient, checked } = store;
 	const { sessionGeneration, organizationId } = store.getSnapshot();
-	const reader = { link: createBoardsOutcomeLink(checked), nextId };
+	const authorityRefusals = new Map<string, BoardReadFailure>();
+	const pending = new Map<number, string>();
+	let readSequence = 0;
+	// A manual refusal removes the observed entry. Deliver it to its replacement once.
+	const pageRefusals = new Map<string, BoardReadFailure>();
+	function clearAuthorityRefusal(key?: BoardKey): void {
+		for (const failures of [authorityRefusals, pageRefusals]) {
+			if (key) failures.delete(hashKey(key));
+			else failures.clear();
+		}
+	}
+	function boardReader(
+		key: BoardKey,
+		manual = false,
+	): { readonly link: OrganizationAdminLink; readonly nextId: () => string } {
+		const hash = hashKey(key);
+		function checkRefusal(): void {
+			const prior = authorityRefusals.get(hash) ?? pageRefusals.get(hash);
+			if (prior) {
+				pageRefusals.delete(hash);
+				throw new BoardQueryFailure(prior);
+			}
+		}
+		if (!manual) checkRefusal();
+		const link: OrganizationAdminLink = {
+			...checked,
+			call: (request, confirm, proceed) =>
+				checked.call(request, confirm, proceed).catch(boardOutcome),
+			sendOnce: async (request, proceed, generation) => {
+				const read = ++readSequence;
+				pending.set(read, hash);
+				let queuedThrough = read;
+				try {
+					const maySend = (): boolean => {
+						if (!manual) checkRefusal();
+						return proceed?.() ?? true;
+					};
+					const onSend = (id: number): void => {
+						queuedThrough = readSequence;
+						generation?.(id);
+					};
+					const outcome = await checked.sendOnce(request, maySend, onSend).catch(boardOutcome);
+					if (outcome.kind === 'answered') clearAuthorityRefusal(key);
+					if (outcome.kind === 'link-refused') {
+						const reason = outcome.reason.kind;
+						if (reason === 'authorityLapsed' || reason === 'sessionProofNotAccepted') {
+							// The link also revokes siblings already queued when this read was sent.
+							for (const [sequence, sibling] of pending)
+								if (sequence <= queuedThrough) authorityRefusals.set(sibling, signInFailure);
+						} else if (manual && reason === 'notPermitted') {
+							const failure: BoardReadFailure = {
+								kind: 'failed',
+								refused: true,
+								message: 'You do not have permission to read this board.',
+							};
+							pageRefusals.set(hash, failure);
+							throw new BoardQueryFailure(failure);
+						}
+					}
+					if (!manual) checkRefusal();
+					return outcome;
+				} finally {
+					pending.delete(read);
+				}
+			},
+		};
+		return { link, nextId };
+	}
+	function setQueryError(key: BoardKey, error: BoardQueryFailure): void {
+		const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+		query?.setState({
+			...(error.failure.refused ? { data: undefined, dataUpdatedAt: 0 } : {}),
+			status: 'error',
+			error,
+		});
+	}
+	function writePage<Data>(
+		key: BoardKey,
+		merge: (previous: Data | undefined) => Data | undefined,
+	): void {
+		const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+		// A manual write must not acknowledge a pending refresh.
+		const invalidated = query?.state.isInvalidated;
+		queryClient.setQueryData<Data>(key, merge);
+		if (invalidated) query?.invalidate();
+	}
 	const shape = 'boards-pages';
 	const threadKey = (workspaceId: string): BoardKey =>
 		centralQueryKey(sessionGeneration, organizationId, 'listWorkspaceThreads', {
@@ -302,15 +372,15 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 	async function readThreads(
 		workspace: BoardWorkspace,
 		cursor?: WorkspaceThreadCursorEntry,
-		confirmation = false,
+		manual = false,
 	): Promise<WorkspaceThreadsCacheEntry> {
 		const { workspaceId } = workspace;
 		const listed = await loadWorkspaceThreadsPage({
-			...reader,
+			...boardReader(threadKey(workspaceId), manual),
 			workspaces: [workspace],
 			...(cursor ? { cursors: new Map([[workspaceId, cursor]]) } : {}),
 		});
-		const previous = queryClient.getQueryData<WorkspaceThreadsCacheEntry>(threadKey(workspaceId));
+
 		if (listed.threads.kind !== 'loaded')
 			throw new BoardQueryFailure(
 				listed.threads.kind === 'failed' ? listed.threads : boardFailure(null),
@@ -322,36 +392,12 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 			nextCursor: next,
 			refreshFailure: null,
 		};
-		if (!previous) return incoming;
-		const alreadyLoaded =
-			next && previous.threads.some((thread) => thread.threadId === next.next.threadId);
-		const deeper = previous.nextCursor ? previous.nextCursor.seenKeys.size > 1 : alreadyLoaded;
-		if (!cursor && !confirmation && !deeper) return incoming;
-		return {
-			threads: mergeLoadedThreads(previous.threads, incoming.threads),
-			seatedActors: mergeSeatedActors(previous.seatedActors, incoming.seatedActors),
-			nextCursor: cursor ? next : (previous.nextCursor ?? (alreadyLoaded ? null : next)),
-			refreshFailure: null,
-		};
-	}
-
-	// Run manual page reads under the observed key. The checked link can then
-	// erase protected data and deliver the refusal without restarting page one.
-	async function updatePage<Data>(
-		queryKey: BoardKey,
-		read: (signal: AbortSignal) => Promise<Data>,
-	): Promise<void> {
-		void queryClient.cancelQueries({ queryKey, exact: true });
-		try {
-			await queryClient.fetchQuery({
-				...readOptions,
-				queryKey,
-				staleTime: 0,
-				queryFn: ({ signal }) => read(signal),
-			});
-		} catch (error) {
-			if (!(error instanceof BoardQueryFailure) && !isCancelledError(error)) throw error;
-		}
+		if (manual) return incoming;
+		const previous = queryClient.getQueryData<WorkspaceThreadsCacheEntry>(threadKey(workspaceId));
+		const deeper = previous?.nextCursor
+			? previous.nextCursor.seenKeys.size > 1
+			: next && previous?.threads.some((thread) => thread.threadId === next.next.threadId);
+		return deeper ? mergeThreads(previous, incoming, false) : incoming;
 	}
 
 	async function updateThreads(
@@ -360,21 +406,22 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 		cursor?: WorkspaceThreadCursorEntry,
 	): Promise<void> {
 		const key = threadKey(workspace.workspaceId);
-		await updatePage(key, async (signal) => {
-			try {
-				const page = await readThreads(workspace, cursor, !cursor);
-				if (!current() || signal.aborted) throw new BoardQueryFailure(boardFailure(null));
-				return page;
-			} catch (error) {
-				if (error instanceof BoardQueryFailure && current() && !signal.aborted) {
-					queryClient.setQueryData<WorkspaceThreadsCacheEntry>(
-						key,
-						(previous) => previous && { ...previous, refreshFailure: error.message },
-					);
-				}
-				throw error;
-			}
-		});
+		try {
+			const page = await readThreads(workspace, cursor, true);
+			if (!current() || !store.isActive()) return;
+			writePage<WorkspaceThreadsCacheEntry>(key, (previous) =>
+				mergeThreads(previous, page, !!cursor),
+			);
+		} catch (error) {
+			if (!current() || !store.isActive()) return;
+			if (!(error instanceof BoardQueryFailure)) throw error;
+			if (error.failure.refused || !queryClient.getQueryData(key)) setQueryError(key, error);
+			else
+				writePage<WorkspaceThreadsCacheEntry>(
+					key,
+					(previous) => previous && { ...previous, refreshFailure: error.message },
+				);
+		}
 	}
 
 	async function readInbox(
@@ -383,7 +430,7 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 	): Promise<PersonInboxCacheEntry> {
 		let pageActors: readonly PersonSeatedActor[] | undefined;
 		const result = await loadPersonInboxPage({
-			...reader,
+			...boardReader(inboxKey, !!cursor),
 			...input,
 			// The loader resolves actor IDs while mapping the reply. Read the seats once
 			// then, since a person's view only retains the resulting display label.
@@ -422,11 +469,18 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 	}
 
 	async function moreInbox(input: InboxInput, cursor: PersonInboxCursor): Promise<void> {
-		await updatePage(inboxKey, async () => {
+		try {
 			const page = await readInbox(input, cursor);
-			const previous = queryClient.getQueryData<PersonInboxCacheEntry>(inboxKey);
-			return { ...page, items: mergeInboxItems(previous?.items ?? [], page.items), deeper: true };
-		});
+			if (store.isActive())
+				writePage<PersonInboxCacheEntry>(inboxKey, (previous) => ({
+					...page,
+					items: mergeInboxItems(previous?.items ?? [], page.items),
+					deeper: true,
+				}));
+		} catch (error) {
+			if (!(error instanceof BoardQueryFailure)) throw error;
+			if (store.isActive()) setQueryError(inboxKey, error);
+		}
 	}
 
 	function posts(thread: ThreadSelection | undefined): BoardOptions<CachedThreadPosts> {
@@ -441,20 +495,20 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 				const cached = queryClient.getQueryData<CachedThreadPosts>(key);
 				const request = lastPageRequest(cached);
 				const result = await loadThreadPostsPage({
-					...reader,
+					...boardReader(key),
 					...request,
-					workspaceId: thread.workspaceId,
-					threadId: thread.threadId,
+					...thread,
 				});
 				// Consuming the signal cancels obsolete deliveries on selection changes.
 				// The checked transport must still finish so a late refusal evicts its own key.
+				const latest = queryClient.getQueryData<CachedThreadPosts>(key);
 				if (result.kind === 'failed') {
 					if (result.refused && signal.aborted)
 						queryClient.removeQueries({ queryKey: key, exact: true, type: 'inactive' });
-					return stalePosts(cached, result);
+					return stalePosts(latest, result);
 				}
-				if (!cached && !signal.aborted) trimPostCache(queryClient, key);
-				return recordPage(cached, { ...result, lastFetchedCursor: request.cursor });
+				if (!latest && !signal.aborted) trimPostCache(queryClient, key);
+				return refreshPostPage(cached, latest, { ...result, lastFetchedCursor: request.cursor });
 			},
 		});
 	}
@@ -470,9 +524,8 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 		if (mode === 'more' && !cursor) return;
 
 		const input = {
-			...reader,
-			workspaceId: thread.workspaceId,
-			threadId: thread.threadId,
+			...boardReader(key, true),
+			...thread,
 			...(cursor ? { seenKeys: cursor.seenKeys } : {}),
 		};
 		async function readPages(): Promise<
@@ -493,22 +546,35 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 				? next
 				: { kind: 'loaded', pages: [{ ...next, lastFetchedCursor }] };
 		}
-		await updatePage(key, async (signal) => {
+		try {
 			const result = await readPages();
-			if (result.kind === 'failed') {
-				if (mode === 'confirmation') return stalePosts(cached, result);
-				throw new BoardQueryFailure(result);
+			if (result.kind === 'failed') throw new BoardQueryFailure(result);
+			if (!current() || !store.isActive()) return;
+			writePage<CachedThreadPosts>(key, (previous) => {
+				if (!previous) trimPostCache(queryClient, key);
+				let page = previous;
+				for (const fetched of result.pages) page = recordPage(page, fetched);
+				return page;
+			});
+		} catch (error) {
+			if (!(error instanceof BoardQueryFailure)) throw error;
+			if (!current() || !store.isActive()) {
+				if (error.failure.refused)
+					queryClient.removeQueries({ queryKey: key, exact: true, type: 'inactive' });
+				return;
 			}
-			if (!current() || signal.aborted) throw new BoardQueryFailure(boardFailure(null));
-			let page = cached;
-			for (const fetched of result.pages) page = recordPage(page, fetched);
-			if (!page) throw new Error('Empty post read');
-			if (!cached) trimPostCache(queryClient, key);
-			return page;
-		});
+			if (error.failure.refused || !queryClient.getQueryData(key)) setQueryError(key, error);
+			else if (mode === 'confirmation')
+				writePage<CachedThreadPosts>(
+					key,
+					(previous) => previous && stalePosts(previous, error.failure),
+				);
+		}
 	}
 
 	return {
+		clearAuthorityRefusal,
+		clearPostsRefusal: (thread) => clearAuthorityRefusal(postKey(thread)),
 		threads: (workspace: BoardWorkspace) =>
 			queryOptions({
 				...readOptions,

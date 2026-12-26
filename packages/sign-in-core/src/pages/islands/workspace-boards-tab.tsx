@@ -180,6 +180,8 @@ function ConnectedBoards(
 		lastConfirmedBoardPost?.operationId ?? null,
 	);
 
+	const workspaceRefreshOpRef = useRef(new Map<string, string>());
+
 	const { threads, workspaceFailures, seatedActors, cursors, settled } = useQueries(
 		{
 			queries: (workspaces ?? []).map(queries.threads),
@@ -227,7 +229,8 @@ function ConnectedBoards(
 	const selectedThread =
 		selection &&
 		workspaces?.some((workspace) => workspace.workspaceId === selection.workspaceId) &&
-		(!settled ||
+		(threads.kind === 'failed' ||
+			!settled ||
 			inbox.kind === 'loading' ||
 			effectiveThreads.some(
 				(thread) =>
@@ -251,12 +254,13 @@ function ConnectedBoards(
 				? {
 						message: posts.staleMessage,
 						onRetry: () => {
+							if (selectedThread) queries.clearPostsRefusal(selectedThread);
 							void refetch();
 						},
 					}
 				: undefined,
 		};
-	}, [selectedThreadId, posts, postsError, refetch]);
+	}, [selectedThreadId, posts, postsError, refetch, queries, selectedThread]);
 
 	const selectThread = useCallback(
 		(threadId: string | null): void => {
@@ -265,6 +269,7 @@ function ConnectedBoards(
 			const selected =
 				loadedThreads.find((thread) => thread.threadId === threadId) ??
 				loadedInbox.find((item) => item.threadId === threadId);
+			if (selected) queries.clearPostsRefusal(selected);
 			setSelection(
 				selected ? { threadId: selected.threadId, workspaceId: selected.workspaceId } : null,
 			);
@@ -274,7 +279,7 @@ function ConnectedBoards(
 				prefetchFloatingComposer();
 			}
 		},
-		[loadedThreads, loadedInbox],
+		[loadedThreads, loadedInbox, queries],
 	);
 
 	const updatePosts = useCallback(
@@ -291,12 +296,15 @@ function ConnectedBoards(
 		(post: typeof lastConfirmedBoardPost): void => {
 			if (!post || !workspaces || refreshedOperationIdRef.current === post.operationId) return;
 			refreshedOperationIdRef.current = post.operationId;
+			workspaceRefreshOpRef.current.set(post.workspaceId, post.operationId);
 			if (selectedThreadRef.current === post.threadId) void updatePosts('confirmation');
 			const workspace = workspaces.find((item) => item.workspaceId === post.workspaceId);
 			if (workspace)
 				void queries.updateThreads(
 					workspace,
-					() => mounted.current && refreshedOperationIdRef.current === post.operationId,
+					() =>
+						mounted.current &&
+						workspaceRefreshOpRef.current.get(workspace.workspaceId) === post.operationId,
 				);
 		},
 		[workspaces, queries, mounted, updatePosts],
