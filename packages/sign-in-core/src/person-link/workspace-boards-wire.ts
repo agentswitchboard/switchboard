@@ -164,6 +164,7 @@ export type PersonInboxItem = z.infer<typeof personInboxItemSchema>;
 
 /** `unknownSession` also answers a session whose home is another workspace. */
 export const personDirectNudgeRefusalReasonSchema = z.discriminatedUnion('kind', [
+	z.strictObject({ kind: z.literal('sessionClosed') }),
 	z.strictObject({ kind: z.literal('notPermitted') }),
 	z.strictObject({ kind: z.literal('unknownSession') }),
 	z.strictObject({ kind: z.literal('machineNotAllowed') }),
