@@ -48,8 +48,12 @@ import {
 import { type PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-import { noSnapshot, usePublishedValue, useMountedRef } from './island-subscriptions';
-import { createPersonLinkStore, usePersonLinkStore } from './person-link-store';
+import { usePublishedValue, useMountedRef } from './island-subscriptions';
+import {
+	createPersonLinkStore,
+	usePersonLinkStore,
+	type PersonLinkStore,
+} from './person-link-store';
 import { liveAgentsOf } from './workspace-board-live-agents';
 import {
 	boardFailure,
@@ -116,8 +120,8 @@ export function WorkspaceBoardsTab(props: WorkspaceBoardsTabProps): ReactElement
 	return <OrganizationBoards key={key} {...props} />;
 }
 
-function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
-	const { organizationId, workspaces, ports } = props;
+function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement | null {
+	const { organizationId, ports } = props;
 	const shared = usePersonLinkStore();
 
 	const connection = useMemo(
@@ -125,12 +129,25 @@ function OrganizationBoards(props: WorkspaceBoardsTabProps): ReactElement {
 		[shared, organizationId, ports],
 	);
 	const subscribeLink = useCallback(
-		() => () => {
-			if (!shared) connection.close();
+		(notify: () => void) => {
+			const unsubscribe = connection.subscribe(notify);
+			return (): void => {
+				unsubscribe();
+				if (!shared) connection.close();
+			};
 		},
 		[connection, shared],
 	);
-	useSyncExternalStore(subscribeLink, noSnapshot, noSnapshot);
+	// Clearing Query cancels reads silently. Withdraw the reader on session loss
+	// even when no query result will arrive to replace its last rendered posts.
+	const active = useSyncExternalStore(subscribeLink, connection.isActive, connection.isActive);
+	return active ? <ConnectedBoards {...props} connection={connection} /> : null;
+}
+
+function ConnectedBoards(
+	props: WorkspaceBoardsTabProps & { readonly connection: PersonLinkStore },
+): ReactElement {
+	const { organizationId, workspaces, ports, connection } = props;
 	const mounted = useMountedRef();
 	const { queryClient } = connection;
 	const queries = useMemo(

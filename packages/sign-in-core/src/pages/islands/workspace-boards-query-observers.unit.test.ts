@@ -17,6 +17,7 @@ import {
 	PersonLinkStoreProvider,
 	type PersonLinkStore,
 } from './person-link-store';
+import { createBoardQueries } from './workspace-boards-query-helpers';
 import { WorkspaceBoardsTab } from './workspace-boards-tab';
 import { until } from './workspace-members-test-harness';
 
@@ -487,4 +488,87 @@ it('invalidates only the first page and preserves a loaded second page and its r
 			.map(({ body }) => body['after']),
 	).toEqual([null, first, null, second]);
 	expect(panel().threadsPagination).toBeUndefined();
+});
+
+it('refreshes inbox page one without losing the deeper mention or its continuation', async () => {
+	const mention = {
+		workspaceId,
+		threadId,
+		authorActorId: otherId,
+		authorIdentity: { kind: 'person', personId: otherId },
+		createdAtMs: 10,
+		read: false,
+	};
+	let title = 'Opening';
+	const { central, prefix } = await mount((request) => {
+		if (request.call !== 'fetchPersonInbox') return answer(request);
+		const after = request.body['after'];
+		if (after === postId) return { kind: 'answer', body: { items: [], next: null } };
+		const first = after === null;
+		const item = {
+			...mention,
+			postId: first ? otherId : postId,
+			body: first ? title : 'Deeper mention',
+		};
+		return { kind: 'answer', body: { items: [item], next: first ? otherId : postId } };
+	});
+	await act(async () => panel().inboxPagination?.onLoadMore());
+	expect(panel().inbox).toMatchObject({
+		value: [{ markdown: 'Opening' }, { markdown: 'Deeper mention' }],
+	});
+
+	title = 'Updated';
+	await act(async () =>
+		store.queryClient.invalidateQueries({ queryKey: [...prefix, 'fetchPersonInbox'] }),
+	);
+	expect(panel().inbox).toMatchObject({
+		value: [{ markdown: 'Updated' }, { markdown: 'Deeper mention' }],
+	});
+	expect(panel().inboxPagination?.hasMore).toBe(true);
+	await act(async () => panel().inboxPagination?.onLoadMore());
+	expect(
+		central.sent.filter(({ call }) => call === 'fetchPersonInbox').map(({ body }) => body['after']),
+	).toEqual([null, otherId, null, postId]);
+	expect(panel().inboxPagination).toBeUndefined();
+});
+
+it('reuses fresh Boards data and renders the cache before refreshing at 15 seconds', async () => {
+	const start = 2_000_000_000_000;
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+	let title = 'Cached';
+	const { central, render } = await mount((request) => answer(request, title));
+	const reads = ['listWorkspaceThreads', 'fetchPersonInbox'];
+	await act(async () => root.render(null));
+	clock.mockReturnValue(start + 14_999);
+	await render();
+	expect(central.sent.map(({ call }) => call)).toEqual(reads);
+
+	await act(async () => root.render(null));
+	title = 'Fresh';
+	clock.mockReturnValue(start + 15_000);
+	const before = panelSpy.mock.calls.length;
+	await render();
+	const first = panelSpy.mock.calls[before]?.[0];
+	expect(first?.threads).toMatchObject({ kind: 'loaded', value: [{ title: 'Cached' }] });
+	expect(first?.inbox).toMatchObject({ kind: 'loaded', value: [{ markdown: 'Cached body' }] });
+	expect(central.sent.map(({ call }) => call)).toEqual([...reads, ...reads]);
+	expect(panel().threads).toMatchObject({ value: [{ title: 'Fresh' }] });
+	expect(panel().inbox).toMatchObject({ value: [{ markdown: 'Fresh body' }] });
+});
+
+it('pins the Central read policy and freshness of all three Boards observers', () => {
+	const central = scriptedCentral({ reply: answer });
+	store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const queries = createBoardQueries(store, central.ports.nextId);
+	const options = {
+		retry: false,
+		networkMode: 'always',
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
+		gcTime: 300_000,
+		staleTime: 15_000,
+	};
+	expect(queries.threads({ workspaceId, name: 'Research' })).toMatchObject(options);
+	expect(queries.inbox({ workspaces, threads: [], seatedActors: [] })).toMatchObject(options);
+	expect(queries.posts({ workspaceId, threadId })).toMatchObject({ ...options, staleTime: 0 });
 });

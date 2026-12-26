@@ -79,6 +79,7 @@ interface PersonInboxCacheEntry {
 	readonly items: readonly BoardInboxItemView[];
 	readonly failedWorkspaces: readonly BoardWorkspaceFailure[];
 	readonly nextCursor: PersonInboxCursor | null;
+	readonly deeper?: boolean;
 }
 interface ThreadSelection {
 	readonly workspaceId: string;
@@ -403,6 +404,16 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 			throw new BoardQueryFailure(
 				result.inbox.kind === 'failed' ? result.inbox : boardFailure(null),
 			);
+		if (cursor === undefined) {
+			const previous = queryClient.getQueryData<PersonInboxCacheEntry>(inboxKey);
+			if (previous?.deeper)
+				return {
+					items: mergeInboxItems(previous.items, result.inbox.value),
+					nextCursor: previous.nextCursor,
+					failedWorkspaces: result.failedWorkspaces,
+					deeper: true,
+				};
+		}
 		return {
 			items: result.inbox.value,
 			nextCursor: result.nextCursor,
@@ -414,7 +425,7 @@ export function createBoardQueries(store: PersonLinkStore, nextId: () => string)
 		await updatePage(inboxKey, async () => {
 			const page = await readInbox(input, cursor);
 			const previous = queryClient.getQueryData<PersonInboxCacheEntry>(inboxKey);
-			return { ...page, items: mergeInboxItems(previous?.items ?? [], page.items) };
+			return { ...page, items: mergeInboxItems(previous?.items ?? [], page.items), deeper: true };
 		});
 	}
 
