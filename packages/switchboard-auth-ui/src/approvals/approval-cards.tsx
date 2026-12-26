@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
-import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
@@ -40,6 +39,7 @@ import {
 	type RetainedOptionStorage,
 } from './approval-schema';
 import { requestPresentation } from './approval-status-presentation';
+import { LiteralText } from './literal-text';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 
 type ProviderApprovalRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }>;
@@ -201,16 +201,18 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						/>
 					) : null}
 					<div className="flex flex-col gap-1.5">
-						<div className="text-base font-semibold tracking-tight text-foreground">
+						<div
+							data-sb-literal-text="approval-title"
+							className="text-base font-semibold tracking-tight whitespace-pre-wrap wrap-anywhere text-foreground"
+						>
 							{request.offer.title}
 						</div>
 						{props.metaLine}
 						{request.offer.description !== undefined ? (
-							<LazyMarkdownText
-								markdown={request.offer.description}
-								profile="approval"
-								size="sm"
-								tone="muted"
+							<LiteralText
+								place="approval-description"
+								text={request.offer.description}
+								look="command"
 							/>
 						) : null}
 					</div>

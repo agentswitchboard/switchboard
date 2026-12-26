@@ -250,112 +250,20 @@ describe('MarkdownComposer in a real browser', () => {
 });
 
 describe('MarkdownView in a real browser', () => {
-	it.each([
-		[360, 800],
-		[393, 844],
-	])(
-		'previews approval links inside a %i × %i viewport and keeps Board links direct',
-		async (width, height) => {
-			await page.viewport(width, height);
-			try {
-				const styleTagsBefore = document.querySelectorAll('style').length;
-				const href = 'https://example.invalid/runbook?step=' + 'long'.repeat(90);
-				const markdown = [
-					'# Review this',
-					'## Details',
-					'### Summary',
-					'#### Checklist',
-					'##### Notes',
-					'###### Extra',
-					'[Release runbook](' + href + ')',
-					'[Audit notes][r]',
-					'[r]: https://evil.example/phish',
-					'<https://example.invalid/checklist>',
-					'[](https://example.invalid/empty)',
-					'![Remote image](https://example.invalid/pixel)',
-					'[Unsafe](javascript:alert(1))',
-					'- [x] Done',
-					'<script>alert(1)</script>',
-				].join('\n\n');
-				const { container, rerender } = mountInBrowser(
-					createElement(MarkdownView, { markdown, profile: 'approval' }),
-				);
-				expect(
-					container.querySelector(
-						'a, h1, h2, h3, h4, h5, h6, img, script, input, .task-list-item svg',
-					),
-				).toBeNull();
-				expect(container.querySelector('p')?.textContent).toBe('Review this');
-				expect(container.querySelector('[data-slot="approval-task-marker"]')?.textContent).toBe(
-					'[x]',
-				);
-				expect(container.textContent).not.toContain(href);
-				expect(container.textContent).not.toContain('https://evil.example/phish');
-				expect(
-					container.textContent?.match(/https:\/\/example\.invalid\/checklist/gu),
-				).toHaveLength(1);
-				expect(container.textContent).toContain('Remote image');
-				expect(container.textContent).toContain('<script>alert(1)</script>');
-				expect(container.querySelectorAll('[data-slot="approval-link-trigger"]')).toHaveLength(4);
-				const trigger = page.getByRole('button', { name: 'Release runbook' });
-				await userEvent.click(trigger);
-				const popup = page.getByRole('dialog', { name: 'Release runbook' });
-				await expect.element(popup).toBeVisible();
-				await expect.element(popup).toHaveAttribute('data-slot', 'approval-link-popover');
-				expect(popup.element().getAttribute('aria-modal')).not.toBe('true');
-				expect(trigger.element().closest('[inert]')).toBeNull();
-				expect(popup.element().querySelector('[data-slot="approval-link-host"]')?.textContent).toBe(
-					'example.invalid',
-				);
-				expect(popup.element().querySelector('[data-slot="approval-link-url"]')?.textContent).toBe(
-					href,
-				);
-				const open = popup.getByRole('link', { name: 'Open link' });
-				await expect.element(open).toHaveAttribute('data-slot', 'approval-link-open');
-				await expect.element(open).toHaveAttribute('href', href);
-				await expect.element(open).toHaveAttribute('target', '_blank');
-				await expect.element(open).toHaveAttribute('rel', 'noopener noreferrer');
-				await expect.element(popup.getByRole('button', { name: 'Copy' })).toBeEnabled();
-				await expect
-					.poll(() => {
-						const rect = popup.element().getBoundingClientRect();
-						return rect.width > 0 && rect.left >= 0 && rect.right <= width;
-					})
-					.toBe(true);
-				expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-				expect(document.querySelectorAll('style').length).toBe(styleTagsBefore);
-				await userEvent.keyboard('{Escape}');
-				await expect.element(popup).not.toBeInTheDocument();
-				await expect.element(trigger).toHaveAttribute('aria-expanded', 'false');
-				await userEvent.click(page.getByRole('button', { name: 'External link', exact: true }));
-				await expect.element(page.getByRole('dialog', { name: 'External link' })).toBeVisible();
-				expect(document.querySelector('[data-slot="approval-link-url"]')?.textContent).toBe(
-					'https://example.invalid/empty',
-				);
-				await userEvent.keyboard('{Escape}');
-				await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
-				rerender(
-					createElement(MarkdownView, {
-						markdown: '# Review this\n\n[Runbook](https://example.invalid/runbook)\n\n- [x] Done',
-						profile: 'full',
-					}),
-				);
-				await expect
-					.element(page.getByRole('heading', { level: 1 }))
-					.toHaveTextContent('Review this');
-				const link = page.getByRole('link', { name: 'Runbook' });
-				await expect.element(link).toHaveAttribute('href', 'https://example.invalid/runbook');
-				await expect.element(link).toHaveAttribute('target', '_blank');
-				await expect.element(link).toHaveAttribute('rel', 'noopener noreferrer');
-				expect(
-					container.querySelector('.task-list-item .lucide-check.text-positive'),
-				).not.toBeNull();
-				expect(container.querySelector('[data-slot="approval-link-trigger"]')).toBeNull();
-			} finally {
-				await page.viewport(1280, 800);
-			}
-		},
-	);
+	it('opens external links in a new tab and marks finished tasks', async () => {
+		const { container } = mountInBrowser(
+			createElement(MarkdownView, {
+				markdown: '# Review this\n\n[Runbook](https://example.invalid/runbook)\n\n- [x] Done',
+			}),
+		);
+
+		await expect.element(page.getByRole('heading', { level: 1 })).toHaveTextContent('Review this');
+		const link = page.getByRole('link', { name: 'Runbook' });
+		await expect.element(link).toHaveAttribute('href', 'https://example.invalid/runbook');
+		await expect.element(link).toHaveAttribute('target', '_blank');
+		await expect.element(link).toHaveAttribute('rel', 'noopener noreferrer');
+		expect(container.querySelector('.task-list-item .lucide-check.text-positive')).not.toBeNull();
+	});
 
 	it('renders GFM structure and leaves raw HTML inert', async () => {
 		const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
