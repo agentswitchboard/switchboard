@@ -135,6 +135,7 @@ const validAnswers: { readonly [Name in BoardCallName]: readonly unknown[] } = {
 	],
 	sendPersonDirectNudge: [
 		{ result: 'delivered', messageId },
+		{ result: 'refused', reason: { kind: 'sessionClosed' } },
 		{ result: 'refused', reason: { kind: 'notPermitted' } },
 		{ result: 'refused', reason: { kind: 'unknownSession' } },
 		{ result: 'refused', reason: { kind: 'machineNotAllowed' } },

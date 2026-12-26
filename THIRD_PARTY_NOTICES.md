@@ -173,7 +173,7 @@ The JSON in the following directories consists of consumer copies of codex-route
 
 The generated TypeScript wire files also come from codex-router. Each adjacent provenance module records the source path, commit and checksum.
 
-- `packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts` comes from `crates/central-link-protocol/contracts/central-person-link.ts` at `369283a2a443f2d0631a739ab80833b85bdd8438` (`central-person-link-provenance.ts`).
+- `packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts` comes from `crates/central-link-protocol/contracts/central-person-link.ts` at `0ede6ec00c9365f77c017c6b2a3785e7f0d8b0d1` (`central-person-link-provenance.ts`).
 - `packages/sign-in-core/src/central-link/generated/central-sign-in.gen.ts` comes from `crates/collaboration-central-core/contracts/central-sign-in.ts` at `98afd41744d3dc6435872b49f6c827d4a9815cf0` (`central-sign-in-provenance.ts`).
 
 ## Drizzle declaration diagnostics
