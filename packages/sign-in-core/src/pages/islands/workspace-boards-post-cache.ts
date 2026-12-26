@@ -1,31 +1,11 @@
-import {
-	appendThreadPosts,
-	type BoardReadFailure,
-	type FetchedPostPage,
-	type loadThreadPostsPage,
-	type loadThreadPostsThroughConfirmation,
-} from './boards-inbox-calls';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
-interface ThreadKey {
-	readonly workspaceId: string;
-	readonly threadId: string;
-}
+import { appendThreadPosts, type FetchedPostPage } from './boards-inbox-calls';
+
 export interface CachedThreadPosts extends FetchedPostPage {
 	/** Posts preceding the page that will be replaced on the next revalidation. */
 	readonly pageBoundaryCount?: number;
 	readonly staleMessage?: string;
-}
-
-export type ThreadPostState =
-	| CachedThreadPosts
-	| BoardReadFailure
-	| { readonly kind: 'loading' }
-	| null;
-
-const maxCachedThreads = 50;
-
-function threadKey(thread: ThreadKey): string {
-	return `${thread.workspaceId}:${thread.threadId}`;
 }
 
 // Re-read the final visible page, retaining earlier pages and their cursor-cycle protection.
@@ -40,72 +20,54 @@ export function lastPageRequest(cached: CachedThreadPosts | undefined): {
 	return { cursor: cached?.lastFetchedCursor ?? null, seenKeys };
 }
 
-export class WorkspaceBoardsPostCache {
-	private readonly entries = new Map<string, CachedThreadPosts>();
-
-	read(thread: ThreadKey): CachedThreadPosts | undefined {
-		return this.entries.get(threadKey(thread));
-	}
-
-	evict(thread: ThreadKey): void {
-		this.entries.delete(threadKey(thread));
-	}
-
-	record(thread: ThreadKey, page: FetchedPostPage): CachedThreadPosts {
-		const key = threadKey(thread);
-		const previous = this.entries.get(key);
-		const earlier =
-			page.lastFetchedCursor === null || !previous
-				? []
-				: page.lastFetchedCursor === previous.lastFetchedCursor
-					? previous.posts.slice(0, previous.pageBoundaryCount ?? 0)
-					: previous.posts;
-		const entry = {
-			posts: page.lastFetchedCursor === null ? page.posts : appendThreadPosts(earlier, page.posts),
-			pageBoundaryCount: earlier.length,
-			nextCursor: page.nextCursor,
-			lastFetchedCursor: page.lastFetchedCursor,
-		};
-		this.entries.delete(key);
-		this.entries.set(key, entry);
-		if (this.entries.size > maxCachedThreads) {
-			const oldest = this.entries.keys().next();
-			if (!oldest.done) this.entries.delete(oldest.value);
-		}
-		return entry;
-	}
-
-	clear(): void {
-		this.entries.clear();
-	}
+export function recordPage(
+	previous: CachedThreadPosts | undefined,
+	page: FetchedPostPage,
+): CachedThreadPosts {
+	const earlier =
+		page.lastFetchedCursor === null || !previous
+			? []
+			: page.lastFetchedCursor === previous.lastFetchedCursor
+				? previous.posts.slice(0, previous.pageBoundaryCount ?? 0)
+				: previous.posts;
+	return {
+		posts: page.lastFetchedCursor === null ? page.posts : appendThreadPosts(earlier, page.posts),
+		pageBoundaryCount: earlier.length,
+		nextCursor: page.nextCursor,
+		lastFetchedCursor: page.lastFetchedCursor,
+	};
 }
 
-export function reconcileRevalidatedPostPage(
-	cache: WorkspaceBoardsPostCache,
-	thread: ThreadKey,
-	cached: CachedThreadPosts | undefined,
-	cursor: string | null,
-	result: Awaited<ReturnType<typeof loadThreadPostsPage>>,
-): CachedThreadPosts | BoardReadFailure {
-	if (result.kind === 'loaded')
-		return cache.record(thread, { ...result, lastFetchedCursor: cursor });
-	if (result.refused) {
-		cache.evict(thread);
-		return result;
-	}
-	return cached
-		? { ...cached, staleMessage: "Couldn't refresh — showing posts from earlier." }
-		: result;
+// A continuation can land while the previous tail is being revalidated.
+// Replace the requested page, keeping the newer tail and its cursor boundary.
+export function refreshPostPage(
+	requested: CachedThreadPosts | undefined,
+	latest: CachedThreadPosts | undefined,
+	page: FetchedPostPage,
+): CachedThreadPosts {
+	if (!requested || !latest || latest.lastFetchedCursor === page.lastFetchedCursor)
+		return recordPage(latest, page);
+	const refreshed = recordPage(requested, page);
+	const later = latest.posts.slice(requested.posts.length);
+	const posts = appendThreadPosts(refreshed.posts, later);
+	const tailSize = latest.posts.length - (latest.pageBoundaryCount ?? 0);
+	return {
+		posts,
+		nextCursor: latest.nextCursor,
+		lastFetchedCursor: latest.lastFetchedCursor,
+		pageBoundaryCount: Math.max(0, posts.length - tailSize),
+	};
 }
 
-export function reconcileConfirmedPostPages(
-	cache: WorkspaceBoardsPostCache,
-	thread: ThreadKey,
-	result: Awaited<ReturnType<typeof loadThreadPostsThroughConfirmation>>,
-): CachedThreadPosts | BoardReadFailure {
-	if (result.kind === 'failed')
-		return reconcileRevalidatedPostPage(cache, thread, cache.read(thread), null, result);
-	// A confirmation can drain several pages. Only its final page is replaceable on revisit.
-	for (const page of result.precedingPages) cache.record(thread, page);
-	return cache.record(thread, result.lastPage);
+export function trimPostCache(client: QueryClient, key: QueryKey): void {
+	const entries = client
+		.getQueryCache()
+		.findAll({ queryKey: [...key.slice(0, 4), { shape: 'boards-pages' }] })
+		.filter((query) => query.state.data !== undefined);
+	if (entries.length < 50) return;
+	const oldest = entries
+		.filter((query) => !query.getObserversCount())
+		.toSorted((left, right) => left.state.dataUpdatedAt - right.state.dataUpdatedAt);
+	for (const query of oldest.slice(0, entries.length - 49))
+		client.removeQueries({ queryKey: query.queryKey, exact: true });
 }

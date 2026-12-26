@@ -1,21 +1,22 @@
 // @vitest-environment jsdom
+import { notifyManager, defaultScheduler } from '@tanstack/react-query';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { scriptedBoardCentral } from './board-central-test-harness';
-import { loadThreadPostsPage } from './boards-inbox-calls';
 import * as composeNudge from './live-compose-nudge';
-import { createOrganizationAdminLink, type PersonLinkCallPorts } from './organization-admin-calls';
+import type { PersonLinkCallPorts } from './organization-admin-calls';
 import {
 	firstOperationId as workspaceId,
 	organizationId,
 	scriptedCentral,
 } from './organization-admin-test-harness';
 import {
-	reconcileRevalidatedPostPage,
-	WorkspaceBoardsPostCache,
-} from './workspace-boards-post-cache';
+	createPersonLinkStore,
+	PersonLinkStoreProvider,
+	type PersonLinkStore,
+} from './person-link-store';
 import { WorkspaceBoardsTab } from './workspace-boards-tab';
 import { until } from './workspace-members-test-harness';
 
@@ -93,6 +94,7 @@ describe('selected thread', () => {
 	afterEach(async () => {
 		await act(async () => root.unmount());
 		document.body.replaceChildren();
+		notifyManager.setScheduler(defaultScheduler);
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 	});
@@ -113,17 +115,25 @@ describe('selected thread', () => {
 		});
 		return mountWithPorts(central.ports);
 	}
-	async function mountWithPorts(ports: PersonLinkCallPorts): Promise<() => Promise<void>> {
+	async function mountWithPorts(
+		ports: PersonLinkCallPorts,
+		store: PersonLinkStore | null = null,
+	): Promise<() => Promise<void>> {
+		notifyManager.setScheduler(queueMicrotask);
 		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 		root = createRoot(document.body.appendChild(document.createElement('div')));
 		const renderBoards = async (): Promise<void> => {
 			await act(async () =>
 				root.render(
-					createElement(WorkspaceBoardsTab, {
-						organizationId,
-						workspaces: [{ workspaceId, name: 'Research' }],
-						ports,
-					}),
+					createElement(
+						PersonLinkStoreProvider,
+						{ value: store },
+						createElement(WorkspaceBoardsTab, {
+							organizationId,
+							workspaces: [{ workspaceId, name: 'Research' }],
+							ports,
+						}),
+					),
 				),
 			);
 		};
@@ -399,41 +409,44 @@ describe('selected thread', () => {
 			expect(visiblePosts()).not.toContain('Restricted');
 		},
 	);
-});
+	it('clears the mounted reader and protected queries when reopening the link reports signed-out', async () => {
+		const central = scriptedCentral({
+			reply: ({ call }) => {
+				if (call === 'listWorkspaceThreads') return { kind: 'answer', body: threadList() };
+				if (call === 'fetchPersonInbox') return { kind: 'answer', body: { items: [], next: null } };
+				if (call === 'listThreadPosts')
+					return { kind: 'answer', body: pageOfPosts(threadA, ['Protected post']) };
+				throw new Error('Unexpected read');
+			},
+		});
+		const ports: PersonLinkCallPorts = {
+			nextId: central.ports.nextId,
+			openPersonLink: async (id) =>
+				central.linksOpened() === 0 ? central.ports.openPersonLink(id) : { kind: 'signed-out' },
+		};
+		const store = createPersonLinkStore({ organizationId, ports });
+		const prefix = ['central', store.getSnapshot().sessionGeneration, organizationId];
+		await mountWithPorts(ports, store);
+		await selectThread(threadA);
+		await until('protected post', () => visiblePosts().includes('Protected post'));
+		const client = store.queryClient;
+		const loadedCalls = client
+			.getQueriesData({ queryKey: prefix })
+			.filter(([, data]) => data !== undefined)
+			.map(([key]) => key[3]);
+		expect(loadedCalls).toEqual(
+			expect.arrayContaining(['listWorkspaceThreads', 'fetchPersonInbox', 'listThreadPosts']),
+		);
 
-it('evicts a cached page when opening the link reports sign-out', async () => {
-	const thread = { workspaceId, threadId: threadA };
-	const cache = new WorkspaceBoardsPostCache();
-	const cached = cache.record(thread, { posts: [], nextCursor: null, lastFetchedCursor: null });
-	const ports: PersonLinkCallPorts = {
-		openPersonLink: async () => ({ kind: 'signed-out' }),
-		nextId: () => cursor,
-	};
-	const link = createOrganizationAdminLink({ organizationId, ports });
-	const result = await loadThreadPostsPage({ ...thread, link, nextId: ports.nextId });
-	link.close();
-	expect(reconcileRevalidatedPostPage(cache, thread, cached, null, result)).toEqual({
-		kind: 'failed',
-		refused: true,
-		message: 'Sign in again to view this board.',
+		await act(async () => {
+			await store.link.renewLink();
+			await client.invalidateQueries({ queryKey: [...prefix, 'listThreadPosts'] });
+		});
+
+		expect(store.getSnapshot().status).toBe('signed-out');
+		expect(client.getQueriesData({ queryKey: prefix })).toEqual([]);
+		expect(visiblePosts()).toBe('');
+		expect(document.body.textContent).not.toContain('Protected post');
+		expect(document.querySelector('[data-board-posts-stale]')).toBeNull();
 	});
-	expect(cache.read(thread)).toBeUndefined();
-});
-
-it('isolates workspaces, evicts the oldest of 51 threads and clears the rest', () => {
-	const cache = new WorkspaceBoardsPostCache();
-	const page = { posts: [], nextCursor: null, lastFetchedCursor: null };
-	const first = { workspaceId, threadId: threadA };
-	const second = { workspaceId: 'other', threadId: threadA };
-	cache.record(first, page);
-	expect(cache.read(second)).toBeUndefined();
-	cache.record(second, page);
-	for (let index = 0; index < 48; index += 1)
-		cache.record({ workspaceId, threadId: String(index) }, page);
-	expect(cache.read(first)).toEqual({ ...page, pageBoundaryCount: 0 });
-	cache.record({ workspaceId, threadId: threadB }, page);
-	expect(cache.read(first)).toBeUndefined();
-	expect(cache.read(second)).toEqual({ ...page, pageBoundaryCount: 0 });
-	cache.clear();
-	expect(cache.read(second)).toBeUndefined();
 });
