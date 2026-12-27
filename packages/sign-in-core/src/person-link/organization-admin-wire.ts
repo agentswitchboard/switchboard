@@ -1,7 +1,6 @@
 import '#sign-in-core/person-link/zod-without-jit';
 import { z } from 'zod';
 
-import { callerWorkspaceMembershipSchema } from '#sign-in-core/person-link/workspace-membership-wire';
 const uuidV7 = z.uuidv7();
 const organizationWorkspaceState = z.enum(['active', 'archiving', 'archived']);
 
@@ -12,6 +11,19 @@ export const organizationWorkspaceSchema = z.strictObject({
 	state: organizationWorkspaceState,
 });
 export type OrganizationWorkspace = z.infer<typeof organizationWorkspaceSchema>;
+
+/**
+ * `CallerWorkspaceMembership` on each `ListOrganizationWorkspaces` entry (0028): the caller's own
+ * active role, a pending join request of the caller's, or no membership.
+ */
+export const callerWorkspaceMembershipSchema = z.enum([
+	'activeManager',
+	'activeOperator',
+	'activeMember',
+	'joinPending',
+	'notMember',
+]);
+export type CallerWorkspaceMembership = z.infer<typeof callerWorkspaceMembershipSchema>;
 
 /** One `ListOrganizationWorkspaces` entry: the workspace and the caller's own membership of it. */
 export const organizationWorkspaceListEntrySchema = z.strictObject({
