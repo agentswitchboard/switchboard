@@ -33,7 +33,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 		(props.socialPending !== undefined && props.socialPending !== null);
 
 	return (
-		<CeremonyFrame isPhone={isPhone}>
+		<CeremonyFrame isPhone={isPhone} narrowCompactPadding>
 			<div data-sb-view="sign-in-card" data-sb-first-content="" className="flex flex-1 flex-col">
 				<CeremonyHeader
 					icon={<FingerprintIcon className="size-5" aria-hidden="true" />}

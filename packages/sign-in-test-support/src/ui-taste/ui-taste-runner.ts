@@ -462,6 +462,13 @@ async function waitForSettledAnimations(page: Page): Promise<void> {
 	await waitAnimationFrames(page, 2);
 }
 
+/** By thumb where the phone's floating button shows, by shortcut on the desktop. */
+async function openAgent(page: Page): Promise<void> {
+	const floatingButton = page.locator('[data-sb-phone-agent-fab]');
+	if (await floatingButton.isVisible()) await floatingButton.click();
+	else await page.keyboard.press('Control+k');
+}
+
 async function transition(page: Page, journey: JourneyName, capture: CaptureBeat): Promise<void> {
 	const passkeyButton = page.getByRole('button', { name: 'Continue with Passkey', exact: true });
 	const agentInput = page.getByRole('combobox', { name: 'Ask Switchboard' });
@@ -482,7 +489,7 @@ async function transition(page: Page, journey: JourneyName, capture: CaptureBeat
 			break;
 		case 'machines':
 		case 'security':
-			await page.keyboard.press('Control+k');
+			await openAgent(page);
 			break;
 		case 'people':
 			await page.getByRole('button', { name: 'Look up bob@example.invalid', exact: true }).click();

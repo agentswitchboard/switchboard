@@ -45,7 +45,10 @@ import { createPortal, flushSync } from 'react-dom';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import type { AgentAskTransport } from '#sign-in-core/pages/islands/agent-surface/agent-ask-transport';
-import { matchAgentLocalHits } from '#sign-in-core/pages/islands/agent-surface/agent-local-matches';
+import {
+	matchAgentLocalHits,
+	resolveAgentEnterDefault,
+} from '#sign-in-core/pages/islands/agent-surface/agent-local-matches';
 import {
 	browserAgentSurfaceStorage,
 	editDraftField,
@@ -75,6 +78,7 @@ import {
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
 
 import { usePublishedValue, noSnapshot } from '../island-subscriptions';
+import { type AgentLocalMatch } from './agent-local-search';
 import { useAgentCommit, type AgentCommitPorts } from './agent-surface-commit';
 import { usePublishedAgentLocation } from './use-agent-location';
 
@@ -91,7 +95,6 @@ export interface AgentSurfaceHostProps extends AgentCommitPorts {
 	readonly onShellSlotsChange?: (slots: AgentSurfaceShellSlots) => void;
 	readonly onWorkbenchSlotsChange?: (slots: AgentSurfaceWorkbenchSlots) => void;
 	readonly onMemoryReady?: (memory: AgentTaskMemory) => void;
-	readonly centralWaitingCount?: number;
 	readonly navigation: SignedInNavigationState;
 	/** Sends one ask to the agent (DEL-AS-3 supplies the compose-route transport). */
 	readonly onSendAsk?: AgentAskTransport;
@@ -231,12 +234,6 @@ function AgentSurfaceHostScope(
 		[stores],
 	);
 
-	const revealPhoneIsland = useCallback((): boolean => {
-		if (tier !== 'phone' || placement.location !== 'pane') return false;
-		window.scrollTo({ top: 0, behavior: 'instant' });
-		return true;
-	}, [tier, placement.location]);
-
 	const openSurface = useCallback(
 		(opener: Element | null): void => {
 			// Opened from the surface's own folded line, focus later returns to the trigger.
@@ -246,10 +243,9 @@ function AgentSurfaceHostScope(
 				!isInsideAgentSurface(opener, portalNode)
 					? opener
 					: null;
-			revealPhoneIsland();
 			updatePlacement({ openness: 'open' });
 		},
-		[portalNode, updatePlacement, revealPhoneIsland],
+		[portalNode, updatePlacement],
 	);
 
 	const foldSurface = useCallback((): void => {
@@ -279,7 +275,7 @@ function AgentSurfaceHostScope(
 					return;
 				}
 				const input = portalNode?.querySelector('[data-agent-surface-autofocus]');
-				if (input instanceof HTMLElement) input.focus({ preventScroll: revealPhoneIsland() });
+				if (input instanceof HTMLElement) input.focus({ preventScroll: tier === 'phone' });
 				return;
 			}
 			if (event.key !== 'Escape' || event.defaultPrevented || placement.openness !== 'open') return;
@@ -294,10 +290,12 @@ function AgentSurfaceHostScope(
 		}
 		window.addEventListener('keydown', handleKeyDown, true);
 		return (): void => window.removeEventListener('keydown', handleKeyDown, true);
-	}, [placement.openness, portalNode, openSurface, foldSurface, revealPhoneIsland]);
+	}, [placement.openness, portalNode, openSurface, foldSurface, tier]);
 	useSyncExternalStore(subscribeShortcuts, noSnapshot, noSnapshot);
 
-	const revealBoardTarget = placement.location === 'pane' ? foldSurface : undefined;
+	// In the pane, or as the phone sheet, the surface sits over the item it is about to show.
+	const coversPage = tier === 'phone' || placement.location === 'pane';
+	const revealBoardTarget = coversPage ? foldSurface : undefined;
 	const exchange = useAgentExchange({
 		onRevealBoardTarget: revealBoardTarget,
 		store: stores.task,
@@ -384,6 +382,44 @@ function AgentSurfaceHostScope(
 		[send],
 	);
 
+	const localSearch = publishedLocation?.localSearch;
+	const { knownWorkspaces, knownPasskeys } = props;
+	const matchText = useCallback(
+		(text: string): readonly AgentLocalMatch[] =>
+			matchAgentLocalHits(text, {
+				navigation,
+				knownWorkspaces: knownWorkspaces ?? [],
+				knownPasskeys: knownPasskeys ?? [],
+				localSearch,
+			}),
+		[navigation, knownWorkspaces, knownPasskeys, localSearch],
+	);
+	const chooseMatch = useCallback(
+		(match: AgentLocalMatch): void => {
+			setInputText('');
+			setSelectedMatchIndex(null);
+			if (coversPage) foldSurface();
+			if (match.kind === 'navigate') navigate(match.href);
+			else localSearch?.onSelectItem(match.itemKind, match.itemId);
+		},
+		[coversPage, foldSurface, navigate, localSearch],
+	);
+	/** Enter pressed before this host loaded follows the same rule as Enter in the input. */
+	const submitTypedText = useCallback(
+		(text: string): void => {
+			const matches = matchText(text);
+			const [first] = matches;
+			const enterDefault = resolveAgentEnterDefault({
+				text,
+				matchCount: matches.length,
+				replying: taskRef.current !== null,
+			});
+			if (enterDefault === 'open-first-match' && first !== undefined) chooseMatch(first);
+			else if (enterDefault === 'ask' || enterDefault === 'reply') sendAsk(text);
+		},
+		[matchText, chooseMatch, sendAsk],
+	);
+
 	const { takeInitialSubmit } = props;
 	const initialSubmitChecked = useRef(false);
 	const subscribeInitialSubmit = useCallback(() => {
@@ -393,12 +429,12 @@ function AgentSurfaceHostScope(
 			if (cancelled) return;
 			initialSubmitChecked.current = true;
 			const text = takeInitialSubmit();
-			if (text?.trim()) sendAsk(text);
+			if (text?.trim()) submitTypedText(text);
 		});
 		return (): void => {
 			cancelled = true;
 		};
-	}, [takeInitialSubmit, sendAsk]);
+	}, [takeInitialSubmit, submitTypedText]);
 	useSyncExternalStore(subscribeInitialSubmit, noSnapshot, noSnapshot);
 
 	const editField = useCallback(
@@ -415,16 +451,7 @@ function AgentSurfaceHostScope(
 		return (): void => setWorkbenchPages((count) => count - 1);
 	}, []);
 
-	const matches = useMemo(
-		() =>
-			matchAgentLocalHits(inputText, {
-				navigation,
-				knownWorkspaces: props.knownWorkspaces ?? [],
-				centralWaitingCount: props.centralWaitingCount ?? 0,
-				knownPasskeys: props.knownPasskeys ?? [],
-			}),
-		[inputText, navigation, props.knownWorkspaces, props.knownPasskeys, props.centralWaitingCount],
-	);
+	const matches = useMemo(() => matchText(inputText), [matchText, inputText]);
 
 	const location: AgentSurfaceLocation = placement.location;
 	const folded = placement.openness === 'folded';
@@ -486,14 +513,14 @@ function AgentSurfaceHostScope(
 			const start = boot?.selectionStart;
 			const end = boot?.selectionEnd;
 			if (boot && boot.value !== input.value) flushSync(() => setInputText(boot.value));
-			input.focus({ preventScroll: revealPhoneIsland() });
+			input.focus({ preventScroll: tier === 'phone' });
 			if (typeof start === 'number' && typeof end === 'number') input.setSelectionRange(start, end);
 			onBootShellRetired?.();
 		}
 		observer.observe(portalNode.ownerDocument.body, { childList: true, subtree: true });
 		focusWhenAttached();
 		return () => observer.disconnect();
-	}, [portalNode, revealPhoneIsland, bootInputRef, onBootShellRetired]);
+	}, [portalNode, tier, bootInputRef, onBootShellRetired]);
 	useSyncExternalStore(subscribePortal, noSnapshot, noSnapshot);
 
 	const activeCardKind = currentCardKind ?? exchange.preview?.proposedCard?.cardKind ?? null;
@@ -560,6 +587,8 @@ function AgentSurfaceHostScope(
 					onStop={exchange.stop}
 					value={inputText}
 					hasDraft={hasCard}
+					replying={task !== null}
+					search={localSearch}
 					phase={task?.state.kind ?? 'ready'}
 					matches={matches}
 					selectedMatchIndex={selectedMatchIndex}
@@ -568,10 +597,7 @@ function AgentSurfaceHostScope(
 						setSelectedMatchIndex(null);
 					}}
 					onSelectMatchIndex={setSelectedMatchIndex}
-					onChooseMatch={(match): void => {
-						if (location === 'pane' && !folded) foldSurface();
-						navigate(match.href);
-					}}
+					onChooseMatch={chooseMatch}
 					onSubmitAsk={(): void => {
 						sendAsk(inputText);
 					}}

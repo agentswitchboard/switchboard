@@ -74,7 +74,8 @@ export interface AgentSurfaceHeaderProps {
 	readonly onFold: () => void;
 	/** Present only while floating: the header is the surface's drag handle. */
 	readonly drag: AgentSurfaceHeaderDrag | null;
-	readonly phoneMode: 'island' | 'floating' | null;
+	/** Phones have one placement, so the header offers no location control. */
+	readonly phone: boolean;
 }
 
 /** The location menu (In pane, Float, Dock), portalled to the document so nothing clips it. */
@@ -135,12 +136,8 @@ function AgentSurfaceLocationMenu(props: {
 const headerControlClass =
 	'grid shrink-0 place-items-center rounded-md border border-wb-border bg-elevated text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
-/** Phones offer a single move between the page and the floating card. Wider windows also offer Dock. */
 export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement {
-	const { drag, phoneMode } = props;
-	const phone = phoneMode !== null;
-	const inPage = phoneMode === 'island';
-	const MoveIcon = inPage ? PictureInPicture2Icon : PanelTopIcon;
+	const { drag, phone } = props;
 	return (
 		<div
 			data-agent-header=""
@@ -167,19 +164,7 @@ export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement
 					{props.title}
 				</span>
 				<div className={cn('ml-auto flex shrink-0 items-center', phone ? 'gap-2.5' : 'gap-1.5')}>
-					{phone ? (
-						<IconTooltip label={inPage ? 'Float over page' : 'Pin in page'} side="bottom">
-							<button
-								type="button"
-								aria-label={inPage ? 'Float agent' : 'Move agent to page'}
-								data-agent-control="phone-location"
-								className={cn(headerControlClass, 'sb-phone-hitbox size-9')}
-								onClick={() => props.onMove(inPage ? 'floating' : 'pane')}
-							>
-								<MoveIcon className="size-4" aria-hidden="true" />
-							</button>
-						</IconTooltip>
-					) : (
+					{phone ? null : (
 						<AgentSurfaceLocationMenu location={props.location} onMove={props.onMove} />
 					)}
 					<IconTooltip label={phone ? 'Close (Esc)' : 'Minimize (Esc)'} side="bottom">

@@ -28,6 +28,7 @@ import {
 	usePagePublication,
 	type PagePublication,
 } from '../island-subscriptions';
+import type { AgentLocalSearch } from './agent-local-search';
 
 export type AgentViewAction = TaskStreamViewAction<ComposerDestination>;
 export interface AgentLocationInput extends Omit<
@@ -52,6 +53,8 @@ interface ClientLocation extends BoardPublication {
 	readonly pendingApprovalsState?: Exclude<ComposerPendingApprovalsState, 'unmounted'>;
 	readonly onOpenApproval?: (approvalId: string) => void;
 	readonly onViewAction?: (action: AgentViewAction) => void;
+	/** The page's items for `⌘K`, kept in the browser. */
+	readonly localSearch?: AgentLocalSearch;
 }
 export interface PublishedAgentLocation extends AgentLocationContext, ClientLocation {}
 export type PublishedAgentLocationInput = AgentLocationInput & ClientLocation;
@@ -192,6 +195,7 @@ export function useAgentLocation(location: PublishedAgentLocationInput | null): 
 							: {}),
 						...(location.onOpenApproval ? { onOpenApproval: location.onOpenApproval } : {}),
 						...(location.onViewAction ? { onViewAction: location.onViewAction } : {}),
+						...(location.localSearch ? { localSearch: location.localSearch } : {}),
 						...(location.boardThreads ? { boardThreads: location.boardThreads } : {}),
 						...(location.unreadThreadIds ? { unreadThreadIds: location.unreadThreadIds } : {}),
 						...(location.liveAgents ? { liveAgents: location.liveAgents } : {}),
@@ -225,5 +229,15 @@ export function usePublishedAgentLocation(): PublishedAgentLocation | null {
 		store?.subscribe ?? noSubscription,
 		store?.getSnapshot ?? noLocation,
 		noLocation,
+	);
+}
+
+/** Whether the page has an item selected. Only a change of that answer renders the reader again. */
+export function usePublishedAgentSelection(): boolean {
+	const store = useContext(LocationContext);
+	return useSyncExternalStore(
+		store?.subscribe ?? noSubscription,
+		() => (store?.getSnapshot()?.selection ?? null) !== null,
+		() => false,
 	);
 }

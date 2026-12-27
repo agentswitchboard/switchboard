@@ -7,8 +7,9 @@ import {
 	type ReactNode,
 } from 'react';
 
+import { useVisualViewportBottomInset } from '../shell/phone-keyboard-viewport';
 import { useWorkbenchTier, type WorkbenchTier } from '../shell/workbench-tier';
-import { surfaceChromeClassName } from '../ui/agent-surface-chrome';
+import { agentSheetViewportAttributes, surfaceChromeClassName } from '../ui/agent-surface-chrome';
 import {
 	MessageScroller,
 	MessageScrollerButton,
@@ -112,7 +113,7 @@ function isInsideButton(target: EventTarget): boolean {
 
 /**
  * The agent surface's one frame (M2, M5): the same component in the pane, floating or docked, open
- * or folded, with an island or inset card on phones. It
+ * or folded, with one bottom sheet on phones. It
  * never dims or blocks the page. Folded in the pane nothing shows (Rule 1), yet it stays mounted so
  * its input keeps unsent text. Open, a header with the location menu and Minimize sits on top
  * (Rule 6); the body stacks input, exchange and card, or at 900px and wider with a card puts the
@@ -123,6 +124,7 @@ function isInsideButton(target: EventTarget): boolean {
 export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 	const tier = useWorkbenchTier(props.forcedTier);
 	const presentation = resolveAgentSurfacePresentation(props.location, props.openness, tier);
+	const keyboardViewport = useVisualViewportBottomInset();
 	const display = presentationDisplay(presentation);
 	const rootRef = useRef<HTMLElement | null>(null);
 	const dragRef = useRef<FloatingDrag | null>(null);
@@ -151,7 +153,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 		if (openness === 'open') {
 			const autofocus = root?.querySelector('[data-agent-surface-autofocus]');
 			if (autofocus instanceof HTMLElement) {
-				autofocus.focus({ preventScroll: tier === 'phone' && presentation === 'pane' });
+				autofocus.focus({ preventScroll: tier === 'phone' });
 			}
 			return;
 		}
@@ -161,7 +163,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 		if (!focusLeftTheSurface) return;
 		const target = returnFocusTarget?.() ?? null;
 		if (target !== null) target.focus();
-	}, [openness, returnFocusTarget, tier, presentation]);
+	}, [openness, returnFocusTarget, tier]);
 
 	function startDrag(event: PointerEvent<HTMLDivElement>): void {
 		const root = rootRef.current;
@@ -211,9 +213,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 
 	const isOpen = display.kind === 'open';
 	const origin = props.floatingOrigin;
-	const showsOrigin =
-		origin !== null &&
-		(presentation === 'floating' || (tier !== 'phone' && presentation === 'pill'));
+	const showsOrigin = origin !== null && (presentation === 'floating' || presentation === 'pill');
 
 	return (
 		<section
@@ -231,6 +231,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 			data-agent-y={
 				showsOrigin ? String(quantizeAgentSurfaceOriginPercent(origin.yPercent)) : undefined
 			}
+			{...agentSheetViewportAttributes(presentation, keyboardViewport)}
 			className={surfaceChromeClassName(presentation)}
 		>
 			<div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
@@ -299,7 +300,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 					location={props.location}
 					onMove={props.onMove}
 					onFold={props.onFold}
-					phoneMode={tier !== 'phone' ? null : presentation === 'pane' ? 'island' : 'floating'}
+					phone={tier === 'phone'}
 					drag={
 						presentation === 'floating'
 							? {

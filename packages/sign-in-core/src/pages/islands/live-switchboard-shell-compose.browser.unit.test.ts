@@ -414,3 +414,46 @@ describe('LiveSwitchboardShell floating composer in real Chromium', () => {
 		).toBeNull();
 	});
 });
+
+describe('phone ⌘K beside the composer (R17)', () => {
+	const fab = (): HTMLElement => {
+		const found = document.querySelector('[data-sb-phone-agent-fab]');
+		if (!(found instanceof HTMLElement)) throw new Error('Missing ⌘K button');
+		return found;
+	};
+	const send = async (): Promise<ComposeSendResult> => ({ kind: 'confirmed' });
+
+	it.each([PHONE_VIEWPORT, { width: 360, height: 800 }])(
+		'steps aside for an open composer and sits above a minimized draft at $width px',
+		async ({ width, height }) => {
+			await page.viewport(width, height);
+			mountShell(send);
+			const button = fab();
+			await expect.element(page.getByRole('button', { name: 'Ask Switchboard' })).toBeVisible();
+			expect(getComputedStyle(document.documentElement).scrollPaddingBottom).toBe('129.5px');
+
+			await userEvent.click(page.getByRole('button', { name: 'Nudge reviewer-agent' }));
+			await expect.element(page.getByRole('button', { name: 'Minimize composer' })).toBeVisible();
+			// Close the keyboard: the composer alone must keep the button away.
+			flushSync(() => {
+				if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+			});
+			expect(document.querySelector('[data-sb-compose-open="true"]')).not.toBeNull();
+			await expect.poll(() => getComputedStyle(button).opacity).toBe('0');
+			expect(getComputedStyle(button).pointerEvents).toBe('none');
+			expect(button.getAttribute('aria-hidden')).toBe('true');
+
+			await userEvent.click(page.getByRole('button', { name: 'Minimize composer' }));
+			await expect.poll(() => getComputedStyle(button).opacity).toBe('1');
+			expect(fab()).toBe(button);
+			const discard = page.getByRole('button', { name: 'Discard draft' });
+			expect(button.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+				discard.element().getBoundingClientRect().top,
+			);
+			expect(getComputedStyle(document.documentElement).scrollPaddingBottom).toBe('175px');
+			await userEvent.click(discard);
+			await expect.poll(() => button.getBoundingClientRect().bottom).toBeGreaterThan(height - 70);
+			expect(document.querySelector('[data-sb-compose-minimized]')).toBeNull();
+		},
+	);
+});

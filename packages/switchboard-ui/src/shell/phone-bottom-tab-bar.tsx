@@ -1,6 +1,7 @@
 import { cn } from 'cn';
 import { useSyncExternalStore, type MouseEvent, type ReactElement } from 'react';
 
+import { SOFTWARE_KEYBOARD_VIEWPORT_LOSS_PX } from './phone-keyboard-viewport';
 import type { ResolvedShellNavItem } from './shell-navigation-items';
 import { handleShellNavClick, routePreloadEvents } from './shell-navigation-parts';
 import type { SwitchboardShellProps } from './switchboard-shell';
@@ -25,9 +26,6 @@ const TAB_COLUMN_CLASSES: Readonly<Record<number, string>> = {
 	4: 'grid-cols-4',
 	5: 'grid-cols-5',
 };
-
-/** Visual viewport height lost to an on-screen keyboard (iOS and Android both shrink it). */
-const SOFTWARE_KEYBOARD_VIEWPORT_LOSS_PX = 150;
 
 function isTextEntryElement(target: EventTarget | null): boolean {
 	if (target instanceof HTMLTextAreaElement) return true;
@@ -161,13 +159,13 @@ export function useSoftwareKeyboardOpen(): boolean {
 	);
 }
 
-function PendingCountBadge(props: { readonly count: number }): ReactElement {
+function PendingCountBadge(props: { readonly label: string }): ReactElement {
 	return (
 		<span
 			data-sb-tab-badge=""
 			className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-warning-border bg-warning-tint px-1 text-xs leading-none font-bold text-warning tabular-nums ring-2 ring-rail"
 		>
-			{props.count}
+			{props.label}
 		</span>
 	);
 }
@@ -178,7 +176,8 @@ function PendingCountBadge(props: { readonly count: number }): ReactElement {
  */
 export function PhoneBottomTabBar(props: {
 	readonly tabItems: readonly ResolvedShellNavItem[];
-	readonly pendingCount: number;
+	/** The waiting approvals as shown (`3`, `3+`); null shows no badge. */
+	readonly pendingLabel: string | null;
 	readonly responsive: boolean;
 	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
 	readonly onPreloadRoute?: SwitchboardShellProps['onPreloadRoute'];
@@ -209,8 +208,8 @@ export function PhoneBottomTabBar(props: {
 						<>
 							<span className="relative inline-flex">
 								<Icon className="size-5" aria-hidden="true" />
-								{item.kind === 'core' && item.id === 'approvals' && props.pendingCount > 0 ? (
-									<PendingCountBadge count={props.pendingCount} />
+								{item.kind === 'core' && item.id === 'approvals' && props.pendingLabel !== null ? (
+									<PendingCountBadge label={props.pendingLabel} />
 								) : null}
 							</span>
 							<span className="max-w-full truncate">{item.label}</span>

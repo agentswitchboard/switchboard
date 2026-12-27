@@ -15,6 +15,8 @@ export interface AgentSurfaceShellSlots {
 	readonly onOpenCommandBar: () => void;
 	readonly onPrepareCommandBar?: () => void;
 	readonly commandTriggerRef: RefObject<HTMLButtonElement | null>;
+	/** The page published a selected item, so the phone `⌘K` button shows its dot. */
+	readonly agentHasSelection?: boolean;
 	/** The waiting draft's card title; the shell shows a `Draft · <title>` chip while folded (D34). */
 	readonly agentDraftLabel?: string;
 	/** Reopens the surface on its draft from that chip. */
@@ -27,6 +29,7 @@ export type AgentSurfaceShellPlacementSlots = Omit<
 	| 'onOpenCommandBar'
 	| 'onPrepareCommandBar'
 	| 'commandTriggerRef'
+	| 'agentHasSelection'
 	| 'agentDraftLabel'
 	| 'onReopenAgentDraft'
 >;
@@ -36,8 +39,8 @@ export type AgentSurfaceShellPlacementSlots = Omit<
  * reader column. Docked from 1100px: the shell's right column, or a Workbench page's docked override
  * in place of its inspector (folded, nothing shows: the shell's dock slot takes no room, and on a
  * Workbench the hidden surface waits in the reader's pane slot). Floating, and docked below 1100px: the shell's floating layer, where
- * the surface places itself (an overlay drawer when docked). Phones keep the shell's slots, since a
- * phone Workbench may not be showing its reader.
+ * the surface places itself (an overlay drawer when docked). Phones always use the floating layer:
+ * every saved location opens there as the one bottom sheet.
  */
 export function resolveAgentSurfaceSlots(props: {
 	readonly anchor: ReactNode;
@@ -50,7 +53,8 @@ export function resolveAgentSurfaceSlots(props: {
 	readonly workbench: AgentSurfaceWorkbenchSlots;
 } {
 	const { anchor, location, folded, tier } = props;
-	const onWorkbench = props.workbenchPageShowing && tier !== 'phone';
+	if (tier === 'phone') return { shell: { agentFloatingSlot: anchor }, workbench: {} };
+	const onWorkbench = props.workbenchPageShowing;
 	const dockedColumn = location === 'docked' && tier === 'full';
 	if (location === 'pane') {
 		return onWorkbench

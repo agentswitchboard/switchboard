@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import {
 	createContext,
 	useMemo,
@@ -42,8 +43,16 @@ export function DropdownMenu({ children }: { readonly children: ReactNode }): Re
 	const value = useMemo(() => ({ anchor, setAnchor, id }), [anchor, id]);
 	return <Activation.Provider value={value}>{children}</Activation.Provider>;
 }
-type TriggerProps = ComponentProps<'button'> & Pick<DropdownMenuTriggerProps, 'variant'>;
-export function DropdownMenuTrigger({ variant, ...props }: TriggerProps): ReactElement {
+type TriggerProps = ComponentProps<'button'> &
+	Pick<DropdownMenuTriggerProps, 'variant'> & {
+		/** Gives the trigger the 44px phone tap area around its own box. */
+		readonly phoneHitbox?: boolean;
+	};
+export function DropdownMenuTrigger({
+	variant,
+	phoneHitbox = false,
+	...props
+}: TriggerProps): ReactElement {
 	const { anchor, setAnchor, id } = useActivation();
 	return (
 		<button
@@ -54,7 +63,7 @@ export function DropdownMenuTrigger({ variant, ...props }: TriggerProps): ReactE
 			aria-controls={anchor ? id : undefined}
 			data-popup-open={anchor ? '' : undefined}
 			{...props}
-			className={dropdownMenuTriggerVariants({ variant })}
+			className={cn(dropdownMenuTriggerVariants({ variant }), phoneHitbox && 'sb-phone-hitbox')}
 			onFocus={(event) => {
 				props.onFocus?.(event);
 				warmMenu();

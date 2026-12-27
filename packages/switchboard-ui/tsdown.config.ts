@@ -37,7 +37,7 @@ export default defineConfig({
 			groups: [
 				{
 					name: 'switchboard-shell',
-					test: /[/\\]src[/\\]shell[/\\](?:switchboard-shell|phone-bottom-tab-bar|shell-navigation-parts|shell-navigation-items)\.tsx?$/u,
+					test: /[/\\]src[/\\]shell[/\\](?:switchboard-shell|phone-agent-fab|phone-bottom-tab-bar|shell-navigation-parts|shell-navigation-items)\.tsx?$/u,
 					minSize: 0,
 				},
 				{

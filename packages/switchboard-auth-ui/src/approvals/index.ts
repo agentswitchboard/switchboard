@@ -123,6 +123,7 @@ export {
 	composerApprovalSummaryItems,
 	emptyApprovalsQueueFilters,
 	matchesApprovalWorkbenchFilters,
+	type ApprovalTypeFilter,
 	remainingApprovalMinutes,
 	type ApprovalWorkbenchItem,
 	type ApprovalWorkbenchWorkspace,

@@ -13,7 +13,6 @@
 	--agent-floating-height: min(34rem, calc(100vh - 5rem));
 	--agent-pill-width: min(20rem, calc(100vw - 2rem));
 	--agent-dock-width: 420px;
-	--agent-phone-tab-bar-clearance: calc(6.5rem + env(safe-area-inset-bottom));
 }
 
 /*
@@ -75,56 +74,17 @@
 	background-color: var(--sb-wb-list);
 }
 
-[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
-	--sb-phone-cmd-inset: 1rem;
-	--sb-phone-cmd-anchor-right: calc(
-		0.75rem + var(--spacing-phone-control) / 2 - var(--sb-phone-cmd-inset)
-	);
-	--sb-phone-cmd-gap: 1.25rem;
-	border-top-right-radius: var(--radius-sm);
-}
-
-[data-sb-shell-mode='phone']
-	[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
-	--sb-phone-cmd-inset: 0.875rem;
-	--sb-phone-cmd-gap: 0.875rem;
-}
-
-:is([data-sb-agent-pane='full-bleed'], [data-wb-pane-slot])
-	[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
-	--sb-phone-cmd-inset: var(--spacing-wb-gap);
-	/* The shell uses a 14px root. Keep the connector at least 12px high. */
-	--sb-phone-cmd-gap: max(0.75rem, 12px);
-}
-
-[data-sb-agent-pane='full-bleed']:has([data-agent-tier='phone'][data-agent-presentation='pane']) {
-	margin-top: max(0.75rem, 12px);
-}
-[data-wb-pane-slot] [data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
-	margin-top: calc(var(--sb-phone-cmd-gap) - var(--spacing-wb-gap));
-}
-[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane']::before {
-	left: auto;
-	right: calc(var(--sb-phone-cmd-anchor-right) - 5px);
-	width: 10px;
-	height: var(--sb-phone-cmd-gap);
-	border-radius: 0;
-	clip-path: polygon(40% 0%, 60% 0%, 100% 100%, 0% 100%);
-	background: linear-gradient(to bottom, var(--sb-primary-tint), var(--sb-wb-border-selected));
-}
-
 [data-sb-main-column]:has(> [data-sb-shell-banner]:not(:empty)):not(
 		:has(> [data-sb-shell-banner] > [data-sb-shell-banner]:empty)
 	)
 	[data-agent-surface][data-agent-presentation='pane']::before,
-[data-wb-pane-slot]
-	[data-agent-surface]:not([data-agent-tier='phone'])[data-agent-presentation='pane']::before {
+[data-wb-pane-slot] [data-agent-surface][data-agent-presentation='pane']::before {
 	display: none;
 }
 
 @media (min-width: 640px) and (width < 1360px) {
 	[data-sb-shell-mode]:has([data-sb-topbar-title-slot])
-		[data-agent-surface]:not([data-agent-tier='phone'])[data-agent-presentation='pane']::before {
+		[data-agent-surface][data-agent-presentation='pane']::before {
 		display: none;
 	}
 }
@@ -176,17 +136,6 @@
 	}
 	[data-agent-working] > span:nth-child(3) {
 		animation-delay: 350ms;
-	}
-	[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
-		transform-origin: top right;
-		animation: agent-surface-phone-appear 180ms ease-out;
-	}
-}
-
-@keyframes agent-surface-phone-appear {
-	from {
-		opacity: 0;
-		transform: translateY(-4px);
 	}
 }
 
@@ -642,15 +591,14 @@
 	}
 }
 
-[data-agent-surface][data-agent-presentation='pane'][data-agent-tier='phone'] {
-	max-height: min(34rem, 72vh);
-	@supports (max-height: 72dvh) {
-		max-height: min(34rem, 72dvh);
-	}
-}
-
-/* A floating or docked location shares one inset phone card above the tab bar. */
+/*
+ * Every saved location opens on phone as this one inset card above the tab bar, with the page live
+ * behind it. An open keyboard (which hides the tab bar) gives `data-agent-kb-inset` and
+ * `data-agent-vv-height` in 16px steps, so the header and the input both stay in the visible area.
+ * Rounding the two apart can move the top edge up to 15px, which the reserved 2rem absorbs.
+ */
 [data-agent-surface][data-agent-presentation='sheet'] {
+	--agent-kb-inset: 0px;
 	position: fixed;
 	z-index: 50;
 	right: 0.5rem;
@@ -658,17 +606,15 @@
 	left: 0.5rem;
 	display: flex;
 	flex-direction: column;
-	max-height: min(62vh, calc(100vh - 9.5rem));
+	max-height: min(62vh, calc(100vh - var(--sb-phone-above-tab-bar-bottom) - 1rem));
 	@supports (max-height: 62dvh) {
-		max-height: min(62dvh, calc(100dvh - 9.5rem));
+		max-height: min(62dvh, calc(100dvh - var(--sb-phone-above-tab-bar-bottom) - 1rem));
 	}
 }
 
-/* Phone folded pill clears the fixed bottom tab bar. */
-@media (max-width: 639px) {
-	[data-agent-surface][data-agent-presentation='pill'] {
-		bottom: var(--agent-phone-tab-bar-clearance);
-	}
+[data-agent-surface][data-agent-presentation='sheet'][data-agent-vv-height] {
+	bottom: calc(var(--agent-kb-inset) + 0.5rem);
+	max-height: calc(var(--agent-vv-height) - 2rem);
 }
 
 /* The exchange scrolls inside the surface; the input and controls stay in view. */
@@ -999,4 +945,306 @@
 }
 [data-agent-surface][data-agent-y='96'] {
 	--agent-y: 96;
+}
+
+/* Quantized keyboard inset (0 to 480) and visible height (96 to 1200), 16px steps. */
+[data-agent-surface][data-agent-kb-inset='16'] {
+	--agent-kb-inset: 16px;
+}
+[data-agent-surface][data-agent-kb-inset='32'] {
+	--agent-kb-inset: 32px;
+}
+[data-agent-surface][data-agent-kb-inset='48'] {
+	--agent-kb-inset: 48px;
+}
+[data-agent-surface][data-agent-kb-inset='64'] {
+	--agent-kb-inset: 64px;
+}
+[data-agent-surface][data-agent-kb-inset='80'] {
+	--agent-kb-inset: 80px;
+}
+[data-agent-surface][data-agent-kb-inset='96'] {
+	--agent-kb-inset: 96px;
+}
+[data-agent-surface][data-agent-kb-inset='112'] {
+	--agent-kb-inset: 112px;
+}
+[data-agent-surface][data-agent-kb-inset='128'] {
+	--agent-kb-inset: 128px;
+}
+[data-agent-surface][data-agent-kb-inset='144'] {
+	--agent-kb-inset: 144px;
+}
+[data-agent-surface][data-agent-kb-inset='160'] {
+	--agent-kb-inset: 160px;
+}
+[data-agent-surface][data-agent-kb-inset='176'] {
+	--agent-kb-inset: 176px;
+}
+[data-agent-surface][data-agent-kb-inset='192'] {
+	--agent-kb-inset: 192px;
+}
+[data-agent-surface][data-agent-kb-inset='208'] {
+	--agent-kb-inset: 208px;
+}
+[data-agent-surface][data-agent-kb-inset='224'] {
+	--agent-kb-inset: 224px;
+}
+[data-agent-surface][data-agent-kb-inset='240'] {
+	--agent-kb-inset: 240px;
+}
+[data-agent-surface][data-agent-kb-inset='256'] {
+	--agent-kb-inset: 256px;
+}
+[data-agent-surface][data-agent-kb-inset='272'] {
+	--agent-kb-inset: 272px;
+}
+[data-agent-surface][data-agent-kb-inset='288'] {
+	--agent-kb-inset: 288px;
+}
+[data-agent-surface][data-agent-kb-inset='304'] {
+	--agent-kb-inset: 304px;
+}
+[data-agent-surface][data-agent-kb-inset='320'] {
+	--agent-kb-inset: 320px;
+}
+[data-agent-surface][data-agent-kb-inset='336'] {
+	--agent-kb-inset: 336px;
+}
+[data-agent-surface][data-agent-kb-inset='352'] {
+	--agent-kb-inset: 352px;
+}
+[data-agent-surface][data-agent-kb-inset='368'] {
+	--agent-kb-inset: 368px;
+}
+[data-agent-surface][data-agent-kb-inset='384'] {
+	--agent-kb-inset: 384px;
+}
+[data-agent-surface][data-agent-kb-inset='400'] {
+	--agent-kb-inset: 400px;
+}
+[data-agent-surface][data-agent-kb-inset='416'] {
+	--agent-kb-inset: 416px;
+}
+[data-agent-surface][data-agent-kb-inset='432'] {
+	--agent-kb-inset: 432px;
+}
+[data-agent-surface][data-agent-kb-inset='448'] {
+	--agent-kb-inset: 448px;
+}
+[data-agent-surface][data-agent-kb-inset='464'] {
+	--agent-kb-inset: 464px;
+}
+[data-agent-surface][data-agent-kb-inset='480'] {
+	--agent-kb-inset: 480px;
+}
+[data-agent-surface][data-agent-vv-height='96'] {
+	--agent-vv-height: 96px;
+}
+[data-agent-surface][data-agent-vv-height='112'] {
+	--agent-vv-height: 112px;
+}
+[data-agent-surface][data-agent-vv-height='128'] {
+	--agent-vv-height: 128px;
+}
+[data-agent-surface][data-agent-vv-height='144'] {
+	--agent-vv-height: 144px;
+}
+[data-agent-surface][data-agent-vv-height='160'] {
+	--agent-vv-height: 160px;
+}
+[data-agent-surface][data-agent-vv-height='176'] {
+	--agent-vv-height: 176px;
+}
+[data-agent-surface][data-agent-vv-height='192'] {
+	--agent-vv-height: 192px;
+}
+[data-agent-surface][data-agent-vv-height='208'] {
+	--agent-vv-height: 208px;
+}
+[data-agent-surface][data-agent-vv-height='224'] {
+	--agent-vv-height: 224px;
+}
+[data-agent-surface][data-agent-vv-height='240'] {
+	--agent-vv-height: 240px;
+}
+[data-agent-surface][data-agent-vv-height='256'] {
+	--agent-vv-height: 256px;
+}
+[data-agent-surface][data-agent-vv-height='272'] {
+	--agent-vv-height: 272px;
+}
+[data-agent-surface][data-agent-vv-height='288'] {
+	--agent-vv-height: 288px;
+}
+[data-agent-surface][data-agent-vv-height='304'] {
+	--agent-vv-height: 304px;
+}
+[data-agent-surface][data-agent-vv-height='320'] {
+	--agent-vv-height: 320px;
+}
+[data-agent-surface][data-agent-vv-height='336'] {
+	--agent-vv-height: 336px;
+}
+[data-agent-surface][data-agent-vv-height='352'] {
+	--agent-vv-height: 352px;
+}
+[data-agent-surface][data-agent-vv-height='368'] {
+	--agent-vv-height: 368px;
+}
+[data-agent-surface][data-agent-vv-height='384'] {
+	--agent-vv-height: 384px;
+}
+[data-agent-surface][data-agent-vv-height='400'] {
+	--agent-vv-height: 400px;
+}
+[data-agent-surface][data-agent-vv-height='416'] {
+	--agent-vv-height: 416px;
+}
+[data-agent-surface][data-agent-vv-height='432'] {
+	--agent-vv-height: 432px;
+}
+[data-agent-surface][data-agent-vv-height='448'] {
+	--agent-vv-height: 448px;
+}
+[data-agent-surface][data-agent-vv-height='464'] {
+	--agent-vv-height: 464px;
+}
+[data-agent-surface][data-agent-vv-height='480'] {
+	--agent-vv-height: 480px;
+}
+[data-agent-surface][data-agent-vv-height='496'] {
+	--agent-vv-height: 496px;
+}
+[data-agent-surface][data-agent-vv-height='512'] {
+	--agent-vv-height: 512px;
+}
+[data-agent-surface][data-agent-vv-height='528'] {
+	--agent-vv-height: 528px;
+}
+[data-agent-surface][data-agent-vv-height='544'] {
+	--agent-vv-height: 544px;
+}
+[data-agent-surface][data-agent-vv-height='560'] {
+	--agent-vv-height: 560px;
+}
+[data-agent-surface][data-agent-vv-height='576'] {
+	--agent-vv-height: 576px;
+}
+[data-agent-surface][data-agent-vv-height='592'] {
+	--agent-vv-height: 592px;
+}
+[data-agent-surface][data-agent-vv-height='608'] {
+	--agent-vv-height: 608px;
+}
+[data-agent-surface][data-agent-vv-height='624'] {
+	--agent-vv-height: 624px;
+}
+[data-agent-surface][data-agent-vv-height='640'] {
+	--agent-vv-height: 640px;
+}
+[data-agent-surface][data-agent-vv-height='656'] {
+	--agent-vv-height: 656px;
+}
+[data-agent-surface][data-agent-vv-height='672'] {
+	--agent-vv-height: 672px;
+}
+[data-agent-surface][data-agent-vv-height='688'] {
+	--agent-vv-height: 688px;
+}
+[data-agent-surface][data-agent-vv-height='704'] {
+	--agent-vv-height: 704px;
+}
+[data-agent-surface][data-agent-vv-height='720'] {
+	--agent-vv-height: 720px;
+}
+[data-agent-surface][data-agent-vv-height='736'] {
+	--agent-vv-height: 736px;
+}
+[data-agent-surface][data-agent-vv-height='752'] {
+	--agent-vv-height: 752px;
+}
+[data-agent-surface][data-agent-vv-height='768'] {
+	--agent-vv-height: 768px;
+}
+[data-agent-surface][data-agent-vv-height='784'] {
+	--agent-vv-height: 784px;
+}
+[data-agent-surface][data-agent-vv-height='800'] {
+	--agent-vv-height: 800px;
+}
+[data-agent-surface][data-agent-vv-height='816'] {
+	--agent-vv-height: 816px;
+}
+[data-agent-surface][data-agent-vv-height='832'] {
+	--agent-vv-height: 832px;
+}
+[data-agent-surface][data-agent-vv-height='848'] {
+	--agent-vv-height: 848px;
+}
+[data-agent-surface][data-agent-vv-height='864'] {
+	--agent-vv-height: 864px;
+}
+[data-agent-surface][data-agent-vv-height='880'] {
+	--agent-vv-height: 880px;
+}
+[data-agent-surface][data-agent-vv-height='896'] {
+	--agent-vv-height: 896px;
+}
+[data-agent-surface][data-agent-vv-height='912'] {
+	--agent-vv-height: 912px;
+}
+[data-agent-surface][data-agent-vv-height='928'] {
+	--agent-vv-height: 928px;
+}
+[data-agent-surface][data-agent-vv-height='944'] {
+	--agent-vv-height: 944px;
+}
+[data-agent-surface][data-agent-vv-height='960'] {
+	--agent-vv-height: 960px;
+}
+[data-agent-surface][data-agent-vv-height='976'] {
+	--agent-vv-height: 976px;
+}
+[data-agent-surface][data-agent-vv-height='992'] {
+	--agent-vv-height: 992px;
+}
+[data-agent-surface][data-agent-vv-height='1008'] {
+	--agent-vv-height: 1008px;
+}
+[data-agent-surface][data-agent-vv-height='1024'] {
+	--agent-vv-height: 1024px;
+}
+[data-agent-surface][data-agent-vv-height='1040'] {
+	--agent-vv-height: 1040px;
+}
+[data-agent-surface][data-agent-vv-height='1056'] {
+	--agent-vv-height: 1056px;
+}
+[data-agent-surface][data-agent-vv-height='1072'] {
+	--agent-vv-height: 1072px;
+}
+[data-agent-surface][data-agent-vv-height='1088'] {
+	--agent-vv-height: 1088px;
+}
+[data-agent-surface][data-agent-vv-height='1104'] {
+	--agent-vv-height: 1104px;
+}
+[data-agent-surface][data-agent-vv-height='1120'] {
+	--agent-vv-height: 1120px;
+}
+[data-agent-surface][data-agent-vv-height='1136'] {
+	--agent-vv-height: 1136px;
+}
+[data-agent-surface][data-agent-vv-height='1152'] {
+	--agent-vv-height: 1152px;
+}
+[data-agent-surface][data-agent-vv-height='1168'] {
+	--agent-vv-height: 1168px;
+}
+[data-agent-surface][data-agent-vv-height='1184'] {
+	--agent-vv-height: 1184px;
+}
+[data-agent-surface][data-agent-vv-height='1200'] {
+	--agent-vv-height: 1200px;
 }

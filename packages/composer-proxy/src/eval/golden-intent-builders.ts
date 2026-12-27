@@ -25,6 +25,7 @@ export function makeGoldenRequest(
 		readonly knownWorkspaces?: readonly { readonly id: string; readonly name: string }[];
 		readonly visibleItems?: readonly ComposerTaskRequest['location']['visibleItems'][number][];
 		readonly pendingApprovalCount?: number;
+		readonly listFilter?: ComposerTaskRequest['location']['listFilter'];
 	} = {},
 ): ComposerTaskRequest {
 	const suffix = String(index).padStart(12, '0');
@@ -72,7 +73,7 @@ export function makeGoldenRequest(
 		location: {
 			page,
 			selection: null,
-			listFilter: null,
+			listFilter: overrides.listFilter ?? null,
 			visibleItems: overrides.visibleItems ? [...overrides.visibleItems] : pageItems(),
 			knownThreads: [],
 			knownLiveAgents: [],

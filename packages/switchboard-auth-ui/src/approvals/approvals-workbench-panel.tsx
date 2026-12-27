@@ -34,9 +34,11 @@ import {
 	type ApprovalWorkbenchContext,
 } from './approvals-workbench-context-pane';
 import {
+	approvalMachineOptions,
 	buildApprovalWorkbenchItems,
 	emptyApprovalsQueueFilters,
 	matchesApprovalWorkbenchFilters,
+	type ApprovalTypeFilter,
 	type ApprovalWorkbenchItem,
 	type ApprovalsQueueFilters,
 	type ApprovalsViewMode,
@@ -70,8 +72,13 @@ export interface ApprovalWorkbenchLocation {
 	readonly selected: ApprovalWorkbenchItem | undefined;
 	readonly visible: readonly ApprovalWorkbenchItem[];
 	readonly status: M2ApprovalsStatusFilter;
+	readonly type: ApprovalTypeFilter;
 	readonly reveal: (id: string) => boolean;
-	readonly filter: (status: M2ApprovalsStatusFilter, kind?: string) => void;
+	/** Changes the named filters and keeps the others. */
+	readonly filter: (change: {
+		readonly status?: M2ApprovalsStatusFilter;
+		readonly type?: ApprovalTypeFilter;
+	}) => void;
 }
 
 export interface ApprovalsWorkbenchPanelProps
@@ -349,10 +356,11 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 		viewingWaiting: status === 'waiting',
 		...(decidedGraceMs === undefined ? {} : { decidedGraceMs }),
 	});
-	const matching = items.filter((item) => matchesApprovalWorkbenchFilters(item, filters));
-	const queueVisible = matching.filter(
-		(item) => status === 'all' || (status === 'waiting') === (item.status === 'waiting'),
-	);
+	const machines = useMemo(() => approvalMachineOptions(items), [items]);
+	const matching = items.filter((item) => matchesApprovalWorkbenchFilters(item, filters, machines));
+	const hasStatus = (item: ApprovalWorkbenchItem): boolean =>
+		status === 'all' || (status === 'waiting') === (item.status === 'waiting');
+	const queueVisible = matching.filter(hasStatus);
 	const readerVisible = status === 'waiting' ? matching.filter(grace.isWaiting) : queueVisible;
 	// The queue sorts decisions behind pending requests. Keep the implicit first card
 	// in place while its receipt is still in the Waiting reader.
@@ -408,19 +416,30 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			requestAnimationFrame((): void => window.scrollTo(0, 0));
 		}
 	}
-	function filter(next: M2ApprovalsStatusFilter, kind = ''): void {
+	function changeStatus(next: M2ApprovalsStatusFilter): void {
 		startTransition(() => {
 			setStatus(next);
 			props.onStatusChange?.(next);
 		});
-		setFilters({ ...emptyApprovalsQueueFilters, kind });
+	}
+	const filter: ApprovalWorkbenchLocation['filter'] = (change) => {
+		const { status: nextStatus, type } = change;
+		if (nextStatus !== undefined) changeStatus(nextStatus);
+		if (type !== undefined) setFilters((current) => ({ ...current, type }));
+		select(null);
+	};
+	function resetFilters(): void {
+		onResetAgentFilter?.();
+		changeStatus('waiting');
+		setFilters(emptyApprovalsQueueFilters);
 		select(null);
 	}
 	function reveal(id: string): boolean {
 		if (!items.some((item) => item.requestId === id)) return false;
 		if (!readerVisible.some((item) => item.requestId === id)) {
 			onResetAgentFilter?.();
-			filter('all');
+			changeStatus('all');
+			setFilters(emptyApprovalsQueueFilters);
 		}
 		jump(id);
 		return true;
@@ -435,15 +454,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	const reset = agentFilterLabel ? (
 		<div className="mb-2 flex items-center justify-between rounded-md bg-primary-tint px-2 py-1 text-xs text-primary-text">
 			{agentFilterLabel}
-			<Button
-				type="button"
-				size="xs"
-				variant="ghost"
-				onClick={() => {
-					filter('waiting');
-					onResetAgentFilter?.();
-				}}
-			>
+			<Button type="button" size="xs" variant="ghost" onClick={resetFilters}>
 				Reset
 			</Button>
 		</div>
@@ -462,7 +473,15 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', !showReader && '*:*:grow')}
 		>
 			<h1 className="sr-only">Approvals</h1>
-			{props.renderLocation?.({ items, selected, visible: queueVisible, status, reveal, filter })}
+			{props.renderLocation?.({
+				items,
+				selected,
+				visible: queueVisible,
+				status,
+				type: filters.type,
+				reveal,
+				filter,
+			})}
 			<WorkbenchShell
 				listLabel="Queue"
 				inspectorLabel="Context"
@@ -484,6 +503,8 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 				list={
 					<ApprovalsWorkbenchQueuePane
 						items={items}
+						statusItems={items.filter(hasStatus)}
+						machines={machines}
 						visible={queueVisible}
 						loading={loading}
 						unavailable={unavailable}
@@ -496,12 +517,10 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						filters={filters}
 						onSelect={openFromQueue}
 						onFilter={changeFilters}
+						onReset={resetFilters}
 						onStatusChange={(next) => {
 							onResetAgentFilter?.();
-							startTransition(() => {
-								setStatus(next);
-								props.onStatusChange?.(next);
-							});
+							changeStatus(next);
 						}}
 						header={
 							<>

@@ -103,6 +103,8 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	readonly initialTab: WorkspacesSubTab | ExtraTabId;
 	readonly manage: ReactNode;
 	readonly topbarSlot?: HTMLElement | null;
+	/** The phone top bar's place for the same switch. */
+	readonly phoneTopbarSlot?: HTMLElement | null;
 	readonly organizationId: OrganizationId;
 	/** The workspaces Manage listed; null until its listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
@@ -123,6 +125,24 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 
 	const phone = useWorkbenchTier(undefined) === 'phone';
 	const inShell = props.topbarSlot !== undefined;
+	const phoneSwitcher = (
+		<TabsList aria-label="Workspaces view" layout="inline">
+			<TabsTrigger phoneHitbox size="sm" value="boards">
+				<InboxIcon className="size-3.5" aria-hidden="true" />
+				Boards
+			</TabsTrigger>
+			<TabsTrigger phoneHitbox size="sm" value="manage">
+				<SlidersHorizontalIcon className="size-3.5" aria-hidden="true" />
+				Manage
+			</TabsTrigger>
+			{extraTabs.map(({ id, label, icon }) => (
+				<TabsTrigger phoneHitbox size="sm" key={id} value={id}>
+					{icon}
+					{label}
+				</TabsTrigger>
+			))}
+		</TabsList>
+	);
 	const switcher = (
 		<TabsList
 			aria-label="Workspaces view"
@@ -165,17 +185,13 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 			{inShell ? (
 				<>
 					<h1 className="sr-only">Workspaces</h1>
-					{phone ? (
-						<div
-							className={
-								tab === 'boards' ? 'mb-0 shrink-0 px-3 pt-2 sm:hidden' : 'mb-3 shrink-0 sm:hidden'
-							}
-						>
-							{switcher}
-						</div>
-					) : props.topbarSlot ? (
-						createPortal(switcher, props.topbarSlot)
-					) : null}
+					{phone
+						? props.phoneTopbarSlot
+							? createPortal(phoneSwitcher, props.phoneTopbarSlot)
+							: null
+						: props.topbarSlot
+							? createPortal(switcher, props.topbarSlot)
+							: null}
 				</>
 			) : (
 				<div className="mb-4 flex flex-wrap items-center justify-between gap-3">

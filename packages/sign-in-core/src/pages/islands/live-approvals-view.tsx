@@ -8,7 +8,6 @@ import {
 	LoadMoreSessionApprovals,
 	RefreshApprovals,
 	type ApprovalsViewMode,
-	type ApprovalWorkbenchItem,
 	type M2DecideCallRequest,
 	type PendingMachineLoginRow,
 } from '@agent-collaboration/switchboard-auth-ui/approval-workbench';
@@ -31,15 +30,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import {
-	parseApprovalRequestId,
-	approvalsDeeplinkPath,
-} from '#sign-in-core/contracts/sign-in-navigation';
 import { useAgentSurfaceWorkbenchSlots } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
-import {
-	AgentPageLocation,
-	type PublishedAgentLocation,
-} from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
+import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
 	type FocusedLiveApprovalRead,
 	type SessionJoinApprovalPort,
@@ -56,7 +48,6 @@ import {
 	type PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
-	loadPersonApprovals,
 	mapM2DecideAnswerToWireAnswer,
 	mapWireRequestViewToApprovalRecord,
 	readPersonApprovalView,
@@ -71,12 +62,21 @@ import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-l
 import { approvalDeadlineTickIntervalMs } from '#sign-in-core/second-factors/second-factor-step-up';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { loadedScopeLabel } from './agent-surface/agent-local-search';
 import {
 	notPermittedWords,
 	decisionOutcomeWords,
 	unreadAfterDecisionNotice,
 } from './approval-decision-notices';
+import { personApprovalsListQuery } from './approval-list-queries';
 import { useApprovalStepUpFreshness } from './approval-step-up-freshness';
+import {
+	agentFilterChange,
+	agentItem,
+	approvalSearchItem,
+	openApproval,
+	publishedApprovalItems,
+} from './approvals-agent-location';
 import { markStartup } from './browser-person-link';
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
 import { createIslandStore, usePublishedValue } from './island-subscriptions';
@@ -90,6 +90,12 @@ const FocusedApprovalPanel = lazyChunk(async () => ({
 		),
 	),
 }));
+/** `incomplete`: a list has not answered or holds more, so the count is a lower bound. */
+export interface CentralWaitingApprovals {
+	readonly count: number;
+	readonly incomplete: boolean;
+}
+
 export interface LiveApprovalsViewProps {
 	readonly initialStepUpRemainingMs?: number;
 	readonly initialStepUpAnchorMs?: number;
@@ -107,8 +113,11 @@ export interface LiveApprovalsViewProps {
 	readonly refreshSlot?: HTMLDivElement | null;
 	/** The clock that labels each request's remaining time; injected so tests fix it. */
 	readonly now?: () => number;
-	/** Central's waiting approvals, so the shell's badge can count them with machine logins. */
-	readonly onWaitingCountChange?: (count: number) => void;
+	/**
+	 * Central's waiting approvals, so the shell's badge counts exactly what the page shows, with the
+	 * decisions just made here. Undefined until either list has answered.
+	 */
+	readonly onWaitingChange?: (waiting: CentralWaitingApprovals | undefined) => void;
 	/** `/approvals/<id>` (D118): this approval is focused above the list. */
 	readonly focusedApprovalId?: string;
 	/** Central's durable `session_join` approvals, once migration 0028's transport is wired. */
@@ -164,42 +173,6 @@ function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySe
 	return next;
 }
 
-/** Only Central items may enter public approval metadata. Device codes stay in browser-local rows. */
-function agentItem(item: ApprovalWorkbenchItem): PublishedAgentLocation['visibleItems'][number] {
-	return {
-		itemKind: 'approval',
-		itemId: item.requestId,
-		title: item.label,
-	};
-}
-
-function openApproval(id: string, reveal: (id: string) => boolean): void {
-	const parsed = parseApprovalRequestId(id);
-	if (parsed && !reveal(parsed)) location.assign(approvalsDeeplinkPath(parsed));
-}
-
-function publishedApprovalItems(
-	items: readonly ApprovalWorkbenchItem[],
-	visible: readonly ApprovalWorkbenchItem[],
-): PublishedAgentLocation['visibleItems'] {
-	const workspaces = new Map<string, string>();
-	for (const item of items) {
-		if (item.status !== 'waiting') continue;
-		for (const workspace of item.workspaces) {
-			if (workspaces.size === 10) break;
-			if (!workspaces.has(workspace.id)) workspaces.set(workspace.id, workspace.name);
-		}
-		if (workspaces.size === 10) break;
-	}
-	return [
-		...Array.from(workspaces, ([itemId, title]) => ({ itemKind: 'workspace', itemId, title })),
-		...visible
-			.filter((item) => item.status === 'waiting' && item.kind !== 'machineLogin')
-			.slice(0, 50 - workspaces.size)
-			.map(agentItem),
-	];
-}
-
 export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	const shared = usePersonLinkStore();
 	// A standalone surface owns its transport. Retire that scope on a focus change.
@@ -216,7 +189,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	);
 }
 function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
-	const { organizationId, personLink, onWaitingCountChange, focusedApprovalId } = props;
+	const { organizationId, personLink, onWaitingChange, focusedApprovalId } = props;
 	const shared = usePersonLinkStore();
 	const connection = useMemo(
 		() => shared ?? createPersonLinkStore({ organizationId, ports: personLink }),
@@ -253,26 +226,8 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 	const [activeStatusFilter, setStatusFilter] = useState<'waiting' | 'all' | 'terminal'>(
 		focusedApprovalId ? 'all' : 'waiting',
 	);
-	const listOptions = (
-		filter: 'waiting' | 'all',
-	): {
-		queryKey: ReturnType<typeof centralQueryKey>;
-		staleTime: number;
-		queryFn: () => Promise<
-			Extract<Awaited<ReturnType<typeof loadPersonApprovals>>, { kind: 'loaded' }>
-		>;
-	} => ({
-		queryKey: centralQueryKey(sessionGeneration, organizationId, 'listPersonApprovals', {
-			filter,
-			shape: 'batch',
-		}),
-		staleTime: 15_000,
-		queryFn: async () => {
-			const result = await loadPersonApprovals({ link: checked, filter });
-			if (result.kind !== 'loaded') throw new Error('Approval list unavailable');
-			return result;
-		},
-	});
+	const listOptions = (filter: 'waiting' | 'all'): ReturnType<typeof personApprovalsListQuery> =>
+		personApprovalsListQuery(connection, filter);
 	/** Reads the focused ID as a live approval on this organization's link; a visible one leads. */
 	const {
 		refetch: refetchFocused,
@@ -299,7 +254,9 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		queryClient,
 	);
 	const waiting = useQuery(listOptions('waiting'), queryClient);
-	const historyEnabled = activeStatusFilter !== 'waiting';
+	// `⌘K` can load the history to search it while the queue stays on Waiting.
+	const [historyRequested, setHistoryRequested] = useState(false);
+	const historyEnabled = activeStatusFilter !== 'waiting' || historyRequested;
 	const history = useQuery({ ...listOptions('all'), enabled: historyEnabled }, queryClient);
 	const central = useMemo((): CentralApprovalsState => {
 		if (waiting.isError) {
@@ -347,6 +304,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 	if (loadedFor.organizationId !== organizationId || loadedFor.personLink !== personLink) {
 		setLoadedFor({ organizationId, personLink });
 		setStatusFilter(focusedApprovalId ? 'all' : 'waiting');
+		setHistoryRequested(false);
 		setNotice(null);
 		setBusyRequestIds(new Set());
 		setSettlements(new Map());
@@ -542,7 +500,26 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		return map;
 	}, [views, sessionApprovals.approvals]);
 
-	usePublishedValue(waitingCount, onWaitingCountChange);
+	const waitingKnown =
+		central.kind === 'loaded' || sessionApprovals.listing.kind === 'loaded' || waitingCount > 0;
+	const waitingIncomplete =
+		central.kind === 'loading' ||
+		central.kind === 'unavailable' ||
+		(central.kind === 'loaded' && central.hasMoreWaiting) ||
+		sessionApprovals.listing.kind === 'loading' ||
+		sessionApprovals.hasMore ||
+		sessionApprovalsUnavailable(sessionApprovals.listing);
+	const publishedWaiting = useMemo(
+		() => ({
+			waiting: waitingKnown ? { count: waitingCount, incomplete: waitingIncomplete } : undefined,
+		}),
+		[waitingKnown, waitingCount, waitingIncomplete],
+	);
+	const publishWaiting = useCallback(
+		({ waiting: known }: typeof publishedWaiting): void => onWaitingChange?.(known),
+		[onWaitingChange],
+	);
+	usePublishedValue(publishedWaiting, publishWaiting);
 
 	/**
 	 * Reads one request's current view into the list: `unread` when central gave no view, and
@@ -750,7 +727,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 				phoneControls={props.phoneViewSwitch}
 				{...(agentFilter ? { agentFilterLabel: agentFilter } : {})}
 				onResetAgentFilter={() => setAgentFilter(undefined)}
-				renderLocation={({ items, selected, visible, status, reveal, filter }) => (
+				renderLocation={({ items, selected, visible, status, type, reveal, filter }) => (
 					<AgentPageLocation
 						page="approvals"
 						selection={selected && selected.kind !== 'machineLogin' ? agentItem(selected) : null}
@@ -758,9 +735,38 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 						pendingApprovals={composerApprovalSummaryItems(items, props.deviceHref)}
 						pendingApprovalsState={pendingApprovalsState}
 						onOpenApproval={(id) => openApproval(id, reveal)}
+						localSearch={{
+							items: items.map((item) => approvalSearchItem(item, props.deviceHref ?? '/device')),
+							scopeLabel: historyEnabled
+								? loadedScopeLabel(items.length, 'approval', 'approvals')
+								: loadedScopeLabel(items.length, 'waiting approval', 'waiting approvals'),
+							...(!historyEnabled || history.isError
+								? {
+										loadMore: {
+											label: 'Load decided history',
+											pending: history.isFetching,
+											onLoad: (): void => {
+												if (historyEnabled) void history.refetch();
+												else setHistoryRequested(true);
+											},
+										},
+									}
+								: sessionApprovals.hasMore
+									? {
+											loadMore: {
+												label: 'Load more',
+												pending: sessionApprovals.loadingMore,
+												onLoad: (): void => {
+													void sessionApprovals.loadMore();
+												},
+											},
+										}
+									: {}),
+							onSelectItem: (_itemKind, itemId): void => openApproval(itemId, reveal),
+						}}
 						listFilter={{
 							filterId: 'approvals',
-							label: agentFilter ?? (status === 'terminal' ? 'decided' : status),
+							label: `${status === 'terminal' ? 'decided' : status}${type === 'all-types' ? '' : `, ${type}`}`,
 						}}
 						availableCardKinds={
 							props.canCreateWorkspace
@@ -773,15 +779,10 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 							}
 							if (action.kind === 'set-filter' && action.filterId === 'approvals') {
 								const value = action.value.toLowerCase();
-								if (
-									value === 'waiting' ||
-									value === 'all' ||
-									value === 'decided' ||
-									value === 'machine-login'
-								) {
+								const change = agentFilterChange(value);
+								if (change !== undefined) {
 									setAgentFilter(value);
-									if (value === 'machine-login') filter('waiting', 'Machine login');
-									else filter(value === 'decided' ? 'terminal' : value);
+									filter(change);
 								}
 							}
 						}}

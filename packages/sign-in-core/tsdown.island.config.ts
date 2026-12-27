@@ -85,9 +85,15 @@ export default defineConfig({
 				},
 				{
 					name: 'signed-in-helpers',
-					test: /src\/pages\/islands\/(?:agent-surface\/(?:agent-surface-workbench-bridge|agent-working-glyph|agent-surface-slots|agent-surface-browser-storage)|compose-recipient-store|signed-in-route-search|approval-step-up-freshness|route-transition-skeleton)\.tsx?$/u,
+					test: /src\/pages\/islands\/(?:agent-surface\/(?:agent-local-search|agent-surface-workbench-bridge|agent-working-glyph|agent-surface-slots|agent-surface-browser-storage)|compose-recipient-store|signed-in-route-search|approval-step-up-freshness|route-transition-skeleton)\.tsx?$/u,
 					minShareCount: 2,
 					priority: 14,
+				},
+				{
+					name: 'query-observers',
+					test: /node_modules\/@tanstack\/(?:query-core|react-query)\/build\/modern\/(?:queryObserver|infiniteQueryObserver|useBaseQuery|useQuery|useInfiniteQuery|QueryErrorResetBoundary|IsRestoringProvider|errorBoundaryUtils|suspense)\.js$/u,
+					minShareCount: 2,
+					priority: 13,
 				},
 				{
 					name: 'lucide-icons',
@@ -103,7 +109,7 @@ export default defineConfig({
 				},
 				{
 					name: 'switchboard-ui-signed-in',
-					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:armed-action-button|confirm-action-button|destructive-confirm-dialog|search-input|skeleton|icon-tooltip|use-armed-trigger)|workbench-tier)\.js$/u,
+					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:agent-surface-chrome|armed-action-button|confirm-action-button|destructive-confirm-dialog|skeleton|icon-tooltip|use-armed-trigger)|(?:agent-surface-chrome|phone-keyboard-viewport|workbench-tier)(?:-[^/]+)?)\.js$/u,
 					minShareCount: 2,
 					priority: 16,
 				},

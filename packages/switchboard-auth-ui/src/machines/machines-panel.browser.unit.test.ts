@@ -265,7 +265,7 @@ it.each(sizes)(
 	},
 );
 
-it('filters the loaded page, clears empty results and copies full IDs from compact labels', async (): Promise<void> => {
+it('filters the loaded page by state and copies full IDs from compact labels', async (): Promise<void> => {
 	const onCopyId = vi.fn();
 	panel({ onCopyId });
 	await expect
@@ -279,43 +279,35 @@ it('filters the loaded page, clears empty results and copies full IDs from compa
 	await expect.element(page.getByText(retired.label)).toBeVisible();
 	await expect.element(page.getByText(laptop.label)).not.toBeInTheDocument();
 	await userEvent.click(page.getByRole('tab', { name: 'All (3)' }));
-	const search = page.getByLabelText('Search machines');
-	const checkSearch = async (query: string): Promise<void> => {
-		await userEvent.fill(search, query);
-		await expect.element(row()).toBeVisible();
-		expect(document.querySelectorAll('li')).toHaveLength(1);
-	};
-	await checkSearch('LAPTOP');
-	await checkSearch('design');
-	await checkSearch('87654321');
-	await userEvent.click(button('Clear search'));
 	expect(document.querySelectorAll('li')).toHaveLength(3);
-	await userEvent.fill(search, 'missing');
-	await expect.element(page.getByText('No machines match your filter.')).toBeVisible();
-	await userEvent.click(button('Clear filters'));
-	await expect.element(search).toHaveValue('');
-	expect(document.querySelectorAll('li')).toHaveLength(3);
+	// `⌘K` searches machines, so the page repeats neither a search box nor a subtitle.
+	expect(page.getByRole('searchbox').elements()).toHaveLength(0);
+	expect(document.body.textContent).not.toContain('Manage enrolled machines');
 });
 
 it('leaves controlled filters with the host and requests the next page once', async (): Promise<void> => {
 	const onLoadMore = vi.fn(),
-		onSearchQueryChange = vi.fn(),
+		onClearFocus = vi.fn(),
 		onStateFilterChange = vi.fn();
 	const render = panel({
 		view: { ...view, hasMore: true },
 		stateFilter: 'active',
-		searchQuery: 'Field',
-		onSearchQueryChange,
+		focusedEnrollmentId: laptop.enrollmentId,
+		onClearFocus,
 		onStateFilterChange,
 		onLoadMore,
 		pageTitleFromHost: true,
 	});
 	await expect.element(page.getByRole('heading', { name: 'Machines' })).not.toBeInTheDocument();
+	// One machine under its chip: clearing it, or choosing another state, is the host's to apply.
+	await expect.element(row()).toBeVisible();
+	expect(document.querySelectorAll('li')).toHaveLength(1);
+	await expect.element(page.getByText(`Filtered: ${laptop.label}`)).toBeVisible();
+	await userEvent.click(button(`Clear filter: ${laptop.label}`));
+	expect(onClearFocus).toHaveBeenCalledOnce();
 	await userEvent.click(page.getByRole('tab', { name: 'Revoked (1)' }));
 	expect(onStateFilterChange).toHaveBeenCalledExactlyOnceWith('revoked');
-	await userEvent.click(button('Clear search'));
-	expect(onSearchQueryChange).toHaveBeenCalledExactlyOnceWith('');
-	await expect.element(row()).toBeVisible();
+	expect(onClearFocus).toHaveBeenCalledTimes(2);
 	await userEvent.click(button('Load more'));
 	expect(onLoadMore).toHaveBeenCalledOnce();
 	render({ view: { ...view, hasMore: true, loadingMore: true } });
@@ -347,25 +339,28 @@ it('shows view tabs only for a ready inventory with a map renderer and respects 
 	await expect.element(page.getByRole('list', { name: 'Machines' })).toBeVisible();
 });
 
-it('uses hosted controls on desktop, keeps phone view tabs and retries failed reads', async () => {
-	const onRefresh = vi.fn();
-	const render = panel({ controlsFromHost: true, renderTopologyMap, onRefresh });
-	await page.viewport(1280, 800);
-	const tabs = page.getByRole('tablist', { name: 'Machines view' });
-	await expect.element(tabs).not.toBeInTheDocument();
-	const hiddenTabs = document.querySelector<HTMLElement>('[aria-label="Machines view"]');
-	if (!hiddenTabs) throw new Error('Expected mounted Machines view tablist');
-	const wrapper = hiddenTabs.closest('[data-slot="tabs"]')?.parentElement;
-	if (!wrapper) throw new Error('Expected a responsive wrapper around the Machines tabs');
-	expect(getComputedStyle(wrapper).display).toBe('none');
-	await expect.element(page.getByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
-	await page.viewport(390, 844);
-	await expect.element(tabs).toBeVisible();
-	await expect.element(page.getByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
-	render({ view: { kind: 'unavailable', message: 'Offline' } });
-	await userEvent.click(page.getByRole('button', { name: 'Retry' }));
-	expect(onRefresh).toHaveBeenCalledOnce();
-});
+it.each([
+	{ width: 1280, height: 800 },
+	{ width: 390, height: 844 },
+])(
+	'leaves the title, view switch and Refresh to the host at $width px, and retries failed reads',
+	async ({ width, height }) => {
+		await page.viewport(width, height);
+		const onRefresh = vi.fn();
+		const render = panel({
+			controlsFromHost: true,
+			pageTitleFromHost: true,
+			renderTopologyMap,
+			onRefresh,
+		});
+		// No hidden copy either: the phone top bar holds the one switch.
+		expect(document.querySelector('[aria-label="Machines view"]')).toBeNull();
+		await expect.element(page.getByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+		render({ view: { kind: 'unavailable', message: 'Offline' } });
+		await userEvent.click(page.getByRole('button', { name: 'Retry' }));
+		expect(onRefresh).toHaveBeenCalledOnce();
+	},
+);
 
 it('shows the direct map empty state without mounting a canvas', async (): Promise<void> => {
 	mount(MachinesTopologyMap, { organizationName: 'Example Org', machines: [] });
@@ -413,8 +408,7 @@ it.each(sizes)(
 		expect(onLoadMore).toHaveBeenCalledOnce();
 		await userEvent.click(page.getByRole('tab', { name: 'All (3)' }));
 		await expect.element(graph.getByText('Research', { exact: true })).toBeVisible();
-		const search = page.getByLabelText('Search machines');
-		await userEvent.fill(search, 'Field');
+		render({ focusedEnrollmentId: laptop.enrollmentId, onClearFocus: vi.fn() });
 		await expect.element(graph.getByText('Research', { exact: true })).not.toBeInTheDocument();
 		await expect.element(graph.getByText(desktop.label, { exact: true })).not.toBeInTheDocument();
 		await expect.element(inspector).toHaveTextContent(laptop.label);
@@ -427,12 +421,9 @@ it.each(sizes)(
 		await openPanelDialog('Revoke');
 		await userEvent.click(button('Revoke machine'));
 		expect(onRevoke).toHaveBeenCalledExactlyOnceWith(laptop.enrollmentId);
-		await userEvent.fill(search, 'missing');
-		await expect.element(page.getByText('No machines match your filter.')).toBeVisible();
 		expect(renderMap.mock.calls.every(([context]) => context.machines.length > 0)).toBe(true);
-		await expect.element(inspector).not.toBeInTheDocument();
 		await expect.element(button('Load more')).toBeVisible();
-		await userEvent.click(button('Clear filters'));
+		render({ focusedEnrollmentId: null });
 		await expect.element(inspector).toHaveTextContent(desktop.label);
 		await userEvent.click(tabs.getByRole('tab', { name: 'List' }));
 		await expect

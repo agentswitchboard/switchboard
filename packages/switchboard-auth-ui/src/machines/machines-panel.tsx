@@ -1,7 +1,6 @@
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
-import { SearchInput } from '@agent-collaboration/switchboard-ui/ui/search-input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
@@ -16,6 +15,7 @@ import {
 	RefreshCwIcon,
 	RotateCcwIcon,
 	ShieldOffIcon,
+	XIcon,
 } from 'lucide-react';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 
@@ -57,15 +57,18 @@ export interface MachinesPanelProps extends Pick<
 	readonly viewMode?: MachinesViewMode | undefined;
 	readonly onViewModeChange?: ((next: MachinesViewMode) => void) | undefined;
 	readonly renderTopologyMap?: ((context: MachinesTopologyRenderContext) => ReactNode) | undefined;
-	readonly description?: string;
 	readonly pageTitleFromHost?: boolean;
 	readonly controlsFromHost?: boolean;
 	readonly view: MachinesViewState;
 	readonly stepUpSlot?: ReactNode;
 	readonly stateFilter?: MachineStateFilter;
 	readonly onStateFilterChange?: (next: MachineStateFilter) => void;
-	readonly searchQuery?: string;
-	readonly onSearchQueryChange?: (next: string) => void;
+	/** Shows this one machine, under a chip that clears it. */
+	readonly focusedEnrollmentId?: string | null;
+	readonly onClearFocus?: () => void;
+	/** The machine picked on the map; without it the panel keeps its own. */
+	readonly selectedEnrollmentId?: string | null;
+	readonly onSelectMachine?: (enrollmentId: string) => void;
 	readonly onRefresh?: () => void;
 	readonly onEnrollMachine?: () => void;
 	readonly onLoadMore?: () => void;
@@ -240,23 +243,26 @@ function MachineList(props: PanelActions): ReactElement {
 		onLoadMore,
 	} = props;
 	const [localFilter, setLocalFilter] = useState<MachineStateFilter>('active');
-	const [localQuery, setLocalQuery] = useState('');
 	const state = props.stateFilter ?? localFilter;
-	const query = props.searchQuery ?? localQuery;
-	const [selectedId, setSelectedId] = useState<string | null>(null);
+	const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
+	const selectedId = props.selectedEnrollmentId ?? localSelectedId;
+	const selectMachine = (enrollmentId: string): void => {
+		setLocalSelectedId(enrollmentId);
+		props.onSelectMachine?.(enrollmentId);
+	};
 	const readyMachines = view.kind === 'ready' ? view.machines : EMPTY_MACHINES;
 	const counts = useMemo(() => countMachinesByState(readyMachines), [readyMachines]);
-	const filtered = useMemo(
-		() => filterAndSortMachines(readyMachines, { state, query }),
-		[readyMachines, state, query],
+	const inState = useMemo(
+		() => filterAndSortMachines(readyMachines, { state, query: '' }),
+		[readyMachines, state],
 	);
+	const { focusedEnrollmentId } = props;
+	const focused = inState.find((machine) => machine.enrollmentId === focusedEnrollmentId);
+	const filtered = useMemo(() => (focused === undefined ? inState : [focused]), [focused, inState]);
 	const changeFilter = (next: MachineStateFilter): void => {
+		props.onClearFocus?.();
 		if (props.stateFilter === undefined) setLocalFilter(next);
 		props.onStateFilterChange?.(next);
-	};
-	const changeQuery = (next: string): void => {
-		if (props.searchQuery === undefined) setLocalQuery(next);
-		props.onSearchQueryChange?.(next);
 	};
 	switch (view.kind) {
 		case 'loading':
@@ -342,14 +348,22 @@ function MachineList(props: PanelActions): ReactElement {
 								</TabsList>
 							</Tabs>
 						</div>
-						<div className="min-w-0 flex-1 basis-80">
-							<SearchInput
-								aria-label="Search machines"
-								placeholder="Search machines or workspaces…"
-								value={query}
-								onValueChange={changeQuery}
-							/>
-						</div>
+						{focused === undefined || props.onClearFocus === undefined ? null : (
+							<div
+								data-machines-focus-chip=""
+								className="inline-flex h-phone-control min-w-0 max-w-full items-center rounded-md border border-wb-border-selected bg-primary-tint pl-2.5 text-xs text-primary-text"
+							>
+								<span className="truncate">Filtered: {focused.label}</span>
+								<button
+									type="button"
+									aria-label={`Clear filter: ${focused.label}`}
+									className="sb-phone-hitbox grid size-7 shrink-0 cursor-pointer place-items-center rounded-md outline-none hover:bg-primary-tint focus-visible:ring-2 focus-visible:ring-ring"
+									onClick={props.onClearFocus}
+								>
+									<XIcon className="size-3.5" aria-hidden="true" />
+								</button>
+							</div>
+						)}
 					</div>
 					{filtered.length ? (
 						props.viewMode === 'map' && props.renderTopologyMap !== undefined ? (
@@ -363,9 +377,9 @@ function MachineList(props: PanelActions): ReactElement {
 									{props.renderTopologyMap({
 										machines: filtered,
 										knownWorkspaces: view.knownWorkspaces,
-										includeUnmatchedCatalogWorkspaces: state === 'all' && query.trim().length === 0,
+										includeUnmatchedCatalogWorkspaces: state === 'all' && focused === undefined,
 										selectedEnrollmentId: selectedMachine?.enrollmentId ?? null,
-										onSelectMachine: setSelectedId,
+										onSelectMachine: selectMachine,
 									})}
 								</div>
 								{selectedMachine ? (
@@ -392,13 +406,12 @@ function MachineList(props: PanelActions): ReactElement {
 						<Card padding="md">
 							<div className="flex flex-col items-center gap-3">
 								<p className="text-sm text-muted-foreground">No machines match your filter.</p>
-								{query || state !== 'all' ? (
+								{state !== 'all' ? (
 									<Button
 										type="button"
 										size="sm"
 										variant="secondary"
 										onClick={(): void => {
-											changeQuery('');
 											changeFilter('all');
 										}}
 									>
@@ -444,7 +457,6 @@ function MachineList(props: PanelActions): ReactElement {
 export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 	const {
 		title = 'Machines',
-		description = 'Manage enrolled machines, workspace access, and revocations.',
 		pageTitleFromHost,
 		view,
 		authority,
@@ -472,32 +484,36 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 				)
 			: undefined;
 	if (confirmId !== null && !target) setConfirmId(null);
+	const showsViewSwitch =
+		!props.controlsFromHost &&
+		props.renderTopologyMap !== undefined &&
+		view.kind === 'ready' &&
+		view.machines.length > 0;
+	const showsRefresh = onRefresh !== undefined && !props.controlsFromHost;
+	const showsEnroll =
+		props.onEnrollMachine !== undefined && !(view.kind === 'ready' && view.machines.length === 0);
+	const showsPanelControls = showsViewSwitch || showsRefresh || showsEnroll;
 	return (
 		<section className="flex min-w-0 flex-col gap-4 wrap-anywhere">
-			<div className="flex flex-wrap items-center justify-between gap-3">
-				<div className="flex min-w-0 flex-col gap-1">
+			{pageTitleFromHost && !showsPanelControls ? null : (
+				<div className="flex flex-wrap items-center justify-between gap-3">
 					{pageTitleFromHost ? null : (
 						<h2 className="text-xl font-semibold tracking-tight text-foreground">{title}</h2>
 					)}
-					<p className="text-sm text-muted-foreground">{description}</p>
-				</div>
-				<div className="flex flex-wrap items-center gap-2">
-					{props.renderTopologyMap !== undefined &&
-					view.kind === 'ready' &&
-					view.machines.length > 0 ? (
-						<div className={props.controlsFromHost ? 'sm:hidden' : undefined}>
+					<div className="ml-auto flex flex-wrap items-center gap-2">
+						{showsViewSwitch ? (
 							<MachinesViewSwitch value={activeViewMode} onChange={changeViewMode} />
-						</div>
-					) : null}
-					{onRefresh && !props.controlsFromHost ? (
-						<Button type="button" variant="secondary" size="sm" onClick={onRefresh}>
-							<RefreshCwIcon aria-hidden="true" />
-							Refresh
-						</Button>
-					) : null}
-					{view.kind === 'ready' && !view.machines.length ? null : <EnrollButton {...props} />}
+						) : null}
+						{showsRefresh ? (
+							<Button type="button" variant="secondary" size="sm" onClick={onRefresh}>
+								<RefreshCwIcon aria-hidden="true" />
+								Refresh
+							</Button>
+						) : null}
+						{showsEnroll ? <EnrollButton {...props} /> : null}
+					</div>
 				</div>
-			</div>
+			)}
 			<AuthorityNotice {...props} />
 			<OperationFeedback {...props} onRequestRevoke={onRevoke ? requestRevoke : undefined} />
 			<MachineList

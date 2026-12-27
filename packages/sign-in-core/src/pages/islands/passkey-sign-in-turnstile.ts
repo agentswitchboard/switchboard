@@ -15,6 +15,7 @@ interface TurnstileWidgetOptions {
 	readonly execution: 'execute';
 	readonly appearance: 'interaction-only';
 	readonly theme: 'dark';
+	readonly size: 'normal' | 'compact';
 	readonly callback: (token: string) => void;
 	readonly 'error-callback': () => void;
 	readonly 'expired-callback': () => void;
@@ -34,6 +35,8 @@ declare global {
 		turnstile?: SignInTurnstile;
 	}
 }
+/** Turnstile's normal widget is 300px wide; a narrower place gets its 150px compact one. */
+const NORMAL_WIDGET_WIDTH_PX = 300;
 const unavailableMessage = 'Sign-in verification is unavailable. Reload the page to try again.';
 interface TokenRefusalNotice {
 	readonly code: string;
@@ -147,6 +150,7 @@ function applyEffect(effect: QueueEffect): void {
 				execution: 'execute',
 				appearance: 'interaction-only',
 				theme: 'dark',
+				size: container.clientWidth < NORMAL_WIDGET_WIDTH_PX ? 'compact' : 'normal',
 				callback: (token) => dispatch({ kind: 'widgetToken', token }),
 				'error-callback': () => dispatch({ kind: 'widgetFailed', cause: 'error' }),
 				'expired-callback': () => dispatch({ kind: 'widgetFailed', cause: 'expired' }),

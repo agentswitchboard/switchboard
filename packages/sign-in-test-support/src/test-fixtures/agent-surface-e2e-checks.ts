@@ -96,9 +96,11 @@ export async function checkBoardsPublication(page: Page, model: ScriptedModel): 
 	expect(new URL(page.url()).searchParams.get('tab')).toBe('manage');
 	await boards.waitFor({ state: 'hidden' });
 	expect(await boards.count()).toBe(1);
-	await tabs.getByRole('tab', { name: 'Boards & Inbox' }).click();
+	// The phone top bar has room for the short label only.
+	const boardsLabel = desktop ? 'Boards & Inbox' : 'Boards';
+	await tabs.getByRole('tab', { name: boardsLabel, exact: true }).click();
 	expect(new URL(page.url()).searchParams.has('tab')).toBe(false);
-	await page.getByRole('tabpanel', { name: 'Boards & Inbox' }).waitFor();
+	await page.getByRole('tabpanel', { name: boardsLabel }).waitFor();
 	await boards.locator(`[data-board-thread-detail="${launchThreadId}"]`).waitFor();
 	await page.keyboard.press('Control+k');
 	const surface = page.locator('[data-agent-surface]');

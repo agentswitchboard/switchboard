@@ -384,7 +384,8 @@ function ShellRailItem(props: {
 export function ShellIconRail(props: {
 	readonly shell: SwitchboardShellProps;
 	readonly items: readonly ResolvedShellNavItem[];
-	readonly pendingCount: number;
+	/** The waiting approvals as shown (`3`, `3+`); null shows nothing. */
+	readonly pendingLabel: string | null;
 	readonly responsive: boolean;
 }): ReactElement {
 	const { shell } = props;
@@ -405,7 +406,7 @@ export function ShellIconRail(props: {
 						key={item.id}
 						item={item}
 						showsPendingDot={
-							item.kind === 'core' && item.id === 'approvals' && props.pendingCount > 0
+							item.kind === 'core' && item.id === 'approvals' && props.pendingLabel !== null
 						}
 						onSelectRoute={shell.onSelectRoute}
 						onPreloadRoute={shell.onPreloadRoute}
@@ -465,7 +466,7 @@ export function OrganizationHeader(props: {
 export function ShellNavList(
 	props: ShellNavActions & {
 		readonly items: readonly ResolvedShellNavItem[];
-		readonly pendingCount: number;
+		readonly pendingLabel: string | null;
 	},
 ): ReactElement {
 	return (
@@ -485,8 +486,8 @@ export function ShellNavList(
 							<Icon className="size-4 shrink-0" aria-hidden="true" />
 							<span>{item.label}</span>
 						</span>
-						{item.kind === 'core' && item.id === 'approvals' && props.pendingCount > 0 ? (
-							<Badge variant="warning">{props.pendingCount}</Badge>
+						{item.kind === 'core' && item.id === 'approvals' && props.pendingLabel !== null ? (
+							<Badge variant="warning">{props.pendingLabel}</Badge>
 						) : null}
 					</>
 				);

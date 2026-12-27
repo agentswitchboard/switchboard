@@ -6,8 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
+	memberAgentItem,
+	memberSearchItem,
 	OrganizationPeople,
 	type OrganizationPeopleTransport,
+	type LoadedPeople,
 } from '#sign-in-core/pages/islands/organization-people';
 import {
 	peopleChangeOutcomeFromResponse,
@@ -63,6 +66,7 @@ function page(email: string, nextOffset: number | null = null): unknown {
 async function render(
 	transport: OrganizationPeopleTransport,
 	selectedOrganizationId = organizationId,
+	Location?: (people: LoadedPeople) => null,
 ): Promise<void> {
 	await React.act(async (): Promise<void> => {
 		root.render(
@@ -70,6 +74,7 @@ async function render(
 				organizationId: selectedOrganizationId,
 				organizationName: 'Test organization',
 				transport,
+				...(Location === undefined ? {} : { Location }),
 			}),
 		);
 	});
@@ -592,3 +597,57 @@ it('refreshes the shared People listing from either top bar and both failure act
 	await React.act(async () => retryButtons()[1]?.click());
 	expect(list).toHaveBeenCalledTimes(5);
 });
+
+it('gives each member an ID the page never reuses, and tells the agent names without emails', async () => {
+	const transport: OrganizationPeopleTransport = {
+		list: async (request): Promise<unknown> => ({
+			kind: 'available',
+			members:
+				request.offset === 0
+					? [
+							{ name: 'Ada Example', email: 'ada@example.invalid', role: 'owner' },
+							{ name: 'bob@example.invalid', email: 'bob@example.invalid', role: 'member' },
+						]
+					: [{ name: 'Cy Example', email: 'cy@example.invalid', role: 'member' }],
+			memberTotal: 53,
+			nextOffset: request.offset === 0 ? 50 : null,
+			invitations: [],
+		}),
+		lookup: async (): Promise<unknown> => ({ kind: 'not-member' }),
+	};
+	const published: { current: LoadedPeople | null } = { current: null };
+	const people = (): LoadedPeople => {
+		if (published.current === null) throw new Error('Nothing published');
+		return published.current;
+	};
+	const capture = (loaded: LoadedPeople): null => {
+		published.current = loaded;
+		return null;
+	};
+	await render(transport, organizationId, capture);
+	const first = people().members;
+	const items = first.map(memberAgentItem);
+	expect(items.map((item) => item.title)).toEqual(['Ada Example', 'Member']);
+	expect(JSON.stringify(items)).not.toContain('@');
+	expect(memberSearchItem(first[0] ?? fail()).searchText).toContain('ada@example.invalid');
+
+	// Load more shows the next page; its person gets a new ID, never one already given out.
+	await React.act(async () => people().onLoadMore?.());
+	const second = people().members;
+	expect(second.map((member) => member.name)).toEqual(['Cy Example']);
+	expect(people().onLoadMore).toBeUndefined();
+	const given = new Set(first.map((member) => member.memberId));
+	expect(second.some((member) => given.has(member.memberId))).toBe(false);
+	await click('Previous');
+	expect(people().members.map((member) => member.memberId)).toEqual([...given]);
+
+	await React.act(async () => people().onSelect(first[1]?.memberId ?? ''));
+	expect(people().selected?.email).toBe('bob@example.invalid');
+	const highlighted = document.querySelectorAll('[aria-label="Members"] tr[aria-current="true"]');
+	expect(highlighted).toHaveLength(1);
+	expect(highlighted[0]?.textContent).toContain('bob@example.invalid');
+});
+
+function fail(): never {
+	throw new Error('Expected a member');
+}
