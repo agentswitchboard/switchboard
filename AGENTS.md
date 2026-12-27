@@ -78,4 +78,4 @@ Before judging any diff, every reviewer (Claude, OpenAI, Gemini or human) must l
 
 ## Contributions
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Keep the CLA assent section in the pull request template intact. This source tree contains no automatic publishing workflow; staging cutovers and production deploys follow [RELEASE.md](RELEASE.md) under explicit owner authorization.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Keep the CLA assent section in the pull request template intact. This source tree contains no automatic publishing workflow; staging cutovers and production deploys follow the standing promotion process in [RELEASE.md](RELEASE.md) (§0.1): once every required gate and staging proof pass, promote end-to-end without pausing to ask per release.
