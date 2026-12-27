@@ -1,4 +1,4 @@
-import { Button } from '@agent-collaboration/switchboard-ui';
+import { badgeVariants, Button } from '@agent-collaboration/switchboard-ui';
 import {
 	WorkbenchShell,
 	useWorkbenchTier,
@@ -8,6 +8,7 @@ import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { cn } from 'cn';
 import {
 	startTransition,
+	Suspense,
 	useCallback,
 	useEffect,
 	useMemo,
@@ -125,6 +126,18 @@ export interface ApprovalsWorkbenchPanelProps
 	readonly onStatusChange?: (status: M2ApprovalsStatusFilter) => void;
 }
 
+const readerHeaderClassName =
+	'sticky sb-sticky-under-phone-topbar z-10 flex min-h-phone-reader-header min-w-0 shrink-0 flex-nowrap items-center gap-1.5 border-b border-wb-border bg-wb-pane px-2 py-1.5 sm:flex-wrap sm:gap-2 sm:px-4 sm:py-3';
+
+/** `aria-busy` keeps a jump to a card waiting until the card itself shows. */
+const readerLoadingSkeleton = (
+	<div role="status" aria-busy="true" className="flex flex-col gap-3 py-6">
+		<span className="sr-only">Loading approvals…</span>
+		<Skeleton size="md" />
+		<Skeleton size="block" />
+	</div>
+);
+
 export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): ReactElement {
 	const {
 		requests,
@@ -212,6 +225,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	const selected =
 		readerVisible.find((item) => item.requestId === selectedId) ??
 		(phone ? undefined : readerVisible[0]);
+	const readerCards = viewMode === 'all' ? readerVisible : selected ? [selected] : [];
 	// A deep link must mount its direct read immediately, including when the list has no match.
 	const showReader =
 		!phone ||
@@ -229,6 +243,10 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			cardRefs.current.get(jumpTarget.current)?.scrollIntoView?.({ block: 'start', behavior });
 			if (!stackRef.current?.querySelector('[aria-busy="true"]')) jumpTarget.current = null;
 		});
+	}, []);
+	const [stackShown, setStackShown] = useState(false);
+	const markStackShown = useCallback((marker: HTMLElement | null): void => {
+		if (marker !== null) setStackShown(true);
 	}, []);
 	const alignAfterReveal = useCallback((): void => alignJump('instant'), [alignJump]);
 	const [scrollRequest, setScrollRequest] = useState(0);
@@ -395,13 +413,11 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 					const showHeader = phone
 						? backButton !== null || toggle !== null
 						: selected !== undefined;
+					const showLoadingHeader = !phone && !showHeader && loading;
 					return (
 						<>
 							{showHeader ? (
-								<div
-									data-approvals-reader-header=""
-									className="sticky sb-sticky-under-phone-topbar z-10 flex min-h-phone-reader-header min-w-0 shrink-0 flex-nowrap items-center gap-1.5 border-b border-wb-border bg-wb-pane px-2 py-1.5 sm:flex-wrap sm:gap-2 sm:px-4 sm:py-3"
-								>
+								<div data-approvals-reader-header="" className={readerHeaderClassName}>
 									{!phone && selected !== undefined ? (
 										<div className="flex min-w-0 flex-1 items-center gap-2">
 											<ApprovalKindPill item={selected} />
@@ -415,6 +431,25 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 									{toggle !== null ? <div className="ml-auto">{toggle}</div> : null}
 								</div>
 							) : null}
+							{showLoadingHeader ? (
+								// Holds the header's place, exactly as tall, until an approval arrives.
+								<div aria-hidden="true" className={readerHeaderClassName}>
+									<div className="flex min-w-0 flex-1 items-center gap-2">
+										<span className="min-w-0">
+											<span
+												className={cn(
+													badgeVariants({ variant: 'neutral' }),
+													'w-20 animate-pulse border-transparent bg-accent/60 text-transparent select-none motion-reduce:animate-none',
+												)}
+											>
+												&nbsp;
+											</span>
+										</span>
+										<Skeleton size="md" />
+									</div>
+									{inspectorToggle === null ? null : <span className="ml-auto size-8 shrink-0" />}
+								</div>
+							) : null}
 							<div
 								ref={stackRef}
 								data-approvals-stack=""
@@ -422,53 +457,52 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 							>
 								<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
 									{phone ? null : topBanner}
-									{!phone && loading && selected === undefined ? (
-										<div role="status" className="flex flex-col gap-3 py-6">
-											<span className="sr-only">Loading approvals…</span>
-											<Skeleton size="md" />
-											<Skeleton size="block" />
-										</div>
-									) : null}
+									{!phone && loading && selected === undefined ? readerLoadingSkeleton : null}
 									{items.length === 0 && !loading && !unavailable ? (
 										<p className="text-sm text-muted-foreground">
 											Agent tool requests and questions in {props.organizationName} will appear
 											here.
 										</p>
 									) : null}
-									{(viewMode === 'all' ? readerVisible : selected ? [selected] : []).map((item) => {
-										const active = item === selected;
-										const { requestId } = item;
-										const selectCard = (): void => {
-											if (!active) select(requestId);
-										};
-										return (
-											<div
-												key={requestId}
-												data-approvals-card-item={requestId}
-												data-approvals-card-selected={String(active)}
-												ref={(node): void => {
-													if (node) cardRefs.current.set(requestId, node);
-													else cardRefs.current.delete(requestId);
-												}}
-												className={cn(
-													'min-w-0 sb-scroll-margin-under-phone-bars rounded-xl transition-shadow',
-													active && viewMode === 'all' && 'ring-1 ring-wb-border-selected',
-												)}
-												onClick={selectCard}
-												onFocus={selectCard}
-											>
-												<ApprovalsWorkbenchCard
-													item={item}
-													inbox={props}
-													details={grace.detailsFor(item)}
-													selectWorkspace={selectWorkspace}
-													selected={active}
-													phone={phone}
-													onReveal={alignAfterReveal}
-												/>
-											</div>
-										);
-									})}
+									<Suspense fallback={readerLoadingSkeleton}>
+										{readerCards.map((item) => {
+											const active = item === selected;
+											const { requestId } = item;
+											const selectCard = (): void => {
+												if (!active) select(requestId);
+											};
+											return (
+												<div
+													key={requestId}
+													data-approvals-card-item={requestId}
+													data-approvals-card-selected={String(active)}
+													ref={(node): void => {
+														if (node) cardRefs.current.set(requestId, node);
+														else cardRefs.current.delete(requestId);
+													}}
+													className={cn(
+														'min-w-0 sb-scroll-margin-under-phone-bars rounded-xl transition-shadow',
+														active && viewMode === 'all' && 'ring-1 ring-wb-border-selected',
+													)}
+													onClick={selectCard}
+													onFocus={selectCard}
+												>
+													<ApprovalsWorkbenchCard
+														item={item}
+														inbox={props}
+														details={grace.detailsFor(item)}
+														selectWorkspace={selectWorkspace}
+														selected={active}
+														phone={phone}
+														// A phone shows one card, and a tap jumps to its place at once.
+														stackShown={phone || stackShown}
+														onReveal={alignAfterReveal}
+													/>
+												</div>
+											);
+										})}
+										{readerCards.length > 0 ? <span hidden ref={markStackShown} /> : null}
+									</Suspense>
 								</div>
 							</div>
 						</>

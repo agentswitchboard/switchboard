@@ -1,5 +1,9 @@
 ## Summary
 
+Ticket / Deliverable: <!-- Link the ticket or name the deliverable. -->
+
+Journeys touched: <!-- List the Router and Switchboard checks affected. -->
+
 
 
 ---

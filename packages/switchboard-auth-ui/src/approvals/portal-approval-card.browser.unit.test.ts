@@ -167,6 +167,24 @@ it.each([
 	expect(onRetryArguments).toHaveBeenCalledOnce();
 });
 
+it.each([
+	['desktop', desktop],
+	['phone', phone],
+] as const)(
+	'keeps its height on a %s when the arguments arrive',
+	async (_name, viewport): Promise<void> => {
+		await page.viewport(viewport.width, viewport.height);
+		const { render } = mount({ argumentsState: { kind: 'loading' } });
+		await document.fonts.ready;
+		const notice = page.getByText('Loading full arguments…').element();
+		expect(notice.closest('[role="status"]')?.getAttribute('aria-busy')).toBe('true');
+		const loadingHeight = boxOf('[data-sb-approval-card]').height;
+		render({ argumentsState: complete });
+		expect(document.querySelector('[data-sb-portal-arguments-summary]')).not.toBeNull();
+		expect(Math.abs(boxOf('[data-sb-approval-card]').height - loadingHeight)).toBeLessThan(1);
+	},
+);
+
 it('takes no second decision while the first is on its way', () => {
 	mount({ busy: true });
 	expect([button('Approve once')?.disabled, button('Decline')?.disabled]).toEqual([true, true]);

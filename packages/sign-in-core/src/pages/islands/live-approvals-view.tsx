@@ -25,6 +25,7 @@ import {
 	useState,
 	useRef,
 	useCallback,
+	type ComponentProps,
 	type ReactNode,
 	type ReactElement,
 } from 'react';
@@ -156,6 +157,9 @@ export const moreWaitingWords =
 
 let initialApprovals = true;
 const emptyLabels = new Map<string, string>();
+const emptyApprovalRecords: ComponentProps<typeof ApprovalsWorkbenchPanel>['requests'] = [];
+const emptySessionRecords: ReturnType<typeof useLiveSessionApprovals>['records'] = [];
+const emptyPortalRecords: readonly ReturnType<typeof mapMcpToolApprovalToRecord>[] = [];
 
 /** One source that shows the request is enough; only when none does do the others matter. */
 function combineFocus(
@@ -675,6 +679,16 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 			setNotice(unreadAfterDecisionNotice(outcome));
 	}
 
+	// The first load shows every source at once, so a late one never pushes rows down. A failed source
+	// has answered too. It reads as loading again on Refresh, which must not hide what already shows.
+	const waitingSourceLoading =
+		central.kind === 'loading' ||
+		sessionApprovals.listing.kind === 'loading' ||
+		portal.listing === 'loading';
+	const [waitingAnsweredFor, setWaitingAnsweredFor] = useState<typeof loadedFor | null>(null);
+	if (!waitingSourceLoading && waitingAnsweredFor !== loadedFor) setWaitingAnsweredFor(loadedFor);
+	const initialWaitingLoading =
+		focusedApprovalId === undefined && waitingSourceLoading && waitingAnsweredFor !== loadedFor;
 	const centralWords =
 		central.kind === 'not-permitted'
 			? notPermittedWords
@@ -770,10 +784,10 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 				key={`${organizationId}:${focusedApprovalId ?? ''}`}
 				organizationId={organizationId}
 				organizationName={props.organizationName}
-				requests={records}
+				requests={initialWaitingLoading ? emptyApprovalRecords : records}
 				machineLabels={machineLabels}
 				sessionActions={{
-					requests: sessionRecords,
+					requests: initialWaitingLoading ? emptySessionRecords : sessionRecords,
 					busyRequestIds: sessionApprovals.busyRequestIds,
 					stepUpMode: freshness.stepUpMode,
 					pendingDecision: sessionApprovals.pendingDecision,
@@ -784,7 +798,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 					},
 				}}
 				portalApprovals={{
-					requests: portalRecords,
+					requests: initialWaitingLoading ? emptyPortalRecords : portalRecords,
 					busyRequestIds: portal.busyRequestIds,
 					ArgumentsReader,
 					onDecide: (requestId, decision): void => {

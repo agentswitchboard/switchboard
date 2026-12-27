@@ -37,6 +37,7 @@ import {
 } from '#sign-in-core/pages/islands/live-approvals-test-harness';
 import { decisionOutcomeWords } from '#sign-in-core/pages/islands/live-approvals-view';
 import { maxPersonApprovalPages } from '#sign-in-core/pages/islands/person-approvals-calls';
+import { sharedPortalApproval } from '#sign-in-core/person-link/mcp-tool-approval-test-fixtures';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
 import { LiveApprovalsView } from './live-approvals-view';
@@ -421,6 +422,110 @@ it('keeps the pending login above a compact loading row until approvals arrive',
 		'listPersonApprovals',
 	]);
 });
+
+const shownRowIds = (): readonly (string | null)[] =>
+	Array.from(document.querySelectorAll('[data-approval-row]'), (row) =>
+		row.getAttribute('data-approval-row'),
+	);
+
+it.each(['personSessionApproval', 'mcpPerson'] as const)(
+	'shows every source together in order once a late %s answers, and keeps them through Refresh',
+	async (late): Promise<void> => {
+		// Arrange: each source has one waiting approval, and one source answers last.
+		const pages = {
+			listPersonApprovals: { kind: 'page', items: [providerApprovalView], next: null },
+			personSessionApproval: { result: 'page', approvals: [admissionApproval], next: null },
+			mcpPerson: { result: 'approvals', approvals: [sharedPortalApproval], next: null },
+		} as const;
+		let held = Promise.withResolvers<ScriptedReply>();
+		const reply = (source: keyof typeof pages): ScriptedReply =>
+			source === late
+				? { kind: 'held', release: held.promise }
+				: { kind: 'answer', body: pages[source] };
+		const central = standInCentral({
+			views: [providerApprovalView],
+			list: () => reply('listPersonApprovals'),
+			sessionApproval: () => reply('personSessionApproval'),
+			portal: ({ operation }) =>
+				operation === 'listMcpToolApprovals' ? reply('mcpPerson') : undefined,
+		});
+		const release = async (): Promise<void> => {
+			await React.act(async () => held.resolve({ kind: 'answer', body: pages[late] }));
+			await React.act(async () => {
+				await vi.dynamicImportSettled();
+			});
+		};
+
+		// Act
+		await renderLiveApprovals({ ports: central.ports });
+
+		// Assert: a pending login never waits; the approvals wait for the last source.
+		expect(shownRowIds()).toEqual(['WDJB-MJHT']);
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		await release();
+		const everyRow = [
+			admissionApproval.approvalId,
+			sharedPortalApproval.approvalId,
+			approvalId,
+			'WDJB-MJHT',
+		];
+		expect(shownRowIds()).toEqual(everyRow);
+
+		// A Refresh that has not answered yet blanks nothing.
+		held = Promise.withResolvers<ScriptedReply>();
+		await click(pageButton('Refresh'));
+		expect(pageButton('Refresh')?.disabled).toBe(true);
+		expect(shownRowIds()).toEqual(everyRow);
+		expect(card(approvalId)).not.toBeNull();
+		await release();
+		expect(shownRowIds()).toEqual(everyRow);
+	},
+);
+
+it.each(['personSessionApproval', 'mcpPerson'] as const)(
+	'shows the other sources once %s fails, and keeps them while Refresh asks again',
+	async (failing): Promise<void> => {
+		let held = Promise.withResolvers<ScriptedReply>();
+		const fault: ScriptedReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+		const central = standInCentral({
+			views: [providerApprovalView],
+			sessionApproval: () =>
+				failing === 'personSessionApproval'
+					? { kind: 'held', release: held.promise }
+					: {
+							kind: 'answer',
+							body: { result: 'page', approvals: [admissionApproval], next: null },
+						},
+			portal: () =>
+				failing === 'mcpPerson'
+					? { kind: 'held', release: held.promise }
+					: {
+							kind: 'answer',
+							body: { result: 'approvals', approvals: [sharedPortalApproval], next: null },
+						},
+		});
+		await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+		expect(shownRowIds()).toEqual([]);
+
+		await React.act(async () => {
+			held.resolve(fault);
+		});
+
+		const otherRows = [
+			failing === 'mcpPerson' ? admissionApproval.approvalId : sharedPortalApproval.approvalId,
+			approvalId,
+		];
+		await vi.waitFor(() => expect(shownRowIds()).toEqual(otherRows));
+		expect(statusWords()).toContain('approvals are unavailable right now.');
+
+		// The failed source kept no answer, so it is loading again. The others still show.
+		held = Promise.withResolvers<ScriptedReply>();
+		await click(pageButton('Refresh'));
+		expect(pageButton('Refresh')?.disabled).toBe(true);
+		expect(shownRowIds()).toEqual(otherRows);
+		await React.act(async () => held.resolve(fault));
+	},
+);
 
 it('withholds empty copy while loading and shows zero counts after a successful empty listing', async () => {
 	const held = Promise.withResolvers<ScriptedReply>();

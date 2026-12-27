@@ -188,12 +188,18 @@ function PortalArguments(props: {
 				<div
 					role="status"
 					aria-busy="true"
-					className="flex min-w-0 flex-col gap-2 rounded-lg border border-border-subtle bg-input px-3.5 py-2.5"
+					className="flex min-w-0 flex-col rounded-lg border border-border-subtle bg-input"
 				>
-					<span id={noticeId} className="text-xs text-muted-foreground">
-						Loading full arguments…
-					</span>
-					<Skeleton size="row" />
+					{/* As tall as the folded arguments that replace it. */}
+					<div className="flex min-w-0 items-center justify-between gap-2 py-1.5 pr-1.5 pl-3.5">
+						<span id={noticeId} className="min-w-0 truncate text-xs text-muted-foreground">
+							Loading full arguments…
+						</span>
+						<span aria-hidden="true" className="h-7 shrink-0" />
+					</div>
+					<div className="min-w-0 border-t border-border-subtle px-3.5 py-2.5">
+						<Skeleton size="default" />
+					</div>
 				</div>
 			);
 		case 'complete':

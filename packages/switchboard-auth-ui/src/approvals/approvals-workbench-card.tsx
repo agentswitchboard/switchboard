@@ -47,11 +47,16 @@ function LoadingApprovalCard(): ReactElement {
 		</Card>
 	);
 }
-/** Shows a placeholder until the card's code is here, then says that the card took its place. */
+/**
+ * Waits for the card's code, then says that the card shows. Until the stack has shown its first
+ * cards the fallback waits too, so the stack's own skeleton covers them all and they appear at once.
+ * After that only the new card shows a placeholder, and the cards on screen stay.
+ */
 function LazyCard(props: {
 	readonly requestId: string;
 	readonly onRetry: () => void;
 	readonly onReveal: (() => void) | undefined;
+	readonly stackShown: boolean;
 	readonly children: ReactNode;
 }): ReactElement {
 	const { onReveal } = props;
@@ -63,7 +68,7 @@ function LazyCard(props: {
 	);
 	return (
 		<ChunkErrorBoundary resetKey={props.requestId} onRetry={props.onRetry}>
-			<Suspense fallback={<LoadingApprovalCard />}>
+			<Suspense fallback={props.stackShown ? <LoadingApprovalCard /> : props.children}>
 				{props.children}
 				<span hidden ref={revealed} />
 			</Suspense>
@@ -79,6 +84,7 @@ export function ApprovalsWorkbenchCard({
 	selectWorkspace,
 	selected,
 	phone,
+	stackShown,
 	onReveal,
 }: {
 	readonly item: ApprovalWorkbenchItem;
@@ -87,6 +93,8 @@ export function ApprovalsWorkbenchCard({
 	readonly selectWorkspace: (id: string) => void;
 	readonly selected: boolean;
 	readonly phone: boolean;
+	/** The stack already shows cards, so this one must not hide them while its code loads. */
+	readonly stackShown: boolean;
 	/** Called when a card replaces its placeholder, which is seldom as tall. */
 	readonly onReveal?: (() => void) | undefined;
 }): ReactElement | null {
@@ -162,7 +170,12 @@ export function ApprovalsWorkbenchCard({
 			);
 		case 'providerApproval':
 			return (
-				<LazyCard requestId={requestId} onRetry={ProviderApprovalCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={ProviderApprovalCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<ProviderApprovalCard
 						{...shared}
 						metaLine={providerMetaLine}
@@ -176,7 +189,12 @@ export function ApprovalsWorkbenchCard({
 			);
 		case 'providerToolRequest':
 			return (
-				<LazyCard requestId={requestId} onRetry={ProviderToolRequestCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={ProviderToolRequestCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<ProviderToolRequestCard
 						{...shared}
 						metaLine={providerMetaLine}
@@ -190,13 +208,23 @@ export function ApprovalsWorkbenchCard({
 			);
 		case 'unknownApproval':
 			return (
-				<LazyCard requestId={requestId} onRetry={UnknownApprovalCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={UnknownApprovalCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<UnknownApprovalCard {...shared} metaLine={providerMetaLine} request={item.request} />
 				</LazyCard>
 			);
 		case 'providerQuestion':
 			return (
-				<LazyCard requestId={requestId} onRetry={ProviderQuestionCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={ProviderQuestionCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<ProviderQuestionCard
 						{...shared}
 						metaLine={providerMetaLine}
@@ -219,6 +247,7 @@ export function ApprovalsWorkbenchCard({
 					requestId={requestId}
 					onRetry={SessionActionApprovalCard.retry}
 					onReveal={onReveal}
+					stackShown={stackShown}
 				>
 					<SessionActionApprovalCard
 						{...shared}
@@ -241,7 +270,12 @@ export function ApprovalsWorkbenchCard({
 			return (
 				<portal.ArgumentsReader requestId={requestId}>
 					{(argumentsState, onRetryArguments) => (
-						<LazyCard requestId={requestId} onRetry={PortalApprovalCard.retry} onReveal={onReveal}>
+						<LazyCard
+							requestId={requestId}
+							onRetry={PortalApprovalCard.retry}
+							onReveal={onReveal}
+							stackShown={stackShown}
+						>
 							<PortalApprovalCard
 								request={item.request}
 								argumentsState={argumentsState}
@@ -258,7 +292,12 @@ export function ApprovalsWorkbenchCard({
 		}
 		case 'sessionJoin':
 			return inbox.sessionJoins === undefined ? null : (
-				<LazyCard requestId={requestId} onRetry={SessionJoinApprovalCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={SessionJoinApprovalCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<SessionJoinApprovalCard
 						{...shared}
 						request={item.request}
