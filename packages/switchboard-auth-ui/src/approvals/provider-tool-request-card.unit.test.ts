@@ -18,6 +18,10 @@ import { UnknownApprovalCard } from './unknown-approval-card';
 
 afterEach(cleanup);
 
+function objectKeys<Key extends string>(record: Readonly<Record<Key, unknown>>): Key[] {
+	return Object.keys(record).filter((key): key is Key => key in record);
+}
+
 function renderCard(request: ToolRequestRecord): HTMLElement {
 	return render(createElement(ProviderToolRequestCard, { request, onSelectOption: vi.fn() }))
 		.container;
@@ -99,11 +103,49 @@ const jsonSource = generators.sampledFrom([
 	'["rm", "-rf", "a b"]',
 	'{"10":1.0,"2":[9007199254740993,{"a":"}"}]}',
 ]);
-const settings = { testCases: 150, derandomize: true, database: hegel.Database.disabled };
+const notAnObject = generators.sampledFrom([
+	'',
+	' ',
+	'null',
+	'1.0',
+	'9007199254740993',
+	'"te\u202ext"',
+	'[1.0, {"a":9007199254740993}]',
+	'{"a":1',
+	'rm -rf /',
+	'{\u200b}',
+]);
+const settings = { testCases: 300, derandomize: true, database: hegel.Database.disabled };
 
 describe('a whole tool request', () => {
 	it('Hegel: shows every name, value, change, text, location and attachment character by character', () => {
+		// Counts the requests of each kind that were compared with their card to the end.
+		const judged = {
+			'members as input': 0,
+			'input that is not an object': 0,
+			'input not reported': 0,
+			'an empty object': 0,
+			'a leading command': 0,
+			'a command that did not come first': 0,
+			'a name JavaScript treats specially': 0,
+			'an empty name': 0,
+			'a blank name': 0,
+			'a name like a number after another name': 0,
+			'two equal names': 0,
+			'an integer past exact numbers': 0,
+			'a decimal ending in zero': 0,
+			'blank text': 0,
+			'a hidden character': 0,
+			'a new file': 0,
+			'an emptied file': 0,
+			'several texts': 0,
+			'a location': 0,
+			'an attachment': 0,
+		};
 		hegel.test((trial) => {
+			const inputKind = trial.draw(
+				generators.sampledFrom(['members', 'members', 'members', 'raw', 'notReported'] as const),
+			);
 			const members = trial.draw(
 				generators.arrays(
 					generators.tuples(memberName, generators.booleans(), anyText, jsonSource),
@@ -123,7 +165,10 @@ describe('a whole tool request', () => {
 				title: trial.draw(anyText),
 				tool: trial.draw(generators.optional(anyText)) ?? null,
 				kind: 'other',
-				input: { kind: 'reported', json },
+				input:
+					inputKind === 'notReported'
+						? { kind: 'notReported' }
+						: { kind: 'reported', json: inputKind === 'raw' ? trial.draw(notAnObject) : json },
 				changes: trial
 					.draw(
 						generators.arrays(generators.tuples(anyText, generators.optional(anyText), anyText), {
@@ -160,10 +205,12 @@ describe('a whole tool request', () => {
 			const shown = (place: string): string[] => places(card, place).map(original);
 			const isCommand = ([name]: (typeof members)[number]): boolean =>
 				name === 'command' || name === 'CommandLine';
-			const ordered = [
-				...members.filter(isCommand),
-				...members.filter((member) => !isCommand(member)),
-			];
+			const ordered =
+				inputKind === 'members'
+					? [...members.filter(isCommand), ...members.filter((member) => !isCommand(member))]
+					: [];
+			const wholeInput =
+				offer.input.kind === 'reported' && ordered.length === 0 ? [offer.input.json] : [];
 
 			expect(shown('approval-title')).toEqual([offer.title]);
 			expect(shown('tool-name')).toEqual(offer.tool === null ? [] : [offer.tool]);
@@ -171,7 +218,10 @@ describe('a whole tool request', () => {
 			expect(shown('tool-input-value')).toEqual(
 				ordered.map(([, isText, text, source]) => (isText ? text : source)),
 			);
-			expect(shown('tool-input')).toEqual(members.length === 0 ? [json] : []);
+			expect(shown('tool-input')).toEqual(wholeInput);
+			expect(card.textContent?.includes("The agent didn't say what the input is.")).toBe(
+				inputKind === 'notReported',
+			);
 			expect(shown('tool-change-path')).toEqual(offer.changes.map(({ path }) => path));
 			expect(shown('tool-change-old')).toEqual(
 				offer.changes.flatMap(({ oldText }) => (oldText === null ? [] : [oldText])),
@@ -192,7 +242,47 @@ describe('a whole tool request', () => {
 			expect(card.textContent).not.toMatch(/[\0\r\u0085\u200b\u202e\u2066\u3164\ufeff]/u);
 			expect(card.querySelector('[data-sb-literal-text] *, details, [hidden]')).toBeNull();
 			cleanup();
+
+			const names = ordered.length === 0 ? [] : members.map(([name]) => name);
+			const sources = ordered.flatMap(([, isText, , source]) => (isText ? [] : [source]));
+			const texts = [
+				offer.title,
+				...offer.texts,
+				...offer.changes.flatMap(({ newText, oldText, path }) => [path, oldText ?? '', newText]),
+				...ordered.flatMap(([name, isText, text]) => (isText ? [name, text] : [name])),
+			];
+			const isBlank = (text: string): boolean => /^[ \t\n]+$/u.test(text);
+			const met: Record<keyof typeof judged, boolean> = {
+				'members as input': ordered.length > 0,
+				'input that is not an object': inputKind === 'raw',
+				'input not reported': inputKind === 'notReported',
+				'an empty object': inputKind === 'members' && members.length === 0,
+				'a leading command': ordered.slice(0, 1).some(isCommand),
+				'a command that did not come first': ordered.some(isCommand) && ordered[0] !== members[0],
+				'a name JavaScript treats specially': names.some((name) =>
+					['__proto__', 'constructor', 'toString'].includes(name),
+				),
+				'an empty name': names.includes(''),
+				'a blank name': names.some(isBlank),
+				'a name like a number after another name': names
+					.slice(1)
+					.some((name) => /^\d+$/u.test(name)),
+				'two equal names': new Set(names).size < names.length,
+				'an integer past exact numbers': sources.includes('9007199254740993'),
+				'a decimal ending in zero': sources.includes('1.0'),
+				'blank text': texts.some(isBlank),
+				'a hidden character': texts.some((text) => /[\u202e\u200b\u3164\u0085\u2066]/u.test(text)),
+				'a new file': offer.changes.some(({ oldText }) => oldText === null),
+				'an emptied file': offer.changes.some(
+					({ newText, oldText }) => oldText !== null && newText === '',
+				),
+				'several texts': offer.texts.length > 1,
+				'a location': offer.locations.length > 0,
+				'an attachment': offer.attachments.length > 0,
+			};
+			for (const kind of objectKeys(judged)) if (met[kind]) judged[kind] += 1;
 		}, settings);
+		expect(Object.entries(judged).filter(([, count]) => count < 3)).toEqual([]);
 	}, 60_000);
 
 	it('says what is new, emptied, blank or not reported', () => {

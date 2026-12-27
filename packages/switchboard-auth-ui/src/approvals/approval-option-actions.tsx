@@ -404,7 +404,11 @@ export function LastingAllowDialog(props: {
 			target={{
 				label: visibleLiteralText(props.title),
 				metadata: [
-					...props.details.map((row) => ({ ...row, value: visibleLiteralText(row.value) })),
+					...props.details.map((row) => ({
+						...row,
+						label: visibleLiteralText(row.label),
+						value: visibleLiteralText(row.value),
+					})),
 					{
 						label: 'Saved in',
 						value: pending.kept === 'agentRulesFile' ? 'Rules file' : 'Settings file',

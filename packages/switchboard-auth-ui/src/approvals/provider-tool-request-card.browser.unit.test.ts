@@ -275,6 +275,35 @@ it('chooses by digit only from inside the card, without a modifier and never twi
 	expect(onSelectOption.mock.calls).toEqual([['tool-request', 4, 'allow']]);
 });
 
+it.each([
+	['a name with a hidden character', 'arg\u202ename', 'Input · arg<U+202E>name'],
+	['a name like one of the dialog’s own', 'Saved in', 'Input · Saved in'],
+	['a blank name', ' \n', 'Input'],
+	['an empty name', '', 'Input'],
+])('confirms a lasting permission with %s shown for what it is', async (_name, member, label) => {
+	mount(
+		createElement(ProviderToolRequestCard, {
+			request: toolRequest({
+				title: 'Run\u200b it',
+				tool: 'tool\u3164',
+				input: { kind: 'reported', json: JSON.stringify({ [member]: 'val\u202etext' }) },
+				changes: [],
+				options: [...toolRequestOptions, lastingAllow],
+			}),
+			onSelectOption: vi.fn(),
+		}),
+	);
+	focusCard();
+	await userEvent.keyboard('4');
+	const dialog = page.getByRole('alertdialog');
+	await expect.element(dialog).toBeVisible();
+	const texts = (selector: string): (string | null)[] =>
+		Array.from(dialog.element().querySelectorAll(selector), (element) => element.textContent);
+	expect(texts('dt')).toEqual(['Tool', label, 'Saved in']);
+	expect(texts('dd')).toEqual(['tool<U+3164>', 'val<U+202E>text', 'Rules file']);
+	expect(dialog.element().textContent).toContain('Run<U+200B> it');
+});
+
 it('starts the next request at its beginning when one card at a time is shown', async () => {
 	const requests = ['first', 'second'].map((id) =>
 		toolRequest({ title: `Request ${id}`, texts: [longText] }, id),

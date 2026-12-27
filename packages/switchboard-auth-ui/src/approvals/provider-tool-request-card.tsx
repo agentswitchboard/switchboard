@@ -46,7 +46,8 @@ function lastingAllowDetails(
 	return [
 		...tool,
 		{
-			label: first.name === '' ? 'Input' : first.name,
+			// The name is the agent's too: said to be input, it cannot pass for a line of the dialog.
+			label: isBlankLiteralText(first.name) ? 'Input' : `Input · ${first.name}`,
 			value: first.value.kind === 'string' ? first.value.text : first.value.raw,
 			mono: true,
 		},
