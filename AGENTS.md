@@ -71,7 +71,7 @@ The [verify-auth recipe](.agents/skills/verify-auth/SKILL.md) describes local si
 
 ## Reviews, automations, and skills
 
-Before judging any diff, every reviewer (Claude, OpenAI, Gemini or human) must load `AGENTS.md`, [REVIEW.md](REVIEW.md), [review-switchboard/SKILL.md](.agents/skills/review-switchboard/SKILL.md), and the matching references that `REVIEW.md` routes to, at the policy revision defined in [Where the rules are read from](REVIEW.md#where-the-rules-are-read-from).
+Before judging any diff, every reviewer (Claude, OpenAI, Gemini or human) must load `AGENTS.md`, [REVIEW.md](REVIEW.md), [review-switchboard/SKILL.md](.agents/skills/review-switchboard/SKILL.md), and the matching references that `REVIEW.md` routes to, at the policy revision (the destination branch's commit before the change's own commits; see [Where the rules are read from](REVIEW.md#where-the-rules-are-read-from)).
 
 - Read [VERIFICATION.md](VERIFICATION.md) to match changed paths to mandatory verification checks and their recipes in [verify-auth](.agents/skills/verify-auth/SKILL.md).
 - Read [REVIEW.md](REVIEW.md) before opening a PR, preparing proof, or reviewing a diff. It defines the merge bar, blocking invariants, and changed-path routing to the checklists in [review-switchboard](.agents/skills/review-switchboard/SKILL.md). For PR review, follow REVIEW.md "Where the rules are read from".
