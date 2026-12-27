@@ -20,6 +20,7 @@ export {
 
 import type { z } from 'zod';
 
+import { mcpPersonCalls } from '#sign-in-core/person-link/mcp-person-wire';
 import { organizationTicketSigningKeysCalls } from '#sign-in-core/person-link/organization-ticket-signing-keys-wire';
 import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
 import { personMachineCalls } from '#sign-in-core/person-link/person-machine-wire';
@@ -40,6 +41,7 @@ export {
 	wireApprovalRequestViewSchema,
 	wireQuestionAnswerSchema,
 	wireQuestionFieldSchema,
+	wireToolRequestOfferSchema,
 	type ApprovalDecideReply,
 	type ApprovalInvalidReason,
 	type DecidedBy,
@@ -50,6 +52,7 @@ export {
 	type WireQuestionAnswerValue,
 	type WireQuestionField,
 	type WireQuestionOffer,
+	type WireToolRequestOffer,
 } from '#sign-in-core/person-link/person-approval-wire';
 export {
 	callerWorkspaceMembershipSchema,
@@ -103,8 +106,8 @@ export {
 
 /**
  * `person-link-wire-parity.ts` checks the browser and CLI calls against
- * `central-person-link.gen.ts` at compile time. Only future audit event kinds
- * have a display fallback. Known records and protocol frames stay strict.
+ * `central-person-link.gen.ts` at compile time. Only future audit event and approval
+ * request kinds have a display fallback. Known records and protocol frames stay strict.
  */
 
 export {
@@ -126,6 +129,7 @@ export const personLinkCalls = {
 	...personApprovalCalls,
 	...workspaceGovernanceCalls,
 	...workspaceBoardsCalls,
+	...mcpPersonCalls,
 } as const satisfies Record<string, { readonly body: z.ZodType; readonly answer: z.ZodType }>;
 export type PersonLinkCallName = keyof typeof personLinkCalls;
 export type PersonLinkCallBody<Name extends PersonLinkCallName> = z.infer<

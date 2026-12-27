@@ -2,12 +2,14 @@ import { formatShortId } from '../admin/format-short-id';
 import type { ComposerApprovalSummaryItem } from '../registry/switchboard-registry';
 import { approvalOutcomeLabel } from './approval-card-details';
 import type { ApprovalRequestRecord } from './approval-schema';
+import { unknownApprovalWords } from './approval-status-presentation';
 import type { PendingMachineLoginRow } from './device-approval-cards';
 import { buildDeviceCodeHref } from './device-code-href';
 import type { ExternalApprovalCardRecord } from './m2-approvals-inbox-view';
 import { formatSessionMode } from './session-action-approval-card';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
+import { isBlankLiteralText, visibleLiteralText } from './visible-literal-text';
 
 export type ApprovalsViewMode = 'all' | 'focus';
 /** The one-tap type pills, named as the agent's `set-filter` action names them. */
@@ -41,8 +43,16 @@ type ApprovalSource =
 			readonly request: Extract<ApprovalRequestRecord, { kind: 'providerApproval' }>;
 	  }
 	| {
+			readonly kind: 'providerToolRequest';
+			readonly request: Extract<ApprovalRequestRecord, { kind: 'providerToolRequest' }>;
+	  }
+	| {
 			readonly kind: 'providerQuestion';
 			readonly request: Extract<ApprovalRequestRecord, { kind: 'providerQuestion' }>;
+	  }
+	| {
+			readonly kind: 'unknownApproval';
+			readonly request: Extract<ApprovalRequestRecord, { kind: 'unknownApproval' }>;
 	  }
 	| { readonly kind: 'external'; readonly request: ExternalApprovalCardRecord }
 	| {
@@ -99,6 +109,58 @@ function workspaceList(
 ): readonly ApprovalWorkbenchWorkspace[] {
 	const key = id ?? name;
 	return key ? [{ id: key, name: name ?? key }] : [];
+}
+
+const maxQueueLineCharacters = 200;
+
+/** The first characters of a text for one queue row; its card shows all of it. */
+function queueLine(text: string): string {
+	const characters = Array.from(text.slice(0, 2 * maxQueueLineCharacters + 2));
+	return visibleLiteralText(
+		characters.length <= maxQueueLineCharacters
+			? text
+			: `${characters.slice(0, maxQueueLineCharacters - 1).join('')}…`,
+	);
+}
+
+/**
+ * What one agent request asks, in a line, and what `⌘K` may find it by. A tool request is found by
+ * its title, tool and kind only: its input, changes and texts stay on its card.
+ */
+function describeAgentRequest(
+	request: ApprovalRequestRecord,
+): Pick<ApprovalSummary, 'label' | 'question' | 'searchTerms'> {
+	switch (request.kind) {
+		case 'providerApproval':
+			return {
+				label: 'Tool approval',
+				question: visibleLiteralText(request.offer.title),
+				searchTerms: [request.offer.subject ?? '', request.offer.description ?? ''],
+			};
+		case 'providerToolRequest': {
+			const { kind, title, tool } = request.offer;
+			const line = [title, tool ?? ''].find((text) => !isBlankLiteralText(text));
+			return {
+				label: 'Tool request',
+				question: queueLine(line ?? 'Untitled tool request'),
+				searchTerms: [title, tool ?? '', kind],
+			};
+		}
+		case 'providerQuestion':
+			return {
+				label: 'Question',
+				question: visibleLiteralText(request.offer.prompt),
+				searchTerms: [],
+			};
+		case 'unknownApproval':
+			return {
+				label: 'Unsupported request',
+				question: unknownApprovalWords,
+				searchTerms: [request.rawKind],
+			};
+		default:
+			return request satisfies never;
+	}
 }
 
 function summarize(
@@ -170,13 +232,14 @@ function summarize(
 			};
 		}
 		case 'providerApproval':
-		case 'providerQuestion': {
+		case 'providerToolRequest':
+		case 'providerQuestion':
+		case 'unknownApproval': {
 			const request = source.request;
 			const bot = request.originKind === 'switchboard_bot';
 			return {
 				...unknown,
-				label: request.kind === 'providerApproval' ? 'Tool approval' : 'Question',
-				question: request.kind === 'providerApproval' ? request.offer.title : request.offer.prompt,
+				...describeAgentRequest(request),
 				sessionId: request.sessionId ?? null,
 				requester: bot
 					? 'Switchboard bot'
@@ -187,10 +250,6 @@ function summarize(
 				machineId: request.machineId ?? null,
 				machineLabel: resolveLabel(request.machineId, request.machineId ?? null),
 				workspaces: workspaceList(request.workspaceId, request.workspace),
-				searchTerms:
-					request.kind === 'providerApproval'
-						? [request.offer.subject ?? '', request.offer.description ?? '']
-						: [],
 			};
 		}
 		case 'machineLogin':
@@ -288,6 +347,21 @@ function projectItem(
 	};
 }
 
+function agentRequestSource(request: ApprovalRequestRecord): ApprovalSource {
+	switch (request.kind) {
+		case 'providerApproval':
+			return { kind: 'providerApproval', request };
+		case 'providerToolRequest':
+			return { kind: 'providerToolRequest', request };
+		case 'providerQuestion':
+			return { kind: 'providerQuestion', request };
+		case 'unknownApproval':
+			return { kind: 'unknownApproval', request };
+		default:
+			return request satisfies never;
+	}
+}
+
 export function buildApprovalWorkbenchItems(
 	inputs: ApprovalWorkbenchSources,
 ): readonly ApprovalWorkbenchItem[] {
@@ -300,11 +374,7 @@ export function buildApprovalWorkbenchItems(
 			kind: 'sessionJoin',
 			request,
 		})),
-		...(inputs.requests ?? []).map((request): ApprovalSource =>
-			request.kind === 'providerApproval'
-				? { kind: 'providerApproval', request }
-				: { kind: 'providerQuestion', request },
-		),
+		...(inputs.requests ?? []).map(agentRequestSource),
 		...(inputs.pendingLogins ?? []).map((request): ApprovalSource => ({
 			kind: 'machineLogin',
 			request,
@@ -334,6 +404,8 @@ export function buildApprovalWorkbenchItems(
 /** Every approval kind belongs to exactly one type pill, so none shows under All alone. */
 const typeByKind = {
 	providerApproval: 'agent',
+	providerToolRequest: 'agent',
+	unknownApproval: 'agent',
 	providerQuestion: 'agent',
 	external: 'agent',
 	sessionAction: 'sessions',
@@ -414,6 +486,8 @@ const composerKinds = {
 	sessionAction: 'session-action',
 	sessionJoin: 'session-join',
 	providerApproval: 'provider-approval',
+	providerToolRequest: 'provider-approval',
+	unknownApproval: 'external',
 	providerQuestion: 'provider-question',
 	external: 'external',
 } satisfies Record<ApprovalWorkbenchItem['kind'], ComposerApprovalSummaryItem['kind']>;

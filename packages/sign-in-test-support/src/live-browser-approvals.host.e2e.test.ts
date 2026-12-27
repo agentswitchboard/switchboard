@@ -92,6 +92,70 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 	},
 ];
 
+const toolRequestId = '019a3dce-2000-7000-8000-0000000000e1';
+const timedOutToolRequestId = '019a3dce-2000-7000-8000-0000000000e2';
+const cancelledToolRequestId = '019a3dce-2000-7000-8000-0000000000e3';
+const futureRequestId = '019a3dce-2000-7000-8000-0000000000e4';
+
+type ToolRequestView = Extract<WireApprovalRequestView, { readonly kind: 'providerToolRequest' }>;
+/** A tool request that is longer than any window here. */
+function longToolRequest(requestId: string, state: ToolRequestView['state']): ToolRequestView {
+	return {
+		kind: 'providerToolRequest',
+		requestId,
+		sessionId: agentSessionId,
+		offer: {
+			title: 'Change the hosts file',
+			tool: 'edit_file',
+			kind: 'edit',
+			input: {
+				kind: 'reported',
+				json: '{"account":9007199254740993,"ratio":1.0,"command":"sudo \u202etee /etc/hosts"}',
+			},
+			changes: [
+				{ path: '/etc/hosts', oldText: null, newText: '127.0.0.1 localhost\n'.repeat(200) },
+			],
+			texts: ['{"type":"diff","path":"/etc/hosts"}'],
+			locations: [{ path: '/etc/hosts', line: 7 }],
+			attachments: [{ kind: 'image', name: 'shot.png', size: 1_500_000 }],
+			options: [
+				{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+			],
+		},
+		state,
+		window: approvalWindow,
+	};
+}
+function endedWithout(
+	ending: Extract<ToolRequestView['state'], { kind: 'ended' }>['ending'],
+): ToolRequestView['state'] {
+	return { kind: 'ended', ending, endedAt, delivery: { kind: 'owed' } };
+}
+const toolRequestViews: readonly WireApprovalRequestView[] = [
+	longToolRequest(toolRequestId, { kind: 'waiting', status: 'pending' }),
+	...waitingViews.filter((view) => view.requestId === allowDeclineId),
+	longToolRequest(
+		timedOutToolRequestId,
+		endedWithout({ kind: 'standing', ending: { kind: 'timedOut' } }),
+	),
+	longToolRequest(
+		cancelledToolRequestId,
+		endedWithout({
+			kind: 'standing',
+			ending: { kind: 'cancelled', reason: { kind: 'requesterGone' } },
+		}),
+	),
+];
+const futureRequest = {
+	kind: 'futureRequest',
+	requestId: futureRequestId,
+	sessionId: agentSessionId,
+	offer: { note: 'a shape this page does not know' },
+	state: { kind: 'waiting', status: 'pending' },
+	window: approvalWindow,
+};
+
 const connectSource = (csp: string | undefined): string | undefined =>
 	csp
 		?.split(';')
@@ -290,13 +354,14 @@ type ApprovalBrowserScenario = (input: {
 
 async function withApprovalsBrowser(
 	host: SignInHost,
-	route: 'deeplink' | 'inbox' | 'history-failure',
+	route: 'deeplink' | 'inbox' | 'history-failure' | 'tool-request',
 	run: ApprovalBrowserScenario,
 ): Promise<void> {
 	await runProofBrowserScenario(async (signal) => {
 		const evidence = await mkdtemp(path.join(tmpdir(), '2026-12-live-browser-approvals-'));
 		const central = await startStandInCentralApprovals({
-			views: waitingViews,
+			views: route === 'tool-request' ? toolRequestViews : waitingViews,
+			...(route === 'tool-request' ? { futureRequests: [futureRequest] } : {}),
 			endedAt,
 			onCall: ({ call, body, dropConnection }) => {
 				if (
@@ -640,6 +705,84 @@ it.each(hosts)(
 it.each(hosts)(
 	'/approvals/<id> on %s in Chromium (D118): a signed-out link keeps the request, the focused request decides with one tap on desktop and phone, and an unknown request stays neutral',
 	proveApprovalsDeeplink,
+);
+
+it.each(hosts)(
+	'shows a new, an old and an unknown request on %s, and allows the new one only after its end was in view',
+	async (host) => {
+		await withApprovalsBrowser(
+			host,
+			'tool-request',
+			async ({ proof, central, harness, trackers }) => {
+				const { page } = proof;
+				const cardOf = (requestId: string): ReturnType<Page['locator']> =>
+					page.locator(`[data-sb-approval-card="${requestId}"]`);
+				await page.goto(`${harness.issuer}/approvals`);
+				await page.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
+				for (const requestId of [toolRequestId, allowDeclineId, futureRequestId])
+					await cardOf(requestId).waitFor();
+				expect(await page.locator('[data-sb-approval-card]').count()).toBe(3);
+				expect(await cardOf(futureRequestId).innerText()).toContain(
+					'This page is too old to show this request',
+				);
+				expect(await cardOf(futureRequestId).getByRole('button').count()).toBe(0);
+
+				const request = cardOf(toolRequestId);
+				const shown = async (place: string): Promise<readonly (string | null)[]> =>
+					request.locator(`[data-sb-literal-text="${place}"]`).allTextContents();
+				expect(await shown('tool-input-name')).toEqual(['command', 'account', 'ratio']);
+				expect(await shown('tool-input-value')).toEqual([
+					'sudo <U+202E>tee /etc/hosts',
+					'9007199254740993',
+					'1.0',
+				]);
+				expect(await shown('tool-change-new')).toEqual(['127.0.0.1 localhost\n'.repeat(200)]);
+				expect(await shown('tool-text')).toEqual(['{"type":"diff","path":"/etc/hosts"}']);
+
+				for (const viewport of [
+					{ width: 390, height: 844 },
+					{ width: 1280, height: 840 },
+				]) {
+					await page.setViewportSize(viewport);
+					await checkWidth(proof, viewport.width);
+				}
+				const allow = request.getByRole('button', { name: 'Allow', exact: true });
+				expect(await allow.isDisabled()).toBe(true);
+				expect(
+					await request.getByRole('button', { name: 'Decline', exact: true }).isEnabled(),
+				).toBe(true);
+				await request.focus();
+				await page.keyboard.press('1');
+				expect(central.calls.some(({ call }) => call === 'decidePersonApproval')).toBe(false);
+				await request.locator('[data-sb-approval-request-end]').scrollIntoViewIfNeeded();
+				await allow.click();
+				await page
+					.locator(`[data-sb-approval-card="${toolRequestId}"][data-sb-approval-status="decided"]`)
+					.waitFor();
+				expect(
+					central.calls.flatMap(({ call, body }) =>
+						call === 'decidePersonApproval' ? [body] : [],
+					),
+				).toMatchObject([{ requestId: toolRequestId, answer: { kind: 'approval', optionId: 1 } }]);
+
+				await chooseStatus(page, 'All');
+				await cardOf(cancelledToolRequestId).waitFor();
+				const statusOf = async (requestId: string): Promise<string | null> =>
+					cardOf(requestId).getAttribute('data-sb-approval-status');
+				expect([
+					await statusOf(toolRequestId),
+					await statusOf(timedOutToolRequestId),
+					await statusOf(cancelledToolRequestId),
+				]).toEqual(['decided', 'timedOut', 'cancelled']);
+				expect(await cardOf(timedOutToolRequestId).innerText()).toContain('/etc/hosts');
+				expect(await cardOf(timedOutToolRequestId).innerText()).toContain('Timed out');
+				expect(central.violations).toEqual([]);
+				expect(await trackers.cspViolations()).toBe(0);
+				expect(trackers.pageErrors).toEqual([]);
+				expect(trackers.consoleErrors).toEqual([]);
+			},
+		);
+	},
 );
 
 it.each(hosts)('keeps waiting requests when history fails on %s', async (host) => {

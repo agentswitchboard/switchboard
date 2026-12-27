@@ -69,6 +69,8 @@ export const browserCodecs: {
 	sendPersonDirectNudge: async () =>
 		(await import('#sign-in-core/person-link/workspace-boards-wire')).workspaceBoardsCalls
 			.sendPersonDirectNudge,
+	mcpPerson: async () =>
+		(await import('#sign-in-core/person-link/mcp-person-wire')).mcpPersonCalls.mcpPerson,
 };
 export async function callBrowserPersonLink<Name extends PersonLinkCallName>(
 	props: Parameters<typeof sendCallFrame<Name>>[0],

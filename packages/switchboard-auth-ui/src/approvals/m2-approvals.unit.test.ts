@@ -193,7 +193,7 @@ describe('M2 approvals schemas and provenance rules (R12 / V12)', () => {
 
 		// Direct approvalRequestRecordSchema negative assertions (F1):
 		const baseRecord = fixtures[2];
-		if (baseRecord === undefined) {
+		if (baseRecord?.kind !== 'providerApproval') {
 			throw new Error('Expected a third provider approval fixture');
 		}
 		const sessionId = '019a3dce-2000-7000-8000-0000000000e1';

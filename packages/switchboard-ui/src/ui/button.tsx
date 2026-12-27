@@ -61,6 +61,9 @@ const buttonVariants = cva(
 				'2xs': 'h-6 px-2 text-xs',
 				xs: 'h-7 px-2.5 text-xs',
 				sm: 'h-8 px-2.5 text-xs',
+				/** As tall as `sm` for a short label; a long one wraps inside its container, never cut. */
+				'sm-wrap':
+					'h-auto min-h-8 max-w-full min-w-0 shrink px-2.5 py-1 text-xs whitespace-normal wrap-anywhere',
 				/** Ceremony CTA height: 3rem = 42px at the 14px root font-size (>=40px). */
 				lg: 'h-12 px-4 text-sm',
 				/** Touch-target height used by ceremony actions on phone viewports (3.25rem = 45.5px at 14px root). */

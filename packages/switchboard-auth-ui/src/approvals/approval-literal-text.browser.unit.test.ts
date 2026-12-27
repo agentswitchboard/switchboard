@@ -146,6 +146,20 @@ describe('approval and question text in real Chromium', () => {
 		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(PHONE_VIEWPORT.width);
 	});
 
+	it('names hidden characters in every place that shows request text', () => {
+		mountRequestsCarrying('rm \u202etxt\u200b\u3164\u0085 命令');
+
+		const shown = 'rm <U+202E>txt<U+200B><U+3164><U+0085> 命令';
+		expect(shownTexts()).toEqual({
+			'approval-title': [shown],
+			'approval-description': [shown],
+			'question-prompt': [shown],
+			'question-field-label': [shown, shown],
+			'question-field-description': [shown, shown],
+			'full-access-note': [shown],
+		});
+	});
+
 	it('shows a long description to its last line without an inner scroll area', () => {
 		const text = Array.from({ length: 120 }, (_, index) => `line ${String(index + 1)}`).join('\n');
 

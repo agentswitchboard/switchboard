@@ -12,6 +12,7 @@ import {
 	remainingApprovalMinutes,
 } from './approvals-workbench-model';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
+import { toolRequest } from './tool-request-test-fixtures';
 
 const approval = {
 	kind: 'providerApproval',
@@ -449,4 +450,48 @@ it('shows a lower bound for an unfinished list, and nothing rather than 0+', () 
 	expect(approvalCountLabel(0, false)).toBe('0');
 	expect(approvalCountLabel(3, true)).toBe('3+');
 	expect(approvalCountLabel(0, true)).toBeUndefined();
+});
+
+it('lists a tool request and an unknown request under Agent, each with a short line', () => {
+	const unknown = {
+		kind: 'unknownApproval',
+		rawKind: 'futureRequest',
+		requestId: 'unknown',
+		expiresLabel: '5m',
+		status: 'waiting',
+	} satisfies ApprovalRequestRecord;
+	const lines = [
+		toolRequest({ title: 'Edit \u202etwo files' }, 'titled'),
+		toolRequest({ title: ' \n' }, 'untitled'),
+		toolRequest({ title: '', tool: null }, 'nameless'),
+		toolRequest({ title: `${'🚀'.repeat(150)}${'x'.repeat(1_000_000)}` }, 'long'),
+		unknown,
+	];
+	const items = buildApprovalWorkbenchItems({ requests: lines });
+	const byId = new Map(items.map((item) => [item.requestId, item]));
+	expect(lines.map(({ requestId }) => byId.get(requestId)?.label)).toEqual([
+		'Tool request',
+		'Tool request',
+		'Tool request',
+		'Tool request',
+		'Unsupported request',
+	]);
+	expect(byId.get('titled')?.question).toBe('Edit <U+202E>two files');
+	expect(byId.get('untitled')?.question).toBe('write_to_file');
+	expect(byId.get('nameless')?.question).toBe('Untitled tool request');
+	expect(byId.get('long')?.question).toBe(`${'🚀'.repeat(150)}${'x'.repeat(49)}…`);
+	expect(byId.get('unknown')?.question).toBe('This page is too old to show this request');
+	expect(countApprovalTypes(items, emptyApprovalsQueueFilters, [])).toEqual({
+		'all-types': 5,
+		agent: 5,
+		sessions: 0,
+		machines: 0,
+	});
+	expect(composerApprovalSummaryItems(items).map(({ id, kind }) => [id, kind])).toEqual([
+		['unknown', 'external'],
+		['titled', 'provider-approval'],
+		['untitled', 'provider-approval'],
+		['nameless', 'provider-approval'],
+		['long', 'provider-approval'],
+	]);
 });

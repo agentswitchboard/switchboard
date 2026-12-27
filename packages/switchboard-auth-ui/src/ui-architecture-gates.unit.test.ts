@@ -66,9 +66,39 @@ it.each(['switchboard-ui', 'switchboard-auth-ui'])(
 		const files = walkSourceFiles(join(repoRoot, 'packages', name, 'src'));
 		expect(files.length).toBeGreaterThan(10);
 		for (const file of files)
-			expect(findUiTransportViolations(readFileSync(file, 'utf8')), file).toEqual([]);
+			expect(
+				findUiTransportViolations(withoutToolKindLiteral(file, readFileSync(file, 'utf8'))),
+				file,
+			).toEqual([]);
 	},
 );
+
+// Central names one kind of agent tool `fetch`. Only the two lines that spell that literal are
+// allowed: any other use of the word, in these files too, is still a network call.
+const toolKindLiteralLines: Readonly<Record<string, string>> = {
+	'approval-schema.ts': "\t\t'fetch',",
+	'tool-kind-presentation.ts': "\tfetch: { heading: 'Fetch', Icon: GlobeIcon },",
+};
+function withoutToolKindLiteral(file: string, source: string): string {
+	const line = Object.entries(toolKindLiteralLines).find(([name]) =>
+		file.endsWith(join('src', 'approvals', name)),
+	)?.[1];
+	return line === undefined
+		? source
+		: source
+				.split('\n')
+				.filter((candidate) => candidate !== line)
+				.join('\n');
+}
+
+it('allows the tool kind literal in its two files and nothing else', () => {
+	const schema = join('packages', 'switchboard-auth-ui', 'src', 'approvals', 'approval-schema.ts');
+	const planted = "\t\t'fetch',\nconst reply = fetch('/');";
+	expect(findUiTransportViolations(withoutToolKindLiteral(schema, planted))).toEqual(['fetch']);
+	expect(findUiTransportViolations(withoutToolKindLiteral('other.ts', "\t\t'fetch',"))).toEqual([
+		'fetch',
+	]);
+});
 
 it.each([
 	["import {Link} from '@tanstack/react-router';", '@tanstack/react-router'],
