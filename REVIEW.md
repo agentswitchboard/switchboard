@@ -107,7 +107,7 @@ Use the skill's references to distinguish current host behavior from requirement
 
 ### Repository contract
 
-- **No stand-ins and no carry-over.** Per AGENTS.md: no migration or reader for old stored data, no shim for an old request form, no interim rule standing in for the approval system or Central.
+- **Upgrades keep existing data; no stand-ins.** Per AGENTS.md ("Upgrades And Existing Data"): every migration preserves existing rows unless the owner approved removal beforehand, never edits a shipped migration, and proves the upgrade on a filled store matching the last production release. One bad record never hides good ones on display. Data from 0.1.125 is not read or migrated. No interim stand-in rule for the approval system or Central.
 - **Strict TypeScript and Zod.** No `any`, no unchecked `as` cast, and no lint suppression added to make a check pass. Boundary types are derived from schemas.
 - **Public-repo hygiene.** No secrets, credential references, account or database identifiers, machine names or local paths across added diff lines, commit messages or the proposed PR description (including its prompt/provenance section). Manual review is required alongside regex scans; record PR-description inspection as open when reviewing a branch before a PR body exists. The Contributor License Agreement section of `.github/PULL_REQUEST_TEMPLATE.md` stays verbatim. `THIRD_PARTY_NOTICES.md` records any copied source.
 

@@ -35,7 +35,7 @@ Production Router `wss://` WebPKI dialing needs HTTPS/Tailscale Serve. Live prov
 
 ## 1. Cross-Repo Compatibility & Expand-Before-Contract Gate (Mandatory Before Staging)
 
-> **Clean-start boundary (`AGENTS.md` — `Where This Repository Is Going`):** Until the owner declares the initial production change-over, the clean-start policy governs — do **not** write migrations of legacy `0.1.125` stored state, backward-compatibility shims, or old-store upgrade proofs. The expand-before-contract, mixed-version wire-parity, and live-data backfill checks below apply to ongoing releases **after** the owner-authorized initial change-over (and to staging cutovers of the new system).
+> **Existing data (`AGENTS.md`, `Upgrades And Existing Data`):** production holds the owner's real data, so the checks below apply to every release that touches their target. Before a Sign-in or Central deploy, or a Router restart onto new code, record the counts and ids of the oldest and newest threads, posts, messages and sessions through the public reads, never their contents. Read the same items once the new code is running and compare. Until it runs, record that check as pending. The release's risk list names what could happen to existing data, or says why nothing can.
 
 Because `switchboard` decodes Central person-link replies with `z.strictObject` (unknown fields are treated as `protocol-violation`), **producer and consumer releases must be compatibility-checked together** before touching staging or production:
 

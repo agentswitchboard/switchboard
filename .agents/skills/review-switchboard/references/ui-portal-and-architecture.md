@@ -31,7 +31,7 @@ Keep each responsibility in its current owning package (AGENTS.md; `.cursor/rule
 Check:
 
 - **Agreement-gated changes.** Changes to a tsconfig, Python tooling, public contracts, persisted formats or ownership need explicit agreement (monorepo rules). A new runtime dependency needs maintainer review (AGENTS.md "Boundaries"). Point to the agreement, or raise the finding.
-- **Migrations start from empty.** A new `packages/sign-in-core/drizzle/` migration only has to apply to an empty store. Any step that reads, converts or carries old stored data breaks the AGENTS.md clean-start rule. That is Blocking.
+- **Upgrades keep existing data.** Per AGENTS.md ("Upgrades And Existing Data"), every new `packages/sign-in-core/drizzle/` migration must preserve existing rows (never drop, hide, or lock them out unless the owner approved that exact removal beforehand), never edit a shipped migration, and prove the upgrade on a filled store matching the last production release. Data from 0.1.125 is not read or migrated. Breaking existing-data preservation is Blocking.
 
 ## 2. `pnpm check`: all 12 gates
 
