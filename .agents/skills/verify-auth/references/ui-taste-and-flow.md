@@ -123,7 +123,7 @@ The screenshots-first taste and craft checklist (inspection order, accepted-desi
 
 ### Cmd+K focus and Enter: what each proof covers
 
-- **This storyboard (`machines` and `security` journeys):** the phone's floating `⌘K` button (`Control+k` elsewhere) opens `combobox "Ask Switchboard"` and `Escape` folds it to `[data-agent-openness="folded"]`, captured in Chromium and WebKit frames. It does not tap the trigger button, type, or press Enter.
+- **This storyboard (`machines` and `security` journeys):** the phone's floating `⌘K` button (`Control+k` elsewhere) opens `combobox "Ask Switchboard"` and `Escape` folds it to `[data-agent-openness="folded"]`, captured in Chromium and WebKit frames. It does not click the desktop topbar trigger, type, or press Enter.
 - **`agent-surface.host.e2e.test.ts`:** typed asks, Enter to progressive output, `Escape`, Stop and Retry, and approval grounding on both hosts at `1440 × 900` and `390 × 844` in Chromium ([agent surface](agent-surface.md)).
 - **Neither:** a physical iOS software keyboard staying up after a button tap. State which activation paths (button tap, shortcut) the reported runs covered, and name any path no run covered as a gap.
 
