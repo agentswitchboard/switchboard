@@ -12,11 +12,12 @@ Switchboard ships as one coupled cross-repository system across:
 
 ## 0. Authorization & Safety Boundaries
 
-1. **Explicit owner grant per target and action:**
-   - A PR merge grant **never** authorizes staging deploy, production deploy, GitHub tag push, Homebrew release, or local Router restart.
-   - A staging deploy grant **never** authorizes production deploy.
-   - A Cloudflare production deploy grant **never** authorizes a GitHub release tag, Homebrew tap push, or local production `codex-router` restart.
-   - Never stop, restart, or replace a running production Mac `codex-router` process unless the owner explicitly says: `"replace the production Codex router process"`.
+1. **Standing promotion authorization:** The owner's standing order (25 December 2026 & 27 December 2026): *"you can restart it. when I say deploy it means do the whole process"*; *"you don't need my approval, there is a process to follow — release when promotion passes."*
+   - Once a change merges to `main` after passing CI, paired verification, independent review, and Lead acceptance, **run this promotion process end-to-end without pausing to ask the owner per PR, per stage, or per release**:
+     - **Cloudflare / Web / Central:** Complete §1 (wire parity), §2 (guarded candidate bundles), and §3 (isolated staging deploy + 100% PASS non-empty real-Chromium proof & self-hosted loopback Tier 3 parity), then promote directly through §4 production Cloudflare cutover in expand-before-contract order (`switchboard-auth` -> `switchboard-central` -> `switchboard-central-link`).
+     - **macOS Router / CLI (`agent-collaboration`):** Verify cross-repo version coupling, push `v<version>`, run `release.yml`, publish Homebrew (`publish-homebrew-tap-local.ts`), record pre-restart existing-data counts, `brew upgrade codex-router`, restart the production Router on each enrolled Mac (secondary Macs first) at a quiet moment, verify post-restart counts, and run live real-path checks.
+   - **When to stop and ask the owner:** Stop ONLY on a failed gate, a missing required proof needing an Owner Waiver, a production secret addition/rotation or key-custody mutation, a 1-way data/contract break, or an account-isolation mismatch. Never pause to ask permission to promote a green, staging-verified candidate.
+   - **Outside a release promotion:** Local builds, tests, or `brew upgrade` alone never authorize restarting the running production `codex-router` process.
 2. **Account isolation guard:** Before every Cloudflare API read or Wrangler command, verify the active token resolves to **exactly one** expected account (`accounts.length === 1 && accounts[0].name === "<expected-account>"` — staging vs production). Abort immediately on mismatch.
 3. **Secrets & private ops hygiene:** Real account IDs, Cloudflare tokens, private Wrangler configs, D1 IDs, and deployment receipts live strictly outside Git in owner-private `0700`/`0600` ops directories. Never commit credentials, vault paths, or personal runtime logs.
 
@@ -108,15 +109,15 @@ Every production Cloudflare candidate **MUST** pass a full staging cutover on th
 
 ---
 
-## 4. Production Cloudflare Cutover (Explicit Owner GO Required)
+## 4. Production Cloudflare Cutover (Standing Promotion After Staging Pass, §0.1)
 
-Execute ONLY after a 100% PASS staging receipt and an explicit owner authorization naming the exact target Workers and commit SHAs:
+Execute automatically once a 100% PASS staging receipt is recorded — do not pause to ask the owner for per-release approval (§0.1):
 
 1. **Preflight & `before-full.json` (`0600`):**
    - Assert `accountCount === 1` on the production account.
    - Capture `before-full.json` (all Workers, active Version IDs for instant rollback, D1 databases, DO namespaces, custom domains, Worker bindings, and `workers_dev`/`preview_urls` settings).
    - Confirm D1 migration parity and re-verify exact SHA-256 digests match the staging-proven bundles.
-2. **Ordered Production Deploy (Deploy only the owner-authorized Workers; when deploying multiple, preserve strict order):**
+2. **Ordered Production Deploy (preserve strict expand-before-contract order):**
    1. **`switchboard-auth` FIRST:**
       - Deploy via `scripts/deploy-cloudflare-sign-in.ts` / Wrangler against private prod config.
       - Verify BEFORE moving on: `pnpm verify:sign-in:deployed --origin <production-sign-in-origin>` (**5/5 PASS**), `GET /.well-known/fleet-login` (`200`), `GET /api/auth/jwks` (`200`), `workers_dev: false`, `preview_urls: false`.
@@ -139,8 +140,8 @@ Execute ONLY after a 100% PASS staging receipt and an explicit owner authorizati
 1. **Before Merging Releasable Rust Changes:**
    - Advance the workspace package version (`Cargo.toml`, `Cargo.lock`, and any version-checked schema files such as `provider_observation.schema.json`) to the next unused semantic version.
    - Serialize concurrent PRs targeting `main` so each PR claims a unique sequential version slot before merge.
-2. **Publishing `v<version>` (Explicit Owner GO Required, Separate from Cloudflare Deploy):**
-   - Only after the versioned commit is on `main`, push the matching `v<version>` tag, then start the release from `main` with `gh workflow run release.yml --ref main -f tag=v<version> -f dry_run=false` (pushing the tag alone starts nothing) so `.github/workflows/release.yml` builds the Developer ID signed Apple Silicon release asset (`dev.shravansunder.<executable>`).
+2. **Publishing `v<version>` (Standing Promotion, §0.1):**
+   - Only after the versioned commit is on `main` (and any required Central/Website/TUI consumers are live when coupled), push the matching `v<version>` tag, then start the release from `main` with `gh workflow run release.yml --ref main -f tag=v<version> -f dry_run=false` (pushing the tag alone starts nothing) so `.github/workflows/release.yml` builds the Developer ID signed Apple Silicon release asset (`dev.shravansunder.<executable>`).
    - Once the build job has published the GitHub release asset, optionally run `node verification/tooling/publish-homebrew-tap-local.ts` from the repository root on Apple Silicon to verify the digest, update `ShravanSunder/homebrew-taps`, test a real Homebrew install, and push without waiting for a second CI runner. Confirm `.github/workflows/release.yml` completes green on both jobs.
    - Do **not** `cargo install` release binaries into `~/.cargo/bin` (they shadow `/opt/homebrew/bin`).
-   - Installing or upgrading Homebrew (`brew update && brew upgrade codex-router`) never authorizes restarting the running production `codex-router` process.
+   - A passing `RELEASE.md` promotion covers installation and restarting the production Router on each enrolled Mac at a quiet moment (§0.1). Outside a release promotion, installing or upgrading Homebrew alone never authorizes a restart.
