@@ -1,6 +1,6 @@
 # Switchboard contributor contract
 
-Switchboard is a pnpm TypeScript monorepo with an existing uv Python SDK. Read the affected package's README, contracts and permanent tests before changing it. Keep authorization decisions, runtime adapters and user interfaces in their current owning packages.
+Switchboard is a pnpm TypeScript monorepo. Read the affected package's README, contracts and permanent tests before changing it. Keep authorization decisions, runtime adapters and user interfaces in their current owning packages.
 
 ## Upgrades And Existing Data
 
@@ -52,7 +52,7 @@ Whose standards: this repository's own. Follow [.cursor/rules/ts-rules.md](.curs
 
 ## Commands and proof
 
-Run commands from the monorepo root with the pinned pnpm version in `package.json`. Use Node 24 or later and uv for Python.
+Run commands from the monorepo root with the pinned pnpm version in `package.json`. Use Node 24 or later.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -60,7 +60,6 @@ pnpm build
 pnpm check
 pnpm test:unit
 pnpm test:integration
-pnpm python:test:host
 pnpm test:e2e:host
 ```
 

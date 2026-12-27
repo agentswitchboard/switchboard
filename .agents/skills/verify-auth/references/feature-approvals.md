@@ -11,4 +11,4 @@ It passes when both hosts pass in a real browser: the list appears and each requ
 
 On staging, a real request is on the page and is answered there ([RELEASE.md](../../../../RELEASE.md) section 3). That request comes from a real Router.
 
-**It does not show:** Central, which is a stand-in in this test; or that the waiting agent goes on after the answer. The Router repository's approvals feature shows that for an answer given by another session. For an answer given on the website see the open route in [Journeys](journeys.md#routes-that-do-not-run).
+**It does not show:** the request text (the test's requests have no description); Central, which is a stand-in in this test; or that the waiting agent goes on after the answer. The Router repository's approvals feature shows that for an answer given by another session. For an answer given on the website see the open route in [Journeys](journeys.md#routes-that-do-not-run).

@@ -14,7 +14,7 @@ Deciding frames must show the actual surface the change renders at the named hea
 
 ## Inspection order & accepted-design fidelity
 
-1. Open the deciding full-resolution PNGs **beside the accepted design artifacts** (approved mockups, settled specs, owner-annotated references) **before** reading test results, gate summaries, or author claims.
+1. Open the deciding full-resolution PNGs (at the private-storage path named in the author's proof report) **beside the accepted design artifacts** (approved mockups, settled specs, owner-annotated references) **before** reading test results, gate summaries, or author claims.
 2. Only then reconcile `ui-taste-report.json` and test output against what the frames actually show.
 3. Any unapproved drift in anatomy, chrome density, proportions, hierarchy, or copy fails Quality even when automated DOM checks pass. Name the gap if no accepted design reference exists.
 
