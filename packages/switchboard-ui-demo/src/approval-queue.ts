@@ -10,6 +10,7 @@ import {
 import {
 	DEMO_VIEWER,
 	type DeviceApprovalFixture,
+	type PrototypeApprovalRequest,
 	type PrototypeState,
 	type WorkspaceFixture,
 } from './prototype-state';
@@ -258,7 +259,7 @@ export function buildApprovalQueue(state: PrototypeState): readonly ApprovalQueu
 			}),
 		),
 		{ kind: 'sessionJoin', request: state.sessionJoinApproval },
-		...state.approvalRequests.map((request: ApprovalRequestRecord): ApprovalSource =>
+		...state.approvalRequests.map((request: PrototypeApprovalRequest): ApprovalSource =>
 			request.kind === 'providerApproval'
 				? { kind: 'providerApproval', request }
 				: { kind: 'providerQuestion', request },

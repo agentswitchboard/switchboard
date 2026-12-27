@@ -18,6 +18,8 @@ function earlierDecisionTimeMs(item: ApprovalWorkbenchItem): number | null {
 	if (
 		item.kind !== 'sessionAction' &&
 		item.kind !== 'providerApproval' &&
+		item.kind !== 'providerToolRequest' &&
+		item.kind !== 'unknownApproval' &&
 		item.kind !== 'providerQuestion'
 	)
 		return null;

@@ -494,7 +494,9 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		setAgentFilter(undefined);
 	}
 	const deadlines = useMemo(() => {
-		const map = new Map(views?.map((view) => [view.requestId, Date.parse(view.window.deadline)]));
+		const map = new Map<string, number>();
+		for (const { requestId, window: approvalWindow } of views ?? [])
+			if (approvalWindow !== null) map.set(requestId, Date.parse(approvalWindow.deadline));
 		for (const approval of sessionApprovals.approvals)
 			map.set(approval.approvalId, Date.parse(approval.expiresAt));
 		return map;

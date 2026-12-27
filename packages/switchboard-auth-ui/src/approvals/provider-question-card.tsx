@@ -23,7 +23,9 @@ import {
 } from './approval-schema';
 import { requestPresentation } from './approval-status-presentation';
 import { LiteralText } from './literal-text';
+import { encodeQuestionAnswer, questionAnswerExcessBytes } from './question-answer';
 import { useApprovalConfirmation } from './use-approval-confirmation';
+import { visibleLiteralText } from './visible-literal-text';
 
 type ProviderQuestionRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }>;
 type MultiChoiceField = Extract<QuestionField, { readonly kind: 'multiChoice' }>;
@@ -138,7 +140,7 @@ function QuestionFieldHeading(props: {
 						data-sb-literal-text="question-field-label"
 						className="min-w-0 text-xs font-medium whitespace-pre-wrap wrap-anywhere text-muted-foreground"
 					>
-						{props.label}
+						{visibleLiteralText(props.label)}
 					</label>
 				) : (
 					<span
@@ -146,7 +148,7 @@ function QuestionFieldHeading(props: {
 						data-sb-literal-text="question-field-label"
 						className="min-w-0 text-xs font-medium whitespace-pre-wrap wrap-anywhere text-muted-foreground"
 					>
-						{props.label}
+						{visibleLiteralText(props.label)}
 					</span>
 				)}
 				{props.hint !== undefined ? (
@@ -202,7 +204,9 @@ function QuestionChoiceRow(props: {
 					)
 				) : null}
 			</span>
-			<span className="min-w-0 flex-1 break-words font-medium">{props.label}</span>
+			<span className="min-w-0 flex-1 break-words font-medium">
+				{visibleLiteralText(props.label)}
+			</span>
 		</button>
 	);
 }
@@ -234,10 +238,15 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 	const answerStates = request.offer.fields.map((field) =>
 		readQuestionFieldAnswerState(field, answers[field.fieldId]),
 	);
-	const cannotSubmit = request.offer.fields.some(
-		(field, index) =>
-			answerStates[index] === 'invalid' || (field.required && answerStates[index] !== 'valid'),
+	const excessBytes = questionAnswerExcessBytes(
+		encodeQuestionAnswer(request.offer.fields, answers).answer,
 	);
+	const cannotSubmit =
+		excessBytes > 0 ||
+		request.offer.fields.some(
+			(field, index) =>
+				answerStates[index] === 'invalid' || (field.required && answerStates[index] !== 'valid'),
+		);
 	const pane = props.surface === 'pane';
 	const settled = isTerminal && confirmation.confirmedAction === undefined;
 	const appearance = requestPresentation(request);
@@ -400,7 +409,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 										</Badge>
 									),
 								decidedAt: request.decidedAt,
-								summary: request.offer.prompt,
+								summary: visibleLiteralText(request.offer.prompt),
 							}
 						: undefined
 				}
@@ -427,12 +436,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 							machineId={request.machineId}
 						/>
 					) : null}
-					<p
-						data-sb-literal-text="question-prompt"
-						className="text-base font-semibold tracking-tight whitespace-pre-wrap wrap-anywhere text-foreground"
-					>
-						{request.offer.prompt}
-					</p>
+					<LiteralText place="question-prompt" text={request.offer.prompt} look="title" />
 					{props.metaLine}
 
 					{request.offer.fields.length > 1 ? (
@@ -445,6 +449,16 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					) : (
 						<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
 					)}
+
+					{excessBytes > 0 && !isTerminal ? (
+						<p
+							role="alert"
+							data-sb-question-answer-too-long=""
+							className="text-xs wrap-anywhere text-destructive"
+						>
+							{`Your answer is ${excessBytes.toLocaleString('en-US')} ${excessBytes === 1 ? 'byte' : 'bytes'} too long to send. All answers together can be at most 128 KiB. Shorten them to submit.`}
+						</p>
+					) : null}
 
 					{settled && !pane && !props.keepDecidedExpanded ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">

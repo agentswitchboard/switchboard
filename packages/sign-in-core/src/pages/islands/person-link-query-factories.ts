@@ -62,6 +62,7 @@ const revokeOrganizationMachineEnrollment = 'revokeOrganizationMachineEnrollment
 const decidePersonApproval = 'decidePersonApproval';
 const postToThread = 'postToThread';
 const sendPersonDirectNudge = 'sendPersonDirectNudge';
+const mcpPerson = 'mcpPerson';
 
 const centralReadOptions = { staleTime: 15_000, gcTime: 300_000 } as const;
 const options = {
@@ -230,6 +231,8 @@ function invalidationTargetsForMutation(
 			return [listPersonApprovals, readPersonApproval];
 		case personSessionApproval:
 			return [personSessionApproval];
+		case mcpPerson:
+			return [mcpPerson];
 		case setMachineWorkspaceAllowance:
 		case createOrganizationWorkspace:
 		case revokeOrganizationMachineEnrollment:
@@ -306,6 +309,9 @@ export function retainedWriteKey(
 		case lookupOrganizationWorkspace:
 		case readOrganizationChangeRecords:
 		case readPersonApproval:
+		// No page sends `mcpPerson` yet. Its first caller decides how a repeated write is recognized.
+		// falls through
+		case mcpPerson:
 			return undefined;
 		default:
 			return call satisfies never;

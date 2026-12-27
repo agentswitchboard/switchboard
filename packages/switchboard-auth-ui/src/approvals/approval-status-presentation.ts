@@ -16,6 +16,9 @@ import type {
 } from './session-action-approval-schema';
 import type { SessionJoinApprovalStatus } from './session-join-approval-schema';
 
+/** What a request of a kind this page does not know shows in place of its content. */
+export const unknownApprovalWords = 'This page is too old to show this request';
+
 type SessionActionApprovalStatus = SessionActionApprovalCardRecord['status'];
 export type SessionActionStepUpMode = 'immediate' | 'armed-confirm' | 'armed-passkey';
 export interface StatusPresentation {
@@ -58,6 +61,8 @@ const cancelled = {
 	outcomeTone: 'neutral',
 } as const;
 const decided = { ...approved, label: 'Decided' } as const;
+/** A request of an unknown kind ended; how is not known, so nothing is claimed about it. */
+const ended = { ...cancelled, label: 'Ended', Icon: ClockIcon } as const;
 
 export const APPROVAL_REQUEST_STATUS_PRESENTATION = {
 	waiting,
@@ -124,11 +129,14 @@ const optionOutcomes = {
 type RequestPresentation =
 	| (typeof APPROVAL_REQUEST_STATUS_PRESENTATION)[ApprovalRequestStatus]
 	| (typeof optionOutcomes)[OptionEffect]
+	| typeof ended
 	| (Omit<typeof approved, 'label'> & { readonly label: 'Answered' });
 export function requestPresentation(request: ApprovalRequestRecord): RequestPresentation {
+	if (request.kind === 'unknownApproval' && request.status !== 'waiting') return ended;
 	if (request.status !== 'decided') return APPROVAL_REQUEST_STATUS_PRESENTATION[request.status];
 	if (request.kind === 'providerQuestion')
 		return request.answerWithheld ? decided : ({ ...approved, label: 'Answered' } as const);
+	if (request.kind === 'unknownApproval') return ended;
 	const option = request.offer.options.find(({ id }) => id === request.chosenOptionId);
 	return option === undefined ? decided : optionOutcomes[option.effect];
 }

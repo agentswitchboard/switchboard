@@ -1,9 +1,10 @@
 import {
-	isQuestionNumberSpelling,
-	readMultiChoiceAnswer,
+	encodeQuestionAnswer,
+	questionAnswerExcessBytes,
 	type ApprovalRequestRecord,
 	type ApprovalRequestStatus,
 	type M2DecideAnswer,
+	type OfferedOption,
 	type QuestionField,
 } from '@agent-collaboration/switchboard-auth-ui/approval-workbench';
 
@@ -12,7 +13,6 @@ import type {
 	ApprovalDecideReply,
 	WireApprovalAnswer,
 	WireApprovalRequestView,
-	WireQuestionAnswerValue,
 	WireQuestionField,
 } from '#sign-in-core/person-link/person-link-calls';
 
@@ -205,6 +205,8 @@ function statusOfEffect(effect: 'allow' | 'decline' | 'abort' | undefined): Appr
 	return effect === 'decline' ? 'declined' : effect === 'abort' ? 'aborted' : 'decided';
 }
 
+type KnownApprovalView = Exclude<WireApprovalRequestView, { readonly kind: 'unknown' }>;
+
 /** Decided by someone else, with the answer withheld from this reader. */
 function decidedElsewhereRecord(record: ApprovalRequestRecord): ApprovalRequestRecord {
 	return record.kind === 'providerQuestion'
@@ -217,7 +219,8 @@ function savedRecord(
 	answer: WireApprovalAnswer,
 ): ApprovalRequestRecord {
 	switch (record.kind) {
-		case 'providerApproval': {
+		case 'providerApproval':
+		case 'providerToolRequest': {
 			if (answer.kind !== 'approval') return decidedElsewhereRecord(record);
 			const effect = record.offer.options.find((option) => option.id === answer.optionId)?.effect;
 			return {
@@ -234,6 +237,8 @@ function savedRecord(
 				status: answer.answer.kind === 'declined' ? 'declined' : 'decided',
 				expiresLabel: settledExpiresLabel,
 			};
+		case 'unknownApproval':
+			return decidedElsewhereRecord(record);
 		default:
 			return record satisfies never;
 	}
@@ -324,7 +329,7 @@ function mapQuestionField(field: WireQuestionField): QuestionField {
 }
 
 type ProviderStandingEnding = Extract<
-	Extract<WireApprovalRequestView['state'], { readonly kind: 'ended' }>['ending'],
+	Extract<KnownApprovalView['state'], { readonly kind: 'ended' }>['ending'],
 	{ readonly kind: 'standing' }
 >['ending'];
 
@@ -341,6 +346,37 @@ function standingStatus(ending: ProviderStandingEnding): ApprovalRequestStatus {
 	}
 }
 
+type WireOptionApprovalView = Extract<
+	WireApprovalRequestView,
+	{ readonly kind: 'providerApproval' | 'providerToolRequest' }
+>;
+
+/** What an approval and a tool request share: their options, and how the request stands. */
+function mapOptionApproval(
+	view: WireOptionApprovalView,
+	expiresLabel: string,
+): Pick<ApprovalRequestRecord, 'requestId' | 'expiresLabel' | 'status'> & {
+	readonly sessionId: string;
+	readonly decidedAt?: string;
+	readonly chosenOptionId?: number;
+} {
+	const shared = { requestId: view.requestId, sessionId: view.sessionId, expiresLabel };
+	if (view.state.kind !== 'ended') return { ...shared, status: 'waiting' };
+	const { ending, endedAt } = view.state;
+	if (ending.kind === 'standing')
+		return { ...shared, decidedAt: endedAt, status: standingStatus(ending.ending) };
+	const chosenOptionId = ending.decision.answer;
+	const chosen = view.offer.options.find((option) => option.id === chosenOptionId);
+	return { ...shared, decidedAt: endedAt, status: statusOfEffect(chosen?.effect), chosenOptionId };
+}
+
+function mapOfferedOptions(options: WireOptionApprovalView['offer']['options']): OfferedOption[] {
+	return options.map((option) => ({
+		...option,
+		label: nonEmpty(option.label) ?? `Option ${String(option.id)}`,
+	}));
+}
+
 /**
  * The inbox record for one of central's views. Central's Release 1 view carries no workspace,
  * origin or machine, so the record carries no provenance rather than an invented one.
@@ -350,43 +386,46 @@ export function mapWireRequestViewToApprovalRecord(
 	nowMs: number,
 ): ApprovalRequestRecord {
 	const expiresLabel =
-		view.state.kind === 'ended' ? 'Ended' : formatApprovalDeadline(view.window.deadline, nowMs);
+		view.state.kind === 'ended'
+			? 'Ended'
+			: view.window === null
+				? 'Expiry unknown'
+				: formatApprovalDeadline(view.window.deadline, nowMs);
 	switch (view.kind) {
 		case 'providerApproval': {
-			const options = view.offer.options.map((option) => ({
-				id: option.id,
-				label: nonEmpty(option.label) ?? `Option ${String(option.id)}`,
-				effect: option.effect,
-				lasts: option.lasts,
-			}));
-			let status: ApprovalRequestStatus = 'waiting';
-			let chosenOptionId: number | undefined;
-			if (view.state.kind === 'ended') {
-				const ending = view.state.ending;
-				if (ending.kind === 'standing') status = standingStatus(ending.ending);
-				else {
-					chosenOptionId = ending.decision.answer;
-					status = statusOfEffect(options.find((option) => option.id === chosenOptionId)?.effect);
-				}
-			}
 			const description = nonEmpty(view.offer.description);
 			const subject = nonEmpty(view.offer.subject);
 			return {
+				...mapOptionApproval(view, expiresLabel),
 				kind: 'providerApproval',
-				requestId: view.requestId,
-				sessionId: view.sessionId,
-				expiresLabel,
-				...(view.state.kind === 'ended' ? { decidedAt: view.state.endedAt } : {}),
-				status,
-				...(chosenOptionId === undefined ? {} : { chosenOptionId }),
 				offer: {
 					title: nonEmpty(view.offer.title) ?? 'Approval request',
 					...(description === undefined ? {} : { description }),
 					...(subject === undefined ? {} : { subject }),
-					options,
+					options: mapOfferedOptions(view.offer.options),
 				},
 			};
 		}
+		case 'providerToolRequest':
+			// The agent's own words, blank or not, are what the person decides on: only a missing
+			// button label is filled in.
+			return {
+				...mapOptionApproval(view, expiresLabel),
+				kind: 'providerToolRequest',
+				offer: { ...view.offer, options: mapOfferedOptions(view.offer.options) },
+			};
+		case 'unknown':
+			return {
+				kind: 'unknownApproval',
+				rawKind: view.rawKind,
+				requestId: view.requestId,
+				expiresLabel,
+				status: view.state.kind === 'ended' ? 'decided' : 'waiting',
+				...(view.sessionId === null ? {} : { sessionId: view.sessionId }),
+				...(view.state.kind === 'ended' && view.state.endedAt !== null
+					? { decidedAt: view.state.endedAt }
+					: {}),
+			};
 		case 'providerQuestion': {
 			let status: ApprovalRequestStatus = 'waiting';
 			// Another destination's decision is shown only as decided: central withholds its answer.
@@ -420,57 +459,11 @@ export function mapWireRequestViewToApprovalRecord(
 	}
 }
 
-type WireQuestionFieldAnswer = {
-	readonly fieldId: number;
-	readonly value: WireQuestionAnswerValue;
-};
-
-/** One field's answer value, `undefined` when unanswered, or `null` when it cannot be sent. */
-function mapQuestionFieldValue(
-	field: WireQuestionField,
-	raw: string | undefined,
-): WireQuestionAnswerValue | undefined | null {
-	if (raw === undefined) return undefined;
-	switch (field.kind) {
-		case 'text':
-			return raw.trim().length === 0 ? undefined : { kind: 'text', value: raw };
-		case 'number': {
-			const spelling = raw.trim();
-			if (spelling.length === 0) return undefined;
-			return isQuestionNumberSpelling(spelling) ? { kind: 'number', value: spelling } : null;
-		}
-		case 'boolean':
-			if (raw === 'true') return { kind: 'boolean', value: true };
-			return raw === 'false' ? { kind: 'boolean', value: false } : null;
-		case 'singleChoice': {
-			const optionId = Number(raw);
-			return field.options.some((option) => option.optionId === optionId)
-				? { kind: 'selectedOptions', selectedOptionIds: [optionId] }
-				: null;
-		}
-		case 'multiChoice': {
-			const selected = readMultiChoiceAnswer(raw);
-			if (selected.length === 0) return undefined;
-			const offered = field.selection.options.map((option) => option.optionId);
-			const distinct = new Set(selected).size === selected.length;
-			const min = field.selection.min ?? 0;
-			const max = field.selection.max ?? offered.length;
-			return distinct &&
-				selected.every((optionId) => offered.includes(optionId)) &&
-				selected.length >= min &&
-				selected.length <= max
-				? { kind: 'selectedOptions', selectedOptionIds: [...selected] }
-				: null;
-		}
-		default:
-			return field satisfies never;
-	}
-}
-
 /**
  * The wire answer for the inbox's decision on this view, or `null` when central offers no such
  * answer: abort (central's person decisions have none), another request kind, an option it did
- * not offer, or a question answer that is incomplete or not in central's spelling.
+ * not offer, or a question answer that is incomplete, not in central's spelling or longer than
+ * central reads.
  */
 export function mapM2DecideAnswerToWireAnswer(
 	answer: M2DecideAnswer,
@@ -478,7 +471,8 @@ export function mapM2DecideAnswerToWireAnswer(
 ): WireApprovalAnswer | null {
 	switch (answer.kind) {
 		case 'providerApproval':
-			return view.kind === 'providerApproval' &&
+		case 'providerToolRequest':
+			return view.kind === answer.kind &&
 				view.offer.options.some((option) => option.id === answer.optionId)
 				? { kind: 'approval', optionId: answer.optionId }
 				: null;
@@ -490,17 +484,10 @@ export function mapM2DecideAnswerToWireAnswer(
 					: null;
 			const offeredIds = new Set(view.offer.fields.map((field) => String(field.fieldId)));
 			if (Object.keys(answer.values).some((fieldId) => !offeredIds.has(fieldId))) return null;
-			const fields: WireQuestionFieldAnswer[] = [];
-			for (const field of view.offer.fields) {
-				const value = mapQuestionFieldValue(field, answer.values[String(field.fieldId)]);
-				if (value === null) return null;
-				if (value === undefined) {
-					if (field.required) return null;
-					continue;
-				}
-				fields.push({ fieldId: field.fieldId, value });
-			}
-			return { kind: 'question', answer: { kind: 'answered', fields } };
+			const encoded = encodeQuestionAnswer(view.offer.fields.map(mapQuestionField), answer.values);
+			return encoded.complete && questionAnswerExcessBytes(encoded.answer) === 0
+				? { kind: 'question', answer: encoded.answer }
+				: null;
 		}
 		default:
 			return answer satisfies never;

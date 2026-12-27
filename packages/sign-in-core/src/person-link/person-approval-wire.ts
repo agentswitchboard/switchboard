@@ -6,17 +6,17 @@ import { z } from 'zod';
  * `central-person-link.gen.ts` at compile time. Central's own reply vectors
  * (`approval-person-reply-vectors.json`) exercise the decoders.
  *
- * D120 retired the `unprovenCall` request kind with its answer, view and parked-call state: a
- * person approves only provider approvals and provider questions, and central refuses the old form.
+ * D120 retired the `unprovenCall` request kind with its answer, view and parked-call state: central
+ * refuses the old form. A request kind this page does not know yet still decodes, for display only.
  */
 
 const uuidV7 = z.uuidv7();
 /** Central's `CentralTime`: RFC 3339 with whole or fractional seconds. */
 const centralTime = z.iso.datetime({ offset: true });
-/** `OfferedOptionId`: an ordinal from 1 to 16. */
-const offeredOptionId = z.number().int().min(1).max(16);
-/** `QuestionFieldId`: an ordinal from 1 to 32. */
-const questionFieldId = z.number().int().min(1).max(32);
+/** `OfferedOptionId`: an ordinal from 1 to 255. */
+const offeredOptionId = z.number().int().min(1).max(255);
+/** `QuestionFieldId`: an ordinal from 1 to 255. */
+const questionFieldId = z.number().int().min(1).max(255);
 /**
  * `QuestionNumber`: an optional `-`, an integer part without leading zeros, an optional fraction,
  * at most 40 characters, and never `-0`. No exponent, sign `+`, bare point or `NaN`.
@@ -52,26 +52,73 @@ const optionLifetimeSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('notVerified') }),
 ]);
 
+const offeredOptionSchema = z.strictObject({
+	id: offeredOptionId,
+	label: z.string(),
+	effect: z.enum(['allow', 'decline', 'abort']),
+	lasts: optionLifetimeSchema,
+});
+
+/** A request from a Mac before 0.1.259, whose three texts that Mac may have cut. */
 export const wireApprovalOfferSchema = z.strictObject({
 	title: z.string(),
 	description: z.string().nullable(),
 	subject: z.string().nullable(),
-	options: z
-		.array(
-			z.strictObject({
-				id: offeredOptionId,
-				label: z.string(),
-				effect: z.enum(['allow', 'decline', 'abort']),
-				lasts: optionLifetimeSchema,
-			}),
-		)
-		.min(1)
-		.max(16),
+	options: z.array(offeredOptionSchema).min(1).max(16),
 });
 export type WireApprovalOffer = z.infer<typeof wireApprovalOfferSchema>;
 
+/**
+ * A `u64` an agent reported. `z.int()` refuses values past 2^53, and one such size would then make
+ * the whole list unreadable, so any whole number JSON can carry is read.
+ */
+const reportedByteCount = z
+	.number()
+	.nonnegative()
+	.refine((size) => Number.isInteger(size), { message: 'Expected a whole number' });
+
+/** `ToolRequestOffer`: the agent's request, whole and as it sent it. No text here has a limit. */
+export const wireToolRequestOfferSchema = z.strictObject({
+	title: z.string(),
+	tool: z.string().nullable(),
+	/** For the icon and heading only. */
+	kind: z.enum([
+		'read',
+		'edit',
+		'delete',
+		'move',
+		'search',
+		'execute',
+		'think',
+		'fetch',
+		'switchMode',
+		'other',
+	]),
+	input: z.discriminatedUnion('kind', [
+		/** JSON text, not a value: `JSON.parse` would change its numbers and the order of its names. */
+		z.strictObject({ kind: z.literal('reported'), json: z.string() }),
+		z.strictObject({ kind: z.literal('notReported') }),
+	]),
+	changes: z.array(
+		z.strictObject({ path: z.string(), oldText: z.string().nullable(), newText: z.string() }),
+	),
+	texts: z.array(z.string()),
+	locations: z.array(
+		z.strictObject({ path: z.string(), line: z.number().int().nonnegative().nullable() }),
+	),
+	attachments: z.array(
+		z.strictObject({
+			kind: z.enum(['image', 'audio', 'resource', 'terminal']),
+			name: z.string().nullable(),
+			size: reportedByteCount.nullable(),
+		}),
+	),
+	options: z.array(offeredOptionSchema).min(1).max(255),
+});
+export type WireToolRequestOffer = z.infer<typeof wireToolRequestOfferSchema>;
+
 const choiceOptionSchema = z.strictObject({ optionId: offeredOptionId, label: z.string() });
-const choiceOptionsSchema = z.array(choiceOptionSchema).min(1).max(16);
+const choiceOptionsSchema = z.array(choiceOptionSchema).min(1).max(255);
 const questionFieldBase = {
 	fieldId: questionFieldId,
 	label: z.string(),
@@ -102,7 +149,7 @@ export type WireQuestionField = z.infer<typeof wireQuestionFieldSchema>;
 
 export const wireQuestionOfferSchema = z.strictObject({
 	prompt: z.string(),
-	fields: z.array(wireQuestionFieldSchema).min(1).max(32),
+	fields: z.array(wireQuestionFieldSchema).min(1).max(255),
 });
 export type WireQuestionOffer = z.infer<typeof wireQuestionOfferSchema>;
 
@@ -203,12 +250,20 @@ const providerQuestionStateSchema = z.discriminatedUnion('kind', [
 ]);
 
 /** Central's `RequestView`: the offer and state of one request, as this person may read it. */
-export const wireApprovalRequestViewSchema = z.discriminatedUnion('kind', [
+const knownApprovalRequestViewSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('providerApproval'),
 		requestId: uuidV7,
 		sessionId: uuidV7,
 		offer: wireApprovalOfferSchema,
+		state: providerApprovalStateSchema,
+		window: approvalWindowSchema,
+	}),
+	z.strictObject({
+		kind: z.literal('providerToolRequest'),
+		requestId: uuidV7,
+		sessionId: uuidV7,
+		offer: wireToolRequestOfferSchema,
 		state: providerApprovalStateSchema,
 		window: approvalWindowSchema,
 	}),
@@ -220,6 +275,45 @@ export const wireApprovalRequestViewSchema = z.discriminatedUnion('kind', [
 		state: providerQuestionStateSchema,
 		window: approvalWindowSchema,
 	}),
+]);
+
+// A malformed known request, or one of the retired kind, must never be read as a future one.
+const knownApprovalRequestKinds = new Set<string>([
+	...knownApprovalRequestViewSchema.options.map((option) => option.shape.kind.value),
+	'unprovenCall',
+]);
+/**
+ * A request of a kind this page does not know. Only its own ID and kind must be readable: whatever
+ * else a future kind leaves out or spells differently reads as not known, so it still gets a card
+ * and never makes the rest of the list unreadable. It is never decided here.
+ */
+const unknownApprovalRequestViewSchema = z
+	.looseObject({
+		kind: z.string().min(1),
+		requestId: uuidV7,
+		sessionId: uuidV7.nullable().catch(null),
+		state: z
+			.object({ kind: z.string(), endedAt: centralTime.nullable().catch(null) })
+			.nullable()
+			.catch(null),
+		window: z.object({ raisedAt: centralTime, deadline: centralTime }).nullable().catch(null),
+	})
+	.refine((view) => !knownApprovalRequestKinds.has(view.kind))
+	.transform((view) => ({
+		kind: 'unknown' as const,
+		rawKind: view.kind,
+		requestId: view.requestId,
+		sessionId: view.sessionId,
+		state:
+			view.state?.kind === 'ended'
+				? ({ kind: 'ended', endedAt: view.state.endedAt } as const)
+				: ({ kind: 'waiting' } as const),
+		window: view.window,
+	}));
+
+export const wireApprovalRequestViewSchema = z.union([
+	knownApprovalRequestViewSchema,
+	unknownApprovalRequestViewSchema,
 ]);
 export type WireApprovalRequestView = z.infer<typeof wireApprovalRequestViewSchema>;
 

@@ -9,6 +9,7 @@ import {
 import { cn } from 'cn';
 import {
 	ChevronDownIcon,
+	CircleHelpIcon,
 	ClockIcon,
 	CpuIcon,
 	LayersIcon,
@@ -33,12 +34,18 @@ import {
 	type ApprovalWorkbenchItem,
 	type ApprovalsQueueFilters,
 } from './approvals-workbench-model';
+import { toolKindPresentation } from './tool-kind-presentation';
 
-const kindIcons: Record<ApprovalWorkbenchItem['kind'], LucideIcon> = {
+/** A tool request shows the icon of what its tool does instead. */
+const kindIcons: Record<
+	Exclude<ApprovalWorkbenchItem['kind'], 'providerToolRequest'>,
+	LucideIcon
+> = {
 	sessionAction: TerminalIcon,
 	sessionJoin: SquareTerminalIcon,
 	providerApproval: TerminalIcon,
 	providerQuestion: MessageSquareIcon,
+	unknownApproval: CircleHelpIcon,
 	machineLogin: CpuIcon,
 	external: TerminalIcon,
 };
@@ -46,7 +53,11 @@ const kindIcons: Record<ApprovalWorkbenchItem['kind'], LucideIcon> = {
 export function ApprovalKindPill({ item }: { readonly item: ApprovalWorkbenchItem }): ReactElement {
 	const fullAccess =
 		item.kind === 'sessionAction' && item.request.subject.kind === 'sessionFullAccess';
-	const Icon = fullAccess ? ShieldAlertIcon : kindIcons[item.kind];
+	const Icon = fullAccess
+		? ShieldAlertIcon
+		: item.kind === 'providerToolRequest'
+			? toolKindPresentation[item.request.offer.kind].Icon
+			: kindIcons[item.kind];
 	return (
 		<span className="min-w-0">
 			<Badge variant={fullAccess ? 'warning' : 'neutral'}>

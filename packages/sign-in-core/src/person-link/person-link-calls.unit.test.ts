@@ -554,7 +554,7 @@ describe('D120 retired the unproven call request kind', () => {
 	});
 });
 
-it('encodes a one-tap decision exactly and refuses an option outside 1 to 16', () => {
+it('encodes a one-tap decision exactly and refuses an option outside 1 to 255', () => {
 	// Act
 	const frame = encodePersonLinkCall({
 		call: 'decidePersonApproval',
@@ -575,14 +575,16 @@ it('encodes a one-tap decision exactly and refuses an option outside 1 to 16', (
 			},
 		},
 	});
-	expect(() =>
+	const encodeOption = (optionId: number): string =>
 		encodePersonLinkCall({
 			call: 'decidePersonApproval',
 			correlationId,
 			organizationId,
-			body: { requestId, operationId, answer: { kind: 'approval', optionId: 17 } },
-		}),
-	).toThrow();
+			body: { requestId, operationId, answer: { kind: 'approval', optionId } },
+		});
+	expect(encodeOption(255)).toContain('"optionId":255');
+	expect(() => encodeOption(0)).toThrow();
+	expect(() => encodeOption(256)).toThrow();
 });
 
 describe("central's agent sessionId on the person approval calls (v0.1.195)", () => {

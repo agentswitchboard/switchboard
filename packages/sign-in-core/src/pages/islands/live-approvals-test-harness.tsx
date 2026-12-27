@@ -429,6 +429,10 @@ export async function click(button: HTMLButtonElement | undefined): Promise<void
 	await React.act(async () => {
 		button?.click();
 	});
+	// A card the click shows for the first time loads its code first.
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
 }
 
 /** The Status chip's text, for example `Waiting 3+`. It never has a clear button. */

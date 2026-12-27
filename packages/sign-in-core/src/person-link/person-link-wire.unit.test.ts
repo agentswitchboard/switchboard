@@ -54,6 +54,7 @@ const wireEntryProbe = new URL(
 
 it.each([
 	'./person-link-calls.ts',
+	'./mcp-person-wire.ts',
 	'./person-approval-wire.ts',
 	'./session-approvals-wire.ts',
 	'./workspace-boards-wire.ts',

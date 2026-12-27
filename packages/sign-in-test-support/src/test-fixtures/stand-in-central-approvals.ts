@@ -163,6 +163,7 @@ function decidedView(props: {
 	const delivery = { kind: 'owed' } as const;
 	switch (view.kind) {
 		case 'providerApproval':
+		case 'providerToolRequest':
 			return answer.kind === 'approval'
 				? {
 						...view,
@@ -186,6 +187,8 @@ function decidedView(props: {
 						},
 					}
 				: null;
+		case 'unknown':
+			return null;
 		default:
 			return view satisfies never;
 	}
@@ -204,6 +207,8 @@ type SessionActionApprovalRecord = Extract<
 export async function startStandInCentralApprovals(props: {
 	readonly sessionApprovals?: readonly SessionActionApprovalRecord[];
 	readonly views: readonly WireApprovalRequestView[];
+	/** Requests exactly as a later Central might send them, listed after the views. */
+	readonly futureRequests?: readonly Readonly<Record<string, unknown>>[];
 	/** The `endedAt` each saved decision carries. */
 	readonly endedAt: string;
 	readonly onCall?: (request: {
@@ -228,7 +233,10 @@ export async function startStandInCentralApprovals(props: {
 		if (view === undefined) return { kind: 'notVisible' };
 		if (view.state.kind === 'ended')
 			return { kind: 'alreadyDecided', by: { kind: 'person', personId }, at: props.endedAt };
-		if (view.kind === 'providerApproval' && chosen.kind === 'approval') {
+		if (
+			(view.kind === 'providerApproval' || view.kind === 'providerToolRequest') &&
+			chosen.kind === 'approval'
+		) {
 			const optionId = chosen.optionId;
 			if (!view.offer.options.some((option) => option.id === optionId))
 				return {
@@ -273,7 +281,11 @@ export async function startStandInCentralApprovals(props: {
 				const start = matching.findIndex((view) => view.requestId === listed.cursor) + 1;
 				const items = matching.slice(start, start + (listed.limit ?? 50));
 				const next = start + items.length < matching.length ? items.at(-1)?.requestId : null;
-				return { kind: 'page', items, next };
+				return {
+					kind: 'page',
+					items: next === null ? [...items, ...(props.futureRequests ?? [])] : items,
+					next,
+				};
 			}
 			case 'readPersonApproval': {
 				const read = personLinkCalls.readPersonApproval.body.parse(body);

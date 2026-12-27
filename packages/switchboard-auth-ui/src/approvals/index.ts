@@ -1,6 +1,12 @@
 export { isRawUuid } from './approval-identifier';
 export { ProviderApprovalCard, type ProviderApprovalCardProps } from './approval-cards';
 export {
+	ProviderToolRequestCard,
+	type ProviderToolRequestCardProps,
+} from './provider-tool-request-card';
+export { UnknownApprovalCard } from './unknown-approval-card';
+export { visibleLiteralText } from './visible-literal-text';
+export {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
 	approvalOutcomeLabel,
@@ -53,6 +59,7 @@ export {
 	questionFieldSchema,
 	questionOfferSchema,
 	retainedOptionStorageSchema,
+	toolRequestOfferSchema,
 	transientOptionStorageSchema,
 	type ApprovalOffer,
 	type ApprovalRequestRecord,
@@ -68,6 +75,7 @@ export {
 	type QuestionField,
 	type QuestionOffer,
 	type RetainedOptionStorage,
+	type ToolRequestOffer,
 	type TransientOptionStorage,
 } from './approval-schema';
 export {
@@ -140,3 +148,11 @@ export {
 } from './approvals-workbench-controls';
 
 export { isQuestionNumberSpelling } from './question-number';
+export {
+	encodeQuestionAnswer,
+	QUESTION_ANSWER_MAX_BYTES,
+	questionAnswerExcessBytes,
+	type AnsweredQuestion,
+	type EncodedQuestionAnswer,
+	type QuestionAnswerValue,
+} from './question-answer';

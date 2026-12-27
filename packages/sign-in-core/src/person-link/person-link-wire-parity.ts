@@ -8,6 +8,7 @@ import type {
 	PersonLinkCallFrame,
 	PersonLinkCallName,
 	PersonLinkReplyFrame,
+	WireApprovalRequestView,
 	personLinkCalls,
 	personLinkReconnectCloseCode,
 } from '#sign-in-core/person-link/person-link-calls';
@@ -32,13 +33,25 @@ type KnownChangeRecords<Answer> = Answer extends { result: 'records'; records: (
 		}
 	: Answer;
 
+// The same for a request kind this page does not know: only the known arms are Central's.
+type KnownApprovalRequestView<View> = Exclude<View, { kind: 'unknown' }>;
+type KnownApprovalViews<Answer> = Answer extends { kind: 'page'; items: (infer Item)[] }
+	? {
+			[Key in keyof Answer]: Key extends 'items' ? KnownApprovalRequestView<Item>[] : Answer[Key];
+		}
+	: Answer extends { kind: 'request'; view: infer View }
+		? { [Key in keyof Answer]: Key extends 'view' ? KnownApprovalRequestView<View> : Answer[Key] }
+		: Answer;
+
 type DecodedAnswer<Name extends PersonLinkCallName> = z.output<
 	(typeof personLinkCalls)[Name]['answer']
 >;
 type Replies = {
 	[Name in PersonLinkCallName]: Name extends 'readOrganizationChangeRecords'
 		? KnownChangeRecords<DecodedAnswer<Name>>
-		: DecodedAnswer<Name>;
+		: Name extends 'listPersonApprovals' | 'readPersonApproval'
+			? KnownApprovalViews<DecodedAnswer<Name>>
+			: DecodedAnswer<Name>;
 };
 
 type ProducerRequests = {
@@ -94,6 +107,10 @@ type WidenedCauseMatches = WireTypesEqual<
 	| { kind: 'authorityLapsed'; cause: string },
 	Wire.LinkCallRefusal
 >;
+type ToolRequestReplyMatches = WireTypesEqual<
+	Exclude<KnownApprovalRequestView<WireApprovalRequestView>, { kind: 'providerToolRequest' }>,
+	Wire.RequestView_Serialize
+>;
 
 export type PersonLinkWireParity = [
 	AssertWireType<WireTypesEqual<Requests, ProducerRequests>>,
@@ -110,6 +127,8 @@ export type PersonLinkWireParity = [
 	>,
 	// @ts-expect-error Even an optional extra request field changes the exact keys.
 	AssertWireType<ExtraFieldMatches>,
+	// @ts-expect-error Leaving out a request kind Central sends is not hidden by the display fallback.
+	AssertWireType<ToolRequestReplyMatches>,
 	// @ts-expect-error Every refusal variant must be represented.
 	AssertWireType<MissingRefusalMatches>,
 	// @ts-expect-error An arbitrary string is not a machine link close code.

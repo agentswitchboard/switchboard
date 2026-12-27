@@ -1,0 +1,85 @@
+[
+	{
+		"sessionId": "recorded-session",
+		"toolCall": {
+			"sessionUpdate": "tool_call",
+			"toolCallId": "recorded-call-1",
+			"name": "run_command",
+			"args": {
+				"CommandLine": "printf \"%s\\n\" \"a b\"  c > probe-marker.txt && echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+				"IsDaemon": false,
+				"NotificationTimeoutSeconds": 20,
+				"WaitMsBeforeAsync": 500,
+				"toolSummary": "Probe marker shell command"
+			},
+			"status": "pending",
+			"kind": "execute",
+			"title": "printf \"%s\\n\" \"a b\"  c > probe-marker.txt && echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+			"rawInput": {
+				"CommandLine": "printf \"%s\\n\" \"a b\"  c > probe-marker.txt && echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+				"IsDaemon": false,
+				"NotificationTimeoutSeconds": 20,
+				"WaitMsBeforeAsync": 500,
+				"toolSummary": "Probe marker shell command"
+			}
+		},
+		"options": [
+			{
+				"optionId": "allow",
+				"name": "Allow",
+				"kind": "allow_once"
+			},
+			{
+				"optionId": "deny",
+				"name": "Deny",
+				"kind": "reject_once"
+			}
+		]
+	},
+	{
+		"sessionId": "recorded-session",
+		"toolCall": {
+			"sessionUpdate": "tool_call",
+			"toolCallId": "recorded-call-2",
+			"name": "edit_file",
+			"args": {
+				"Path": "/workspace/a.txt",
+				"Replacement": "TWO",
+				"Target": "two"
+			},
+			"status": "pending",
+			"kind": "edit",
+			"title": "File a.txt",
+			"locations": [
+				{
+					"path": "/workspace/a.txt"
+				}
+			],
+			"rawInput": {
+				"Path": "/workspace/a.txt",
+				"Replacement": "TWO",
+				"Target": "two"
+			},
+			"content": [
+				{
+					"type": "diff",
+					"path": "/workspace/a.txt",
+					"newText": "TWO",
+					"oldText": "two"
+				}
+			]
+		},
+		"options": [
+			{
+				"optionId": "allow",
+				"name": "Allow",
+				"kind": "allow_once"
+			},
+			{
+				"optionId": "deny",
+				"name": "Deny",
+				"kind": "reject_once"
+			}
+		]
+	}
+]

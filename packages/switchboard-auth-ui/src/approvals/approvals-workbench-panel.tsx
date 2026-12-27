@@ -1,11 +1,4 @@
-import {
-	Badge,
-	Button,
-	buttonVariants,
-	Card,
-	ChunkErrorBoundary,
-	lazyChunk,
-} from '@agent-collaboration/switchboard-ui';
+import { Button } from '@agent-collaboration/switchboard-ui';
 import {
 	WorkbenchShell,
 	useWorkbenchTier,
@@ -13,10 +6,9 @@ import {
 } from '@agent-collaboration/switchboard-ui/shell';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { cn } from 'cn';
-import { ArrowRightIcon, CpuIcon } from 'lucide-react';
 import {
-	Suspense,
 	startTransition,
+	useCallback,
 	useEffect,
 	useMemo,
 	useRef,
@@ -25,10 +17,7 @@ import {
 	type ReactNode,
 } from 'react';
 
-import type { ApprovalDetailsInteraction } from './approval-card-details';
-import { ProviderApprovalCard } from './approval-cards';
-import { formatDisplayIdentifier } from './approval-identifier';
-import { m2DecideCallRequestSchema, type M2DecideAnswer } from './approval-schema';
+import { ApprovalsWorkbenchCard } from './approvals-workbench-card';
 import {
 	ApprovalsWorkbenchContextPane,
 	type ApprovalWorkbenchContext,
@@ -45,28 +34,10 @@ import {
 } from './approvals-workbench-model';
 import { ApprovalKindPill, ApprovalsWorkbenchQueuePane } from './approvals-workbench-queue-pane';
 import type { PendingMachineLoginRow } from './device-approval-cards';
-import { buildDeviceCodeHref } from './device-code-href';
 import type { M2ApprovalsInboxViewProps, M2ApprovalsStatusFilter } from './m2-approvals-inbox-view';
-import { SessionActionApprovalCard } from './session-action-approval-card';
 import type { SessionJoinApprovalCardProps } from './session-join-approval-card';
 import { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
-const ProviderQuestionCard = lazyChunk(async () => ({
-	default: (await import('./provider-question-card')).ProviderQuestionCard,
-}));
-const SessionJoinApprovalCard = lazyChunk(async () => ({
-	default: (await import('./session-join-approval-card')).SessionJoinApprovalCard,
-}));
-function LoadingApprovalCard(): ReactElement {
-	return (
-		<Card padding="md" aria-busy="true" role="status">
-			<span className="sr-only">Loading request…</span>
-			<Skeleton size="md" />
-			<Skeleton size="block" />
-			<Skeleton size="row" />
-		</Card>
-	);
-}
 export interface ApprovalWorkbenchLocation {
 	readonly items: readonly ApprovalWorkbenchItem[];
 	readonly selected: ApprovalWorkbenchItem | undefined;
@@ -134,161 +105,6 @@ export interface ApprovalsWorkbenchPanelProps
 	readonly historyCountIncomplete?: boolean;
 	readonly historyUnavailable?: boolean;
 	readonly onStatusChange?: (status: M2ApprovalsStatusFilter) => void;
-}
-
-function WorkbenchCard({
-	item,
-	inbox,
-	details,
-	selectWorkspace,
-	selected,
-	phone,
-}: {
-	readonly item: ApprovalWorkbenchItem;
-	readonly inbox: ApprovalsWorkbenchPanelProps;
-	readonly details: ApprovalDetailsInteraction;
-	readonly selectWorkspace: (id: string) => void;
-	readonly selected: boolean;
-	readonly phone: boolean;
-}): ReactElement | null {
-	const { requestId } = item;
-	const busy = inbox.busyRequestIds?.has(requestId) === true;
-	function decide(answer: M2DecideAnswer): void {
-		if (item.status !== 'waiting' || busy) return;
-		inbox.onDecide(
-			m2DecideCallRequestSchema.parse({
-				organizationId: inbox.organizationId,
-				requestId,
-				operationId: inbox.nextOperationId(),
-				answer,
-			}),
-		);
-	}
-	const displayMachine =
-		item.machineLabel === null ? null : formatDisplayIdentifier(item.machineLabel);
-	const providerMetaParts = [
-		item.requester ? formatDisplayIdentifier(item.requester) : null,
-		item.harness,
-		displayMachine,
-	].filter(Boolean);
-	const providerMetaLine =
-		providerMetaParts.length > 0 ? (
-			<div className="min-w-0 text-xs wrap-anywhere text-muted-foreground">
-				{providerMetaParts.join(' · ')}
-			</div>
-		) : null;
-	const shared = {
-		...details,
-		surface: 'card',
-		keepDecidedExpanded: true,
-		collapseDelayMs: inbox.collapseDelayMs,
-		onSelectWorkspace: selectWorkspace,
-	} satisfies ApprovalDetailsInteraction & { onSelectWorkspace: (id: string) => void };
-	switch (item.kind) {
-		case 'machineLogin':
-			return (
-				<Card
-					padding="md"
-					emphasis="strong"
-					data-sb-approval-card={requestId}
-					data-sb-approval-kind="machineLogin"
-					data-sb-approval-status="waiting"
-				>
-					<div className="flex flex-col items-start gap-4">
-						<div className="flex min-w-0 max-w-full flex-wrap gap-2">
-							<Badge variant="neutral">Machine login</Badge>
-							{displayMachine === null ? null : (
-								<Badge variant="neutral" mono title={item.machineLabel ?? undefined}>
-									<CpuIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
-									<span className="truncate">{displayMachine}</span>
-								</Badge>
-							)}
-							<Badge variant="warning" dot>
-								Waiting for approval
-							</Badge>
-						</div>
-						<h2 className="text-base font-semibold text-foreground">{item.question}</h2>
-						<code className="font-mono text-2xl font-semibold tracking-wider break-all">
-							{requestId}
-						</code>
-						<a
-							href={buildDeviceCodeHref(inbox.deviceHref ?? '/device', requestId)}
-							className={buttonVariants({ variant: 'default', size: 'sm' })}
-						>
-							<ArrowRightIcon className="size-3.5" aria-hidden="true" />
-							Review
-						</a>
-					</div>
-				</Card>
-			);
-		case 'providerApproval':
-			return (
-				<ProviderApprovalCard
-					{...shared}
-					metaLine={providerMetaLine}
-					request={item.request}
-					busy={busy}
-					onSelectOption={(_id, optionId, effect) =>
-						decide({ kind: 'providerApproval', optionId, effect })
-					}
-				/>
-			);
-		case 'providerQuestion':
-			return (
-				<ChunkErrorBoundary resetKey={requestId} onRetry={ProviderQuestionCard.retry}>
-					<Suspense fallback={<LoadingApprovalCard />}>
-						<ProviderQuestionCard
-							{...shared}
-							metaLine={providerMetaLine}
-							request={item.request}
-							busy={busy}
-							onSubmit={(_id, values) =>
-								decide({ kind: 'providerQuestion', decision: 'submit', values })
-							}
-							onDecline={() => decide({ kind: 'providerQuestion', decision: 'decline' })}
-							{...(inbox.allowAbort === false
-								? {}
-								: { onAbort: (): void => decide({ kind: 'providerQuestion', decision: 'abort' }) })}
-						/>
-					</Suspense>
-				</ChunkErrorBoundary>
-			);
-		case 'sessionAction': {
-			const actions = inbox.sessionActions;
-			return actions === undefined ? null : (
-				<SessionActionApprovalCard
-					{...shared}
-					request={item.request}
-					busy={actions.busyRequestIds.has(requestId)}
-					onDecide={actions.onDecide}
-					{...(actions.stepUpMode === undefined ? {} : { stepUpMode: actions.stepUpMode })}
-					pendingDecision={
-						actions.pendingDecision?.requestId === requestId
-							? actions.pendingDecision.decision
-							: null
-					}
-				/>
-			);
-		}
-		case 'sessionJoin':
-			return inbox.sessionJoins === undefined ? null : (
-				<ChunkErrorBoundary resetKey={requestId} onRetry={SessionJoinApprovalCard.retry}>
-					<Suspense fallback={<LoadingApprovalCard />}>
-						<SessionJoinApprovalCard
-							{...shared}
-							request={item.request}
-							busy={busy}
-							onApprove={inbox.sessionJoins.onApprove}
-							onDecline={inbox.sessionJoins.onDecline}
-						/>
-					</Suspense>
-				</ChunkErrorBoundary>
-			);
-		case 'external':
-			return item.request.renderCard({ focused: selected, isPhone: phone });
-		default:
-			return item satisfies never;
-	}
 }
 
 export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): ReactElement {
@@ -382,6 +198,18 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 		(focusedRequestId !== undefined && selectedId === focusedRequestId);
 	const savedQueueScrollYRef = useRef<number | null>(null);
 	const cardRefs = useRef(new Map<string, HTMLDivElement>());
+	const stackRef = useRef<HTMLDivElement>(null);
+	const jumpTarget = useRef<string | null>(null);
+	/** Brings the card jumped to under the bars, until no card above it can still change height. */
+	const alignJump = useCallback((behavior: ScrollBehavior): void => {
+		// Cards that just mounted settle their height once they know whether their end is in view.
+		requestAnimationFrame((): void => {
+			if (jumpTarget.current === null) return;
+			cardRefs.current.get(jumpTarget.current)?.scrollIntoView?.({ block: 'start', behavior });
+			if (!stackRef.current?.querySelector('[aria-busy="true"]')) jumpTarget.current = null;
+		});
+	}, []);
+	const alignAfterReveal = useCallback((): void => alignJump('instant'), [alignJump]);
 	const [scrollRequest, setScrollRequest] = useState(0);
 	const lastNavigation = useRef({ scrollRequest, viewMode, selectedId });
 	const current = selected?.requestId;
@@ -395,11 +223,9 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			(selectedRequestId === undefined || previous.selectedId === selectedId)
 		)
 			return;
-		cardRefs.current.get(current)?.scrollIntoView?.({
-			block: 'start',
-			behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-		});
-	}, [current, scrollRequest, viewMode, selectedId, selectedRequestId, lastNavigation, cardRefs]);
+		jumpTarget.current = current;
+		alignJump(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+	}, [current, scrollRequest, viewMode, selectedId, selectedRequestId, lastNavigation, alignJump]);
 
 	function select(id: string | null): void {
 		setInternalId(id);
@@ -411,6 +237,9 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	}
 	function openFromQueue(id: string): void {
 		if (!showReader) savedQueueScrollYRef.current = window.scrollY;
+		// One card at a time shares this scroll area: the next request is read from its start, so its
+		// end never counts as seen because the last one was scrolled down.
+		if (viewMode === 'focus') stackRef.current?.scrollTo?.(0, 0);
 		jump(id);
 		if (!showReader && viewMode === 'focus') {
 			requestAnimationFrame((): void => window.scrollTo(0, 0));
@@ -565,7 +394,11 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 									{toggle !== null ? <div className="ml-auto">{toggle}</div> : null}
 								</div>
 							) : null}
-							<div data-approvals-stack="" className="min-h-0 min-w-0 sm:overflow-y-auto">
+							<div
+								ref={stackRef}
+								data-approvals-stack=""
+								className="min-h-0 min-w-0 sm:overflow-y-auto"
+							>
 								<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
 									{phone ? null : topBanner}
 									{!phone && loading && selected === undefined ? (
@@ -603,13 +436,14 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 												onClick={selectCard}
 												onFocus={selectCard}
 											>
-												<WorkbenchCard
+												<ApprovalsWorkbenchCard
 													item={item}
 													inbox={props}
 													details={grace.detailsFor(item)}
 													selectWorkspace={selectWorkspace}
 													selected={active}
 													phone={phone}
+													onReveal={alignAfterReveal}
 												/>
 											</div>
 										);
