@@ -264,6 +264,13 @@ async function chooseStatus(page: Page, label: 'Waiting' | 'Decided' | 'All'): P
 	await page.getByRole('menuitemradio', { name: new RegExp(`^${label}(?: |$)`, 'u') }).click();
 }
 
+/** Each card's code loads when it is first shown, so cards of different kinds appear in turn. */
+async function waitForCards(page: Page, requestIds: readonly string[]): Promise<void> {
+	await Promise.all(
+		requestIds.map((requestId) => page.locator(`[data-sb-approval-card="${requestId}"]`).waitFor()),
+	);
+}
+
 async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	const { page } = proof;
 	await checkLayout(proof, 1280, 840);
@@ -551,7 +558,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			const navigation = await proof.page.goto(`${harness.issuer}/approvals`);
 			const mint = await minted;
 			const cards = proof.page.locator('[data-sb-approval-card]');
-			await proof.page.locator(`[data-sb-approval-card="${questionId}"]`).waitFor();
+			await waitForCards(proof.page, [approvalId, allowDeclineId, questionId]);
 
 			expect(navigation?.status()).toBe(200);
 			expect(connectSource(navigation?.headers()['content-security-policy'])).toBe(
@@ -719,8 +726,7 @@ it.each(hosts)(
 					page.locator(`[data-sb-approval-card="${requestId}"]`);
 				await page.goto(`${harness.issuer}/approvals`);
 				await page.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
-				for (const requestId of [toolRequestId, allowDeclineId, futureRequestId])
-					await cardOf(requestId).waitFor();
+				await waitForCards(page, [toolRequestId, allowDeclineId, futureRequestId]);
 				expect(await page.locator('[data-sb-approval-card]').count()).toBe(3);
 				expect(await cardOf(futureRequestId).innerText()).toContain(
 					'This page is too old to show this request',
