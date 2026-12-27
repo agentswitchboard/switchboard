@@ -218,6 +218,7 @@ async function chooseStatus(label: string): Promise<void> {
 	await userEvent.click(
 		page.getByRole('menuitemradio', { name: new RegExp(`^${label}(?: |$)`, 'u') }),
 	);
+	await expect.poll(shownStatus).toMatch(new RegExp(`^Status: ${label}(?: |$)`, 'u'));
 }
 
 async function statusOptions(): Promise<(string | undefined)[]> {
@@ -276,13 +277,13 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	await userEvent.click(page.elementLocator(element('[data-approval-type="sessions"]')));
 	await expect.element(page.getByText('No approvals match.')).toBeVisible();
 	await userEvent.click(page.getByRole('button', { name: 'Reset filters' }));
-	expect(shown()).toHaveLength(9);
+	await expect.poll(shown).toHaveLength(9);
 	async function checkFilter(label: string, option: string, count: number): Promise<void> {
 		await userEvent.click(page.getByRole('button', { name: label, exact: true }));
 		await userEvent.click(page.getByRole('menuitemradio', { name: option, exact: true }));
-		expect(shown()).toHaveLength(count);
+		await expect.poll(shown).toHaveLength(count);
 		await userEvent.click(page.getByRole('button', { name: `Clear ${label} filter` }));
-		expect(shown()).toHaveLength(9);
+		await expect.poll(shown).toHaveLength(9);
 	}
 	await checkFilter('Machine', 'Laptop', 1);
 	await checkFilter('Space', 'Research', 7);
@@ -313,7 +314,7 @@ it('counts the waiting login it shows when only a decided request identifies its
 	});
 	await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
 	await userEvent.click(page.getByRole('menuitemradio', { name: 'Laptop', exact: true }));
-	expect(shown()).toEqual(['A+B']);
+	await expect.poll(shown).toEqual(['A+B']);
 	expect(
 		Array.from(document.querySelectorAll('[data-approval-type]'), (pill) => pill.textContent),
 	).toEqual(['All1', 'Agent0', 'Sessions0', 'Machines1']);
@@ -332,7 +333,7 @@ it('keeps the decided count when only the waiting count is incomplete', async ()
 	mount(undefined, true, undefined, { waitingCountIncomplete: true });
 	expect(await statusOptions()).toEqual(['Waiting (9+)', 'Decided (1)', 'All (10+)']);
 	await chooseStatus('Decided');
-	expect(typePills()).toEqual(['All 1', 'Agent 1', 'Sessions 0', 'Machines 0']);
+	await expect.poll(typePills).toEqual(['All 1', 'Agent 1', 'Sessions 0', 'Machines 0']);
 });
 
 it('routes machine review to the supplied device page with its query intact', (): void => {
@@ -588,7 +589,7 @@ it.each([
 		);
 		await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
 		await userEvent.click(page.getByRole('menuitemradio', { name: '…000000a1', exact: true }));
-		expect(shown()).toEqual(['admit', 'join']);
+		await expect.poll(shown).toEqual(['admit', 'join']);
 		checkWidth();
 		await userEvent.click(page.elementLocator(element('[data-approval-row="join"]')));
 		if (width === 390) {
@@ -666,7 +667,7 @@ it('offers one named machine for a session admission and a provider approval on 
 	await expect.element(option).toBeVisible();
 	expect(page.getByRole('menuitemradio').elements()).toHaveLength(2);
 	await userEvent.click(option);
-	expect(shown()).toEqual(['admit', 'provider']);
+	await expect.poll(shown).toEqual(['admit', 'provider']);
 });
 
 it.each([
@@ -710,7 +711,7 @@ it.each([
 		expect(page.getByRole('button', { name: 'Clear Status filter' }).elements()).toHaveLength(0);
 		await userEvent.click(page.getByRole('button', { name: 'Clear Space filter' }));
 		await userEvent.click(page.getByRole('button', { name: 'Clear Machine filter' }));
-		expect(shown()).toHaveLength(13);
+		await expect.poll(shown).toHaveLength(13);
 	},
 );
 
