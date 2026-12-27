@@ -184,7 +184,7 @@ export async function withNavigationBrowser(
 
 /** How many signed-in documents have finished counting waiting approvals: each reads this list last. */
 export function countedApprovalReads(browser: Pick<FreshNavigationBrowser, 'central'>): number {
-	return browser.central.calls.filter(({ call }) => call === 'personSessionApproval').length;
+	return browser.central.calls.filter(({ call }) => call === 'mcpPerson').length;
 }
 
 /**

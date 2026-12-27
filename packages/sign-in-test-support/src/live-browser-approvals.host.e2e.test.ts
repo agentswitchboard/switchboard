@@ -22,6 +22,12 @@ import {
 	type PlaywrightBrowserPage,
 } from '#sign-in-test-support/test-fixtures/playwright-browser';
 import {
+	checkPortalApprovals,
+	checkPortalDeeplink,
+	portalFaults,
+} from '#sign-in-test-support/test-fixtures/portal-approval-browser-checks';
+import { portalScenario } from '#sign-in-test-support/test-fixtures/portal-approval-scenarios';
+import {
 	awaitApprovalReadsAfter,
 	countedApprovalReads,
 } from '#sign-in-test-support/test-fixtures/sign-in-navigation-browser';
@@ -380,6 +386,7 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	expect(await page.getByRole('searchbox').count()).toBe(0);
 	expect(await page.locator('[data-approval-type]').allTextContents()).toEqual([
 		'All3',
+		'Portal0',
 		'Agent3',
 		'Sessions0',
 		'Machines0',
@@ -459,16 +466,20 @@ type ApprovalBrowserScenario = (input: {
 
 async function withApprovalsBrowser(
 	host: SignInHost,
-	route: 'deeplink' | 'inbox' | 'history-failure' | 'tool-request',
+	route: 'deeplink' | 'inbox' | 'history-failure' | 'tool-request' | 'portal' | 'portal-deeplink',
 	run: ApprovalBrowserScenario,
 ): Promise<void> {
 	await runProofBrowserScenario(async (signal) => {
 		const evidence = await mkdtemp(path.join(tmpdir(), '2026-12-live-browser-approvals-'));
+		const portal = route === 'portal' || route === 'portal-deeplink';
+		const portalFault = portalFaults();
 		const central = await startStandInCentralApprovals({
-			views: route === 'tool-request' ? toolRequestViews : waitingViews,
+			views: route === 'tool-request' ? toolRequestViews : portal ? [] : waitingViews,
+			...(portal ? { portalApprovals: portalScenario } : {}),
 			...(route === 'tool-request' ? { futureRequests: [futureRequest] } : {}),
 			endedAt,
 			onCall: ({ call, body, dropConnection }) => {
+				if (route === 'portal') return portalFault({ call, body, dropConnection });
 				if (
 					route === 'history-failure' &&
 					call === 'listPersonApprovals' &&
@@ -700,6 +711,17 @@ async function proveInbox(host: SignInHost): Promise<void> {
 						limit: 100,
 					},
 				},
+				{
+					call: 'mcpPerson',
+					target: organizationId,
+					body: {
+						operation: 'listMcpToolApprovals',
+						workspaceId: null,
+						filter: 'waiting',
+						cursor: null,
+						limit: 100,
+					},
+				},
 			];
 			expect(central.calls.map(({ call, target, body }) => ({ call, target, body }))).toEqual(
 				loadCalls,
@@ -777,11 +799,10 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			const afterLoad = central.calls
 				.slice(loadCalls.length)
 				.map(({ call, body }) => ({ call, body }));
-			expect(central.calls.at(-1)).toMatchObject({
-				call: 'listPersonApprovals',
-				target: organizationId,
-				body: { filter: 'all', limit: 100 },
-			});
+			expect(central.calls.slice(-2)).toMatchObject([
+				{ call: 'listPersonApprovals', body: { filter: 'all', limit: 100 } },
+				{ call: 'mcpPerson', body: { operation: 'listMcpToolApprovals', filter: 'all' } },
+			]);
 			expect(afterLoad.map(({ call }) => call)).toEqual([
 				'decidePersonApproval',
 				'readPersonApproval',
@@ -790,6 +811,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				'decidePersonApproval',
 				'readPersonApproval',
 				'listPersonApprovals',
+				'mcpPerson',
 			]);
 			for (const requestId of [allowDeclineId, approvalId, questionId])
 				expect(central.view(requestId)?.state.kind).toBe('ended');
@@ -911,6 +933,37 @@ it.each(hosts)(
 		);
 	},
 );
+
+it.each(hosts)(
+	'decides Switchboard Tool Portal approvals on %s: whole arguments by byte position, a lost answer, a broken read, an ended request and the history',
+	async (host) => {
+		await withApprovalsBrowser(host, 'portal', async ({ proof, central, harness, trackers }) => {
+			await checkPortalApprovals({
+				page: proof.page,
+				issuer: harness.issuer,
+				central,
+				chooseStatus: (label) => chooseStatus(proof.page, label),
+			});
+			expect(central.violations).toEqual([]);
+			expect(await trackers.cspViolations()).toBe(0);
+			expect(trackers.pageErrors).toEqual([]);
+			expect(trackers.consoleErrors).toEqual([]);
+		});
+	},
+);
+
+it.each(hosts)('opens a linked Portal approval on %s', async (host) => {
+	await withApprovalsBrowser(
+		host,
+		'portal-deeplink',
+		async ({ proof, central, harness, trackers }) => {
+			await checkPortalDeeplink({ page: proof.page, issuer: harness.issuer, central });
+			expect(central.violations).toEqual([]);
+			expect(trackers.pageErrors).toEqual([]);
+			expect(trackers.consoleErrors).toEqual([]);
+		},
+	);
+});
 
 it.each(hosts)('keeps waiting requests when history fails on %s', async (host) => {
 	await withApprovalsBrowser(host, 'history-failure', async ({ proof, harness }) => {

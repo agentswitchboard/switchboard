@@ -4,6 +4,11 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import {
+	endedPortalApproval,
+	personalPortalApproval,
+	sharedPortalApproval,
+} from '#sign-in-core/person-link/mcp-tool-approval-test-fixtures';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
 import { allowDeclineApprovalView, allowDeclineId } from './live-approvals-test-harness';
@@ -45,6 +50,9 @@ function stateFor(page: string, pendingDevices?: readonly object[]): unknown {
 interface Script {
 	readonly personApprovals: () => ScriptedReply;
 	readonly sessionApprovals: () => ScriptedReply;
+	readonly portalApprovals?: () => ScriptedReply;
+	/** What sign-in answers instead of the pending machine logins. */
+	readonly pendingLogins?: () => Promise<Response>;
 	readonly pendingDevices?: readonly object[];
 	readonly holdReply?: Parameters<typeof scriptedCentral>[0]['holdReply'];
 }
@@ -60,6 +68,10 @@ const oneWaitingPersonApproval = (): ScriptedReply => ({
 		items: [allowDeclineApprovalView(allowDeclineId, { kind: 'waiting', status: 'pending' })],
 		next: null,
 	},
+});
+const noPortalApprovals = (): ScriptedReply => ({
+	kind: 'answer',
+	body: { result: 'approvals', approvals: [], next: null },
 });
 const oneSessionApproval = (): ScriptedReply => ({
 	kind: 'answer',
@@ -81,6 +93,8 @@ async function openPage(
 					return script.personApprovals();
 				case 'personSessionApproval':
 					return script.sessionApprovals();
+				case 'mcpPerson':
+					return (script.portalApprovals ?? noPortalApprovals)();
 				case 'listOrganizationMachines':
 					return { kind: 'answer', body: { machines: [], next: null } };
 				case 'listOrganizationWorkspaces':
@@ -96,6 +110,7 @@ async function openPage(
 	vi.stubGlobal('fetch', async (input: string): Promise<Response> => {
 		if (!input.startsWith('/api/fleet/signed-in-route-context')) return Response.json([]);
 		const page = new URL(input, location.origin).searchParams.get('route') ?? '';
+		if (page === '/approvals' && script.pendingLogins !== undefined) return script.pendingLogins();
 		return Response.json(
 			stateFor(page, page === '/approvals' ? (script.pendingDevices ?? []) : undefined),
 		);
@@ -195,6 +210,59 @@ it('marks the count as a lower bound when Central cannot answer one list', async
 	}
 });
 
+it.each(['/machines', '/people', '/me'] as const)(
+	'counts waiting Portal approvals on %s and asks Central for waiting ones alone',
+	async (path) => {
+		const page = await openPage(path, {
+			personApprovals: noPersonApprovals,
+			sessionApprovals: oneSessionApproval,
+			portalApprovals: () => ({
+				kind: 'answer',
+				body: {
+					result: 'approvals',
+					approvals: [
+						sharedPortalApproval,
+						endedPortalApproval(personalPortalApproval, 'declined'),
+					],
+					next: null,
+				},
+			}),
+		});
+		try {
+			await vi.waitFor(() => expect(badge()).toBe('2'));
+			expect(
+				page.central.sent.filter(({ call }) => call === 'mcpPerson').map(({ body }) => body),
+			).toEqual([
+				{
+					operation: 'listMcpToolApprovals',
+					workspaceId: null,
+					filter: 'waiting',
+					cursor: null,
+					limit: 100,
+				},
+			]);
+		} finally {
+			page.close();
+		}
+	},
+);
+
+it.each([
+	['have not answered', (): Promise<Response> => new Promise(() => undefined)],
+	['fail', async (): Promise<Response> => new Response(null, { status: 503 })],
+])('shows a lower bound while the machine logins %s', async (_state, pendingLogins) => {
+	const page = await openPage('/machines', {
+		personApprovals: oneWaitingPersonApproval,
+		sessionApprovals: oneSessionApproval,
+		pendingLogins,
+	});
+	try {
+		await vi.waitFor(() => expect(badge()).toBe('2+'));
+	} finally {
+		page.close();
+	}
+});
+
 const unknown: WaitingListRead = { kind: 'unknown' };
 const read = (waiting: number, hasMore = false): WaitingListRead => ({
 	kind: 'read',
@@ -202,20 +270,56 @@ const read = (waiting: number, hasMore = false): WaitingListRead => ({
 	hasMore,
 });
 it.each([
-	{ person: unknown, session: unknown, logins: undefined, expected: { kind: 'unknown' } },
-	{ person: unknown, session: read(2), logins: undefined, expected: [2, true] },
-	{ person: read(3, true), session: read(1), logins: 1, expected: [5, true] },
-	{ person: read(3), session: read(1), logins: 1, expected: [5, false] },
-	{ person: read(0), session: read(0), logins: undefined, expected: [0, false] },
-])('combines $person, $session and $logins logins', (row) => {
-	const combined = combineWaitingApprovalCount({
-		personApprovals: row.person,
-		sessionApprovals: row.session,
-		pendingLogins: row.logins,
-	});
-	expect(combined).toEqual(
-		Array.isArray(row.expected)
-			? { kind: 'counted', count: row.expected[0], incomplete: row.expected[1] }
-			: row.expected,
-	);
+	{
+		title: 'nothing has answered',
+		lists: [unknown, unknown, unknown],
+		logins: unknown,
+		expected: { kind: 'unknown' },
+	},
+	{
+		title: 'nothing has answered and no login is ever counted',
+		lists: [unknown, unknown, unknown],
+		logins: null,
+		expected: { kind: 'unknown' },
+	},
+	{
+		title: 'one list has answered',
+		lists: [unknown, read(2), unknown],
+		logins: null,
+		expected: { kind: 'counted', count: 2, incomplete: true },
+	},
+	{
+		title: 'a list has more',
+		lists: [read(3, true), read(1), read(4)],
+		logins: read(1),
+		expected: { kind: 'counted', count: 9, incomplete: true },
+	},
+	{
+		title: 'everything has answered',
+		lists: [read(3), read(1), read(4)],
+		logins: read(1),
+		expected: { kind: 'counted', count: 9, incomplete: false },
+	},
+	{
+		title: 'the machine logins alone are out',
+		lists: [read(3), read(1), read(4)],
+		logins: unknown,
+		expected: { kind: 'counted', count: 8, incomplete: true },
+	},
+	{
+		title: 'this person cannot approve machines',
+		lists: [read(0), read(0), read(0)],
+		logins: null,
+		expected: { kind: 'counted', count: 0, incomplete: false },
+	},
+])('counts what waits when $title', ({ lists, logins, expected }) => {
+	const [personApprovals = unknown, sessionApprovals = unknown, portalApprovals = unknown] = lists;
+	expect(
+		combineWaitingApprovalCount({
+			personApprovals,
+			sessionApprovals,
+			portalApprovals,
+			pendingLogins: logins,
+		}),
+	).toEqual(expected);
 });

@@ -10,11 +10,15 @@ import {
 } from 'lucide-react';
 
 import type { ApprovalRequestRecord, ApprovalRequestStatus, OptionEffect } from './approval-schema';
+import type { PortalApprovalCardRecord } from './portal-approval-schema';
 import type {
 	SessionActionApprovalCardRecord,
 	SessionActionApprovalDecision,
 } from './session-action-approval-schema';
-import type { SessionJoinApprovalStatus } from './session-join-approval-schema';
+import type {
+	SessionJoinApprovalRecord,
+	SessionJoinApprovalStatus,
+} from './session-join-approval-schema';
 
 /** What a request of a kind this page does not know shows in place of its content. */
 export const unknownApprovalWords = 'This page is too old to show this request';
@@ -84,6 +88,7 @@ export const SESSION_JOIN_STATUS_PRESENTATION = {
 	decided: { ...decided, variant: 'neutral', Icon: ClockIcon },
 } as const satisfies Readonly<Record<SessionJoinApprovalStatus, StatusPresentation>>;
 
+/** How a session approval or a portal approval stands: Central's durable approvals share its states. */
 export const SESSION_ACTION_STATUS_PRESENTATION = {
 	waiting,
 	approved,
@@ -139,4 +144,27 @@ export function requestPresentation(request: ApprovalRequestRecord): RequestPres
 	if (request.kind === 'unknownApproval') return ended;
 	const option = request.offer.options.find(({ id }) => id === request.chosenOptionId);
 	return option === undefined ? decided : optionOutcomes[option.effect];
+}
+
+type ApprovalRecord =
+	| ApprovalRequestRecord
+	| SessionActionApprovalCardRecord
+	| PortalApprovalCardRecord
+	| SessionJoinApprovalRecord
+	| { readonly status: 'waiting' | 'approved' | 'denied' };
+export type OutcomeLabel =
+	| ReturnType<typeof requestPresentation>['label']
+	| (typeof SESSION_ACTION_STATUS_PRESENTATION)[SessionActionApprovalStatus]['label'];
+
+export function approvalOutcomeLabel(request: ApprovalRecord): OutcomeLabel {
+	if (
+		'kind' in request &&
+		request.kind !== 'sessionAction' &&
+		request.kind !== 'portalToolApproval'
+	)
+		return requestPresentation(request).label;
+	if (request.status === 'denied') return APPROVAL_REQUEST_STATUS_PRESENTATION.denied.label;
+	if (request.status === 'cancelled' || request.status === 'decided')
+		return SESSION_JOIN_STATUS_PRESENTATION[request.status].label;
+	return SESSION_ACTION_STATUS_PRESENTATION[request.status].label;
 }

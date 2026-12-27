@@ -27,6 +27,7 @@ import type {
 	SessionActionApprovalCardRecord,
 	SessionActionApprovalDecision,
 } from './session-action-approval-schema';
+import { formatSessionMode } from './session-mode-label';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 export type { SessionActionStepUpMode } from './approval-status-presentation';
 
@@ -61,11 +62,6 @@ interface ActionDetails {
 	readonly grantSummary: string;
 	readonly rows: readonly Detail[];
 	readonly technicalRows: readonly Detail[];
-}
-
-export function formatSessionMode(mode: string): string {
-	if (mode === 'bypassPermissions') return 'Full access (bypass permissions)';
-	return mode === 'auto' ? 'Auto' : mode;
 }
 
 function identifierDetail(label: string, value: string): Detail {

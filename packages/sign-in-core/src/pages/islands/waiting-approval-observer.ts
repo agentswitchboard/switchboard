@@ -2,6 +2,7 @@ import { InfiniteQueryObserver, QueryObserver } from '@tanstack/react-query';
 
 import {
 	isWaitingApprovalView,
+	mcpToolApprovalsListQuery,
 	personApprovalsListQuery,
 	sessionApprovalsListQuery,
 } from './approval-list-queries';
@@ -17,18 +18,21 @@ export type WaitingListRead =
 export function combineWaitingApprovalCount(input: {
 	readonly personApprovals: WaitingListRead;
 	readonly sessionApprovals: WaitingListRead;
-	readonly pendingLogins: number | undefined;
+	readonly portalApprovals: WaitingListRead;
+	/** Null when this person cannot approve machines, so no login is ever counted. */
+	readonly pendingLogins: WaitingListRead | null;
 }): WaitingApprovalCount {
-	const { personApprovals, sessionApprovals, pendingLogins } = input;
-	const lists = [personApprovals, sessionApprovals];
-	if (pendingLogins === undefined && lists.every((list) => list.kind === 'unknown'))
-		return { kind: 'unknown' };
+	const { personApprovals, sessionApprovals, portalApprovals, pendingLogins } = input;
+	const lists = [
+		personApprovals,
+		sessionApprovals,
+		portalApprovals,
+		...(pendingLogins === null ? [] : [pendingLogins]),
+	];
+	if (lists.every((list) => list.kind === 'unknown')) return { kind: 'unknown' };
 	return {
 		kind: 'counted',
-		count: lists.reduce(
-			(total, list) => total + (list.kind === 'read' ? list.waiting : 0),
-			pendingLogins ?? 0,
-		),
+		count: lists.reduce((total, list) => total + (list.kind === 'read' ? list.waiting : 0), 0),
 		incomplete: lists.some((list) => list.kind === 'unknown' || list.hasMore),
 	};
 }
@@ -63,6 +67,10 @@ export function observeWaitingApprovals(input: {
 	const { store, readPendingLoginCount, onCount } = input;
 	const person = new QueryObserver(store.queryClient, personApprovalsListQuery(store, 'waiting'));
 	const sessions = new InfiniteQueryObserver(store.queryClient, sessionApprovalsListQuery(store));
+	const portal = new InfiniteQueryObserver(
+		store.queryClient,
+		mcpToolApprovalsListQuery(store, 'waiting'),
+	);
 	const logins =
 		readPendingLoginCount === undefined
 			? null
@@ -85,8 +93,8 @@ export function observeWaitingApprovals(input: {
 			hasMore: data.hasMore || isError,
 		};
 	}
-	function readSessions(): WaitingListRead {
-		const { data, error, isError, hasNextPage } = sessions.getCurrentResult();
+	function readDurable(observed: typeof sessions | typeof portal): WaitingListRead {
+		const { data, error, isError, hasNextPage } = observed.getCurrentResult();
 		if (isRefusedToPerson(error)) return NOTHING_TO_DECIDE;
 		if (data === undefined) return { kind: 'unknown' };
 		const waiting = new Set(
@@ -96,18 +104,27 @@ export function observeWaitingApprovals(input: {
 		);
 		return { kind: 'read', waiting: waiting.size, hasMore: hasNextPage || isError };
 	}
+	function readLogins(): WaitingListRead | null {
+		if (logins === null) return null;
+		const { data, isError } = logins.getCurrentResult();
+		return data === undefined
+			? { kind: 'unknown' }
+			: { kind: 'read', waiting: data, hasMore: isError };
+	}
 	function publish(): void {
 		onCount(
 			combineWaitingApprovalCount({
 				personApprovals: readPerson(),
-				sessionApprovals: readSessions(),
-				pendingLogins: logins?.getCurrentResult().data,
+				sessionApprovals: readDurable(sessions),
+				portalApprovals: readDurable(portal),
+				pendingLogins: readLogins(),
 			}),
 		);
 	}
 	const stops = [
 		person.subscribe(publish),
 		sessions.subscribe(publish),
+		portal.subscribe(publish),
 		...(logins === null ? [] : [logins.subscribe(publish)]),
 	];
 	publish();

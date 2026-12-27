@@ -341,6 +341,7 @@ for (const host of selectedHosts) {
 					expect.arrayContaining([
 						'listPersonApprovals',
 						'personSessionApproval',
+						'mcpPerson',
 						'listOrganizationWorkspaces',
 						'listOrganizationMachines',
 						'listWorkspaceThreads',

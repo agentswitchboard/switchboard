@@ -30,6 +30,8 @@ import type {
 } from '#sign-in-core/person-link/person-link-calls';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import type { ApprovalViewer } from './mcp-tool-approval-records';
+
 export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 export const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
 export const allowDeclineId = '019a3dce-2000-7000-8000-0000000000d2';
@@ -87,6 +89,8 @@ export interface StandInCentral {
 	readonly ports: PersonLinkCallPorts;
 	readonly calls: readonly SentCall[];
 	readonly sessionCalls: readonly (SentCall & { readonly link: number })[];
+	/** Portal approval calls (`mcpPerson`), kept apart for the same reason. */
+	readonly portalCalls: readonly SentCall[];
 	/** `listOrganizationWorkspaces` calls, kept apart so approval call lists stay exact. */
 	readonly workspaceCalls: readonly SentCall[];
 	readonly views: Map<string, WireApprovalRequestView>;
@@ -116,6 +120,9 @@ export function standInCentral(props: {
 	readonly organizationId?: typeof organizationId;
 	readonly listMachines?: () => ScriptedReply;
 	readonly sessionApproval?: (sent: SentCall & { readonly link: number }) => ScriptedReply;
+	/** Central's answer to one Portal approval operation. By default there are none. */
+	readonly portal?: (body: Readonly<Record<string, unknown>>) => ScriptedReply | undefined;
+	readonly listWorkspaces?: () => ScriptedReply;
 	readonly list?: (body: Readonly<Record<string, unknown>>) => ScriptedReply | undefined;
 	readonly read?: (requestId: string) => ScriptedReply | undefined;
 	readonly decide?: (body: Readonly<Record<string, unknown>>) => ScriptedReply;
@@ -123,6 +130,7 @@ export function standInCentral(props: {
 	const calls: SentCall[] = [];
 	const sessionCalls: (SentCall & { readonly link: number })[] = [];
 	const workspaceCalls: SentCall[] = [];
+	const portalCalls: SentCall[] = [];
 	let linksOpened = 0;
 	const views = new Map(props.views.map((view) => [view.requestId, view]));
 	let ids = 0x100;
@@ -133,6 +141,16 @@ export function standInCentral(props: {
 					props.sessionApproval?.(sent) ?? {
 						kind: 'answer',
 						body: { result: 'refused', reason: { kind: 'notPermitted' } },
+					}
+				);
+			case 'mcpPerson':
+				return (
+					props.portal?.(sent.body) ?? {
+						kind: 'answer',
+						body:
+							sent.body['operation'] === 'listMcpToolApprovals'
+								? { result: 'approvals', approvals: [], next: null }
+								: { result: 'refused', reason: { kind: 'notFound' } },
 					}
 				);
 			case 'listPersonApprovals': {
@@ -157,7 +175,7 @@ export function standInCentral(props: {
 			case 'listOrganizationMachines':
 				return props.listMachines?.() ?? { kind: 'refuse', reason: { kind: 'notPermitted' } };
 			case 'listOrganizationWorkspaces':
-				return { kind: 'answer', body: { workspaces: [], next: null } };
+				return props.listWorkspaces?.() ?? { kind: 'answer', body: { workspaces: [], next: null } };
 			default:
 				throw new Error(`Unexpected call ${sent.call}`);
 		}
@@ -216,6 +234,7 @@ export function standInCentral(props: {
 						const sent = { call: frame.request.call, body: frame.request.envelope.body };
 						if (sent.call === 'personSessionApproval') sessionCalls.push({ ...sent, link });
 						else if (sent.call === 'listOrganizationWorkspaces') workspaceCalls.push(sent);
+						else if (sent.call === 'mcpPerson') portalCalls.push(sent);
 						else calls.push(sent);
 						deliver(frame.correlationId, sent.call, answerCall({ ...sent, link }));
 					},
@@ -229,6 +248,7 @@ export function standInCentral(props: {
 		calls,
 		sessionCalls,
 		workspaceCalls,
+		portalCalls,
 		views,
 		decisions: () =>
 			calls.filter((sent) => sent.call === 'decidePersonApproval').map((sent) => sent.body),
@@ -355,6 +375,7 @@ export async function renderLiveApprovals(props: {
 	readonly organizationId?: typeof organizationId;
 	readonly captureLocation?: (read: () => PublishedAgentLocation | null) => void;
 	readonly now?: () => number;
+	readonly viewer?: ApprovalViewer;
 	readonly ports: PersonLinkCallPorts;
 	readonly pendingLogins?: readonly PendingMachineLoginRow[];
 	readonly waitingCounts?: number[];
@@ -378,6 +399,7 @@ export async function renderLiveApprovals(props: {
 						{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
 					],
 					now: props.now ?? fixedNow,
+					...(props.viewer === undefined ? {} : { viewer: props.viewer }),
 					...(props.focusedApprovalId === undefined
 						? {}
 						: { focusedApprovalId: props.focusedApprovalId }),
@@ -442,7 +464,9 @@ export function shownStatus(): string | undefined {
 	return chip?.querySelector('button')?.getAttribute('aria-label')?.replace('Status: ', '');
 }
 
-export async function openFilter(label: 'Status' | 'Space' | 'Machine'): Promise<HTMLElement[]> {
+export async function openFilter(
+	label: 'Status' | 'Workspace' | 'Machine',
+): Promise<HTMLElement[]> {
 	await click(
 		document.querySelector<HTMLButtonElement>(`[data-filter="${label}"] button`) ?? undefined,
 	);
@@ -471,7 +495,7 @@ async function chooseOption(options: readonly HTMLElement[], start: string): Pro
 }
 
 export async function chooseFilter(
-	label: 'Status' | 'Space' | 'Machine',
+	label: 'Status' | 'Workspace' | 'Machine',
 	option: string,
 ): Promise<void> {
 	await chooseOption(await openFilter(label), option);

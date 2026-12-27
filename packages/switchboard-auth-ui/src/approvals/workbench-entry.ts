@@ -2,6 +2,7 @@ export {
 	ApprovalsWorkbenchPanel,
 	type ApprovalWorkbenchLocation,
 	type ApprovalsWorkbenchPanelProps,
+	type PortalArgumentsReader,
 } from './approvals-workbench-panel';
 export {
 	composerApprovalSummaryItems,
@@ -30,4 +31,9 @@ export {
 	type OfferedOption,
 	type QuestionField,
 } from './approval-schema';
+export type {
+	PortalApprovalCardRecord,
+	PortalApprovalDecision,
+	PortalArgumentsState,
+} from './portal-approval-schema';
 export type { PendingMachineLoginRow } from './device-approval-cards';

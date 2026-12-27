@@ -38,6 +38,14 @@ export function SignedInApprovals(props: {
 		[],
 	);
 	const refreshSlotHost = useMemo(() => <div ref={setRefreshSlot} />, []);
+	const { accountEmail, personId } = navigation;
+	const viewer = useMemo(
+		() =>
+			personId === undefined || accountEmail === undefined
+				? undefined
+				: { personId, displayName: accountEmail.split('@')[0] || accountEmail },
+		[personId, accountEmail],
+	);
 	const switcher = useMemo(
 		() => (
 			<Tabs
@@ -86,6 +94,7 @@ export function SignedInApprovals(props: {
 					organizationId={navigation.activeOrganization.organizationId}
 					organizationName={navigation.activeOrganization.organizationName}
 					personLink={props.personLink}
+					{...(viewer === undefined ? {} : { viewer })}
 					{...(props.sessionApprovalFactors === undefined
 						? {}
 						: { sessionApprovalFactors: props.sessionApprovalFactors })}

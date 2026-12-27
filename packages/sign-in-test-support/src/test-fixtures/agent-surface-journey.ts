@@ -252,14 +252,20 @@ export function dropFirstWorkspaceReply(): WorkspaceRecovery {
 	};
 }
 
+type PortalApprovalsOf = NonNullable<
+	Parameters<typeof startStandInCentralApprovals>[0]['portalApprovals']
+>;
+
 async function startLocalJourney(
 	host: JourneyHost,
 	model: ScriptedModel,
 	signal: AbortSignal,
 	recovery: WorkspaceRecovery | undefined,
+	portalApprovals: PortalApprovalsOf | undefined,
 ): Promise<JourneyServer> {
 	const central = await startStandInCentralApprovals({
 		views: [],
+		...(portalApprovals === undefined ? {} : { portalApprovals }),
 		endedAt: '2030-01-01T00:00:00Z',
 		onCall: ({ call, body, dropConnection }): StandInCallResult => {
 			if (call === 'createOrganizationWorkspace' && recovery)
@@ -304,6 +310,7 @@ export async function withAgentJourney(props: {
 	readonly signal: AbortSignal;
 	readonly realCentral: boolean;
 	readonly recovery?: WorkspaceRecovery;
+	readonly portalApprovals?: PortalApprovalsOf;
 	readonly width: number;
 	readonly height: number;
 	readonly prepare: (harness: Harness, model: ScriptedModel) => Promise<string>;
@@ -319,7 +326,7 @@ export async function withAgentJourney(props: {
 	try {
 		server = props.realCentral
 			? await startCentralJourney(host, model, signal)
-			: await startLocalJourney(host, model, signal, props.recovery);
+			: await startLocalJourney(host, model, signal, props.recovery, props.portalApprovals);
 		const { harness, workspaceNames } = server;
 		expect(harness.signInHost).toBe(host);
 		const organizationId = await props.prepare(harness, model);

@@ -17,6 +17,7 @@ const UUIDV7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-
 function earlierDecisionTimeMs(item: ApprovalWorkbenchItem): number | null {
 	if (
 		item.kind !== 'sessionAction' &&
+		item.kind !== 'portalToolApproval' &&
 		item.kind !== 'providerApproval' &&
 		item.kind !== 'providerToolRequest' &&
 		item.kind !== 'unknownApproval' &&

@@ -1,19 +1,19 @@
 import { formatShortId } from '../admin/format-short-id';
 import type { ComposerApprovalSummaryItem } from '../registry/switchboard-registry';
-import { approvalOutcomeLabel } from './approval-card-details';
 import type { ApprovalRequestRecord } from './approval-schema';
-import { unknownApprovalWords } from './approval-status-presentation';
+import { approvalOutcomeLabel, unknownApprovalWords } from './approval-status-presentation';
 import type { PendingMachineLoginRow } from './device-approval-cards';
 import { buildDeviceCodeHref } from './device-code-href';
 import type { ExternalApprovalCardRecord } from './m2-approvals-inbox-view';
-import { formatSessionMode } from './session-action-approval-card';
+import type { PortalApprovalCardRecord } from './portal-approval-schema';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
+import { formatSessionMode } from './session-mode-label';
 import { isBlankLiteralText, visibleLiteralText } from './visible-literal-text';
 
 export type ApprovalsViewMode = 'all' | 'focus';
 /** The one-tap type pills, named as the agent's `set-filter` action names them. */
-export type ApprovalTypeFilter = 'all-types' | 'agent' | 'sessions' | 'machines';
+export type ApprovalTypeFilter = 'all-types' | 'portal' | 'agent' | 'sessions' | 'machines';
 export interface ApprovalsQueueFilters {
 	readonly type: ApprovalTypeFilter;
 	/** A machine's ID, or its label where only the label is known; empty is any machine. */
@@ -38,6 +38,7 @@ export interface ApprovalWorkbenchRelatedThread {
 type ApprovalSource =
 	| { readonly kind: 'sessionAction'; readonly request: SessionActionApprovalCardRecord }
 	| { readonly kind: 'sessionJoin'; readonly request: SessionJoinApprovalRecord }
+	| { readonly kind: 'portalToolApproval'; readonly request: PortalApprovalCardRecord }
 	| {
 			readonly kind: 'providerApproval';
 			readonly request: Extract<ApprovalRequestRecord, { kind: 'providerApproval' }>;
@@ -89,6 +90,7 @@ export interface ApprovalWorkbenchSources {
 	readonly requests?: readonly ApprovalRequestRecord[];
 	readonly sessionActions?: readonly SessionActionApprovalCardRecord[];
 	readonly sessionJoins?: readonly SessionJoinApprovalRecord[];
+	readonly portalApprovals?: readonly PortalApprovalCardRecord[];
 	readonly externalRequests?: readonly ExternalApprovalCardRecord[];
 	readonly pendingLogins?: readonly PendingMachineLoginRow[];
 	readonly focusedRequestId?: string;
@@ -252,6 +254,28 @@ function summarize(
 				workspaces: workspaceList(request.workspaceId, request.workspace),
 			};
 		}
+		case 'portalToolApproval': {
+			const { request } = source;
+			// Who asks, for which account and tool. The arguments are not here, so nothing that reads
+			// these items can pass them on.
+			return {
+				...unknown,
+				label: 'Portal',
+				question: `${request.alias} / ${visibleLiteralText(request.toolName)}`,
+				requester: request.caller.label,
+				sessionId: request.sessionId,
+				machineId: request.machineId,
+				machineLabel: request.machineLabel,
+				workspaces: workspaceList(request.workspaceId, request.workspace),
+				searchTerms: [
+					request.alias,
+					request.toolName,
+					request.caller.detail ?? '',
+					'portal',
+					'switchboard tool portal',
+				],
+			};
+		}
 		case 'machineLogin':
 			return {
 				...unknown,
@@ -374,6 +398,10 @@ export function buildApprovalWorkbenchItems(
 			kind: 'sessionJoin',
 			request,
 		})),
+		...(inputs.portalApprovals ?? []).map((request): ApprovalSource => ({
+			kind: 'portalToolApproval',
+			request,
+		})),
 		...(inputs.requests ?? []).map(agentRequestSource),
 		...(inputs.pendingLogins ?? []).map((request): ApprovalSource => ({
 			kind: 'machineLogin',
@@ -410,6 +438,7 @@ const typeByKind = {
 	external: 'agent',
 	sessionAction: 'sessions',
 	sessionJoin: 'sessions',
+	portalToolApproval: 'portal',
 	machineLogin: 'machines',
 } as const satisfies Record<
 	ApprovalWorkbenchItem['kind'],
@@ -465,7 +494,7 @@ export function countApprovalTypes(
 	filters: ApprovalsQueueFilters,
 	machines: readonly ApprovalMachineOption[],
 ): Readonly<Record<ApprovalTypeFilter, number>> {
-	const counts = { 'all-types': 0, agent: 0, sessions: 0, machines: 0 };
+	const counts = { 'all-types': 0, portal: 0, agent: 0, sessions: 0, machines: 0 };
 	for (const item of items) {
 		if (!matchesApprovalWorkbenchFilters(item, { ...filters, type: 'all-types' }, machines))
 			continue;
@@ -489,6 +518,7 @@ const composerKinds = {
 	providerToolRequest: 'provider-approval',
 	unknownApproval: 'external',
 	providerQuestion: 'provider-question',
+	portalToolApproval: 'portal-tool-approval',
 	external: 'external',
 } satisfies Record<ApprovalWorkbenchItem['kind'], ComposerApprovalSummaryItem['kind']>;
 
@@ -501,6 +531,7 @@ export function composerApprovalSummaryItems(
 	for (const item of items) {
 		if (item.status !== 'waiting') continue;
 		const subtitle = [
+			item.kind === 'portalToolApproval' ? item.requester : null,
 			item.harness,
 			item.machineLabel,
 			item.workspaces.map((workspace) => workspace.name).join(', '),

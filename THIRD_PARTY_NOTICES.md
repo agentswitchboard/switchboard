@@ -170,10 +170,11 @@ The JSON in the following directories consists of consumer copies of codex-route
 - `packages/sign-in-core/contract-fixtures/central-provisioning/`: `ProvisionOrganization*` from codex-router `13e69413bab1cf61378ece1a137cb9b2644be9b6`.
 - `packages/sign-in-core/contract-fixtures/central-authorization-revisions/`: `AuthorizationRevision*` from codex-router `c74b7792dc70f96d981e73c4018c5c2781bd1524`.
 - `packages/sign-in-core/contract-fixtures/central-approval-person/approval-person-reply-vectors.json` comes from `crates/collaboration-central-core/contracts/approval-person-reply-vectors.json` at codex-router `4d32bdcf7b89` (`v0.1.227`).
+- `packages/sign-in-core/contract-fixtures/recorded-tool-requests/agent-permission-asks.json` holds permission asks the owner recorded, for the translation at codex-router `f59a02fa5031b4be0bef975d0bd3228349b31886`.
 
 The generated TypeScript wire files also come from codex-router. Each adjacent provenance module records the source path, commit and checksum.
 
-- `packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts` comes from `crates/central-link-protocol/contracts/central-person-link.ts` at `0ede6ec00c9365f77c017c6b2a3785e7f0d8b0d1` (`central-person-link-provenance.ts`).
+- `packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts` comes from `crates/central-link-protocol/contracts/central-person-link.ts` at `f59a02fa5031b4be0bef975d0bd3228349b31886` (`central-person-link-provenance.ts`).
 - `packages/sign-in-core/src/central-link/generated/central-sign-in.gen.ts` comes from `crates/collaboration-central-core/contracts/central-sign-in.ts` at `98afd41744d3dc6435872b49f6c827d4a9815cf0` (`central-sign-in-provenance.ts`).
 
 ## Drizzle declaration diagnostics
