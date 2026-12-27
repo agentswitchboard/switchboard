@@ -103,7 +103,10 @@ const layoutFrame = z.object({
 	following: paintedControl.nullable(),
 	hit: z.boolean(),
 });
-async function installLayoutFrameProbe(proof: NavigationBrowser['proof']): Promise<void> {
+async function installLayoutFrameProbe(
+	proof: NavigationBrowser['proof'],
+	operation: string,
+): Promise<void> {
 	await proof.evaluate(
 		`(()=>{
 		const frames=[];
@@ -136,11 +139,14 @@ async function installLayoutFrameProbe(proof: NavigationBrowser['proof']): Promi
 		return true;
 	})()`,
 		z.literal(true),
+		undefined,
+		operation,
 	);
 }
 
 export async function observePasskeyLayout(browser: NavigationBrowser): Promise<void> {
 	const { proof, harness } = browser;
+	proof.recordAwait('N8 add virtual authenticator');
 	await proof.addVirtualAuthenticator();
 	const add = proof.page.getByRole('button', { name: 'Add passkey', exact: true });
 	const following = proof.page.getByRole('button', { name: 'Regenerate codes', exact: true });
@@ -154,7 +160,11 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 
 	await runNavigationSteps([0, 1, 4], async (count): Promise<void> => {
 		await runNavigationSteps([400, 1280], async (width): Promise<void> => {
+			// Named in the failure evidence, so a wait that never ends says which one it is.
+			const phase = (name: string): string => `N8 count=${count} width=${width}: ${name}`;
+			proof.recordAwait(phase('resize viewport'));
 			await proof.page.setViewportSize({ width, height: 844 });
+			proof.recordAwait(phase('hold list reply'));
 			const list = await holdCommittedDocumentReply(proof, {
 				urlPattern: '*/api/auth/passkey/list-user-passkeys*',
 				matches: passkeyList,
@@ -164,11 +174,14 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 				// The visit ends on the Me island's own requests, so no request is still open on close.
 				() =>
 					awaitMePageRequestsAfter(browser, async (): Promise<void> => {
+						proof.recordAwait(phase('goto /me'));
 						const navigation = await proof.page.goto(`${harness.issuer}/me`, {
 							waitUntil: 'commit',
 						});
 						expect(navigation?.status()).toBe(200);
+						proof.recordAwait(phase('held list.status'));
 						expect(await list.status).toBe(200);
+						proof.recordAwait(phase('mount persistent controls and skeleton'));
 						await add.waitFor();
 						await following.waitFor();
 						await proof.page
@@ -176,14 +189,21 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 							.locator('[data-slot="skeleton"]')
 							.first()
 							.waitFor();
+						proof.recordAwait(phase('measure mounted positions'));
 						expect(await add.isEnabled()).toBe(true);
 						const mountedPositions = await positions();
-						await installLayoutFrameProbe(proof);
-						await proof.evaluate("window.navigationLayoutFrames.next('list')", z.literal(true));
+						await installLayoutFrameProbe(proof, phase('install layout frame probe'));
+						await proof.evaluate(
+							"window.navigationLayoutFrames.next('list')",
+							z.literal(true),
+							undefined,
+							phase('layout probe next(list)'),
+						);
 						list.release();
 						const rows = proof.page
 							.getByRole('region', { name: 'Passkey list' })
 							.getByRole('listitem');
+						proof.recordAwait(phase('wait for passkey list rows'));
 						if (count === 0)
 							await proof.page.getByText('No passkeys yet.', { exact: true }).waitFor();
 						else await rows.nth(count - 1).waitFor({ state: 'attached' });
@@ -191,6 +211,8 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 						const frames = await proof.evaluate(
 							'window.navigationLayoutFrames.finish()',
 							z.array(layoutFrame),
+							undefined,
+							phase('layout probe finish'),
 						);
 						expect(frames.length).toBeGreaterThan(0);
 						expect(
@@ -201,6 +223,7 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 							`${JSON.stringify({ event: 'navigation-layout-frames', width, count, frames: frames.length })}\n`,
 						);
 						if (count > 1) {
+							proof.recordAwait(phase('focus and scroll check'));
 							const viewport = proof.page.getByRole('region', { name: 'Passkey list' });
 							await rows.last().getByRole('button', { name: 'Rename' }).focus();
 							expect(
@@ -213,8 +236,12 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 								await viewport.evaluate((region) => region.scrollHeight >= region.clientHeight),
 							).toBe(true);
 						}
+						proof.recordAwait(phase('Me page requests at rest'));
 					}).then(() => undefined),
-				() => list.close(),
+				(): Promise<void> => {
+					proof.recordAwait(phase('close list hold'));
+					return list.close();
+				},
 			);
 		});
 		if (count === 0) {
@@ -222,6 +249,7 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 				add.click(),
 			);
 			expect(registration.response.status).toBe(200);
+			proof.recordAwait('N8 count=0: registered passkey row');
 			await proof.page
 				.getByRole('region', { name: 'Passkey list' })
 				.getByRole('listitem')
@@ -231,6 +259,7 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 		if (count === 1) {
 			// Arrange a populated store without reusing the native authenticator
 			// for another credential that the provider has already excluded.
+			proof.recordAwait('N8 count=1: store more passkeys');
 			const registered = (
 				await harness.database.select().from(passkey).where(eq(passkey.userId, browser.ownerId))
 			)[0];
@@ -248,6 +277,7 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 			);
 		}
 	});
+	proof.recordAwait('N8 cancelled hold proof');
 	await observeCancelledHoldProof(browser);
 }
 
