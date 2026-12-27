@@ -82,7 +82,7 @@ Before judging any diff, every reviewer (Claude, OpenAI, Gemini or human) must l
 ## Hotfixes
 
 - **Classify severity first:** Distinguish active production emergencies (**P0**) and urgent broken-path regressions (**P1**) from ordinary feature work.
-- **Prioritize immediately for remediation:** Move a P0/P1 hotfix to the front of competing work for fast remediation without stopping unrelated work.
+- **Prioritize immediately for remediation:** Start a P0/P1 hotfix at once, ahead of other work.
 - **Ground truth before edits:** Inspect live runtime state, logs, and the owning code path, and capture a minimal reproduction of the failing behavior before changing code.
 - **Surgical scope with real proof:** Keep the change bounded to the root cause without greenfield ceremony or unrelated cleanup. Preserve independent review ([REVIEW.md](REVIEW.md)) and real-path verification of the failing reproduction ([VERIFICATION.md](VERIFICATION.md), [verify-auth](.agents/skills/verify-auth/SKILL.md)).
 - **Deploy immediately once verified:** Deploy the hotfix immediately as soon as it is verified to work and solve the issue, following [RELEASE.md](RELEASE.md) for cross-repo wire parity, staging Chromium proof, and ordered production cutover, and verify the reproduction passes on the deployed runtime before closing.
