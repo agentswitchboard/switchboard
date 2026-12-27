@@ -203,6 +203,7 @@ const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
 	[listThreadPosts]: threadPostsQueryOptions,
 	[workspaceJoinRequest]: readFactory(workspaceJoinRequest),
 	[workspaceMembership]: readFactory(workspaceMembership),
+	[mcpPerson]: readFactory(mcpPerson),
 };
 const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
 	[organizationTicketSigningKeys]: writeFactory(organizationTicketSigningKeys),
@@ -215,6 +216,7 @@ const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
 	[sendPersonDirectNudge]: writeFactory(sendPersonDirectNudge),
 	[workspaceJoinRequest]: writeFactory(workspaceJoinRequest),
 	[workspaceMembership]: writeFactory(workspaceMembership),
+	[mcpPerson]: writeFactory(mcpPerson),
 };
 
 function invalidationTargetsForMutation(
@@ -309,10 +311,11 @@ export function retainedWriteKey(
 		case lookupOrganizationWorkspace:
 		case readOrganizationChangeRecords:
 		case readPersonApproval:
-		// No page sends `mcpPerson` yet. Its first caller decides how a repeated write is recognized.
-		// falls through
-		case mcpPerson:
 			return undefined;
+		case mcpPerson:
+			return 'operation' in body && body.operation === 'decideMcpToolApproval'
+				? call + ':' + body.operation + ':' + body.approvalId
+				: undefined;
 		default:
 			return call satisfies never;
 	}

@@ -265,6 +265,136 @@
 	}
 }
 
+/* The short `Portal` label, as large as a Badge and in the Portal's own teal. */
+@utility portal-badge {
+	@apply inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-portal-border bg-portal-tint px-2 py-0.5 text-xs font-medium whitespace-nowrap text-portal-text;
+}
+
+/*
+ * A 4px teal bar flush with the top edge of a Portal approval's card. The box is as tall as the
+ * card's corner, so that its own corners follow the card's.
+ */
+@utility portal-card-bar {
+	position: absolute;
+	inset: 0 0 auto;
+	height: var(--radius-lg);
+	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+	background: linear-gradient(var(--sb-portal-accent) 4px, transparent 4px);
+	pointer-events: none;
+}
+
+/*
+ * The three steps of a Portal call. In a phone's card they stand on one vertical line: a marker
+ * column of fixed width beside the text. Where the card has room they are three equal columns with
+ * arrows between them. The card's own width decides, since the Workbench reader is a phone's width
+ * in a 640px window too.
+ */
+@utility portal-steps {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	@container (min-width: 440px) {
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+		column-gap: 0.5rem;
+		align-items: stretch;
+	}
+}
+
+@utility portal-step {
+	display: grid;
+	grid-template-columns: 12px minmax(0, 1fr);
+	column-gap: 0.625rem;
+	@container (min-width: 440px) {
+		display: block;
+	}
+}
+
+/* A step's text. Side by side each step is a box; on the vertical line it is only text. */
+@utility portal-step-box {
+	min-width: 0;
+	[data-portal-step]:not([data-portal-step='tool']) > & {
+		padding-bottom: 0.625rem;
+	}
+	@container (min-width: 440px) {
+		height: 100%;
+		border: 1px solid var(--sb-border-default);
+		border-radius: var(--radius-md);
+		background: var(--sb-bg-surface);
+		padding: 0.5rem 0.625rem;
+		[data-portal-personal='true'] > & {
+			border-color: var(--sb-warning-border);
+			background: var(--sb-warning-tint);
+		}
+		[data-portal-step='tool'] > & {
+			border-color: var(--sb-portal-border);
+			background: var(--sb-portal-tint);
+		}
+	}
+}
+
+@utility portal-step-arrow {
+	display: none;
+	@container (min-width: 440px) {
+		display: flex;
+		align-items: center;
+	}
+}
+
+/* One line in the vertical form, two in the horizontal one. */
+@utility portal-step-text {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 0.5rem;
+	min-width: 0;
+	@container (min-width: 440px) {
+		flex-direction: column;
+		flex-wrap: nowrap;
+	}
+}
+
+/* The marker column: a dot at the height of the step's heading, and the line to the next dot. */
+@utility portal-step-marker {
+	position: relative;
+	&::before {
+		content: '';
+		position: absolute;
+		left: 5px;
+		top: 0;
+		bottom: 0;
+		width: 2px;
+		background: var(--sb-portal-border);
+	}
+	[data-portal-step='caller'] > &::before {
+		top: 8px;
+	}
+	[data-portal-step='tool'] > &::before {
+		bottom: auto;
+		height: 8px;
+	}
+	&::after {
+		content: '';
+		position: absolute;
+		left: 1px;
+		top: 3px;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		border: 2px solid var(--sb-text-faint);
+		background: var(--sb-bg-elevated);
+	}
+	[data-portal-step='account'][data-portal-personal='true'] > &::after {
+		border-color: var(--sb-warning);
+		background: var(--sb-warning);
+	}
+	[data-portal-step='tool'] > &::after {
+		border-color: var(--sb-portal-accent);
+		background: var(--sb-portal-accent);
+	}
+	@container (min-width: 440px) {
+		display: none;
+	}
+}
+
 @theme inline {
 	--font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
 	--font-heading: var(--font-sans);
@@ -330,6 +460,16 @@
 	--color-composer: var(--sb-mauve);
 	--color-composer-tint: var(--sb-mauve-tint);
 	--color-composer-border: var(--sb-mauve-border);
+
+	/*
+	 * Teal marks Switchboard Tool Portal approvals. It says what a request is, never how it stands:
+	 * status keeps the six semantic tones.
+	 */
+	--color-portal-accent: var(--sb-portal-accent);
+	--color-portal-text: var(--sb-portal-text);
+	--color-portal-tint: var(--sb-portal-tint);
+	--color-portal-border: var(--sb-portal-border);
+	--color-portal-rail-border: var(--sb-portal-rail-border);
 
 	--color-wb-backdrop: var(--sb-wb-backdrop);
 	--color-wb-list: var(--sb-wb-list);
@@ -475,6 +615,12 @@
 	--sb-mauve: #cba6f7;
 	--sb-mauve-tint: rgba(203, 166, 247, 0.13);
 	--sb-mauve-border: rgba(203, 166, 247, 0.28);
+
+	--sb-portal-accent: #2dd4bf;
+	--sb-portal-text: #5eead4;
+	--sb-portal-tint: rgba(45, 212, 191, 0.14);
+	--sb-portal-border: rgba(45, 212, 191, 0.45);
+	--sb-portal-rail-border: rgba(45, 212, 191, 0.28);
 
 	--sb-brand-google-red: #f44336;
 	--sb-brand-google-yellow: #ffc107;

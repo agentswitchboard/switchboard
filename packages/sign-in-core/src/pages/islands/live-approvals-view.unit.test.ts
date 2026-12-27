@@ -458,6 +458,7 @@ it('says the person may not decide approvals and still shows their machine login
 	const central = standInCentral({
 		views: [waitingAllowDecline],
 		list: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
+		portal: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
 	});
 	const waitingCounts: number[] = [];
 
@@ -691,9 +692,12 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 	await setFilter('all', 'all, agent');
 	await setFilter('all-types', 'all');
 	await setFilter('waiting', 'waiting');
-	// The Portal type arrives with its card; until then the word changes nothing.
+	await setFilter('portal', 'waiting, portal');
+	expect(document.querySelectorAll('[data-approval-row]')).toHaveLength(0);
+	await setFilter('all-types', 'waiting');
+	// A word that names no filter changes nothing.
 	await React.act(async () =>
-		read()?.onViewAction?.({ kind: 'set-filter', filterId: 'approvals', value: 'portal' }),
+		read()?.onViewAction?.({ kind: 'set-filter', filterId: 'approvals', value: 'tool-portal' }),
 	);
 	expect(read()?.listFilter?.label).toBe('waiting');
 	expect(card(endedAllowDeclineId)).toBeNull();
@@ -851,15 +855,20 @@ it('publishes waiting workspaces across filters and keeps device links and summa
 	expect(read()?.selection?.itemId).toBe(admissionApproval.approvalId);
 });
 it.each([
-	{ canList: false, canListSessions: true, expected: 'partial' },
-	{ canList: true, canListSessions: false, expected: 'partial' },
-	{ canList: false, canListSessions: false, expected: 'unavailable' },
+	{ canList: false, canListSessions: true, canListPortal: false, expected: 'partial' },
+	{ canList: true, canListSessions: false, canListPortal: false, expected: 'partial' },
+	{ canList: true, canListSessions: true, canListPortal: false, expected: 'partial' },
+	{ canList: false, canListSessions: false, canListPortal: true, expected: 'partial' },
+	{ canList: true, canListSessions: true, canListPortal: true, expected: 'loaded' },
+	{ canList: false, canListSessions: false, canListPortal: false, expected: 'unavailable' },
 ])(
-	'reports $expected with Central=$canList and sessions=$canListSessions',
-	async ({ canList, canListSessions, expected }) => {
+	'reports $expected with Central=$canList, sessions=$canListSessions and Portal=$canListPortal',
+	async ({ canList, canListSessions, canListPortal, expected }) => {
 		const central = standInCentral({
 			views: [waitingAllowDecline],
 			list: () => (canList ? undefined : { kind: 'refuse', reason: { kind: 'notPermitted' } }),
+			portal: () =>
+				canListPortal ? undefined : { kind: 'refuse', reason: { kind: 'centralFault' } },
 			sessionApproval: () =>
 				canListSessions
 					? { kind: 'answer', body: { result: 'page', approvals: [admissionApproval], next: null } }

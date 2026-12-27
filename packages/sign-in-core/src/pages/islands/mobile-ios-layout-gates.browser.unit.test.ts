@@ -641,10 +641,12 @@ it.each([360, 393])(
 		if (!filters || !types) throw new Error('Missing filter rows');
 		expect(types.getBoundingClientRect().top - filters.getBoundingClientRect().bottom).toBe(14);
 		const controls = bar.querySelectorAll('button');
-		expect(controls).toHaveLength(7);
+		expect(controls).toHaveLength(8);
 		for (const control of controls) checkPhoneTarget(control);
 		for (const row of [filters, types]) expect(row.scrollWidth).toBe(row.clientWidth);
-		expect(bar.getBoundingClientRect().height).toBe(74);
+		// Five pills with these counts fit one line from 390px. On 360px they take a second one, whose
+		// tap areas `checkPhoneTarget` has just found apart from the first.
+		expect(bar.getBoundingClientRect().height).toBe(width === 360 ? 119.5 : 74);
 		expectPageFits();
 	},
 );

@@ -85,9 +85,11 @@ export function ProviderToolRequestCard(props: ProviderToolRequestCardProps): Re
 				{...props}
 				waiting={toolKindPresentation[offer.kind]}
 				summary={
-					isBlankLiteralText(offer.title)
-						? visibleLiteralText(offer.tool ?? 'Tool request')
-						: visibleLiteralText(offer.title)
+					!isBlankLiteralText(offer.title)
+						? visibleLiteralText(offer.title)
+						: offer.tool !== null && !isBlankLiteralText(offer.tool)
+							? visibleLiteralText(offer.tool)
+							: 'Tool request'
 				}
 				collapsePhase={confirmation.collapsePhase}
 				chosenOption={offer.options.find((option) => option.id === request.chosenOptionId)}

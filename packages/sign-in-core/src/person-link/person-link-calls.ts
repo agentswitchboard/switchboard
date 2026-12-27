@@ -55,8 +55,6 @@ export {
 	type WireToolRequestOffer,
 } from '#sign-in-core/person-link/person-approval-wire';
 export {
-	callerWorkspaceMembershipSchema,
-	type CallerWorkspaceMembership,
 	workspaceGovernanceCalls,
 	workspaceJoinRequestOpSchema,
 	workspaceJoinRequestReplySchema,
@@ -111,6 +109,8 @@ export {
  */
 
 export {
+	callerWorkspaceMembershipSchema,
+	type CallerWorkspaceMembership,
 	organizationWorkspaceSchema,
 	organizationWorkspaceListEntrySchema,
 	type OrganizationWorkspace,

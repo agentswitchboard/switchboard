@@ -17,6 +17,7 @@ import {
 	KeyRoundIcon,
 	LaptopIcon,
 	MessageSquareIcon,
+	PlugIcon,
 	TerminalIcon,
 	LayersIcon,
 	ShieldAlertIcon,
@@ -46,6 +47,7 @@ const approvalPresentation = {
 	'session-join': { icon: TerminalIcon, label: 'CLI session' },
 	'provider-approval': { icon: ShieldCheckIcon, label: 'Tool approval' },
 	'provider-question': { icon: MessageSquareIcon, label: 'Question' },
+	'portal-tool-approval': { icon: PlugIcon, label: 'Portal' },
 	external: { icon: ShieldCheckIcon, label: 'External' },
 };
 export type ComposerApprovalSummaryKind = keyof typeof approvalPresentation;

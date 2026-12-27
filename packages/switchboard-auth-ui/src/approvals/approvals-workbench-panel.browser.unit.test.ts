@@ -12,6 +12,8 @@ import {
 	ApprovalsWorkbenchPanel,
 	type ApprovalsWorkbenchPanelProps,
 } from './approvals-workbench-panel';
+import type { PortalArgumentsState } from './portal-approval-schema';
+import { personalPortalRecord, sharedPortalRecord } from './portal-approval-test-fixtures';
 
 let root: Root | undefined;
 function approval(
@@ -45,6 +47,7 @@ function mount(
 			| 'pendingLogins'
 			| 'machineLabels'
 			| 'sessionActions'
+			| 'portalApprovals'
 			| 'waitingCountIncomplete'
 			| 'historyCountIncomplete'
 			| 'deviceHref'
@@ -286,7 +289,7 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 		await expect.poll(shown).toHaveLength(9);
 	}
 	await checkFilter('Machine', 'Laptop', 1);
-	await checkFilter('Space', 'Research', 7);
+	await checkFilter('Workspace', 'Research', 7);
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(9);
 	await userEvent.click(page.elementLocator(element('[data-approval-row="A+B"]')));
 	const stack = element('[data-approvals-stack]');
@@ -317,14 +320,14 @@ it('counts the waiting login it shows when only a decided request identifies its
 	await expect.poll(shown).toEqual(['A+B']);
 	expect(
 		Array.from(document.querySelectorAll('[data-approval-type]'), (pill) => pill.textContent),
-	).toEqual(['All1', 'Agent0', 'Sessions0', 'Machines1']);
+	).toEqual(['All1', 'Portal0', 'Agent0', 'Sessions0', 'Machines1']);
 });
 
 it('shows N+ on Status and every type pill while more approvals are available', async () => {
 	mount(undefined, true, undefined, { waitingCountIncomplete: true, historyCountIncomplete: true });
 	await page.viewport(390, 844);
 	expect(shownStatus()).toBe('Status: Waiting 9+');
-	expect(typePills()).toEqual(['All 9+', 'Agent 8+', 'Sessions', 'Machines 1+']);
+	expect(typePills()).toEqual(['All 9+', 'Portal', 'Agent 8+', 'Sessions', 'Machines 1+']);
 	expect(await statusOptions()).toEqual(['Waiting (9+)', 'Decided (1+)', 'All (10+)']);
 	checkFilterRowsFit();
 });
@@ -333,7 +336,9 @@ it('keeps the decided count when only the waiting count is incomplete', async ()
 	mount(undefined, true, undefined, { waitingCountIncomplete: true });
 	expect(await statusOptions()).toEqual(['Waiting (9+)', 'Decided (1)', 'All (10+)']);
 	await chooseStatus('Decided');
-	await expect.poll(typePills).toEqual(['All 1', 'Agent 1', 'Sessions 0', 'Machines 0']);
+	await expect
+		.poll(typePills)
+		.toEqual(['All 1', 'Portal 0', 'Agent 1', 'Sessions 0', 'Machines 0']);
 });
 
 it('routes machine review to the supplied device page with its query intact', (): void => {
@@ -604,7 +609,7 @@ it.each([
 			expect(context.querySelector(`[title="${machineLabel}"]`)?.textContent).toBe('…000000a1');
 		}
 		async function checkTechnicalDetails(id: string): Promise<void> {
-			const card = element(`[data-sb-approval-card="${id}"]`);
+			const card = await vi.waitFor(() => element(`[data-sb-approval-card="${id}"]`));
 			expect(card.innerText).not.toMatch(/…000000a1|…000000b2|019a3dce/u);
 			expect(card.querySelector('details')?.open).toBe(false);
 			await userEvent.click(page.elementLocator(card).getByText('Technical details'));
@@ -686,7 +691,7 @@ it.each([
 		});
 		await document.fonts.ready;
 		expect(shownStatus()).toBe('Status: Waiting 13+');
-		expect(typePills()).toEqual(['All 13+', 'Agent 12+', 'Sessions', 'Machines 1+']);
+		expect(typePills()).toEqual(['All 13+', 'Portal', 'Agent 12+', 'Sessions', 'Machines 1+']);
 		checkFilterRowsFit();
 		for (const control of element('[data-approvals-filter-bar]').querySelectorAll('button')) {
 			const rect = control.getBoundingClientRect();
@@ -703,13 +708,13 @@ it.each([
 		}
 
 		// Long names shorten inside their chips instead of pushing the row wider.
-		await userEvent.click(page.getByRole('button', { name: 'Space', exact: true }));
+		await userEvent.click(page.getByRole('button', { name: 'Workspace', exact: true }));
 		await userEvent.click(page.getByRole('menuitemradio', { name: 'Research', exact: true }));
 		await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
 		await userEvent.click(page.getByRole('menuitemradio', { name: 'Lab Mac', exact: true }));
 		checkFilterRowsFit();
 		expect(page.getByRole('button', { name: 'Clear Status filter' }).elements()).toHaveLength(0);
-		await userEvent.click(page.getByRole('button', { name: 'Clear Space filter' }));
+		await userEvent.click(page.getByRole('button', { name: 'Clear Workspace filter' }));
 		await userEvent.click(page.getByRole('button', { name: 'Clear Machine filter' }));
 		await expect.poll(shown).toHaveLength(13);
 	},
@@ -789,5 +794,66 @@ it.each(['desktop', 'phone'])(
 			await expect.element(control).toHaveAttribute('aria-busy', 'true');
 			expect(control.element().querySelector('svg.animate-spin')).not.toBeNull();
 		}
+	},
+);
+
+it.each([
+	['phone', 390, 844],
+	['desktop', 1440, 900],
+])(
+	'shows Portal calls apart in the queue on a %s, and opens their card',
+	async (_name, width, height) => {
+		await page.viewport(width, height);
+		const onDecide = vi.fn();
+		const complete: PortalArgumentsState = { kind: 'complete', rawJson: '{"a":1}', totalBytes: 7 };
+		const longCall = {
+			...sharedPortalRecord,
+			requestId: 'portal-long',
+			caller: { label: 'Agent …94c1', detail: 'Build host with a very long machine label' },
+			machineLabel: 'Build host with a very long machine label',
+			toolName: `create_${'very_long_'.repeat(11)}`,
+		};
+		mount(undefined, true, undefined, {
+			requests: [approval('first', 'Publish report')],
+			pendingLogins: [],
+			portalApprovals: {
+				requests: [personalPortalRecord, sharedPortalRecord, longCall],
+				busyRequestIds: new Set(),
+				ArgumentsReader: ({ children }) => children(complete, vi.fn()),
+				onDecide,
+			},
+		});
+		expect(typePills()).toEqual(['All 4', 'Portal 3', 'Agent 1', 'Sessions 0', 'Machines 0']);
+		checkFilterRowsFit();
+		const row = element('[data-approval-row="portal-personal"]');
+		expect(row.querySelector('[data-sb-portal-flow]')?.getAttribute('title')).toBe(
+			'Workspace bot → gmail_personal / send_draft',
+		);
+		expect(row.textContent).toContain('Portal');
+		expect(row.textContent).toContain('Only you');
+		expect(row.textContent).toContain('14m left');
+		expect(row.textContent).toContain('ops');
+		expect(getComputedStyle(row).borderLeftColor).toBe('rgb(45, 212, 191)');
+		const shared = element('[data-approval-row="portal-shared"]');
+		expect(shared.textContent).toContain('Studio Mac');
+		expect(shared.textContent).not.toContain('Only you');
+		expect(getComputedStyle(element('[data-approval-row="first"]')).borderLeftColor).not.toBe(
+			'rgb(45, 212, 191)',
+		);
+		for (const item of document.querySelectorAll('[data-approval-row]'))
+			expect(item.scrollWidth).toBeLessThanOrEqual(item.clientWidth);
+		// The line shortens the call, never the arrow between caller and call.
+		const flow = element('[data-approval-row="portal-long"] [data-sb-portal-flow]');
+		expect(flow.getBoundingClientRect().height).toBeLessThan(30);
+
+		await userEvent.click(page.elementLocator(element('[data-approval-type="portal"]')));
+		await expect.poll(shown).toHaveLength(3);
+		await userEvent.click(page.elementLocator(row));
+		const card = page.elementLocator(
+			await vi.waitFor(() => element('[data-sb-approval-card="portal-personal"]')),
+		);
+		await userEvent.click(card.getByRole('button', { name: 'Approve once' }));
+		expect(onDecide.mock.calls).toEqual([['portal-personal', 'approve']]);
+		checkWidth();
 	},
 );

@@ -13,6 +13,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type ComponentType,
 	type ReactElement,
 	type ReactNode,
 } from 'react';
@@ -35,6 +36,11 @@ import {
 import { ApprovalKindPill, ApprovalsWorkbenchQueuePane } from './approvals-workbench-queue-pane';
 import type { PendingMachineLoginRow } from './device-approval-cards';
 import type { M2ApprovalsInboxViewProps, M2ApprovalsStatusFilter } from './m2-approvals-inbox-view';
+import type {
+	PortalApprovalCardRecord,
+	PortalApprovalDecision,
+	PortalArgumentsState,
+} from './portal-approval-schema';
 import type { SessionJoinApprovalCardProps } from './session-join-approval-card';
 import { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
@@ -51,6 +57,12 @@ export interface ApprovalWorkbenchLocation {
 		readonly type?: ApprovalTypeFilter;
 	}) => void;
 }
+
+/** Reads one Portal approval's arguments while its card shows, and hands their state to the card. */
+export type PortalArgumentsReader = ComponentType<{
+	readonly requestId: string;
+	readonly children: (state: PortalArgumentsState, onRetry: () => void) => ReactElement;
+}>;
 
 export interface ApprovalsWorkbenchPanelProps
 	extends
@@ -85,6 +97,12 @@ export interface ApprovalsWorkbenchPanelProps
 	readonly sessionJoins?: Pick<SessionJoinApprovalCardProps, 'onApprove' | 'onDecline'> & {
 		readonly requests: readonly SessionJoinApprovalCardProps['request'][];
 	};
+	readonly portalApprovals?: {
+		readonly requests: readonly PortalApprovalCardRecord[];
+		readonly busyRequestIds: ReadonlySet<string>;
+		readonly ArgumentsReader: PortalArgumentsReader;
+		readonly onDecide: (requestId: string, decision: PortalApprovalDecision) => void;
+	};
 	readonly viewMode?: ApprovalsViewMode;
 	readonly deadlineMsByRequestId?: ReadonlyMap<string, number>;
 	readonly nowMs?: number;
@@ -113,6 +131,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 		machineLabels,
 		sessionActions,
 		sessionJoins,
+		portalApprovals,
 		pendingLogins,
 		externalRequests,
 		focusedRequestId,
@@ -143,6 +162,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 				pendingLogins,
 				sessionActions: sessionActions?.requests ?? [],
 				sessionJoins: sessionJoins?.requests ?? [],
+				portalApprovals: portalApprovals?.requests ?? [],
 				externalRequests: externalRequests ?? [],
 				...(focusedRequestId === undefined ? {} : { focusedRequestId }),
 				...(deadlineMsByRequestId === undefined ? {} : { deadlineMsByRequestId }),
@@ -154,6 +174,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			pendingLogins,
 			sessionActions?.requests,
 			sessionJoins?.requests,
+			portalApprovals?.requests,
 			externalRequests,
 			focusedRequestId,
 			deadlineMsByRequestId,

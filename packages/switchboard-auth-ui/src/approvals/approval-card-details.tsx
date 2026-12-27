@@ -19,34 +19,8 @@ import {
 	type ReactNode,
 } from 'react';
 
-import type { ApprovalRequestRecord } from './approval-schema';
-import {
-	type StatusPresentation,
-	requestPresentation,
-	APPROVAL_REQUEST_STATUS_PRESENTATION,
-	SESSION_ACTION_STATUS_PRESENTATION,
-	SESSION_JOIN_STATUS_PRESENTATION,
-} from './approval-status-presentation';
-import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
-import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
+import type { OutcomeLabel, StatusPresentation } from './approval-status-presentation';
 import type { ApprovalCollapsePhase } from './use-approval-confirmation';
-type ApprovalRecord =
-	| ApprovalRequestRecord
-	| SessionActionApprovalCardRecord
-	| SessionJoinApprovalRecord
-	| { readonly status: 'waiting' | 'approved' | 'denied' };
-export type OutcomeLabel =
-	| ReturnType<typeof requestPresentation>['label']
-	| (typeof SESSION_ACTION_STATUS_PRESENTATION)[SessionActionApprovalCardRecord['status']]['label'];
-
-export function approvalOutcomeLabel(request: ApprovalRecord): OutcomeLabel {
-	if ('kind' in request && request.kind !== 'sessionAction')
-		return requestPresentation(request).label;
-	if (request.status === 'denied') return APPROVAL_REQUEST_STATUS_PRESENTATION.denied.label;
-	if (request.status === 'cancelled' || request.status === 'decided')
-		return SESSION_JOIN_STATUS_PRESENTATION[request.status].label;
-	return SESSION_ACTION_STATUS_PRESENTATION[request.status].label;
-}
 
 export interface ApprovalDetailsInteraction {
 	readonly surface?: 'card' | 'pane' | undefined;

@@ -313,6 +313,16 @@ describe('a whole tool request', () => {
 		expect(places(card, 'tool-text')).toEqual([' \n']);
 	});
 
+	it.each([
+		[{ title: 'Edit a file', tool: 'write' }, 'Edit a file'],
+		[{ title: ' ', tool: 'write' }, 'write'],
+		[{ title: ' ', tool: '   ' }, 'Tool request'],
+		[{ title: '', tool: null }, 'Tool request'],
+	])('names an ended request in its receipt, never as empty space: %o', (offer, words) => {
+		const card = renderCard({ ...toolRequest(offer), status: 'timedOut' });
+		expect(card.querySelector('button[aria-expanded] [title]')?.textContent).toBe(words);
+	});
+
 	it('names an empty member and never loses one', () => {
 		const card = renderCard(
 			toolRequest({ input: { kind: 'reported', json: '{"":"","command":"ls"}' } }),

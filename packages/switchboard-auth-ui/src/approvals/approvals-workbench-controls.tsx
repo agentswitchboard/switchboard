@@ -37,6 +37,8 @@ export function ApprovalsWorkbenchStatus(props: {
 
 export function LoadMoreSessionApprovals(props: {
 	readonly loading: boolean;
+	/** Defaults to session approvals. */
+	readonly label?: string;
 	readonly onLoad: () => void;
 }): ReactElement {
 	return (
@@ -49,7 +51,7 @@ export function LoadMoreSessionApprovals(props: {
 				onClick={props.onLoad}
 			>
 				{props.loading ? <Spinner /> : <ChevronDownIcon className="size-3.5" aria-hidden="true" />}
-				{props.loading ? 'Loading more…' : 'Load more session approvals'}
+				{props.loading ? 'Loading more…' : (props.label ?? 'Load more session approvals')}
 			</Button>
 		</div>
 	);

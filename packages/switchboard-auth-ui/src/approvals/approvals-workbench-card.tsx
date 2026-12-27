@@ -15,8 +15,13 @@ import { m2DecideCallRequestSchema, type M2DecideAnswer } from './approval-schem
 import type { ApprovalWorkbenchItem } from './approvals-workbench-model';
 import type { ApprovalsWorkbenchPanelProps } from './approvals-workbench-panel';
 import { buildDeviceCodeHref } from './device-code-href';
-import { SessionActionApprovalCard } from './session-action-approval-card';
 
+const SessionActionApprovalCard = lazyChunk(async () => ({
+	default: (await import('./session-action-approval-card')).SessionActionApprovalCard,
+}));
+const PortalApprovalCard = lazyChunk(async () => ({
+	default: (await import('./portal-approval-card')).PortalApprovalCard,
+}));
 const ProviderApprovalCard = lazyChunk(async () => ({
 	default: (await import('./approval-cards')).ProviderApprovalCard,
 }));
@@ -210,18 +215,45 @@ export function ApprovalsWorkbenchCard({
 		case 'sessionAction': {
 			const actions = inbox.sessionActions;
 			return actions === undefined ? null : (
-				<SessionActionApprovalCard
-					{...shared}
-					request={item.request}
-					busy={actions.busyRequestIds.has(requestId)}
-					onDecide={actions.onDecide}
-					{...(actions.stepUpMode === undefined ? {} : { stepUpMode: actions.stepUpMode })}
-					pendingDecision={
-						actions.pendingDecision?.requestId === requestId
-							? actions.pendingDecision.decision
-							: null
-					}
-				/>
+				<LazyCard
+					requestId={requestId}
+					onRetry={SessionActionApprovalCard.retry}
+					onReveal={onReveal}
+				>
+					<SessionActionApprovalCard
+						{...shared}
+						request={item.request}
+						busy={actions.busyRequestIds.has(requestId)}
+						onDecide={actions.onDecide}
+						{...(actions.stepUpMode === undefined ? {} : { stepUpMode: actions.stepUpMode })}
+						pendingDecision={
+							actions.pendingDecision?.requestId === requestId
+								? actions.pendingDecision.decision
+								: null
+						}
+					/>
+				</LazyCard>
+			);
+		}
+		case 'portalToolApproval': {
+			const portal = inbox.portalApprovals;
+			if (portal === undefined) return null;
+			return (
+				<portal.ArgumentsReader requestId={requestId}>
+					{(argumentsState, onRetryArguments) => (
+						<LazyCard requestId={requestId} onRetry={PortalApprovalCard.retry} onReveal={onReveal}>
+							<PortalApprovalCard
+								request={item.request}
+								argumentsState={argumentsState}
+								onRetryArguments={onRetryArguments}
+								busy={portal.busyRequestIds.has(requestId)}
+								collapseDelayMs={inbox.collapseDelayMs}
+								onSelectWorkspace={selectWorkspace}
+								onDecide={portal.onDecide}
+							/>
+						</LazyCard>
+					)}
+				</portal.ArgumentsReader>
 			);
 		}
 		case 'sessionJoin':

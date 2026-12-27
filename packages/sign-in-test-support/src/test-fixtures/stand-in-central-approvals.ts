@@ -11,13 +11,20 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import { z } from 'zod';
 
+import {
+	createStandInPortalApprovals,
+	type PortalApproval,
+	type StandInPortalApproval,
+} from './stand-in-central-portal-approvals';
+
 /**
  * A stand-in for central's public `/ws/web` route and its person approval calls, for
  * browser proofs of `/approvals`. It replaces real central's link admission and approval store: it
  * accepts any upgrade at `/v1/organizations/<id>/ws/web` that offers `switchboard.v1` and a bearer
  * entry, decodes the bearer's claims without checking them, and answers list, read and decide from
  * the views it was given; a list naming a `sessionId` keeps only that agent session's requests. The
- * session approval list and reads use supplied records. It proves only what the browser
+ * session approval list and reads use supplied records, and Portal approvals follow
+ * `stand-in-central-portal-approvals.ts`. It proves only what the browser
  * sent and what it did with each answer;
  * central's own admission, visibility and decision rules are proven against real central (B2e).
  */
@@ -56,6 +63,9 @@ export interface StandInCentralApprovals {
 	readonly violations: readonly string[];
 	/** The current view of one request, after any decision the stand-in saved. */
 	readonly view: (requestId: string) => WireApprovalRequestView | undefined;
+	/** The current Portal approval, after any decision the stand-in saved. */
+	readonly portalApproval: (approvalId: string) => PortalApproval | undefined;
+	readonly withdrawPortalApproval: (approvalId: string) => void;
 	readonly close: () => Promise<void>;
 }
 
@@ -207,6 +217,8 @@ type SessionActionApprovalRecord = Extract<
 export async function startStandInCentralApprovals(props: {
 	readonly sessionApprovals?: readonly SessionActionApprovalRecord[];
 	readonly views: readonly WireApprovalRequestView[];
+	/** Named from the signed-in person's ID, since a personal approval shows to its owner alone. */
+	readonly portalApprovals?: (personId: string) => readonly StandInPortalApproval[];
 	/** Requests exactly as a later Central might send them, listed after the views. */
 	readonly futureRequests?: readonly Readonly<Record<string, unknown>>[];
 	/** The `endedAt` each saved decision carries. */
@@ -225,6 +237,14 @@ export async function startStandInCentralApprovals(props: {
 	const violations: string[] = [];
 	const views = new Map(props.views.map((view) => [view.requestId, view]));
 	const open = new Set<Duplex>();
+	let portal: ReturnType<typeof createStandInPortalApprovals> | undefined;
+	function portalFor(personId: string): ReturnType<typeof createStandInPortalApprovals> {
+		portal ??= createStandInPortalApprovals({
+			approvals: props.portalApprovals?.(personId) ?? [],
+			now: props.endedAt,
+		});
+		return portal;
+	}
 
 	function decide(body: unknown, personId: string): ApprovalDecideReply {
 		const decision = personLinkCalls.decidePersonApproval.body.parse(body);
@@ -268,6 +288,8 @@ export async function startStandInCentralApprovals(props: {
 					? { result: 'refused', reason: { kind: 'approvalNotFound' } }
 					: { result: 'approval', approval };
 			}
+			case 'mcpPerson':
+				return portalFor(personId).answer(personLinkCalls.mcpPerson.body.parse(body), personId);
 			case 'listPersonApprovals': {
 				const listed = personLinkCalls.listPersonApprovals.body.parse(body);
 				const matching = [...views.values()]
@@ -448,6 +470,8 @@ export async function startStandInCentralApprovals(props: {
 		calls,
 		violations,
 		view: (requestId) => views.get(requestId),
+		portalApproval: (approvalId) => portal?.approval(approvalId),
+		withdrawPortalApproval: (approvalId) => portal?.withdraw(approvalId),
 		async close(): Promise<void> {
 			for (const socket of open) socket.destroy();
 			open.clear();

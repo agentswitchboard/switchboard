@@ -304,11 +304,13 @@ it('shows workspace names on the first cards and filters without a workspace loo
 	await renderLiveApprovals({ ports: central.ports });
 	expect(central.workspaceCalls).toHaveLength(0);
 	expect(workspaceDetail(elevateSessionApproval.approvalId)?.textContent).toBe('staging-ops');
-	await chooseFilter('Space', 'production-ops');
+	await chooseFilter('Workspace', 'production-ops');
 	expect(workspaceDetail(admissionApproval.approvalId)?.textContent).toBe('production-ops');
 	expect(card(createSessionApproval.approvalId)).not.toBeNull();
 	expect(card(elevateSessionApproval.approvalId)).toBeNull();
-	expect(document.querySelector('[data-filter="Space"]')?.textContent).toContain('production-ops');
+	expect(document.querySelector('[data-filter="Workspace"]')?.textContent).toContain(
+		'production-ops',
+	);
 });
 
 it('shows both session action kinds alongside existing approvals, with shared filters and waiting count', async () => {
@@ -332,7 +334,7 @@ it('shows both session action kinds alongside existing approvals, with shared fi
 		'Elevate running session to full access?',
 	);
 	expect(card(admissionApproval.approvalId)?.textContent).toContain('Expires in 8m');
-	await chooseFilter('Space', 'production-ops');
+	await chooseFilter('Workspace', 'production-ops');
 	expect(card(admissionApproval.approvalId)).not.toBeNull();
 	expect(card(createSessionApproval.approvalId)).not.toBeNull();
 	expect(card(elevateSessionApproval.approvalId)).toBeNull();

@@ -537,6 +537,27 @@ export const GOLDEN_REGRESSION_INTENTS: readonly GoldenEvalIntent[] = [
 			viewActions: [{ kind: 'set-filter', filterId: 'approvals', value: 'sessions' }],
 		},
 	},
+	{
+		id: 'show-34-filter-portal-approvals',
+		category: 'show',
+		description: 'Narrow Approvals to Switchboard Tool Portal calls.',
+		request: makeRequest(34, 'Only show the tool portal approvals', {
+			destination: 'approvals',
+			listFilter: { filterId: 'approvals', label: 'waiting' },
+		}),
+		expectedMode: 'show',
+		expectedViewActions: [{ kind: 'set-filter', filterId: 'approvals', value: 'portal' }],
+		allowEscalation: false,
+		referenceView: {
+			mode: 'show',
+			drawerSize: null,
+			reply: 'Showing Portal approvals.',
+			proposeCard: null,
+			fills: [],
+			sections: [],
+			viewActions: [{ kind: 'set-filter', filterId: 'approvals', value: 'portal' }],
+		},
+	},
 ];
 export const GOLDEN_EVAL_INTENTS: readonly GoldenEvalIntent[] = [
 	...GOLDEN_30_INTENTS,

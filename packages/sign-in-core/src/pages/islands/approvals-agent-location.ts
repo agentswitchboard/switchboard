@@ -23,12 +23,28 @@ export function agentItem(
 	};
 }
 
+/**
+ * The approval the person looks at. A Portal approval adds its account's alias and its tool, which
+ * are no secrets; its arguments are not even part of the item.
+ */
+export function agentSelection(
+	item: ApprovalWorkbenchItem,
+): PublishedAgentLocation['visibleItems'][number] {
+	const published = agentItem(item);
+	return item.kind === 'portalToolApproval' ? { ...published, title: item.question } : published;
+}
+
 /** Every loaded approval for `⌘K`. A machine login leads to its own page, by its device link. */
 export function approvalSearchItem(
 	item: ApprovalWorkbenchItem,
 	deviceHref: string,
 ): AgentLocalSearchItem {
-	const detail = [item.label, item.machineLabel, item.workspaces.map(({ name }) => name).join(', ')]
+	const detail = [
+		item.label,
+		item.kind === 'portalToolApproval' ? item.requester : null,
+		item.machineLabel,
+		item.workspaces.map(({ name }) => name).join(', '),
+	]
 		.filter(Boolean)
 		.join(' · ');
 	return {
@@ -56,6 +72,7 @@ export function agentFilterChange(value: string): ApprovalsFilterChange | undefi
 		case 'decided':
 			return { status: 'terminal' };
 		case 'all-types':
+		case 'portal':
 		case 'agent':
 		case 'sessions':
 		case 'machines':

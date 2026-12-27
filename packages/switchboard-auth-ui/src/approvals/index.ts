@@ -1,4 +1,11 @@
 export { isRawUuid } from './approval-identifier';
+export { PortalApprovalCard, type PortalApprovalCardProps } from './portal-approval-card';
+export {
+	portalApprovalCardRecordSchema,
+	type PortalApprovalCardRecord,
+	type PortalApprovalDecision,
+	type PortalArgumentsState,
+} from './portal-approval-schema';
 export { ProviderApprovalCard, type ProviderApprovalCardProps } from './approval-cards';
 export {
 	ProviderToolRequestCard,
@@ -9,9 +16,9 @@ export { visibleLiteralText } from './visible-literal-text';
 export {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
-	approvalOutcomeLabel,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
+export { approvalOutcomeLabel } from './approval-status-presentation';
 export { useApprovalConfirmation, type ApprovalCollapsePhase } from './use-approval-confirmation';
 export {
 	ApprovalOriginBadges,
@@ -108,8 +115,8 @@ export {
 export { ApprovalInboxFilters } from './approval-inbox-filters';
 export { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
+export { formatSessionMode } from './session-mode-label';
 export {
-	formatSessionMode,
 	SessionActionApprovalCard,
 	type SessionActionApprovalCardProps,
 	type SessionActionStepUpMode,
@@ -124,6 +131,7 @@ export {
 	ApprovalsWorkbenchPanel,
 	type ApprovalWorkbenchLocation,
 	type ApprovalsWorkbenchPanelProps,
+	type PortalArgumentsReader,
 } from './approvals-workbench-panel';
 export { type ApprovalWorkbenchContext } from './approvals-workbench-context-pane';
 export {

@@ -11,6 +11,7 @@ import {
 	matchesApprovalWorkbenchFilters,
 	remainingApprovalMinutes,
 } from './approvals-workbench-model';
+import { personalPortalRecord, sharedPortalRecord } from './portal-approval-test-fixtures';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 import { toolRequest } from './tool-request-test-fixtures';
 
@@ -382,12 +383,13 @@ const everyKind = {
 			},
 		},
 	],
+	portalApprovals: [{ ...sharedPortalRecord, machineLabel: 'Sunbook' }],
 	pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'Sunbook' }],
 } as const satisfies Parameters<typeof buildApprovalWorkbenchItems>[0];
 
 it('puts every approval kind under exactly one type pill', () => {
 	const items = buildApprovalWorkbenchItems(everyKind);
-	const kindsOf = (type: 'agent' | 'sessions' | 'machines'): string[] =>
+	const kindsOf = (type: 'portal' | 'agent' | 'sessions' | 'machines'): string[] =>
 		items
 			.filter((item) =>
 				matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, type }),
@@ -395,12 +397,14 @@ it('puts every approval kind under exactly one type pill', () => {
 			.map((item) => item.kind)
 			.toSorted();
 	expect(kindsOf('agent')).toEqual(['external', 'providerApproval', 'providerQuestion']);
+	expect(kindsOf('portal')).toEqual(['portalToolApproval']);
 	expect(kindsOf('sessions')).toEqual(['sessionAction', 'sessionJoin']);
 	expect(kindsOf('machines')).toEqual(['machineLogin']);
 	expect(
 		countApprovalTypes(items, emptyApprovalsQueueFilters, approvalMachineOptions(items)),
 	).toEqual({
-		'all-types': 6,
+		'all-types': 7,
+		portal: 1,
 		agent: 3,
 		sessions: 2,
 		machines: 1,
@@ -422,7 +426,8 @@ it('keeps a machine login with its Mac, and counts pills under the other filters
 			.map((item) => item.kind),
 	).toEqual(['machineLogin']);
 	expect(countApprovalTypes(items, filters, machines)).toEqual({
-		'all-types': 3,
+		'all-types': 4,
+		portal: 1,
 		agent: 1,
 		sessions: 1,
 		machines: 1,
@@ -442,7 +447,7 @@ it('counts a waiting login under the Mac only a decided request identifies', () 
 	expect(waiting.map((item) => item.kind)).toEqual(['machineLogin']);
 	expect(
 		countApprovalTypes(waiting, { ...emptyApprovalsQueueFilters, machine: 'mac-1' }, machines),
-	).toEqual({ 'all-types': 1, agent: 0, sessions: 0, machines: 1 });
+	).toEqual({ 'all-types': 1, portal: 0, agent: 0, sessions: 0, machines: 1 });
 });
 
 it('shows a lower bound for an unfinished list, and nothing rather than 0+', () => {
@@ -483,6 +488,7 @@ it('lists a tool request and an unknown request under Agent, each with a short l
 	expect(byId.get('unknown')?.question).toBe('This page is too old to show this request');
 	expect(countApprovalTypes(items, emptyApprovalsQueueFilters, [])).toEqual({
 		'all-types': 5,
+		portal: 0,
 		agent: 5,
 		sessions: 0,
 		machines: 0,
@@ -494,4 +500,60 @@ it('lists a tool request and an unknown request under Agent, each with a short l
 		['nameless', 'provider-approval'],
 		['long', 'provider-approval'],
 	]);
+});
+
+it('says in one line who calls what through the Portal, and finds it by that', () => {
+	const [personal, shared] = buildApprovalWorkbenchItems({
+		portalApprovals: [
+			{ ...sharedPortalRecord, toolName: 'create\u202eissue', expiresLabel: 'Expires in 9m' },
+			{ ...personalPortalRecord, expiresLabel: 'Expires in 5m' },
+		],
+	});
+	expect(shared).toMatchObject({
+		label: 'Portal',
+		question: 'linear_prod / create<U+202E>issue',
+		requester: 'Agent …94c1',
+		sessionId: 'session-94c1',
+		machineId: 'mac-1',
+		machineLabel: 'Studio Mac',
+		workspaces: [{ id: 'workspace-ops', name: 'ops' }],
+		urgent: false,
+	});
+	expect(personal).toMatchObject({ machineId: null, machineLabel: null, urgent: true });
+	for (const words of ['gmail_personal', 'send_draft', 'workspace bot', 'switchboard tool portal'])
+		expect(personal?.searchText).toContain(words);
+	expect(personal === undefined ? [] : composerApprovalSummaryItems([personal])).toEqual([
+		{
+			id: 'portal-personal',
+			kind: 'portal-tool-approval',
+			title: 'gmail_personal / send_draft',
+			badgeLabel: 'Portal',
+			workspaceIds: ['workspace-ops'],
+			subtitle: 'Workspace bot · ops',
+		},
+	]);
+});
+
+it('puts the focused Portal approval first, then what waits by its deadline', () => {
+	const items = buildApprovalWorkbenchItems({
+		requests: [approval],
+		portalApprovals: [
+			{ ...sharedPortalRecord, requestId: 'ended', status: 'approved' },
+			sharedPortalRecord,
+			personalPortalRecord,
+		],
+		nowMs: 0,
+		deadlineMsByRequestId: new Map([
+			['portal-shared', 60_000],
+			['portal-personal', 600_000],
+		]),
+		focusedRequestId: 'ended',
+	});
+	expect(items.map(({ requestId }) => requestId)).toEqual([
+		'ended',
+		'portal-shared',
+		'portal-personal',
+		'provider-id',
+	]);
+	expect(items[0]?.outcomeLabel).toBe('Approved');
 });

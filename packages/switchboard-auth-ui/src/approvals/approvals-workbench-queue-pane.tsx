@@ -8,6 +8,7 @@ import {
 } from '@agent-collaboration/switchboard-ui/ui/deferred-dropdown-menu';
 import { cn } from 'cn';
 import {
+	ArrowRightIcon,
 	ChevronDownIcon,
 	CircleHelpIcon,
 	ClockIcon,
@@ -34,11 +35,12 @@ import {
 	type ApprovalWorkbenchItem,
 	type ApprovalsQueueFilters,
 } from './approvals-workbench-model';
+import { OnlyYouBadge, PortalBadge } from './portal-badge';
 import { toolKindPresentation } from './tool-kind-presentation';
 
 /** A tool request shows the icon of what its tool does instead. */
 const kindIcons: Record<
-	Exclude<ApprovalWorkbenchItem['kind'], 'providerToolRequest'>,
+	Exclude<ApprovalWorkbenchItem['kind'], 'providerToolRequest' | 'portalToolApproval'>,
 	LucideIcon
 > = {
 	sessionAction: TerminalIcon,
@@ -51,6 +53,7 @@ const kindIcons: Record<
 };
 
 export function ApprovalKindPill({ item }: { readonly item: ApprovalWorkbenchItem }): ReactElement {
+	if (item.kind === 'portalToolApproval') return <PortalBadge />;
 	const fullAccess =
 		item.kind === 'sessionAction' && item.request.subject.kind === 'sessionFullAccess';
 	const Icon = fullAccess
@@ -114,6 +117,7 @@ const STATUS_FILTERS = [
 
 const TYPE_FILTERS = [
 	{ value: 'all-types', label: 'All' },
+	{ value: 'portal', label: 'Portal' },
 	{ value: 'agent', label: 'Agent' },
 	{ value: 'sessions', label: 'Sessions' },
 	{ value: 'machines', label: 'Machines' },
@@ -207,6 +211,22 @@ function optionText(option: FilterOption): string {
 	return option.count === undefined ? option.label : `${option.label} ${option.count}`;
 }
 
+/** Who calls what, on one line: `Agent …94c1 → linear-prod / create_issue`. */
+function PortalFlowLine(props: { readonly caller: string; readonly call: string }): ReactElement {
+	return (
+		<span
+			data-sb-portal-flow=""
+			title={`${props.caller} → ${props.call}`}
+			className="flex w-full min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground"
+		>
+			<span className="max-w-1/2 shrink-0 truncate">{props.caller}</span>
+			<ArrowRightIcon className="size-3.5 shrink-0 text-portal-accent" aria-hidden="true" />
+			<span className="sr-only">calls</span>
+			<span className="min-w-0 truncate font-mono text-portal-text">{props.call}</span>
+		</span>
+	);
+}
+
 interface QueueMetadataPart {
 	readonly text: string;
 	readonly mono?: boolean;
@@ -227,6 +247,8 @@ function queueMetadataParts(item: ApprovalWorkbenchItem): readonly QueueMetadata
 		if (machine && machine !== session) parts.push({ text: machine });
 		return parts;
 	}
+	// The row's own line already says who calls.
+	if (item.kind === 'portalToolApproval') return machine === null ? [] : [{ text: machine }];
 	const parts: string[] = [];
 	if (item.harness && requester?.startsWith('…')) parts.push(item.harness);
 	if (requester && requester !== parts.at(-1)) parts.push(requester);
@@ -328,9 +350,9 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 						}}
 					/>
 					<QueueFilter
-						label="Space"
+						label="Workspace"
 						icon={<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />}
-						anyLabel="Any space"
+						anyLabel="Any workspace"
 						value={filters.workspace}
 						options={workspaceOptions(items)}
 						onSelect={(workspace): void => onFilter({ ...filters, workspace })}
@@ -350,7 +372,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 				<div
 					role="group"
 					aria-label="Approval type"
-					className="flex min-w-0 flex-wrap items-center gap-1.5"
+					className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-5 sm:gap-y-1.5"
 				>
 					{TYPE_FILTERS.map(({ value, label }) => {
 						const count = unavailableCounts
@@ -438,6 +460,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 											: urgent
 												? 'border-wb-border-attention bg-wb-list hover:bg-wb-raised'
 												: 'border-wb-border bg-wb-list hover:bg-wb-raised',
+										item.kind === 'portalToolApproval' && 'border-l-2 border-l-portal-accent',
 									)}
 								>
 									{selected ? (
@@ -447,16 +470,25 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 										/>
 									) : null}
 									<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1">
-										<ApprovalKindPill item={item} />
+										<span className="inline-flex min-w-0 items-center gap-1">
+											<ApprovalKindPill item={item} />
+											{item.kind === 'portalToolApproval' && item.request.account === 'personal' ? (
+												<OnlyYouBadge />
+											) : null}
+										</span>
 										{waiting && item.expiresLabel === '' ? null : (
 											<span className="font-mono text-xs text-faint-foreground">
 												{waiting ? shortExpiry : item.outcomeLabel}
 											</span>
 										)}
 									</span>
-									<span className="line-clamp-2 min-w-0 text-sm font-semibold wrap-anywhere text-foreground">
-										{item.question}
-									</span>
+									{item.kind === 'portalToolApproval' ? (
+										<PortalFlowLine caller={item.requester ?? ''} call={item.question} />
+									) : (
+										<span className="line-clamp-2 min-w-0 text-sm font-semibold wrap-anywhere text-foreground">
+											{item.question}
+										</span>
+									)}
 									{metadata.length > 0 || item.workspaces.length > 0 ? (
 										<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
 											{metadata.length > 0 ? (

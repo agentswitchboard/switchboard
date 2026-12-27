@@ -8,7 +8,9 @@ import {
 	checkBoardsPublication,
 	checkContextualBoards,
 	expectedUntrustedDataNotice,
+	portalGroundingApprovals,
 	checkHeldOrganizationSwitch,
+	checkPortalGrounding,
 	checkWorkspaceRecovery,
 	prepareOrganizationSwitch,
 } from '#sign-in-test-support/test-fixtures/agent-surface-e2e-checks';
@@ -497,6 +499,22 @@ for (const host of hosts) {
 						await checkContextualBoards(page, model);
 						await checkHeldOrganizationSwitch(page, model);
 					},
+				}),
+			);
+		},
+	);
+	it.each(viewports)(
+		`Portal approvals on ${host} at $width × $height: found in the browser, filtered by the agent, arguments kept from the model`,
+		async (viewport) => {
+			await runProofBrowserScenario((signal) =>
+				withAgentJourney({
+					host,
+					...viewport,
+					signal,
+					realCentral: false,
+					portalApprovals: portalGroundingApprovals,
+					prepare,
+					observe: ({ page }, model) => checkPortalGrounding(page, model),
 				}),
 			);
 		},
