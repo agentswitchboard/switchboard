@@ -9,9 +9,10 @@ import { z } from 'zod';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { readCurrentBrowserSession } from '#sign-in-test-support/test-fixtures/current-browser-session';
 import { observeMePageDocument } from '#sign-in-test-support/test-fixtures/me-page-document-observer';
-import type {
-	MePageRequestOutcome,
-	MePageWaitBlock,
+import {
+	personLinkTokenRequest,
+	type MePageRequestOutcome,
+	type MePageWaitBlock,
 } from '#sign-in-test-support/test-fixtures/me-page-request-tracker';
 import { loginThroughNativeOwnerCli } from '#sign-in-test-support/test-fixtures/native-cli-proof';
 import {
@@ -20,6 +21,8 @@ import {
 } from '#sign-in-test-support/test-fixtures/organization-browser-transport';
 import { signInPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
 import {
+	awaitApprovalReadsAfter,
+	countedApprovalReads,
 	navigationOwnerEmail,
 	runNavigationSteps,
 	visitNavigation,
@@ -198,6 +201,7 @@ const mePageTerminalRequestPaths = [
 	'/api/auth/passkey/list-user-passkeys',
 	'/api/auth/list-accounts',
 	'/api/auth/get-session',
+	personLinkTokenRequest,
 ] as const;
 
 async function rejectWhenAborted<TValue>(
@@ -236,6 +240,7 @@ export async function awaitMePageRequestsAfter(
 	options: { readonly onBlocked?: (block: MePageWaitBlock) => void } = {},
 ): Promise<ReadonlyMap<string, MePageRequestOutcome>> {
 	const { harness, proof, signal } = browser;
+	const readsBefore = countedApprovalReads(browser);
 	const observation = await observeMePageDocument({
 		proof,
 		origin: new URL(harness.issuer).origin,
@@ -256,6 +261,7 @@ export async function awaitMePageRequestsAfter(
 		// must then be at rest: a terminal marker shown and the loading skeleton gone.
 		const outcomes = await rejectWhenAborted(observation.tracker.settled, signal);
 		await rejectWhenAborted(awaitPasskeySectionTerminalState(proof.page), signal);
+		await rejectWhenAborted(awaitApprovalReadsAfter(browser, readsBefore), signal);
 		return outcomes;
 	} finally {
 		await observation.stop();

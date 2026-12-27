@@ -264,6 +264,7 @@ async function exerciseNavigation(
 	issuer: string,
 ): Promise<void> {
 	const { page } = proof;
+	const earlierLinks = central.passages.length;
 	const assets: string[] = [];
 	const documents: string[] = [];
 	const errors: string[] = [];
@@ -316,8 +317,8 @@ async function exerciseNavigation(
 	await open.click();
 	await ready.waitFor();
 	expect(documents).toEqual(['/approvals']);
-	expect(central.passages).toHaveLength(1);
-	expect(central.passages[0]?.path).toMatch(/\/ws\/web$/u);
+	expect(central.passages).toHaveLength(earlierLinks + 1);
+	expect(central.passages.at(-1)?.path).toMatch(/\/ws\/web$/u);
 	expect(assets).toEqual([]);
 
 	await page.goto(issuer + '/organization-admin');
@@ -392,6 +393,8 @@ it('serves the lazy Machines map, confirmed writes and Workspaces navigation in 
 								observeCleanup: executeNativeAwait,
 							});
 							expect(registration.response.status).toBe(200);
+							// Security opened its own link; it ends with that document.
+							await expect.poll(() => central.passages.length).toBe(1);
 							await exerciseNavigation(proof, central, harness.issuer);
 							expect(central.calls.every((item) => item.target === organizationId)).toBe(true);
 							process.stdout.write(JSON.stringify({ host: harness.signInHost, evidence }) + '\n');

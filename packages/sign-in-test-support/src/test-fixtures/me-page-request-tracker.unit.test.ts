@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import {
 	createMePageDocumentTracker,
 	MePageWaitError,
+	personLinkTokenRequest,
 	type MePageWaitBlock,
 } from '#sign-in-test-support/test-fixtures/me-page-request-tracker';
 
@@ -214,4 +215,22 @@ it('fails with mountFailed for a script that failed before its document was clai
 	tracker.observeRequestTerminal({ requestId: 'island', outcome: 'failed', cancelled: false });
 	tracker.observeMainFrameCommitted({ loaderId: 'me', pathname: '/me' });
 	expect(await failureOf(tracker.settled)).toMatchObject({ kind: 'mountFailed' });
+});
+
+it('waits for the person-link token POST of any organization, never a GET of the same path', async () => {
+	const tracker = createMePageDocumentTracker({ origin, paths: [personLinkTokenRequest] });
+	const url = `${origin}/api/fleet/organizations/some-organization/ws/web-token`;
+	const request = { loaderId: 'me', url, resourceType: 'Fetch' };
+	tracker.observeMainFrameCommitted({ loaderId: 'me', pathname: '/me' });
+	let settled = false;
+	void tracker.settled.then(() => {
+		settled = true;
+	});
+	tracker.observeRequestIssued({ ...request, requestId: 'read', method: 'GET' });
+	tracker.observeRequestTerminal({ requestId: 'read', outcome: 'finished', cancelled: false });
+	await Promise.resolve();
+	expect(settled).toBe(false);
+	tracker.observeRequestIssued({ ...request, requestId: 'token', method: 'POST' });
+	tracker.observeRequestTerminal({ requestId: 'token', outcome: 'finished', cancelled: false });
+	expect(await tracker.settled).toEqual(new Map([[personLinkTokenRequest, 'finished']]));
 });

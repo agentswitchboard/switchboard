@@ -17,6 +17,7 @@ let root: Root | undefined;
 function approval(
 	requestId: string,
 	title: string,
+	machineId = 'Lab Mac',
 ): Extract<ApprovalRequestRecord, { kind: 'providerApproval' }> {
 	return {
 		kind: 'providerApproval',
@@ -30,7 +31,7 @@ function approval(
 		originKind: 'machine_session',
 		workspaceId: 'workspace-1',
 		workspace: 'Research',
-		machineId: 'Lab Mac',
+		machineId,
 	};
 }
 function mount(
@@ -303,6 +304,19 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(element('[data-approvals-card-selected="true"]').textContent).toContain('A+B');
 	render('all');
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(9);
+});
+
+it('counts the waiting login it shows when only a decided request identifies its Mac', async () => {
+	mount(undefined, true, undefined, {
+		requests: [{ ...approval('past', 'Previous publish', 'mac-1'), status: 'declined' }],
+		machineLabels: new Map([['mac-1', 'Laptop']]),
+	});
+	await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
+	await userEvent.click(page.getByRole('menuitemradio', { name: 'Laptop', exact: true }));
+	expect(shown()).toEqual(['A+B']);
+	expect(
+		Array.from(document.querySelectorAll('[data-approval-type]'), (pill) => pill.textContent),
+	).toEqual(['All1', 'Agent0', 'Sessions0', 'Machines1']);
 });
 
 it('shows N+ on Status and every type pill while more approvals are available', async () => {

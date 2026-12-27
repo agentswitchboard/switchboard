@@ -1,3 +1,12 @@
+/** The document's request for its person-link token, named without the organization in its path. */
+export const personLinkTokenRequest = 'POST /ws/web-token';
+
+/** The name a startup request is awaited by: a GET's path, or the token request's fixed name. */
+function startupRequestName(method: string, pathname: string): string | null {
+	if (method === 'GET') return pathname;
+	return method === 'POST' && pathname.endsWith('/ws/web-token') ? personLinkTokenRequest : null;
+}
+
 export type MePageRequestOutcome = 'finished' | 'failed';
 
 /** Why a Me page wait ended without every startup request ending. Each is an observed event, not elapsed time. */
@@ -154,12 +163,9 @@ export function createMePageDocumentTracker(props: {
 		},
 		observeRequestIssued(request): void {
 			const url = new URL(request.url);
+			const name = startupRequestName(request.method, url.pathname);
 			const path =
-				request.method === 'GET' &&
-				url.origin === props.origin &&
-				props.paths.includes(url.pathname)
-					? url.pathname
-					: null;
+				name !== null && url.origin === props.origin && props.paths.includes(name) ? name : null;
 			requests.set(request.requestId, {
 				loaderId: request.loaderId,
 				path,

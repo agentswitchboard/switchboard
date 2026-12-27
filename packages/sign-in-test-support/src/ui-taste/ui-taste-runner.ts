@@ -658,40 +658,48 @@ export async function runStoryboard(
 		(await readdir(evidenceDir)).length > 0
 	)
 		throw new Error('Use a new or empty private (0700) evidence directory.');
-	return withUiTasteTarget(options.host, async (target) => {
-		const observations: JourneyObservation[] = [];
-		await options.engines.reduce(async (previous, engine) => {
-			await previous;
-			await withUiTasteBrowser(
-				target,
-				{ engine, timeoutMs: options.timeoutMs },
-				async (browser) => {
-					const cases = options.viewportProfiles.flatMap((viewportProfile) =>
-						options.journeys.map((journey) => ({ ...browser, viewportProfile, journey })),
-					);
-					await cases.reduce(async (prior, scenario) => {
-						await prior;
-						try {
-							observations.push(await recordJourney(scenario, evidenceDir));
-						} catch (error) {
-							throw new Error(
-								`${engine} ${scenario.viewportProfile} ${scenario.journey} failed. Evidence in ${evidenceDir}. ${error instanceof Error ? error.message : String(error)}`,
-								{ cause: error },
-							);
-						}
-					}, Promise.resolve());
-				},
-			);
-		}, Promise.resolve());
-		const report = evaluateUiTasteReport(target.host, observations);
-		await writePrivatePerformanceReport(
-			path.join(evidenceDir, 'ui-taste-report.json'),
-			JSON.stringify(report, null, 2) + '\n',
-		);
-		await writePrivatePerformanceReport(
-			path.join(evidenceDir, 'storyboard-index.html'),
-			renderStoryboardContactSheetHtml(report),
-		);
-		return { report, evidenceDir };
-	});
+	const observations: JourneyObservation[] = [];
+	// Every signed-in document mints a person-link token, so one owner running every engine passes
+	// the product's per-minute limit. Each engine signs in to its own host.
+	const hosts = await options.engines.reduce(
+		async (previous, engine) => [
+			...(await previous),
+			await withUiTasteTarget(options.host, async (target) => {
+				await withUiTasteBrowser(
+					target,
+					{ engine, timeoutMs: options.timeoutMs },
+					async (browser) => {
+						const cases = options.viewportProfiles.flatMap((viewportProfile) =>
+							options.journeys.map((journey) => ({ ...browser, viewportProfile, journey })),
+						);
+						await cases.reduce(async (prior, scenario) => {
+							await prior;
+							try {
+								observations.push(await recordJourney(scenario, evidenceDir));
+							} catch (error) {
+								throw new Error(
+									`${engine} ${scenario.viewportProfile} ${scenario.journey} failed. Evidence in ${evidenceDir}. ${error instanceof Error ? error.message : String(error)}`,
+									{ cause: error },
+								);
+							}
+						}, Promise.resolve());
+					},
+				);
+				return target.host;
+			}),
+		],
+		Promise.resolve<Host[]>([]),
+	);
+	const [host] = hosts;
+	if (host === undefined) throw new Error('No storyboard engine was selected');
+	const report = evaluateUiTasteReport(host, observations);
+	await writePrivatePerformanceReport(
+		path.join(evidenceDir, 'ui-taste-report.json'),
+		JSON.stringify(report, null, 2) + '\n',
+	);
+	await writePrivatePerformanceReport(
+		path.join(evidenceDir, 'storyboard-index.html'),
+		renderStoryboardContactSheetHtml(report),
+	);
+	return { report, evidenceDir };
 }

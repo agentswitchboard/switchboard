@@ -21,6 +21,10 @@ import {
 	runProofBrowserScenario,
 	type PlaywrightBrowserPage,
 } from '#sign-in-test-support/test-fixtures/playwright-browser';
+import {
+	awaitApprovalReadsAfter,
+	countedApprovalReads,
+} from '#sign-in-test-support/test-fixtures/sign-in-navigation-browser';
 import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
 
 useControlledSignInClock();
@@ -608,16 +612,20 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			expect(trackers.pageErrors).toEqual([]);
 			expect(trackers.consoleErrors).toEqual([]);
 
+			const readsBeforeSecurity = countedApprovalReads({ central });
 			const security = await proof.page.goto(`${harness.issuer}/me`);
 			expect(security?.status()).toBe(200);
 			expect(connectSource(security?.headers()['content-security-policy'])).toBe(
 				`connect-src 'self' ${central.webSocketOrigin}`,
 			);
+			await awaitApprovalReadsAfter({ central }, readsBeforeSecurity);
+			const readsBeforePeople = countedApprovalReads({ central });
 			const people = await proof.page.goto(`${harness.issuer}/people`);
 			expect(people?.status()).toBe(200);
 			expect(connectSource(people?.headers()['content-security-policy'])).toBe(
 				`connect-src 'self' ${central.webSocketOrigin}`,
 			);
+			await awaitApprovalReadsAfter({ central }, readsBeforePeople);
 			const setup = await proof.page.goto(`${harness.issuer}/owner-ready`);
 			expect(setup?.status()).toBe(200);
 			expect(connectSource(setup?.headers()['content-security-policy'])).toBe("connect-src 'self'");

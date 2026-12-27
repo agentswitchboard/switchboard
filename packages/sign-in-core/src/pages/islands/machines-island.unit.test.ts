@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { MachinesTopologyMapProps } from '@agent-collaboration/switchboard-auth-ui/machines-topology';
 import { notifyManager, defaultScheduler } from '@tanstack/react-query';
 import { act, createElement, Suspense } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -32,7 +33,19 @@ import { signedInAppStateSchema } from './sign-in-island-state';
 const chunk = vi.hoisted(() => Promise.withResolvers<void>());
 vi.mock('./machines-topology-chunk', async () => {
 	await chunk.promise;
-	return { default: () => createElement('div', null, 'Loaded topology') };
+	return {
+		default: ({ onSelectMachine }: MachinesTopologyMapProps) =>
+			createElement(
+				'div',
+				null,
+				'Loaded topology',
+				createElement(
+					'button',
+					{ type: 'button', onClick: () => onSelectMachine?.(other.enrollmentId) },
+					'Map: Laptop',
+				),
+			),
+	};
 });
 
 const machineId = '019a3dce-2000-7000-8000-0000000000bb';
@@ -394,6 +407,14 @@ it('publishes active enrollments only and reveals a selected machine from the ma
 	});
 	expect(document.body.textContent).toContain('Loaded topology');
 	expect(readLocation()?.listFilter?.label).toBe('map');
+	expect(readLocation()?.selection).toBeNull();
+	await click('Map: Laptop');
+	expect(readLocation()?.listFilter?.label).toBe('map');
+	expect(readLocation()?.selection).toEqual({
+		itemKind: 'machine',
+		itemId: other.enrollmentId,
+		title: 'Laptop',
+	});
 	await act(async () =>
 		readLocation()?.onViewAction?.({
 			kind: 'select-item',

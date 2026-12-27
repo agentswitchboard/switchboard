@@ -285,7 +285,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 		terminal: items.length - waitingCount,
 		all: items.length,
 	} satisfies Record<M2ApprovalsStatusFilter, number>;
-	const typeCounts = countApprovalTypes(props.statusItems, filters);
+	const typeCounts = countApprovalTypes(props.statusItems, filters, props.machines);
 	const narrowed =
 		filters.type !== 'all-types' || filters.machine !== '' || filters.workspace !== '';
 	return (

@@ -304,6 +304,23 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			await expect.poll(() => document.activeElement).toBe(trigger);
 		},
 	);
+	it('returns focus to the phone trigger when the sheet closes before the agent loads', async () => {
+		await page.viewport(390, 844);
+		const delayed = Promise.withResolvers<{ default: typeof AgentSurfaceHost }>();
+		mountHost({ deferred: true, loadHost: () => delayed.promise });
+		const trigger = requireElement('[data-sb-phone-agent-fab]');
+		trigger.click();
+		const boot = focusedAsk();
+		expect(boot.isConnected).toBe(true);
+		expect(document.querySelector('[data-agent-quick-actions]')).toBeNull();
+		await userEvent.keyboard('{Escape}');
+		expect(document.activeElement).toBe(trigger);
+		await expect.poll(() => getComputedStyle(trigger).opacity).toBe('1');
+		// Loading late must not take the focus back.
+		delayed.resolve({ default: AgentSurfaceHost });
+		await expect.poll(() => boot.isConnected).toBe(false);
+		expect(document.activeElement).toBe(trigger);
+	});
 	it('navigates and folds from quick actions, and opens an empty workspace draft locally for admins', async () => {
 		const host = mountHost({
 			navigation: { ...navigationIn(NORTH), showOrganizationAdmin: false },
@@ -1318,6 +1335,21 @@ describe('⌘K over the page’s own items (R19)', () => {
 			expect(scripted.answers).toHaveLength(1);
 		},
 	);
+
+	it('asks about an open draft card instead of opening the machine it names', async () => {
+		const { onSelectItem } = mountMachines();
+		await openWithShortcut();
+		await userEvent.click(page.getByRole('button', { name: 'New workspace', exact: true }));
+		await expect.element(page.getByRole('textbox', { name: 'Workspace name' })).toBeVisible();
+		expect(scripted.answers).toHaveLength(0);
+		await userEvent.fill(askInput(), 'Build host 3');
+		await expect.poll(() => options()).toEqual(['Build host 3']);
+		expect(highlighted()).toBeUndefined();
+		await userEvent.keyboard('{Enter}');
+		await expect.poll(() => scripted.answers.length).toBe(1);
+		expect(scripted.answers[0]?.request.prompt).toBe('Build host 3');
+		expect(onSelectItem).not.toHaveBeenCalled();
+	});
 
 	it('sends a reply that happens to name a machine while a task is open', async () => {
 		scripted = createScriptedTransport({ mode: 'show' });

@@ -4,7 +4,10 @@ import { AuthProofCloseError } from '#sign-in-test-support/test-fixtures/auth-pr
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { holdMePasskeyListDuring } from '#sign-in-test-support/test-fixtures/me-passkey-list-hold';
 import { runProofBrowserScenario } from '#sign-in-test-support/test-fixtures/playwright-browser';
-import { withNavigationBrowser } from '#sign-in-test-support/test-fixtures/sign-in-navigation-browser';
+import {
+	awaitApprovalReadsAfter,
+	withNavigationBrowser,
+} from '#sign-in-test-support/test-fixtures/sign-in-navigation-browser';
 import {
 	followReadyLinkToMe,
 	observeNavigationReadiness,
@@ -57,6 +60,8 @@ it.each(hosts)(
 							journey: (): Promise<void> => observeNavigationReadiness(browser),
 							exercise: async (held): Promise<void> => {
 								await held.sessionSettled;
+								// Leaves the held list as the only open request.
+								await awaitApprovalReadsAfter(browser, 0);
 								const closed = await browser.closeHarness().then(
 									() => null,
 									(error: unknown) => error,

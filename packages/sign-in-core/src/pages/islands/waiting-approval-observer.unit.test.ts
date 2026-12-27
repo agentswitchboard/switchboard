@@ -53,6 +53,14 @@ const noPersonApprovals = (): ScriptedReply => ({
 	kind: 'answer',
 	body: { kind: 'page', items: [], next: null },
 });
+const oneWaitingPersonApproval = (): ScriptedReply => ({
+	kind: 'answer',
+	body: {
+		kind: 'page',
+		items: [allowDeclineApprovalView(allowDeclineId, { kind: 'waiting', status: 'pending' })],
+		next: null,
+	},
+});
 const oneSessionApproval = (): ScriptedReply => ({
 	kind: 'answer',
 	body: { result: 'page', approvals: [admissionApproval], next: null },
@@ -136,14 +144,7 @@ it.each(['/machines', '/people', '/me'] as const)(
 
 it('adds approvals, session approvals and machine logins, reading its own page first', async () => {
 	const page = await openPage('/machines', {
-		personApprovals: () => ({
-			kind: 'answer',
-			body: {
-				kind: 'page',
-				items: [allowDeclineApprovalView(allowDeclineId, { kind: 'waiting', status: 'pending' })],
-				next: null,
-			},
-		}),
+		personApprovals: oneWaitingPersonApproval,
 		sessionApprovals: oneSessionApproval,
 		pendingDevices: [{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }],
 	});
@@ -159,7 +160,7 @@ it('shows no number while nothing is known, then a lower bound while one list is
 	const person = Promise.withResolvers<void>();
 	const sessions = Promise.withResolvers<void>();
 	const page = await openPage('/machines', {
-		personApprovals: noPersonApprovals,
+		personApprovals: oneWaitingPersonApproval,
 		sessionApprovals: oneSessionApproval,
 		holdReply: ({ call }) =>
 			call === 'listPersonApprovals'
@@ -174,8 +175,9 @@ it('shows no number while nothing is known, then a lower bound while one list is
 		);
 		expect(badge()).toBeUndefined();
 		person.resolve();
+		await vi.waitFor(() => expect(badge()).toBe('1+'));
 		sessions.resolve();
-		await vi.waitFor(() => expect(badge()).toBe('1'));
+		await vi.waitFor(() => expect(badge()).toBe('2'));
 	} finally {
 		page.close();
 	}

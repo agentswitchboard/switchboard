@@ -26,6 +26,12 @@ import type { ComposeSendResult } from '#sign-in-core/pages/islands/person-link-
 
 import { createSignedInSession } from './signed-in-session';
 
+const composerChunk = vi.hoisted((): { held: Promise<void> | undefined } => ({ held: undefined }));
+vi.mock('@agent-collaboration/switchboard-ui/composer', async (importOriginal) => {
+	await composerChunk.held;
+	return importOriginal();
+});
+
 const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
 const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
 
@@ -172,6 +178,38 @@ afterEach(async () => {
 	unmountAll();
 	clearComposeStorage();
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+});
+
+// First in this file: the composer loads once, and only its first load shows the loading sheet.
+it('hides phone ⌘K beneath the loading sheet of a restored minimized draft (R17)', async () => {
+	await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+	const chunk = Promise.withResolvers<void>();
+	composerChunk.held = chunk.promise;
+	// The full sheet shows even for a minimized draft, so the draft alone cannot hide the button.
+	draftStore().save(
+		setComposeDraftUiState(createComposeDraft(nudgeTarget, 'Restored'), 'minimized'),
+	);
+	mountShell(vi.fn());
+	const button = document.querySelector<HTMLElement>('[data-sb-phone-agent-fab]');
+	if (!button) throw new Error('Missing ⌘K button');
+	try {
+		const loading = document.querySelector('[data-sb-compose-loading]');
+		if (!loading) throw new Error('Missing composer loading sheet');
+		await expect.poll(() => getComputedStyle(button).opacity).toBe('0');
+		expect(getComputedStyle(button).pointerEvents).toBe('none');
+		expect(button.getAttribute('aria-hidden')).toBe('true');
+		expect(button.tabIndex).toBe(-1);
+		expect(loading.isConnected).toBe(true);
+		expect([getComputedStyle(button).zIndex, getComputedStyle(loading).zIndex]).toEqual([
+			'30',
+			'40',
+		]);
+	} finally {
+		chunk.resolve();
+	}
+	await expect.poll(() => document.querySelector('[data-sb-compose-loading]')).toBeNull();
+	await expect.poll(() => getComputedStyle(button).opacity).toBe('1');
+	expect(button.getAttribute('aria-hidden')).toBeNull();
 });
 
 describe('LiveSwitchboardShell floating composer in real Chromium', () => {

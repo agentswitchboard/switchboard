@@ -384,12 +384,15 @@ export function matchesApprovalWorkbenchFilters(
 	);
 }
 
-/** Items per type pill under the other filters, ignoring the chosen type so siblings stay visible. */
+/**
+ * Items per type pill under the other filters, ignoring the chosen type so siblings stay visible.
+ * `machines` is the table the visible rows were matched with, built from every status.
+ */
 export function countApprovalTypes(
 	items: readonly ApprovalWorkbenchItem[],
 	filters: ApprovalsQueueFilters,
+	machines: readonly ApprovalMachineOption[],
 ): Readonly<Record<ApprovalTypeFilter, number>> {
-	const machines = approvalMachineOptions(items);
 	const counts = { 'all-types': 0, agent: 0, sessions: 0, machines: 0 };
 	for (const item of items) {
 		if (!matchesApprovalWorkbenchFilters(item, { ...filters, type: 'all-types' }, machines))

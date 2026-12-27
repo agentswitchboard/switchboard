@@ -396,7 +396,9 @@ it('puts every approval kind under exactly one type pill', () => {
 	expect(kindsOf('agent')).toEqual(['external', 'providerApproval', 'providerQuestion']);
 	expect(kindsOf('sessions')).toEqual(['sessionAction', 'sessionJoin']);
 	expect(kindsOf('machines')).toEqual(['machineLogin']);
-	expect(countApprovalTypes(items, emptyApprovalsQueueFilters)).toEqual({
+	expect(
+		countApprovalTypes(items, emptyApprovalsQueueFilters, approvalMachineOptions(items)),
+	).toEqual({
 		'all-types': 6,
 		agent: 3,
 		sessions: 2,
@@ -418,12 +420,28 @@ it('keeps a machine login with its Mac, and counts pills under the other filters
 			.filter((item) => matchesApprovalWorkbenchFilters(item, filters, machines))
 			.map((item) => item.kind),
 	).toEqual(['machineLogin']);
-	expect(countApprovalTypes(items, filters)).toEqual({
+	expect(countApprovalTypes(items, filters, machines)).toEqual({
 		'all-types': 3,
 		agent: 1,
 		sessions: 1,
 		machines: 1,
 	});
+});
+
+it('counts a waiting login under the Mac only a decided request identifies', () => {
+	const items = buildApprovalWorkbenchItems({
+		sessionActions: [
+			{ ...admission, status: 'declined', machineId: 'mac-1', machineLabel: 'Sunbook' },
+		],
+		pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'Sunbook' }],
+	});
+	const machines = approvalMachineOptions(items);
+	expect(machines).toEqual([{ value: 'mac-1', label: 'Sunbook' }]);
+	const waiting = items.filter((item) => item.status === 'waiting');
+	expect(waiting.map((item) => item.kind)).toEqual(['machineLogin']);
+	expect(
+		countApprovalTypes(waiting, { ...emptyApprovalsQueueFilters, machine: 'mac-1' }, machines),
+	).toEqual({ 'all-types': 1, agent: 0, sessions: 0, machines: 1 });
 });
 
 it('shows a lower bound for an unfinished list, and nothing rather than 0+', () => {
