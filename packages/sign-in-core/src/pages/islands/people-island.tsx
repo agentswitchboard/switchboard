@@ -15,7 +15,10 @@ import {
 	LiveSwitchboardShell,
 } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import {
+	memberAgentItem,
+	memberSearchItem,
 	OrganizationPeople,
+	type LoadedPeople,
 	type OrganizationPeopleTransport,
 } from '#sign-in-core/pages/islands/organization-people';
 import {
@@ -24,6 +27,8 @@ import {
 } from '#sign-in-core/pages/islands/organization-people-management';
 import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
+
+import { loadedScopeLabel } from './agent-surface/agent-local-search';
 
 async function postPeopleChange(path: string, body: unknown): Promise<PeopleChangeOutcome> {
 	const response = await fetch(path, {
@@ -71,6 +76,45 @@ const ownerPeopleTransport = {
 	},
 } satisfies OrganizationPeopleTransport;
 
+/** `⌘K` searches members by name and email here; the agent is told only names and made-up IDs. */
+function PeopleLocation({
+	members,
+	selected,
+	loaded,
+	onSelect,
+	onLoadMore,
+	canCreateWorkspace = false,
+}: LoadedPeople & { readonly canCreateWorkspace?: boolean }): ReactElement {
+	return (
+		<AgentPageLocation
+			page="people"
+			selection={selected === undefined ? null : memberAgentItem(selected)}
+			listFilter={null}
+			visibleItems={members.map(memberAgentItem)}
+			availableCardKinds={canCreateWorkspace ? ['createWorkspace'] : []}
+			onViewAction={(action) => {
+				if ('itemId' in action && action.itemKind === 'member') onSelect(action.itemId);
+			}}
+			{...(loaded
+				? {
+						localSearch: {
+							items: members.map(memberSearchItem),
+							scopeLabel: loadedScopeLabel(members.length, 'person', 'people'),
+							...(onLoadMore === undefined
+								? {}
+								: { loadMore: { label: 'Load more', pending: false, onLoad: onLoadMore } }),
+							onSelectItem: (_itemKind: string, itemId: string): void => onSelect(itemId),
+						},
+					}
+				: {})}
+		/>
+	);
+}
+
+function OwnerPeopleLocation(people: LoadedPeople): ReactElement {
+	return <PeopleLocation {...people} canCreateWorkspace />;
+}
+
 function SignedInPeople({
 	state,
 }: {
@@ -101,13 +145,6 @@ function SignedInPeople({
 			navigation={state.navigation}
 			personLink={signedInPersonLink}
 		>
-			<AgentPageLocation
-				page="people"
-				selection={null}
-				listFilter={null}
-				visibleItems={[]}
-				availableCardKinds={state.navigation.showOrganizationAdmin ? ['createWorkspace'] : []}
-			/>
 			<OrganizationPeople
 				key={active.organizationId}
 				refreshSlot={refreshSlot}
@@ -115,6 +152,7 @@ function SignedInPeople({
 				organizationId={active.organizationId}
 				organizationName={active.organizationName}
 				transport={active.role === 'owner' ? ownerTransport : organizationPeopleTransport}
+				Location={state.navigation.showOrganizationAdmin ? OwnerPeopleLocation : PeopleLocation}
 			/>
 		</LiveSwitchboardShell>
 	);

@@ -5,6 +5,8 @@ import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/co
 import { registerBrowserPasskey } from '#sign-in-test-support/test-fixtures/passkey-browser-ceremonies';
 import { runProofBrowserScenario } from '#sign-in-test-support/test-fixtures/playwright-browser';
 import {
+	awaitApprovalReadsAfter,
+	countedApprovalReads,
 	runNavigationSteps,
 	visitNavigation,
 	withNavigationBrowser,
@@ -98,6 +100,7 @@ async function observeListRecovery(browser: NavigationBrowser): Promise<void> {
 		expect(await passkeyList.locator('[data-slot="skeleton"]').count()).toBe(0);
 		expect(await alert.textContent()).toContain('Passkeys are unavailable.');
 		await recoverWithRetry({ browser, passkeyList });
+		await awaitApprovalReadsAfter(browser, 0);
 	} finally {
 		await proof.page.unrouteAll({ behavior: 'wait' });
 	}
@@ -118,6 +121,7 @@ async function observeUnavailableList(browser: NavigationBrowser): Promise<void>
 	const alert = passkeyList.getByRole('alert');
 	const retry = alert.getByRole('button', { name: 'Retry', exact: true });
 	await runNavigationSteps(['http-503', 'connection-failed'] as const, async (failure) => {
+		const readsBefore = countedApprovalReads(browser);
 		const repeatedRequest = Promise.withResolvers<void>();
 		let refused = false;
 		async function refuseFirstListRequest(route: Route): Promise<void> {
@@ -148,6 +152,7 @@ async function observeUnavailableList(browser: NavigationBrowser): Promise<void>
 			expect(recovered.response.status, failure).toBe(200);
 			await passkeyList.getByText('No passkeys yet.', { exact: true }).waitFor();
 			expect(await alert.count(), failure).toBe(0);
+			await awaitApprovalReadsAfter(browser, readsBefore);
 		} finally {
 			await proof.page.unrouteAll({ behavior: 'wait' });
 		}

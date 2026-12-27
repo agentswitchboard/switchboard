@@ -5,6 +5,7 @@ export {
 } from './approvals-workbench-panel';
 export {
 	composerApprovalSummaryItems,
+	type ApprovalTypeFilter,
 	type ApprovalWorkbenchItem,
 	type ApprovalsViewMode,
 } from './approvals-workbench-model';
@@ -13,6 +14,7 @@ export {
 	LoadMoreSessionApprovals,
 	RefreshApprovals,
 } from './approvals-workbench-controls';
+export { buildDeviceCodeHref } from './device-code-href';
 export { isRawUuid } from './approval-identifier';
 export { isQuestionNumberSpelling } from './question-number';
 export {

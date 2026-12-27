@@ -34,6 +34,8 @@ export function CeremonyHeader(props: CeremonyHeaderProps): ReactElement {
 export interface CeremonyFrameProps {
 	readonly isPhone?: boolean;
 	readonly wide?: boolean;
+	/** Sign-in only: gives a 360px screen's card the 300px its verification widget needs. */
+	readonly narrowCompactPadding?: boolean;
 	readonly children: ReactNode;
 }
 
@@ -52,6 +54,7 @@ export function CeremonyFrame(props: CeremonyFrameProps): ReactElement {
 	return (
 		<main
 			data-sb-frame="ceremony-frame"
+			data-sb-narrow-compact={props.narrowCompactPadding === true ? 'true' : undefined}
 			className="sb-ceremony-surface flex min-h-screen flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6 sm:py-12"
 		>
 			<div className={cn('w-full', props.wide === true ? 'max-w-xl' : 'max-w-lg')}>

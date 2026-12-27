@@ -10,15 +10,16 @@ import type { SessionActionApprovalCardRecord } from './session-action-approval-
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
 
 export type ApprovalsViewMode = 'all' | 'focus';
+/** The one-tap type pills, named as the agent's `set-filter` action names them. */
+export type ApprovalTypeFilter = 'all-types' | 'agent' | 'sessions' | 'machines';
 export interface ApprovalsQueueFilters {
-	readonly query: string;
-	readonly kind: string;
+	readonly type: ApprovalTypeFilter;
+	/** A machine's ID, or its label where only the label is known; empty is any machine. */
 	readonly machine: string;
 	readonly workspace: string;
 }
 export const emptyApprovalsQueueFilters: ApprovalsQueueFilters = {
-	query: '',
-	kind: '',
+	type: 'all-types',
 	machine: '',
 	workspace: '',
 };
@@ -330,16 +331,82 @@ export function buildApprovalWorkbenchItems(
 		});
 }
 
+/** Every approval kind belongs to exactly one type pill, so none shows under All alone. */
+const typeByKind = {
+	providerApproval: 'agent',
+	providerQuestion: 'agent',
+	external: 'agent',
+	sessionAction: 'sessions',
+	sessionJoin: 'sessions',
+	machineLogin: 'machines',
+} as const satisfies Record<
+	ApprovalWorkbenchItem['kind'],
+	Exclude<ApprovalTypeFilter, 'all-types'>
+>;
+
+export interface ApprovalMachineOption {
+	readonly value: string;
+	readonly label: string;
+}
+
+/** Each machine once. A machine login knows only a label, so it joins the machine of that label. */
+export function approvalMachineOptions(
+	items: readonly ApprovalWorkbenchItem[],
+): readonly ApprovalMachineOption[] {
+	const machines = new Map<string, ApprovalMachineOption>();
+	for (const { machineId, machineLabel } of items)
+		if (machineId !== null)
+			machines.set(machineId, { value: machineId, label: machineLabel ?? machineId });
+	const labels = new Set(Array.from(machines.values(), (machine) => machine.label));
+	for (const { machineId, machineLabel } of items) {
+		if (machineId !== null || machineLabel === null || labels.has(machineLabel)) continue;
+		labels.add(machineLabel);
+		machines.set(machineLabel, { value: machineLabel, label: machineLabel });
+	}
+	return [...machines.values()];
+}
+
+/** Tests an item against the filters; `machines` resolves a chosen machine ID to its label. */
 export function matchesApprovalWorkbenchFilters(
 	item: ApprovalWorkbenchItem,
 	filters: ApprovalsQueueFilters,
+	machines: readonly ApprovalMachineOption[] = [],
 ): boolean {
+	const machineLabel =
+		machines.find((machine) => machine.value === filters.machine)?.label ?? filters.machine;
 	return (
-		(!filters.kind || filters.kind === item.label) &&
-		(!filters.machine || filters.machine === (item.machineId ?? item.machineLabel)) &&
-		(!filters.workspace || item.workspaces.some(({ id }) => id === filters.workspace)) &&
-		item.searchText.includes(filters.query.trim().toLowerCase())
+		(filters.type === 'all-types' || typeByKind[item.kind] === filters.type) &&
+		(!filters.machine ||
+			(item.machineId === null
+				? item.machineLabel === machineLabel
+				: item.machineId === filters.machine)) &&
+		(!filters.workspace || item.workspaces.some(({ id }) => id === filters.workspace))
 	);
+}
+
+/**
+ * Items per type pill under the other filters, ignoring the chosen type so siblings stay visible.
+ * `machines` is the table the visible rows were matched with, built from every status.
+ */
+export function countApprovalTypes(
+	items: readonly ApprovalWorkbenchItem[],
+	filters: ApprovalsQueueFilters,
+	machines: readonly ApprovalMachineOption[],
+): Readonly<Record<ApprovalTypeFilter, number>> {
+	const counts = { 'all-types': 0, agent: 0, sessions: 0, machines: 0 };
+	for (const item of items) {
+		if (!matchesApprovalWorkbenchFilters(item, { ...filters, type: 'all-types' }, machines))
+			continue;
+		counts['all-types'] += 1;
+		counts[typeByKind[item.kind]] += 1;
+	}
+	return counts;
+}
+
+/** `3`, or `3+` when more may exist. Nothing counted in an unfinished list has no count to show. */
+export function approvalCountLabel(count: number, incomplete: boolean): string | undefined {
+	if (!incomplete) return String(count);
+	return count === 0 ? undefined : `${String(count)}+`;
 }
 
 const composerKinds = {

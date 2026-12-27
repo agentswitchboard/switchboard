@@ -28,6 +28,9 @@ const buttonVariants = cva(
 					'bg-transparent text-destructive hover:bg-destructive-tint hover:text-destructive active:bg-destructive/25',
 				/** Suggestion chip on the Request Bar: card-tinted surface with a subtle border. */
 				chip: 'bg-card/60 text-muted-foreground border-border-subtle hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
+				/** One choice in a row of filters, tinted while `aria-pressed`. */
+				'filter-pill':
+					'bg-elevated/60 text-muted-foreground border-border gap-1.5 hover:bg-accent hover:text-foreground active:bg-control-active aria-pressed:border-primary-border aria-pressed:bg-primary-tint aria-pressed:text-primary-text',
 				/** Tinted red stop (for example "Abort turn"), as heavy as `positive` and `warning`. */
 				destructive:
 					'bg-destructive-tint text-destructive border-destructive-border font-semibold hover:bg-destructive/20 active:bg-destructive/30',

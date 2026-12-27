@@ -5,6 +5,7 @@ export {
 	type ExtraNavIcon,
 	type PrimaryClickEventLike,
 } from './shell-navigation-items';
+export type { ShellComposeState } from './phone-agent-fab';
 export {
 	SwitchboardShell,
 	type SwitchboardDestination,

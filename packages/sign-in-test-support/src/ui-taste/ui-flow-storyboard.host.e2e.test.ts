@@ -396,6 +396,8 @@ it('P12 rejects Turnstile overhang inside the 360px sign-in card even when the p
 						expect(await widget.getAttribute('data-size')).toBe('flexible');
 						expect((await observeLayout(page)).turnstileOverhangPx).toBe(0);
 						const padding = await page.locator('[data-slot="card"]').evaluate((card): string => {
+							// Undo the sign-in card's narrow padding too, or it hides the wider card.
+							card.closest('[data-sb-narrow-compact]')?.removeAttribute('data-sb-narrow-compact');
 							card.classList.replace('px-4', 'px-6');
 							return getComputedStyle(card).paddingLeft;
 						});

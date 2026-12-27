@@ -98,6 +98,16 @@ it('serializes overlapping requests, renders once, and attaches distinct fresh t
 	expect(reset).toHaveBeenCalledTimes(2);
 });
 it.each([
+	{ width: 299, size: 'compact' },
+	{ width: 300, size: 'normal' },
+])('renders the $size widget in a $width px container', ({ width, size }) => {
+	const container = document.getElementById('sign-in-passkey-captcha');
+	if (container === null) throw new Error('Missing captcha container');
+	vi.spyOn(container, 'clientWidth', 'get').mockReturnValue(width);
+	void runner.attachPasskeySignInTurnstile(context(), 'widget');
+	expect(render).toHaveBeenCalledExactlyOnceWith(container, expect.objectContaining({ size }));
+});
+it.each([
 	['error-callback', 'Sign-in verification is unavailable'],
 	['expired-callback', 'Sign-in verification is unavailable'],
 	['timeout-callback', 'Verification took too long. Try again.'],

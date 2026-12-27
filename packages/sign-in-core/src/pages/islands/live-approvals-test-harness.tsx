@@ -15,7 +15,10 @@ import {
 	useCurrentAgentLocation,
 	type PublishedAgentLocation,
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
-import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
+import {
+	LiveApprovalsView,
+	type CentralWaitingApprovals,
+} from '#sign-in-core/pages/islands/live-approvals-view';
 import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-session-approvals';
 import type {
 	PersonLinkCallPorts,
@@ -384,8 +387,8 @@ export async function renderLiveApprovals(props: {
 					...(waitingCounts === undefined
 						? {}
 						: {
-								onWaitingCountChange: (count: number): void => {
-									waitingCounts.push(count);
+								onWaitingChange: (waiting: CentralWaitingApprovals | undefined): void => {
+									if (waiting !== undefined) waitingCounts.push(waiting.count);
 								},
 							}),
 				}),
@@ -426,4 +429,46 @@ export async function click(button: HTMLButtonElement | undefined): Promise<void
 	await React.act(async () => {
 		button?.click();
 	});
+}
+
+/** The Status chip's text, for example `Waiting 3+`. It never has a clear button. */
+export function shownStatus(): string | undefined {
+	const chip = document.querySelector('[data-filter="Status"]');
+	expect(chip?.querySelectorAll('button')).toHaveLength(1);
+	return chip?.querySelector('button')?.getAttribute('aria-label')?.replace('Status: ', '');
+}
+
+export async function openFilter(label: 'Status' | 'Space' | 'Machine'): Promise<HTMLElement[]> {
+	await click(
+		document.querySelector<HTMLButtonElement>(`[data-filter="${label}"] button`) ?? undefined,
+	);
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	return Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+}
+
+/** Every status with its count, in menu order: `Waiting (1)`, `Decided`, `All`. */
+export async function statusOptions(): Promise<(string | undefined)[]> {
+	const options = await openFilter('Status');
+	const labels = options.map((option) => option.textContent?.trim());
+	await chooseOption(options, labels.find((label) => label?.startsWith(currentStatus())) ?? '');
+	return labels;
+}
+
+function currentStatus(): string {
+	return shownStatus()?.split(' ')[0] ?? '';
+}
+
+async function chooseOption(options: readonly HTMLElement[], start: string): Promise<void> {
+	const option = options.find((item) => item.textContent?.trim().startsWith(start));
+	expect(option).toBeDefined();
+	await React.act(async () => option?.click());
+}
+
+export async function chooseFilter(
+	label: 'Status' | 'Space' | 'Machine',
+	option: string,
+): Promise<void> {
+	await chooseOption(await openFilter(label), option);
 }

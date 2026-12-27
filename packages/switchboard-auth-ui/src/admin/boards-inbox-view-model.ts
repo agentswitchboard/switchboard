@@ -211,6 +211,31 @@ export function seatedAgentsOf(thread: BoardThreadView): readonly BoardSeatedAge
 
 const INLINE_CODE_PATTERN = /(`+)([\s\S]*?)\1/gu;
 
+/**
+ * Bold and italic markers left without a partner, because Central cut the preview inside them: an
+ * opener before a word or a closer after one. A lone `*` or `_` between spaces, an escaped marker
+ * and `snake_case` are text.
+ */
+const DANGLING_EMPHASIS_PATTERN =
+	/(?<![\\\w*_])(?:\*{1,3}|_{1,3})(?=[^\s*_])|(?<=[^\s*_\\])(?:\*{1,3}|_{1,3})(?![\w*_])|(?<![\\\w*_])(?:\*{2,3}|_{2,3})$/gu;
+
+const HTML_ENTITIES: Readonly<Record<string, string>> = {
+	'&nbsp;': ' ',
+	'&lt;': '<',
+	'&gt;': '>',
+	'&quot;': '"',
+	'&#39;': "'",
+	'&amp;': '&',
+};
+
+/** One pass, so an escaped entity such as `&amp;lt;` stays the text `&lt;`. */
+function decodeHtmlEntities(text: string): string {
+	return text.replace(
+		/&(?:nbsp|lt|gt|quot|#39|amp);/gu,
+		(entity) => HTML_ENTITIES[entity] ?? entity,
+	);
+}
+
 /** Links, images, emphasis, strikethrough and escapes reduced to their text (outside code). */
 function stripInlineFormatting(text: string): string {
 	return text
@@ -220,6 +245,7 @@ function stripInlineFormatting(text: string): string {
 		.replace(/\*(?=\S)([\s\S]+?)(?<=\S)\*/gu, '$1')
 		.replace(/(?<!\w)_(?=\S)([\s\S]+?)(?<=\S)_(?!\w)/gu, '$1')
 		.replace(/~~(?=\S)([\s\S]+?)(?<=\S)~~/gu, '$1')
+		.replace(DANGLING_EMPHASIS_PATTERN, '')
 		.replace(/\\([\\`*_{}[\]()#+\-.!>~|])/gu, '$1');
 }
 
@@ -228,10 +254,12 @@ function stripInlineMarkdown(text: string): string {
 	let plain = '';
 	let consumedUpTo = 0;
 	for (const match of text.matchAll(INLINE_CODE_PATTERN)) {
-		plain += stripInlineFormatting(text.slice(consumedUpTo, match.index)) + (match[2] ?? '');
+		plain +=
+			decodeHtmlEntities(stripInlineFormatting(text.slice(consumedUpTo, match.index))) +
+			(match[2] ?? '');
 		consumedUpTo = match.index + match[0].length;
 	}
-	return plain + stripInlineFormatting(text.slice(consumedUpTo));
+	return plain + decodeHtmlEntities(stripInlineFormatting(text.slice(consumedUpTo)));
 }
 
 /** Block syntax at the start of one line: fences, rules, headings, quotes, list and task markers. */
@@ -245,7 +273,8 @@ function stripBlockMarkdown(line: string): string {
 
 /**
  * A post's Markdown as one line of plain text for a collapsed preview: headings, emphasis, code
- * marks, links (their label kept), quotes and list markers removed, and whitespace collapsed.
+ * marks, links (their label kept), quotes and list markers removed, HTML entities decoded and
+ * whitespace collapsed.
  */
 export function stripMarkdownPreview(markdown: string): string {
 	const plainLines = markdown.split(/\r?\n/u).map(stripBlockMarkdown);

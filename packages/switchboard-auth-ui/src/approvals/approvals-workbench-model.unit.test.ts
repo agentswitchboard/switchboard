@@ -5,6 +5,9 @@ import {
 	buildApprovalWorkbenchItems,
 	composerApprovalSummaryItems,
 	emptyApprovalsQueueFilters,
+	approvalCountLabel,
+	approvalMachineOptions,
+	countApprovalTypes,
 	matchesApprovalWorkbenchFilters,
 	remainingApprovalMinutes,
 } from './approvals-workbench-model';
@@ -111,12 +114,11 @@ it('filters session actions and both provider kinds by one machine ID and search
 		],
 	});
 
-	for (const query of ['', machineId, 'build host a']) {
+	{
 		const matches = items.filter((item) =>
 			matchesApprovalWorkbenchFilters(item, {
 				...emptyApprovalsQueueFilters,
 				machine: machineId,
-				query,
 			}),
 		);
 		expect(matches.map((item) => item.kind)).toEqual([
@@ -173,28 +175,29 @@ it('keeps unattributed offers out of machine and workspace filters, without gues
 		question: 'Ready?',
 	});
 	if (!item) throw new Error('Missing provider approval');
+	expect(item.searchText).toContain('run tests');
+	expect(item.searchText).not.toContain('undefined');
 	expect(
-		matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, query: 'RUN TESTS' }),
-	).toBe(true);
+		matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, machine: 'runner' }),
+	).toBe(false);
 	expect(
-		matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, query: 'undefined' }),
+		matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, workspace: 'team-id' }),
 	).toBe(false);
 });
 
-it('matches the same workspace across name hydration and combines all four filters', () => {
+it('matches the same workspace across name hydration and combines all three filters', () => {
 	for (const workspace of ['team-id', 'Engineering']) {
 		const [item] = buildApprovalWorkbenchItems({ sessionActions: [{ ...admission, workspace }] });
 		if (!item) throw new Error('Missing admission');
 		expect(item).toMatchObject({ requester: '…12345678', harness: 'Cursor' });
 		const filters = {
-			query: '  LOCAL-SESSION ',
-			kind: 'Session admission',
+			type: 'sessions',
 			workspace: 'team-id',
 			machine: 'Lab Mac',
-		};
+		} as const;
 		expect(matchesApprovalWorkbenchFilters(item, filters)).toBe(true);
-		for (const key of Object.keys(filters))
-			expect(matchesApprovalWorkbenchFilters(item, { ...filters, [key]: 'other' })).toBe(false);
+		for (const other of [{ type: 'agent' }, { workspace: 'other' }, { machine: 'other' }] as const)
+			expect(matchesApprovalWorkbenchFilters(item, { ...filters, ...other })).toBe(false);
 		for (const query of [
 			workspace,
 			'cursor',
@@ -204,7 +207,7 @@ it('matches the same workspace across name hydration and combines all four filte
 			'chat session',
 			'team-id',
 		])
-			expect(matchesApprovalWorkbenchFilters(item, { ...filters, query })).toBe(true);
+			expect(item.searchText).toContain(query.toLowerCase());
 	}
 });
 
@@ -261,11 +264,9 @@ it('uses only known full-access details and keeps CLI and external origins disti
 		workspaces: [{ id: 'project', name: 'project' }],
 	});
 	for (const query of ['Release checks', 'review', 'runner'])
-		expect(
-			items.filter((item) =>
-				matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, query }),
-			),
-		).toEqual([items[0]]);
+		expect(items.filter((item) => item.searchText.includes(query.toLowerCase()))).toEqual([
+			items[0],
+		]);
 });
 
 it('projects only waiting rows from all six sources and keeps every workspace and the device link local', () => {
@@ -337,4 +338,115 @@ it('projects only waiting rows from all six sources and keeps every workspace an
 			expect.objectContaining({ kind: 'external', id: 'tool' }),
 		]),
 	);
+});
+
+const everyKind = {
+	requests: [
+		{
+			...approval,
+			originKind: 'machine_session',
+			workspaceId: 'team-id',
+			workspace: 'Engineering',
+			machineId: 'mac-1',
+		},
+		{
+			kind: 'providerQuestion',
+			requestId: 'question',
+			status: 'waiting',
+			expiresLabel: '9m',
+			offer: { prompt: 'Ready?', fields: [] },
+		},
+	],
+	machineLabels: new Map([['mac-1', 'Sunbook']]),
+	sessionActions: [{ ...admission, machineId: 'mac-1', machineLabel: 'mac-1' }],
+	sessionJoins: [
+		{
+			requestId: 'join',
+			sessionId: 'direct',
+			machineLabel: 'Laptop',
+			workspaceId: 'other-id',
+			workspaceName: 'Other',
+			status: 'waiting',
+			expiresLabel: '9m',
+			harness: 'codex',
+		},
+	],
+	externalRequests: [
+		{
+			requestId: 'tool',
+			originKind: 'mcp_tool_call',
+			status: 'waiting',
+			renderCard: () => {
+				throw new Error('Unexpected render');
+			},
+		},
+	],
+	pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'Sunbook' }],
+} as const satisfies Parameters<typeof buildApprovalWorkbenchItems>[0];
+
+it('puts every approval kind under exactly one type pill', () => {
+	const items = buildApprovalWorkbenchItems(everyKind);
+	const kindsOf = (type: 'agent' | 'sessions' | 'machines'): string[] =>
+		items
+			.filter((item) =>
+				matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, type }),
+			)
+			.map((item) => item.kind)
+			.toSorted();
+	expect(kindsOf('agent')).toEqual(['external', 'providerApproval', 'providerQuestion']);
+	expect(kindsOf('sessions')).toEqual(['sessionAction', 'sessionJoin']);
+	expect(kindsOf('machines')).toEqual(['machineLogin']);
+	expect(
+		countApprovalTypes(items, emptyApprovalsQueueFilters, approvalMachineOptions(items)),
+	).toEqual({
+		'all-types': 6,
+		agent: 3,
+		sessions: 2,
+		machines: 1,
+	});
+});
+
+it('keeps a machine login with its Mac, and counts pills under the other filters only', () => {
+	const items = buildApprovalWorkbenchItems(everyKind);
+	const machines = approvalMachineOptions(items);
+	// The login knows only the label, so it adds no second `Sunbook`.
+	expect(machines).toEqual([
+		{ value: 'mac-1', label: 'Sunbook' },
+		{ value: 'Laptop', label: 'Laptop' },
+	]);
+	const filters = { type: 'machines', machine: 'mac-1', workspace: '' } as const;
+	expect(
+		items
+			.filter((item) => matchesApprovalWorkbenchFilters(item, filters, machines))
+			.map((item) => item.kind),
+	).toEqual(['machineLogin']);
+	expect(countApprovalTypes(items, filters, machines)).toEqual({
+		'all-types': 3,
+		agent: 1,
+		sessions: 1,
+		machines: 1,
+	});
+});
+
+it('counts a waiting login under the Mac only a decided request identifies', () => {
+	const items = buildApprovalWorkbenchItems({
+		sessionActions: [
+			{ ...admission, status: 'declined', machineId: 'mac-1', machineLabel: 'Sunbook' },
+		],
+		pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'Sunbook' }],
+	});
+	const machines = approvalMachineOptions(items);
+	expect(machines).toEqual([{ value: 'mac-1', label: 'Sunbook' }]);
+	const waiting = items.filter((item) => item.status === 'waiting');
+	expect(waiting.map((item) => item.kind)).toEqual(['machineLogin']);
+	expect(
+		countApprovalTypes(waiting, { ...emptyApprovalsQueueFilters, machine: 'mac-1' }, machines),
+	).toEqual({ 'all-types': 1, agent: 0, sessions: 0, machines: 1 });
+});
+
+it('shows a lower bound for an unfinished list, and nothing rather than 0+', () => {
+	expect(approvalCountLabel(3, false)).toBe('3');
+	expect(approvalCountLabel(0, false)).toBe('0');
+	expect(approvalCountLabel(3, true)).toBe('3+');
+	expect(approvalCountLabel(0, true)).toBeUndefined();
 });

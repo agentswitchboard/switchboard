@@ -11,11 +11,13 @@ import {
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
 import type { ComposeDraftStorage } from '@agent-collaboration/switchboard-ui/compose-draft';
+import type { ShellComposeState } from '@agent-collaboration/switchboard-ui/shell';
 import {
 	createContext,
 	useContext,
 	useState,
 	useSyncExternalStore,
+	useCallback,
 	useMemo,
 	useRef,
 	type ReactNode,
@@ -44,6 +46,7 @@ import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store'
 import { personLinkCallPorts } from './browser-person-link-ports';
 import {
 	createPagePublication,
+	noSnapshot,
 	usePagePublication,
 	type PagePublication,
 } from './island-subscriptions';
@@ -56,7 +59,10 @@ import {
 	switchPersonOrganization,
 	takeOrganizationSwitchRefusal,
 } from './organization-switch';
+import { usePersonLinkStore } from './person-link-store';
 import { SessionContext, postSignOut } from './signed-in-session';
+import { sameWaitingApprovalCount, type WaitingApprovalCount } from './waiting-approval-count';
+
 function lazyComposeSender(
 	organizationId: OrganizationId,
 	ports: PersonLinkCallPorts,
@@ -114,12 +120,21 @@ interface ShellProps {
 	readonly children?: ReactNode;
 	readonly topbarTitleSlot?: ReactNode;
 	readonly topbarRightSlot?: ReactNode;
+	readonly phoneTopbarViewSlot?: ReactNode;
 	readonly phoneTopbarRightSlot?: ReactNode;
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
-	/** Central's waiting approvals, counted in the badge beside the pending machine logins. */
-	readonly centralWaitingCount?: number;
+	/**
+	 * The Approvals page's own count of Central's waiting approvals, with the decisions just made
+	 * there. Left out on other pages, and until either list has answered.
+	 */
+	readonly centralWaiting?: { readonly count: number; readonly incomplete: boolean };
+	/**
+	 * Present when the document may open Central's person link: the badge then counts on every page,
+	 * with this read for the machine logins. Absent, only the page's own count shows.
+	 */
+	readonly readPendingLoginCount?: (signal: AbortSignal) => Promise<number>;
 	/**
 	 * The banner's element ID (default `status`). A page whose own content owns `id="status"`
 	 * (`/organization-admin`'s `WorkspacesPanel`) names another, so the document has one `#status`.
@@ -141,7 +156,7 @@ interface ShellProps {
 
 // Route views publish their toolbar and agent bindings to the persistent frame.
 // Standalone consumers still own their frame.
-type RouteShellSlots = Omit<ShellProps, 'children' | 'defaultFullBleed'>;
+type RouteShellSlots = Omit<ShellProps, 'children' | 'defaultFullBleed' | 'readPendingLoginCount'>;
 type RouteShellStore = PagePublication<RouteShellSlots>;
 
 const slotFields: readonly (keyof RouteShellSlots)[] = [
@@ -150,11 +165,12 @@ const slotFields: readonly (keyof RouteShellSlots)[] = [
 	'navigation',
 	'topbarTitleSlot',
 	'topbarRightSlot',
+	'phoneTopbarViewSlot',
 	'phoneTopbarRightSlot',
 	'knownWorkspaces',
 	'knownPasskeys',
 	'passkeyPorts',
-	'centralWaitingCount',
+	'centralWaiting',
 	'statusElementId',
 	'fullBleed',
 	'personLink',
@@ -217,6 +233,60 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const [status] = useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
 	);
+	const { readPendingLoginCount } = frame;
+	const sharedStore = usePersonLinkStore();
+	const [observedApprovals, setObservedApprovals] = useState<WaitingApprovalCount>({
+		kind: 'unknown',
+	});
+	const countsOwnApprovals = navigation.page === '/approvals';
+	const canApproveMachines = navigation.showMachines === true;
+	const subscribeWaitingApprovals = useCallback((): (() => void) => {
+		if (
+			countsOwnApprovals ||
+			readPendingLoginCount === undefined ||
+			sharedStore?.getSnapshot().organizationId !== activeOrganizationId
+		)
+			return () => {};
+		let active = true;
+		let stop: (() => void) | undefined;
+		void import('./waiting-approval-observer')
+			.then(({ observeWaitingApprovals }): void => {
+				if (!active) return;
+				stop = observeWaitingApprovals({
+					store: sharedStore,
+					...(canApproveMachines ? { readPendingLoginCount } : {}),
+					onCount: (next): void =>
+						setObservedApprovals((current) =>
+							sameWaitingApprovalCount(current, next) ? current : next,
+						),
+				});
+			})
+			// The badge keeps what it last knew; the next page tries again.
+			.catch(() => undefined);
+		return (): void => {
+			active = false;
+			stop?.();
+		};
+	}, [
+		countsOwnApprovals,
+		canApproveMachines,
+		readPendingLoginCount,
+		sharedStore,
+		activeOrganizationId,
+	]);
+	useSyncExternalStore(subscribeWaitingApprovals, noSnapshot, noSnapshot);
+	const pendingLogins = navigation.pendingDevices?.length;
+	const waitingApprovals: WaitingApprovalCount =
+		props.centralWaiting !== undefined
+			? {
+					kind: 'counted',
+					count: props.centralWaiting.count + (pendingLogins ?? 0),
+					incomplete: props.centralWaiting.incomplete,
+				}
+			: observedApprovals.kind === 'unknown' && pendingLogins !== undefined
+				? { kind: 'counted', count: pendingLogins, incomplete: true }
+				: observedApprovals;
+	const [composeState, setComposeState] = useState<ShellComposeState>('closed');
 	const [signOutError, setSignOutError] = useState<string | null>(null);
 	const switchingRef = useRef(false);
 	const signOutPendingRef = useRef(false);
@@ -284,7 +354,6 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 				navigation={navigation}
 				{...(taskMemory === null ? {} : { taskMemory })}
 				onMemoryReady={session?.rememberTasks ?? setTaskMemory}
-				centralWaitingCount={props.centralWaitingCount ?? 0}
 				knownPasskeys={props.knownPasskeys ?? []}
 				knownWorkspaces={props.knownWorkspaces ?? []}
 				{...(props.passkeyPorts ? { passkeyPorts: props.passkeyPorts } : {})}
@@ -295,7 +364,9 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						{...shellSlots}
 						topbarTitleSlot={props.topbarTitleSlot}
 						topbarRightSlot={props.topbarRightSlot}
+						phoneTopbarViewSlot={props.phoneTopbarViewSlot}
 						phoneTopbarRightSlot={props.phoneTopbarRightSlot}
+						composeState={composeState}
 						organizationName={navigation.activeOrganization.organizationName}
 						activeRoute={routeForPage(navigation.page)}
 						visibleRoutes={visibleRoutes}
@@ -318,9 +389,12 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 								})}
 						{...(props.extraNavItems === undefined ? {} : { extraNavItems: props.extraNavItems })}
 						{...(fullBleed === undefined ? {} : { fullBleed })}
-						pendingApprovalCount={
-							(navigation.pendingDevices?.length ?? 0) + (props.centralWaitingCount ?? 0)
-						}
+						{...(waitingApprovals.kind === 'unknown'
+							? {}
+							: {
+									pendingApprovalCount: waitingApprovals.count,
+									pendingApprovalCountIncomplete: waitingApprovals.incomplete,
+								})}
 						account={{
 							name: accountName,
 							email: accountEmail,
@@ -372,6 +446,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 							organizationId={activeOrganizationId}
 							storage={composeDraftStorage}
 							sendComposeRequest={sendComposeRequest}
+							onComposeStateChange={setComposeState}
 							createOperationId={props.createOperationId ?? personLink?.nextId ?? mintBrowserUuidV7}
 						>
 							{props.children}

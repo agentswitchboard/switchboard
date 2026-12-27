@@ -26,6 +26,12 @@ import type { ComposeSendResult } from '#sign-in-core/pages/islands/person-link-
 
 import { createSignedInSession } from './signed-in-session';
 
+const composerChunk = vi.hoisted((): { held: Promise<void> | undefined } => ({ held: undefined }));
+vi.mock('@agent-collaboration/switchboard-ui/composer', async (importOriginal) => {
+	await composerChunk.held;
+	return importOriginal();
+});
+
 const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
 const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
 
@@ -172,6 +178,38 @@ afterEach(async () => {
 	unmountAll();
 	clearComposeStorage();
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+});
+
+// First in this file: the composer loads once, and only its first load shows the loading sheet.
+it('hides phone ⌘K beneath the loading sheet of a restored minimized draft (R17)', async () => {
+	await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+	const chunk = Promise.withResolvers<void>();
+	composerChunk.held = chunk.promise;
+	// The full sheet shows even for a minimized draft, so the draft alone cannot hide the button.
+	draftStore().save(
+		setComposeDraftUiState(createComposeDraft(nudgeTarget, 'Restored'), 'minimized'),
+	);
+	mountShell(vi.fn());
+	const button = document.querySelector<HTMLElement>('[data-sb-phone-agent-fab]');
+	if (!button) throw new Error('Missing ⌘K button');
+	try {
+		const loading = document.querySelector('[data-sb-compose-loading]');
+		if (!loading) throw new Error('Missing composer loading sheet');
+		await expect.poll(() => getComputedStyle(button).opacity).toBe('0');
+		expect(getComputedStyle(button).pointerEvents).toBe('none');
+		expect(button.getAttribute('aria-hidden')).toBe('true');
+		expect(button.tabIndex).toBe(-1);
+		expect(loading.isConnected).toBe(true);
+		expect([getComputedStyle(button).zIndex, getComputedStyle(loading).zIndex]).toEqual([
+			'30',
+			'40',
+		]);
+	} finally {
+		chunk.resolve();
+	}
+	await expect.poll(() => document.querySelector('[data-sb-compose-loading]')).toBeNull();
+	await expect.poll(() => getComputedStyle(button).opacity).toBe('1');
+	expect(button.getAttribute('aria-hidden')).toBeNull();
 });
 
 describe('LiveSwitchboardShell floating composer in real Chromium', () => {
@@ -413,4 +451,47 @@ describe('LiveSwitchboardShell floating composer in real Chromium', () => {
 			),
 		).toBeNull();
 	});
+});
+
+describe('phone ⌘K beside the composer (R17)', () => {
+	const fab = (): HTMLElement => {
+		const found = document.querySelector('[data-sb-phone-agent-fab]');
+		if (!(found instanceof HTMLElement)) throw new Error('Missing ⌘K button');
+		return found;
+	};
+	const send = async (): Promise<ComposeSendResult> => ({ kind: 'confirmed' });
+
+	it.each([PHONE_VIEWPORT, { width: 360, height: 800 }])(
+		'steps aside for an open composer and sits above a minimized draft at $width px',
+		async ({ width, height }) => {
+			await page.viewport(width, height);
+			mountShell(send);
+			const button = fab();
+			await expect.element(page.getByRole('button', { name: 'Ask Switchboard' })).toBeVisible();
+			expect(getComputedStyle(document.documentElement).scrollPaddingBottom).toBe('129.5px');
+
+			await userEvent.click(page.getByRole('button', { name: 'Nudge reviewer-agent' }));
+			await expect.element(page.getByRole('button', { name: 'Minimize composer' })).toBeVisible();
+			// Close the keyboard: the composer alone must keep the button away.
+			flushSync(() => {
+				if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+			});
+			expect(document.querySelector('[data-sb-compose-open="true"]')).not.toBeNull();
+			await expect.poll(() => getComputedStyle(button).opacity).toBe('0');
+			expect(getComputedStyle(button).pointerEvents).toBe('none');
+			expect(button.getAttribute('aria-hidden')).toBe('true');
+
+			await userEvent.click(page.getByRole('button', { name: 'Minimize composer' }));
+			await expect.poll(() => getComputedStyle(button).opacity).toBe('1');
+			expect(fab()).toBe(button);
+			const discard = page.getByRole('button', { name: 'Discard draft' });
+			expect(button.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+				discard.element().getBoundingClientRect().top,
+			);
+			expect(getComputedStyle(document.documentElement).scrollPaddingBottom).toBe('175px');
+			await userEvent.click(discard);
+			await expect.poll(() => button.getBoundingClientRect().bottom).toBeGreaterThan(height - 70);
+			expect(document.querySelector('[data-sb-compose-minimized]')).toBeNull();
+		},
+	);
 });

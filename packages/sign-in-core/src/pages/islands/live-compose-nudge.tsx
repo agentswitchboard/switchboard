@@ -20,6 +20,7 @@ import type {
 	ComposeThreadOption,
 	NudgeRecipientLiveness,
 } from '@agent-collaboration/switchboard-ui/composer';
+import type { ShellComposeState } from '@agent-collaboration/switchboard-ui/shell';
 import { XIcon } from 'lucide-react';
 import {
 	createContext,
@@ -39,6 +40,7 @@ import {
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 
 import { usableLocalStorage } from './browser-storage';
+import { usePublishedValue } from './island-subscriptions';
 
 let loadedComposer: typeof FloatingNudgeComposer | null = null;
 async function loadComposer(): Promise<{ default: typeof FloatingNudgeComposer }> {
@@ -56,9 +58,12 @@ export function prefetchFloatingComposer(): void {
 function FloatingComposerLoadingShell({
 	target,
 	onDiscard,
+	onShown,
 }: {
 	readonly target: ComposeDraftTarget;
 	readonly onDiscard: () => void;
+	/** Tells the shell this sheet covers its bottom edge; the returned cleanup says it left. */
+	readonly onShown: (node: HTMLElement | null) => (() => void) | undefined;
 }): ReactElement {
 	const title =
 		target.kind === 'boardThread' ? 'Reply on Board' : `Nudge · ${target.recipientLabel}`;
@@ -68,6 +73,7 @@ function FloatingComposerLoadingShell({
 			: `${target.machineLabel} · ${target.workspaceLabel}`;
 	return (
 		<section
+			ref={onShown}
 			data-sb-compose-loading=""
 			aria-label={title}
 			aria-busy="true"
@@ -93,7 +99,12 @@ function FloatingComposerLoadingShell({
 	);
 }
 
-function DraftComposer(props: FloatingNudgeComposerProps): ReactElement {
+function DraftComposer({
+	onLoadingShown,
+	...props
+}: FloatingNudgeComposerProps & {
+	readonly onLoadingShown: (node: HTMLElement | null) => (() => void) | undefined;
+}): ReactElement {
 	// Keep the same component type through edits. Switching from lazy to direct after
 	// the first keystroke would remount the editor and lose its selection.
 	const [LoadedComposer] = useState(() => loadedComposer);
@@ -102,7 +113,11 @@ function DraftComposer(props: FloatingNudgeComposerProps): ReactElement {
 		<ChunkErrorBoundary onRetry={LazyFloatingNudgeComposer.retry}>
 			<Suspense
 				fallback={
-					<FloatingComposerLoadingShell target={props.draft.target} onDiscard={props.onDiscard} />
+					<FloatingComposerLoadingShell
+						target={props.draft.target}
+						onDiscard={props.onDiscard}
+						onShown={onLoadingShown}
+					/>
 				}
 			>
 				<LazyFloatingNudgeComposer {...props} />
@@ -199,6 +214,8 @@ export function LiveComposeNudgeHost(props: {
 	readonly storage: ComposeDraftStorage | null;
 	readonly sendComposeRequest: ComposeRequestSender | null;
 	readonly createOperationId: () => string;
+	/** The shell makes room for the composer; it hears each change, starting with the restored draft. */
+	readonly onComposeStateChange?: (state: ShellComposeState) => void;
 	readonly children?: ReactNode;
 }): ReactElement {
 	const { sendComposeRequest, createOperationId } = props;
@@ -230,6 +247,17 @@ export function LiveComposeNudgeHost(props: {
 	const [lastConfirmedBoardPost, setLastConfirmedBoardPost] = useState<ConfirmedBoardPost | null>(
 		null,
 	);
+
+	// While its code loads, even a minimized draft shows as the full loading sheet.
+	const [loadingShown, setLoadingShown] = useState(false);
+	const watchLoadingShell = useCallback((node: HTMLElement | null): (() => void) | undefined => {
+		if (node === null) return undefined;
+		setLoadingShown(true);
+		return (): void => setLoadingShown(false);
+	}, []);
+	const composeState: ShellComposeState =
+		draft === null ? 'closed' : loadingShown ? 'open' : draft.uiState;
+	usePublishedValue(composeState, props.onComposeStateChange);
 
 	const changeDraft = useCallback(
 		(next: ComposeDraft): void => {
@@ -321,6 +349,7 @@ export function LiveComposeNudgeHost(props: {
 			{props.children}
 			{draft === null ? null : (
 				<DraftComposer
+					onLoadingShown={watchLoadingShell}
 					draft={draft}
 					onDraftChange={changeDraft}
 					onSend={send}

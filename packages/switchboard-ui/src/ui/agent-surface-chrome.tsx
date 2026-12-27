@@ -1,4 +1,7 @@
 import type { AgentSurfacePresentation } from '../agent-surface/agent-surface-layout';
+import type { PhoneKeyboardViewport } from '../shell/phone-keyboard-viewport';
+
+export { useVisualViewportBottomInset } from '../shell/phone-keyboard-viewport';
 
 export {
 	resolveAgentSurfacePresentation,
@@ -22,4 +25,17 @@ export function surfaceChromeClassName(presentation: AgentSurfacePresentation): 
 		case 'pill':
 			return 'min-w-0';
 	}
+}
+
+/** The phone sheet's place above an open keyboard, as the stylesheet's 16px steps (page CSP). */
+export function agentSheetViewportAttributes(
+	presentation: AgentSurfacePresentation,
+	viewport: PhoneKeyboardViewport,
+): { readonly 'data-agent-kb-inset'?: string; readonly 'data-agent-vv-height'?: string } {
+	if (presentation !== 'sheet') return {};
+	if (viewport.kind === 'closed') return { 'data-agent-kb-inset': '0' };
+	return {
+		'data-agent-kb-inset': String(viewport.bottomInsetPx),
+		'data-agent-vv-height': String(viewport.visibleHeightPx),
+	};
 }

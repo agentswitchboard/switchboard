@@ -5,9 +5,11 @@ import {
 import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { useWorkbenchTier, type WorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import {
+	agentSheetViewportAttributes,
 	quantizeAgentSurfaceOriginPercent,
 	resolveAgentSurfacePresentation,
 	surfaceChromeClassName,
+	useVisualViewportBottomInset,
 } from '@agent-collaboration/switchboard-ui/ui/agent-surface-chrome';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
@@ -37,6 +39,7 @@ import {
 	type AgentSurfaceWorkbenchSlots,
 } from './agent-surface-workbench-bridge';
 import { AgentWorkingGlyph } from './agent-working-glyph';
+import { usePublishedAgentSelection } from './use-agent-location';
 
 type HostModule = { default: typeof AgentSurfaceHost };
 let hostPromise: Promise<HostModule> | undefined;
@@ -58,7 +61,6 @@ interface DeferredAgentSurfaceProps extends Pick<
 	AgentSurfaceHostProps,
 	| 'navigation'
 	| 'onSendAsk'
-	| 'centralWaitingCount'
 	| 'knownPasskeys'
 	| 'knownWorkspaces'
 	| 'passkeyPorts'
@@ -91,6 +93,7 @@ function DeferredAgentAskShell(props: {
 	const { location, floatingOrigin } = props.placement;
 	const presentation = resolveAgentSurfacePresentation(location, 'open', props.tier);
 	const origin = presentation === 'floating' ? floatingOrigin : null;
+	const keyboardViewport = useVisualViewportBottomInset();
 	return (
 		<section
 			aria-label="Switchboard agent"
@@ -101,6 +104,7 @@ function DeferredAgentAskShell(props: {
 			data-agent-tier={props.tier}
 			data-agent-x={origin && quantizeAgentSurfaceOriginPercent(origin.xPercent)}
 			data-agent-y={origin && quantizeAgentSurfaceOriginPercent(origin.yPercent)}
+			{...agentSheetViewportAttributes(presentation, keyboardViewport)}
 			className={surfaceChromeClassName(presentation)}
 		>
 			<div
@@ -212,6 +216,7 @@ export function DeferredAgentSurface({
 }: DeferredAgentSurfaceProps): ReactElement {
 	const [LazyAgentSurfaceHost] = useState(() => lazyChunk(loadHost));
 	const tier = useWorkbenchTier(undefined);
+	const agentHasSelection = usePublishedAgentSelection();
 	const {
 		personId,
 		activeOrganization: { organizationId },
@@ -258,8 +263,6 @@ export function DeferredAgentSurface({
 					personId: personId ?? 'anon',
 					organizationId,
 				}).load();
-			if (tier === 'phone' && placement.location === 'pane')
-				window.scrollTo({ top: 0, behavior: 'instant' });
 			const opener = element instanceof HTMLElement && element !== document.body ? element : null;
 			flushSync(() =>
 				setActivation((previous) =>
@@ -268,7 +271,7 @@ export function DeferredAgentSurface({
 			);
 			eagerInputRef.current?.focus({ preventScroll: true });
 		},
-		[activation, personId, organizationId, tier],
+		[activation, personId, organizationId],
 	);
 
 	const subscribeShortcut = useCallback(() => {
@@ -355,6 +358,7 @@ export function DeferredAgentSurface({
 		>
 			{children({
 				...shell,
+				agentHasSelection,
 				agentPaneSlot: mergeSlot(hostSlots?.agentPaneSlot, boot?.shell.agentPaneSlot),
 				agentDockSlot: mergeSlot(hostSlots?.agentDockSlot, boot?.shell.agentDockSlot),
 				agentFloatingSlot: mergeSlot(hostSlots?.agentFloatingSlot, boot?.shell.agentFloatingSlot),

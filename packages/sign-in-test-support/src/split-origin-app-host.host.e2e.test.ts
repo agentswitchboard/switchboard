@@ -348,6 +348,8 @@ it('proves sibling-origin CSRF, host cookies, rotation, one SPA socket, real pas
 			await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
 			expect((await options).status()).toBe(200);
 			expect((await registered).status()).toBe(200);
+			// Security counts waiting approvals, so its auth. document opens its own one link.
+			await expect.poll(() => runtime.central.passages.length).toBe(1);
 			await page.goto(runtime.appOrigin + '/approvals');
 			await page.locator('[data-sb-view="m2-approvals-inbox"]').first().waitFor();
 			const cookies = await context.cookies(runtime.appOrigin);
@@ -372,7 +374,7 @@ it('proves sibling-origin CSRF, host cookies, rotation, one SPA socket, real pas
 				crypto,
 			});
 			expect(handle).toMatchObject({ sid: runtime.sid, sub: runtime.sub, v: 1 });
-			await expect.poll(() => runtime.central.passages.length).toBe(1);
+			await expect.poll(() => runtime.central.passages.length).toBe(2);
 			const owner = await page.evaluateHandle(() => window);
 			for (const path of ['/organization-admin', '/people', '/approvals']) {
 				await page
@@ -382,7 +384,7 @@ it('proves sibling-origin CSRF, host cookies, rotation, one SPA socket, real pas
 				await page.waitForURL(runtime.appOrigin + path);
 				expect(await owner.evaluate((original) => original === window)).toBe(true);
 			}
-			expect(runtime.central.passages).toHaveLength(1);
+			expect(runtime.central.passages).toHaveLength(2);
 			const composed = await page.evaluate(async (body) => {
 				const response = await fetch('/api/ui/compose', {
 					method: 'POST',

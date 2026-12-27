@@ -27,6 +27,7 @@ import {
 import { clearAgentSurfaceForPerson } from '#sign-in-core/pages/islands/agent-surface/agent-surface-lifecycle';
 import { scriptedBoardCentral } from '#sign-in-core/pages/islands/board-central-test-harness';
 
+import type { AgentLocalSearch } from './agent-local-search';
 import { AgentSurfaceHost } from './agent-surface-host';
 import { publicAgentLocation, type PublishedAgentLocationInput } from './use-agent-location';
 
@@ -251,7 +252,7 @@ async function tabTo(name: string): Promise<void> {
 
 describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 	it.each([true, false])(
-		'reveals and focuses the phone island from a scrolled page (deferred: %s)',
+		'opens the phone sheet from a scrolled page without moving it (deferred: %s)',
 		async (deferred) => {
 			await page.viewport(390, 844);
 			mountHost({ deferred });
@@ -269,20 +270,21 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 					.getAnimations({ subtree: true })
 					.map((animation) => animation.finished),
 			);
-			expect(surface().dataset['agentPresentation']).toBe('pane');
-			expect(surface().getBoundingClientRect().top).toBeGreaterThanOrEqual(
-				requireElement('[data-sb-top-bar="phone"]').getBoundingClientRect().bottom - 1,
-			);
+			expect(surface().dataset['agentPresentation']).toBe('sheet');
+			const rect = surface().getBoundingClientRect();
+			expect(rect.top).toBeGreaterThanOrEqual(0);
+			expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
+			expect(window.scrollY).toBe(500);
 			expect(document.activeElement).toBe(askInput().element());
 		},
 	);
 
 	it.each(['body', 'page field'])(
-		'opens a deferred phone island on the first tap with %s focus and returns to the phone trigger',
+		'opens a deferred phone sheet on the first tap with %s focus and returns to the phone trigger',
 		async (initialFocus) => {
 			await page.viewport(390, 844);
 			mountHost({ deferred: true });
-			const trigger = requireElement('[data-sb-top-bar="phone"] [data-sb-agent-trigger]');
+			const trigger = requireElement('[data-sb-phone-agent-fab]');
 			expect(document.querySelector('[data-agent-surface]')).toBeNull();
 			const previouslyFocused =
 				initialFocus === 'body'
@@ -302,6 +304,23 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			await expect.poll(() => document.activeElement).toBe(trigger);
 		},
 	);
+	it('returns focus to the phone trigger when the sheet closes before the agent loads', async () => {
+		await page.viewport(390, 844);
+		const delayed = Promise.withResolvers<{ default: typeof AgentSurfaceHost }>();
+		mountHost({ deferred: true, loadHost: () => delayed.promise });
+		const trigger = requireElement('[data-sb-phone-agent-fab]');
+		trigger.click();
+		const boot = focusedAsk();
+		expect(boot.isConnected).toBe(true);
+		expect(document.querySelector('[data-agent-quick-actions]')).toBeNull();
+		await userEvent.keyboard('{Escape}');
+		expect(document.activeElement).toBe(trigger);
+		await expect.poll(() => getComputedStyle(trigger).opacity).toBe('1');
+		// Loading late must not take the focus back.
+		delayed.resolve({ default: AgentSurfaceHost });
+		await expect.poll(() => boot.isConnected).toBe(false);
+		expect(document.activeElement).toBe(trigger);
+	});
 	it('navigates and folds from quick actions, and opens an empty workspace draft locally for admins', async () => {
 		const host = mountHost({
 			navigation: { ...navigationIn(NORTH), showOrganizationAdmin: false },
@@ -392,7 +411,10 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await expect.element(page.getByRole('option', { name: 'Go to Approvals' })).toBeVisible();
 		expect(fetchSpy).not.toHaveBeenCalled();
 		expect(scripted.answers).toHaveLength(0);
-		await userEvent.keyboard('{ArrowDown}');
+		// The first match is highlighted as it appears, so Enter alone goes there.
+		await expect
+			.element(page.getByRole('option', { name: 'Go to Approvals' }))
+			.toHaveAttribute('aria-selected', 'true');
 		await userEvent.keyboard('{Enter}');
 		expect(navigatedTo).toEqual(['/approvals']);
 		await expectFoldedInPane();
@@ -408,7 +430,6 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		const send = page.getByRole('button', { name: 'Send message' });
 		await expect.element(send).toBeDisabled();
 		await userEvent.fill(askInput(), 'appro');
-		await userEvent.keyboard('{ArrowDown}');
 		await userEvent.click(page.getByRole('button', { name: 'Open Go to Approvals' }));
 		expect(navigatedTo).toEqual(['/approvals']);
 		expect(scripted.answers).toHaveLength(0);
@@ -808,7 +829,12 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		expect(draftChip().elements()).toEqual([]);
 	});
 	it.each([
-		{ method: 'phone', location: 'pane', workbench: false, slot: '[data-sb-agent-pane]' },
+		{
+			method: 'phone',
+			location: 'pane',
+			workbench: false,
+			slot: '[data-agent-presentation="sheet"]',
+		},
 		{ method: 'desktop', location: 'pane', workbench: false, slot: '[data-sb-agent-pane]' },
 		{
 			method: 'shortcut',
@@ -877,7 +903,7 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			else
 				requireElement(
 					method === 'phone'
-						? '[data-sb-top-bar="phone"] [data-sb-agent-trigger]'
+						? '[data-sb-phone-agent-fab]'
 						: '[data-sb-top-bar="desktop"] [data-sb-agent-trigger]',
 				).click();
 			const boot = focusedAsk();
@@ -1136,7 +1162,7 @@ describe('grounded agent answers', () => {
 			},
 		});
 		await expect.element(page.getByRole('option', { name: 'Go to Machines' })).toBeVisible();
-		await userEvent.keyboard('{ArrowDown}{Enter}');
+		await userEvent.keyboard('{Enter}');
 		expect(navigatedTo).toEqual(['/machines']);
 		expect(scripted.answers).toHaveLength(0);
 	});
@@ -1209,5 +1235,136 @@ describe('grounded agent answers', () => {
 			.toBe(true);
 		expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 		expect(surface().dataset['agentOpenness']).toBe('open');
+	});
+});
+
+describe('⌘K over the page’s own items (R19)', () => {
+	const machines = Array.from({ length: 9 }, (_, index) => ({
+		label: `Build host ${String(index + 1)}`,
+		searchText: `Build host ${String(index + 1)}\nDesign`,
+		target: { kind: 'select-item', itemKind: 'machine', itemId: `e-${String(index + 1)}` },
+	})) satisfies AgentLocalSearch['items'];
+
+	function mountMachines(overrides: Partial<AgentLocalSearch> = {}): {
+		readonly onSelectItem: ReturnType<typeof vi.fn<AgentLocalSearch['onSelectItem']>>;
+		readonly onLoad: ReturnType<typeof vi.fn<() => void>>;
+	} {
+		const onSelectItem = vi.fn<AgentLocalSearch['onSelectItem']>();
+		const onLoad = vi.fn<() => void>();
+		mountHost({
+			publication: {
+				page: 'machines',
+				selection: null,
+				listFilter: null,
+				visibleItems: [],
+				availableCardKinds: [],
+				localSearch: {
+					items: machines,
+					scopeLabel: '9 machines loaded',
+					loadMore: { label: 'Load more', pending: false, onLoad },
+					onSelectItem,
+					...overrides,
+				},
+			},
+		});
+		return { onSelectItem, onLoad };
+	}
+
+	const options = (): string[] =>
+		page
+			.getByRole('option')
+			.elements()
+			.map((option) => option.textContent ?? '');
+	const highlighted = (): string | undefined =>
+		document.querySelector('[role="option"][aria-selected="true"]')?.textContent ?? undefined;
+
+	it.each([
+		{ width: 1280, height: 800 },
+		{ width: 390, height: 844 },
+	])(
+		'lists every match, scrolls to the highlighted one and opens it with no ask at $width px',
+		async ({ width, height }) => {
+			await page.viewport(width, height);
+			const { onSelectItem } = mountMachines();
+			await openWithShortcut();
+			await userEvent.fill(askInput(), 'design');
+			await expect.poll(() => options()).toHaveLength(10);
+			expect(options().at(-1)).toBe('Ask Switchboard');
+			expect(highlighted()).toBe('Build host 1');
+			await userEvent.keyboard('{ArrowDown>8/}');
+			expect(highlighted()).toBe('Build host 9');
+			const list = requireElement('[role="listbox"]').getBoundingClientRect();
+			const row = requireElement('[role="option"][aria-selected="true"]').getBoundingClientRect();
+			expect(row.top).toBeGreaterThanOrEqual(list.top - 1);
+			expect(row.bottom).toBeLessThanOrEqual(list.bottom + 1);
+			await userEvent.keyboard('{Enter}');
+			expect(onSelectItem).toHaveBeenCalledExactlyOnceWith('machine', 'e-9');
+			expect(scripted.answers).toHaveLength(0);
+			if (width === 390) expect(surface().dataset['agentOpenness']).toBe('folded');
+		},
+	);
+
+	it('says what was searched, loads more, and asks a question that matches nothing', async () => {
+		const { onLoad } = mountMachines();
+		await openWithShortcut();
+		await userEvent.fill(askInput(), 'Which host is slowest?');
+		await expect.element(page.getByText('No match in the 9 machines loaded')).toBeVisible();
+		await userEvent.click(page.getByRole('button', { name: 'Load more' }));
+		expect(onLoad).toHaveBeenCalledOnce();
+		await expect.element(askInput()).toHaveFocus();
+		expect(highlighted()).toBe('Ask Switchboard');
+		await userEvent.keyboard('{Enter}');
+		expect(scripted.answers.map((answer) => answer.request.prompt)).toEqual([
+			'Which host is slowest?',
+		]);
+	});
+
+	it.each(['ada@example.invalid', 'who is ada@exa'])(
+		'never asks %s on Enter; only the Ask row does',
+		async (text) => {
+			mountMachines();
+			await openWithShortcut();
+			await userEvent.fill(askInput(), text);
+			await expect.element(page.getByText('No match in the 9 machines loaded')).toBeVisible();
+			expect(highlighted()).toBeUndefined();
+			await expect.element(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
+			await userEvent.keyboard('{Enter}');
+			expect(scripted.answers).toHaveLength(0);
+			await expect.element(askInput()).toHaveValue(text);
+			await userEvent.click(page.getByRole('option', { name: 'Ask Switchboard' }));
+			expect(scripted.answers).toHaveLength(1);
+		},
+	);
+
+	it('asks about an open draft card instead of opening the machine it names', async () => {
+		const { onSelectItem } = mountMachines();
+		await openWithShortcut();
+		await userEvent.click(page.getByRole('button', { name: 'New workspace', exact: true }));
+		await expect.element(page.getByRole('textbox', { name: 'Workspace name' })).toBeVisible();
+		expect(scripted.answers).toHaveLength(0);
+		await userEvent.fill(askInput(), 'Build host 3');
+		await expect.poll(() => options()).toEqual(['Build host 3']);
+		expect(highlighted()).toBeUndefined();
+		await userEvent.keyboard('{Enter}');
+		await expect.poll(() => scripted.answers.length).toBe(1);
+		expect(scripted.answers[0]?.request.prompt).toBe('Build host 3');
+		expect(onSelectItem).not.toHaveBeenCalled();
+	});
+
+	it('sends a reply that happens to name a machine while a task is open', async () => {
+		scripted = createScriptedTransport({ mode: 'show' });
+		const { onSelectItem } = mountMachines();
+		await openWithShortcut();
+		const answer = await askAndStream('What is slow?');
+		answer.push({ type: 'reply', textDelta: 'Two hosts are busy.' });
+		answer.push({ type: 'done' });
+		await expect.poll(liveRegionText).toBe('Answer ready');
+		await userEvent.fill(askInput(), 'Build host 3');
+		await expect.poll(() => options()).toEqual(['Build host 3']);
+		expect(highlighted()).toBeUndefined();
+		await userEvent.keyboard('{Enter}');
+		expect(onSelectItem).not.toHaveBeenCalled();
+		await expect.poll(() => scripted.answers.length).toBe(2);
+		expect(scripted.answers[1]?.request.prompt).toBe('Build host 3');
 	});
 });

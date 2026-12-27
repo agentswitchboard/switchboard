@@ -341,18 +341,17 @@ export async function observeNavigationComposition(browser: NavigationBrowser): 
 }
 
 /**
- * The navigation opens the Workspaces page and its island mints a web person-link token from
- * the page itself, a same-origin POST, before it dials central. This harness has no central to
- * dial (the organization-admin B2e journey proves creates against real central), so the island
- * says it has no change records.
+ * Security mints the document's web person-link token with a same-origin POST, and the navigation
+ * to Workspaces keeps that link. The stand-in central refuses change records (the
+ * organization-admin B2e journey proves creates against real central), so the island says so.
  */
 export async function observeOrganizationAdminFromMenu(browser: NavigationBrowser): Promise<void> {
 	const { proof, harness, organization } = browser;
 	await bootstrapNavigationAdmin(browser);
-	await visitNavigation(browser, '/me');
 	const mint = proof.page.waitForRequest((request) =>
 		/\/api\/fleet\/organizations\/[^/]+\/ws\/web-token$/u.test(new URL(request.url()).pathname),
 	);
+	await visitNavigation(browser, '/me');
 	const adminPage = await proof.responseTo(signedInRouteContextPath, () =>
 		proof.afterNavigation('/organization-admin', () =>
 			proof.page.getByRole('link', { name: 'Workspaces', exact: true }).click(),
@@ -390,5 +389,9 @@ export async function observeOrganizationAdminFromMenu(browser: NavigationBrowse
 	]);
 	await proof.page.getByRole('tab', { name: 'Manage', exact: true }).click();
 	await proof.page.locator('[data-sb-view="workspaces"]').waitFor();
-	await proof.page.locator('#status').getByText('Change records are unavailable.').waitFor();
+	await proof.page
+		.locator('#status')
+		.getByText('Switchboard could not load this information.')
+		.waitFor();
+	expect(browser.central.passages).toHaveLength(1);
 }

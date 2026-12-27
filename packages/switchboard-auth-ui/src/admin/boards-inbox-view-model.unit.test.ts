@@ -281,6 +281,25 @@ describe('stripMarkdownPreview', () => {
 			markdown: '```ts\nconst a = 1;\n```\n---\nDone',
 			plain: 'const a = 1; Done',
 		},
+		{
+			label: 'an entity-spaced line cut inside bold',
+			markdown: '**STEP 2 LIVE GREEN&nbsp;&nbsp;on staging &amp; prod',
+			plain: 'STEP 2 LIVE GREEN on staging & prod',
+		},
+		{
+			label: 'a closing marker whose opener was cut',
+			markdown: 'all done** next',
+			plain: 'all done next',
+		},
+		{ label: 'an opener at the very cut', markdown: 'Next step: **', plain: 'Next step:' },
+		{ label: 'a cut italic', markdown: 'Looks _almost', plain: 'Looks almost' },
+		{ label: 'a cut bold inside a list', markdown: '- **First point', plain: 'First point' },
+		{
+			label: 'entities',
+			markdown: '&lt;main&gt; says &quot;it&#39;s up&quot;',
+			plain: `<main> says "it's up"`,
+		},
+		{ label: 'an escaped entity once', markdown: 'Type &amp;lt; here', plain: 'Type &lt; here' },
 		{ label: 'collapsed whitespace', markdown: '  one\n\n\ttwo   three  ', plain: 'one two three' },
 	])('strips $label', ({ markdown, plain }) => {
 		expect(stripMarkdownPreview(markdown)).toBe(plain);
@@ -289,6 +308,10 @@ describe('stripMarkdownPreview', () => {
 	it('keeps code span text verbatim and leaves snake_case names intact', () => {
 		expect(stripMarkdownPreview('Set `**raw**` in snake_case_name')).toBe(
 			'Set **raw** in snake_case_name',
+		);
+		expect(stripMarkdownPreview('Use `&nbsp;` and `**` in code')).toBe('Use &nbsp; and ** in code');
+		expect(stripMarkdownPreview('Compute 2 * 3 and a_b, not \\*bold')).toBe(
+			'Compute 2 * 3 and a_b, not *bold',
 		);
 	});
 });

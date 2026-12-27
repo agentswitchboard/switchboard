@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { WireApprovalRequestView } from '@agent-collaboration/sign-in-core';
+import type { Page } from 'playwright';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -20,6 +21,10 @@ import {
 	runProofBrowserScenario,
 	type PlaywrightBrowserPage,
 } from '#sign-in-test-support/test-fixtures/playwright-browser';
+import {
+	awaitApprovalReadsAfter,
+	countedApprovalReads,
+} from '#sign-in-test-support/test-fixtures/sign-in-navigation-browser';
 import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
 
 useControlledSignInClock();
@@ -190,6 +195,11 @@ async function checkWidth(proof: PlaywrightBrowserPage, width: number): Promise<
 	expect(dimensions.scrollWidth).toBeLessThanOrEqual(width);
 }
 
+async function chooseStatus(page: Page, label: 'Waiting' | 'Decided' | 'All'): Promise<void> {
+	await page.locator('[data-filter="Status"] button').click();
+	await page.getByRole('menuitemradio', { name: new RegExp(`^${label}(?: |$)`, 'u') }).click();
+}
+
 async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	const { page } = proof;
 	await checkLayout(proof, 1280, 840);
@@ -204,18 +214,31 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	);
 	expect(await context.innerText()).toContain('No related decisions found.');
 	expect(await context.innerText()).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
-	expect(await page.locator('[data-filter="Workspace"],[data-filter="Machine"]').count()).toBe(0);
-	const search = page.getByRole('searchbox', { name: 'Search approvals' });
-	await search.fill('database');
-	expect(await rows.count()).toBe(1);
-	expect(await rows.first().getAttribute('data-approval-row')).toBe(approvalId);
-	await search.clear();
-	await page.getByRole('button', { name: 'Kind', exact: true }).click();
-	await page.getByRole('menuitemradio', { name: 'Question' }).click();
-	expect(await rows.count()).toBe(1);
-	expect(await rows.first().getAttribute('data-approval-row')).toBe(questionId);
-	await page.getByRole('button', { name: 'Clear Kind filter' }).click();
+	expect(await page.getByRole('searchbox').count()).toBe(0);
+	expect(await page.locator('[data-approval-type]').allTextContents()).toEqual([
+		'All3',
+		'Agent3',
+		'Sessions0',
+		'Machines0',
+	]);
+	await page.locator('[data-approval-type="sessions"]').click();
+	expect(await rows.count()).toBe(0);
+	await page.getByRole('button', { name: 'Reset filters' }).click();
 	expect(await rows.count()).toBe(3);
+	// `⌘K` finds an approval among the loaded ones, and Enter opens it without asking the agent.
+	const asks: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().endsWith('/api/ui/compose')) asks.push(request.url());
+	});
+	await page.keyboard.press('Control+k');
+	const ask = page.getByRole('combobox', { name: 'Ask Switchboard' });
+	await ask.fill('database');
+	await page.locator('[data-agent-instant-match][aria-selected="true"]').waitFor();
+	await ask.press('Enter');
+	await page.locator(`[data-approval-row="${approvalId}"][aria-pressed="true"]`).waitFor();
+	expect(asks).toEqual([]);
+	if ((await page.locator('[data-agent-openness="open"]').count()) > 0)
+		await page.keyboard.press('Escape');
 	await page.locator(`[data-approval-row="${allowDeclineId}"]`).click();
 	expect(await page.locator('[data-approvals-reader-header]').innerText()).toContain(
 		'Start a review session',
@@ -238,7 +261,7 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 		.getByRole('button', { name: 'Refresh', exact: true });
 	await phoneRefresh.waitFor();
 	expect(await queue.getByRole('button', { name: 'Refresh', exact: true }).count()).toBe(0);
-	await queue.getByRole('tab', { name: 'Waiting 3', selected: true }).waitFor();
+	await queue.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
 	expect(await page.getByRole('tablist', { name: 'Approvals view' }).count()).toBe(0);
 	await page.locator(`[data-approval-row="${questionId}"]`).click();
 	const reader = page.locator('[data-approvals-reader-header]');
@@ -373,7 +396,7 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 				body: { requestId: approvalId },
 			});
 			await checkLayout(proof, 1440, 900);
-			await proof.page.getByRole('tab', { name: 'All 3', selected: true }).waitFor();
+			await proof.page.getByRole('button', { name: 'Status: All 3' }).waitFor();
 			expect(
 				await proof.page.locator('[data-approval-row]').first().getAttribute('aria-pressed'),
 			).toBe('true');
@@ -509,7 +532,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				loadCalls,
 			);
 			const inbox = proof.page.locator('[data-sb-view="m2-approvals-inbox"]');
-			await inbox.getByRole('tab', { name: 'Waiting 3', selected: true }).waitFor();
+			await inbox.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
 			const allowDeclineCard = proof.page.locator(`[data-sb-approval-card="${allowDeclineId}"]`);
 			const questionCard = proof.page.locator(`[data-sb-approval-card="${questionId}"]`);
 			// Central's person decisions have no abort, so the live inbox offers none.
@@ -534,8 +557,8 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			await proof.page
 				.locator(`[data-sb-approval-card="${questionId}"][data-sb-approval-status="decided"]`)
 				.waitFor();
-			await inbox.getByRole('tab', { name: 'All', exact: true }).click();
-			await inbox.getByRole('tab', { name: 'All 3', selected: true }).waitFor();
+			await chooseStatus(proof.page, 'All');
+			await inbox.getByRole('button', { name: 'Status: All 3' }).waitFor();
 			expect(await inbox.locator('[data-sb-approval-status="waiting"]').count()).toBe(0);
 			expect(await inbox.locator('[data-sb-approval-status="decided"]').count()).toBe(3);
 
@@ -589,16 +612,20 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			expect(trackers.pageErrors).toEqual([]);
 			expect(trackers.consoleErrors).toEqual([]);
 
+			const readsBeforeSecurity = countedApprovalReads({ central });
 			const security = await proof.page.goto(`${harness.issuer}/me`);
 			expect(security?.status()).toBe(200);
 			expect(connectSource(security?.headers()['content-security-policy'])).toBe(
 				`connect-src 'self' ${central.webSocketOrigin}`,
 			);
+			await awaitApprovalReadsAfter({ central }, readsBeforeSecurity);
+			const readsBeforePeople = countedApprovalReads({ central });
 			const people = await proof.page.goto(`${harness.issuer}/people`);
 			expect(people?.status()).toBe(200);
 			expect(connectSource(people?.headers()['content-security-policy'])).toBe(
 				`connect-src 'self' ${central.webSocketOrigin}`,
 			);
+			await awaitApprovalReadsAfter({ central }, readsBeforePeople);
 			const setup = await proof.page.goto(`${harness.issuer}/owner-ready`);
 			expect(setup?.status()).toBe(200);
 			expect(connectSource(setup?.headers()['content-security-policy'])).toBe("connect-src 'self'");
@@ -619,8 +646,8 @@ it.each(hosts)('keeps waiting requests when history fails on %s', async (host) =
 	await withApprovalsBrowser(host, 'history-failure', async ({ proof, harness }) => {
 		const { page } = proof;
 		await page.goto(`${harness.issuer}/approvals`);
-		await page.getByRole('tab', { name: 'Waiting 3', selected: true }).waitFor();
-		await page.getByRole('tab', { name: 'All', exact: true }).click();
+		await page.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
+		await chooseStatus(page, 'All');
 		await page
 			.locator('[data-sb-live-approvals-status]')
 			.getByText(/Older approval history could not be loaded/u)

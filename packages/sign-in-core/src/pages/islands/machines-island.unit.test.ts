@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { MachinesTopologyMapProps } from '@agent-collaboration/switchboard-auth-ui/machines-topology';
 import { notifyManager, defaultScheduler } from '@tanstack/react-query';
 import { act, createElement, Suspense } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -32,7 +33,19 @@ import { signedInAppStateSchema } from './sign-in-island-state';
 const chunk = vi.hoisted(() => Promise.withResolvers<void>());
 vi.mock('./machines-topology-chunk', async () => {
 	await chunk.promise;
-	return { default: () => createElement('div', null, 'Loaded topology') };
+	return {
+		default: ({ onSelectMachine }: MachinesTopologyMapProps) =>
+			createElement(
+				'div',
+				null,
+				'Loaded topology',
+				createElement(
+					'button',
+					{ type: 'button', onClick: () => onSelectMachine?.(other.enrollmentId) },
+					'Map: Laptop',
+				),
+			),
+	};
 });
 
 const machineId = '019a3dce-2000-7000-8000-0000000000bb';
@@ -354,7 +367,7 @@ it('keeps List on screen and signals the pending transition until the Map module
 	expect(location.search).toBe('?keep=yes');
 });
 
-it('publishes active machine ids only and reveals a selected machine from the map', async () => {
+it('publishes active enrollments only and reveals a selected machine from the map', async () => {
 	const central = scriptedCentral({
 		reply: ({ call }) => ({
 			kind: 'answer',
@@ -385,8 +398,8 @@ it('publishes active machine ids only and reveals a selected machine from the ma
 		availableCardKinds: ['createWorkspace'],
 	});
 	expect(readLocation()?.visibleItems).toEqual([
-		{ itemKind: 'machine', itemId: machineId, title: 'Studio' },
-		{ itemKind: 'machine', itemId: other.machineId, title: 'Laptop' },
+		{ itemKind: 'machine', itemId: machine.enrollmentId, title: 'Studio' },
+		{ itemKind: 'machine', itemId: other.enrollmentId, title: 'Laptop' },
 	]);
 	await act(async () => {
 		chunk.resolve();
@@ -394,20 +407,85 @@ it('publishes active machine ids only and reveals a selected machine from the ma
 	});
 	expect(document.body.textContent).toContain('Loaded topology');
 	expect(readLocation()?.listFilter?.label).toBe('map');
+	expect(readLocation()?.selection).toBeNull();
+	await click('Map: Laptop');
+	expect(readLocation()?.listFilter?.label).toBe('map');
+	expect(readLocation()?.selection).toEqual({
+		itemKind: 'machine',
+		itemId: other.enrollmentId,
+		title: 'Laptop',
+	});
 	await act(async () =>
 		readLocation()?.onViewAction?.({
 			kind: 'select-item',
 			itemKind: 'machine',
-			itemId: other.machineId,
+			itemId: other.enrollmentId,
 		}),
 	);
 	expect(readLocation()?.listFilter?.label).toBe('list');
+	expect(readLocation()?.selection).toEqual({
+		itemKind: 'machine',
+		itemId: other.enrollmentId,
+		title: 'Laptop',
+	});
 	expect(document.querySelectorAll('[data-machine-row]')).toHaveLength(1);
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Laptop');
 	await act(async () =>
-		readLocation()?.onViewAction?.({ kind: 'open-detail', itemKind: 'machine', itemId: machineId }),
+		readLocation()?.onViewAction?.({
+			kind: 'open-detail',
+			itemKind: 'machine',
+			itemId: machine.enrollmentId,
+		}),
 	);
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+});
+
+it('searches active and revoked machines by name or workspace and shows the chosen one under a chip', async () => {
+	const retired = {
+		...other,
+		machineId: workspaceId,
+		enrollmentId: organizationId,
+		state: 'revoked',
+		label: 'Retired',
+	} as const;
+	const studio = {
+		...machine,
+		allowedWorkspaces: [
+			{ workspaceId, workspaceName: 'Design lab', state: 'active', updatedAtMillis: 2 },
+		],
+	};
+	const central = scriptedCentral({
+		reply: ({ call }) => ({
+			kind: 'answer',
+			body:
+				call === 'listOrganizationMachines'
+					? { machines: [studio, other, retired], next: machineId }
+					: catalog,
+		}),
+	});
+	await mount(central);
+	const search = readLocation()?.localSearch;
+	expect(search?.scopeLabel).toBe('3 machines loaded');
+	expect(search?.loadMore?.label).toBe('Load more');
+	expect(search?.items.map((item) => item.label)).toEqual(['Studio', 'Laptop', 'Retired']);
+	expect(search?.items[0]).toMatchObject({ detail: 'Design lab' });
+	expect(search?.items[0]?.searchText).toContain('Design lab');
+
+	// A revoked machine is on no Active tab, so choosing it also moves to the tab that holds it.
+	await act(async () => search?.onSelectItem('machine', retired.enrollmentId));
+	const chip = document.querySelector('[data-machines-focus-chip]');
+	expect(chip?.textContent).toBe('Filtered: Retired');
+	expect(document.querySelectorAll('[data-machine-row]')).toHaveLength(1);
+	expect(document.querySelector('[role="tab"][aria-selected="true"][id]')).not.toBeNull();
+	expect(
+		Array.from(document.querySelectorAll('[aria-label="Machine state"] [role="tab"]')).find(
+			(tab) => tab.getAttribute('aria-selected') === 'true',
+		)?.textContent,
+	).toContain('Revoked');
+	expect(readLocation()?.selection?.itemId).toBe(retired.enrollmentId);
+	await act(async () => chip?.querySelector('button')?.click());
+	expect(document.querySelector('[data-machines-focus-chip]')).toBeNull();
+	expect(readLocation()?.selection).toBeNull();
 });
 
 it('starts both queries before the first reply, preserves socket order and tolerates a refused catalog', async () => {

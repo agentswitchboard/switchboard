@@ -4,7 +4,14 @@ import {
 	type MemberRemovalState,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
 import { TopbarRefreshButton } from '@agent-collaboration/switchboard-ui/shell';
-import { useRef, useState, useCallback, useSyncExternalStore, type ReactElement } from 'react';
+import {
+	useRef,
+	useState,
+	useCallback,
+	useSyncExternalStore,
+	type ReactElement,
+	type ComponentType,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { z } from 'zod';
 
@@ -26,6 +33,7 @@ import {
 import { createRequestLifecycle } from '#sign-in-core/pages/islands/request-lifecycle-transitions';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { containsEmailText, type AgentLocalSearchItem } from './agent-surface/agent-local-search';
 import { usePublishedValue, createIslandStore } from './island-subscriptions';
 
 const listRequestSchema = organizationPeopleListRequestSchema.extend({
@@ -121,13 +129,74 @@ function useCommittedPeopleReplyDecisions(): (decision: PeopleReplyDecision) => 
 	}, []);
 }
 
-function OrganizationPeopleContent(props: {
+let lastMemberNumber = 0;
+
+/**
+ * IDs the page makes up for its members, so the agent can name one without their email. The same
+ * member keeps an ID while the list is open; the count runs for the page's life, so an ID never
+ * passes to someone else after Next or an organization switch.
+ */
+export function createMemberIds(): (email: string) => string {
+	const ids = new Map<string, string>();
+	return (email) => {
+		const existing = ids.get(email);
+		if (existing !== undefined) return existing;
+		lastMemberNumber += 1;
+		const memberId = `member-${String(lastMemberNumber)}`;
+		ids.set(email, memberId);
+		return memberId;
+	};
+}
+
+export interface LoadedMember {
+	readonly memberId: string;
+	readonly name: string;
+	readonly email: string;
+	readonly roleLabel: string;
+}
+
+/** The members on the shown page, for the page's agent location. */
+export interface LoadedPeople {
+	readonly members: readonly LoadedMember[];
+	readonly selected: LoadedMember | undefined;
+	readonly loaded: boolean;
+	readonly onSelect: (memberId: string) => void;
+	readonly onLoadMore?: () => void;
+}
+
+/** What the agent may know of a member: the made-up ID and a name, never an email. */
+export function memberAgentItem(member: LoadedMember): {
+	readonly itemKind: 'member';
+	readonly itemId: string;
+	readonly title: string;
+} {
+	return {
+		itemKind: 'member',
+		itemId: member.memberId,
+		title: containsEmailText(member.name) ? 'Member' : member.name,
+	};
+}
+
+export function memberSearchItem(member: LoadedMember): AgentLocalSearchItem {
+	return {
+		label: member.name,
+		detail: member.email,
+		searchText: [member.name, member.email, member.roleLabel].join('\n'),
+		target: { kind: 'select-item', itemKind: 'member', itemId: member.memberId },
+	};
+}
+
+interface OrganizationPeopleProps {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
 	readonly transport: OrganizationPeopleTransport;
 	readonly refreshSlot?: HTMLDivElement | null;
 	readonly phoneRefreshSlot?: HTMLDivElement | null;
-}): ReactElement {
+	/** Publishes the shown members to the page's agent location; it renders nothing. */
+	readonly Location?: ComponentType<LoadedPeople>;
+}
+
+function OrganizationPeopleContent(props: OrganizationPeopleProps): ReactElement {
 	const [people] = useState(() => {
 		const result = listLifecycle.transition(
 			{ kind: 'idle', generation: 0 },
@@ -156,6 +225,7 @@ function OrganizationPeopleContent(props: {
 		readonly tone: 'positive' | 'destructive';
 		readonly message: string;
 	} | null>(null);
+	const { Location } = props;
 	const { management } = props.transport;
 	const { runChange, stepUp } = usePeopleChangeStepUp(management);
 	const [removal, setRemoval] = useState<MemberRemovalState>({ kind: 'idle' });
@@ -361,6 +431,15 @@ function OrganizationPeopleContent(props: {
 	const offset = list.kind === 'pending' ? list.request.offset : (page?.offset ?? 0);
 	const knownTotal =
 		list.kind === 'pending' ? list.request.knownTotal : (page?.memberTotal ?? null);
+	const [memberIdFor] = useState(createMemberIds);
+	const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+	const members = (page?.members ?? []).map((member) => ({
+		memberId: memberIdFor(member.email),
+		name: member.name,
+		email: member.email,
+		roleLabel: member.role === 'owner' ? 'Owner' : 'Member',
+		removable: management !== undefined && member.role === 'member',
+	}));
 	const nextOffset =
 		page?.nextOffset ??
 		(knownTotal !== null && offset + PEOPLE_PAGE_SIZE < knownTotal
@@ -375,6 +454,17 @@ function OrganizationPeopleContent(props: {
 
 	return (
 		<>
+			{Location === undefined ? null : (
+				<Location
+					members={members}
+					selected={members.find((member) => member.memberId === selectedMemberId)}
+					loaded={page !== null}
+					onSelect={setSelectedMemberId}
+					{...(nextOffset === null
+						? {}
+						: { onLoadMore: (): void => navigate(nextOffset, knownTotal) })}
+				/>
+			)}
 			{props.refreshSlot
 				? createPortal(
 						<TopbarRefreshButton refreshing={list.kind === 'pending'} onRefresh={rereadPage} />,
@@ -397,13 +487,8 @@ function OrganizationPeopleContent(props: {
 				organizationName={props.organizationName}
 				membersLoading={list.kind === 'pending'}
 				membersErrorMessage={membersErrorMessage}
-				members={(page?.members ?? []).map((member) => ({
-					id: member.email,
-					name: member.name,
-					email: member.email,
-					roleLabel: member.role === 'owner' ? 'Owner' : 'Member',
-					removable: management !== undefined && member.role === 'member',
-				}))}
+				members={members.map(({ memberId, ...member }) => ({ id: memberId, ...member }))}
+				highlightedMemberId={selectedMemberId}
 				memberTotal={page?.memberTotal ?? null}
 				invitations={(page?.invitations ?? []).map((invitation) => ({
 					email: invitation.email,
@@ -471,12 +556,6 @@ function OrganizationPeopleContent(props: {
 }
 
 /** A different organization gets fresh instances; cleanup disposes the old ones. */
-export function OrganizationPeople(props: {
-	readonly organizationId: OrganizationId;
-	readonly organizationName: string;
-	readonly transport: OrganizationPeopleTransport;
-	readonly refreshSlot?: HTMLDivElement | null;
-	readonly phoneRefreshSlot?: HTMLDivElement | null;
-}): ReactElement {
+export function OrganizationPeople(props: OrganizationPeopleProps): ReactElement {
 	return <OrganizationPeopleContent key={props.organizationId} {...props} />;
 }

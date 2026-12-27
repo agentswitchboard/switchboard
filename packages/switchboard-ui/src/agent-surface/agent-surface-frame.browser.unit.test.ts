@@ -2,7 +2,7 @@ import type { CDPSession } from '@vitest/browser-playwright';
 import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cdp, page, userEvent } from 'vitest/browser';
 
 import { AgentSurfaceFrame } from './agent-surface-frame';
@@ -692,23 +692,10 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		expect(surface().dataset['agentOpenness']).toBe('open');
 	});
 
-	it.each([360, 390, 393])(
-		'connects the Workbench phone pane with a 10 by 12 pixel drop at %i px',
-		async (width) => {
-			await page.viewport(width, 800);
-			mountOpenFrameInWorkbenchPaneSlot();
-			await settleSurfaceAnimations();
-			const drop = getComputedStyle(surface(), '::before');
-			expect(drop.width).toBe('10px');
-			expect(drop.height).toBe('12px');
-			expect(drop.display).not.toBe('none');
-		},
-	);
-
 	it('focuses the mounted input during the phone trigger click, before a microtask can run', async (): Promise<void> => {
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 		mountHarness({ turnCount: 0, withCard: false });
-		const trigger = requireElement('[data-sb-top-bar="phone"] [data-sb-agent-trigger]');
+		const trigger = requireElement('[data-sb-phone-agent-fab]');
 		const input = requireElement('[data-agent-surface-autofocus]', surface());
 		trigger.focus();
 		expect(document.activeElement).toBe(trigger);
@@ -778,52 +765,52 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		expect(surface().querySelector('[data-agent-quick-actions]')).toBeNull();
 	});
 
-	it.each([{ width: 360, height: 800 }, PHONE_VIEWPORT])(
-		'keeps one phone island in flow or floating above the tabs at $width px',
-		async ({ width, height }) => {
+	it.each(
+		[{ width: 360, height: 800 }, PHONE_VIEWPORT].flatMap((viewport) =>
+			(['pane', 'floating', 'docked'] as const).map((initialLocation) => ({
+				...viewport,
+				initialLocation,
+			})),
+		),
+	)(
+		'opens a saved $initialLocation as one live bottom sheet above the tabs and folds it away at $width px',
+		async ({ width, height, initialLocation }) => {
 			await page.viewport(width, height);
-			mountHarness({ turnCount: 24, withCard: false });
-			await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
+			mountHarness({ turnCount: 24, withCard: false, initialLocation });
+			expectNothingOnThePage();
+			const fab = requireElement('[data-sb-phone-agent-fab]');
+			await userEvent.click(page.elementLocator(fab));
 			await settleSurfaceAnimations();
-			await expect
-				.element(page.getByRole('button', { name: 'Fold agent' }))
-				.toHaveAttribute('aria-expanded', 'true');
-			const main = requireElement('main');
-			expect(main.contains(surface())).toBe(true);
-			expect(getComputedStyle(surface()).position).toBe('relative');
-			expect(surface().dataset['agentPresentation']).toBe('pane');
-			expect(getComputedStyle(surface(), '::before').width).toBe('10px');
-			expect(requireElement('[data-agent-surface-exchange]').clientHeight).toBeGreaterThan(190);
-			const input = requireElement('[data-agent-surface-autofocus]');
-			const tabBar = requireElement('[data-sb-phone-tab-bar]');
+			expect(surface().dataset['agentPresentation']).toBe('sheet');
+			expect(getComputedStyle(surface()).position).toBe('fixed');
+			// The button stays mounted for the focus to come back to, but gives up its place.
+			expect(fab.isConnected).toBe(true);
+			expect(getComputedStyle(fab).display).not.toBe('none');
+			expect(getComputedStyle(fab).pointerEvents).toBe('none');
+			expect(fab.getAttribute('aria-hidden')).toBe('true');
+			expect(fab.tabIndex).toBe(-1);
 
-			function checkPhoneHeader(label: string): void {
-				const header = requireElement('[data-agent-header]', surface());
-				expect(header.querySelector('[data-agent-sheet-handle]')).toBeNull();
-				expect(
-					[...header.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')),
-				).toEqual([label, 'Minimize']);
-				const toggle = requireElement('[data-agent-control="phone-location"]', header);
-				const close = requireElement('[data-agent-control="minimize"]', header);
-				expect(close.dataset['agentDismissIcon']).toBe('close');
-				expect(close.querySelector('svg.lucide-x')).not.toBeNull();
-				for (const control of [toggle, close]) {
-					expect(control.getBoundingClientRect().width).toBe(36);
-					expect(getComputedStyle(control, '::after').minWidth).toBe('44px');
-				}
-				expect(
-					close.getBoundingClientRect().left - toggle.getBoundingClientRect().left,
-				).toBeGreaterThanOrEqual(44);
-			}
-			checkPhoneHeader('Float agent');
-			await userEvent.click(page.getByRole('button', { name: 'Float agent' }));
-			await settleSurfaceAnimations();
-			checkPhoneHeader('Move agent to page');
+			const header = requireElement('[data-agent-header]', surface());
+			expect(
+				[...header.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')),
+			).toEqual(['Minimize']);
+			const close = requireElement('[data-agent-control="minimize"]', header);
+			expect(close.dataset['agentDismissIcon']).toBe('close');
+			expect(close.getBoundingClientRect().width).toBe(36);
+			expect(getComputedStyle(close, '::after').minWidth).toBe('44px');
+
+			// A click outside the input closes the keyboard, and the page stays live behind the sheet.
+			const main = requireElement('main');
+			await userEvent.click(page.getByRole('button', { name: 'Open approval' }));
+			expect(pageClicks()).toBe('1');
+			expect(surface().dataset['agentOpenness']).toBe('open');
+			expect(main.inert).toBe(false);
+			expect(
+				document.querySelector('[role="dialog"], [data-sb-page-backdrop], [data-sb-page-stage]'),
+			).toBeNull();
+			const tabBar = requireElement('[data-sb-phone-tab-bar]');
 			await expect.poll(() => getComputedStyle(tabBar).opacity).toBe('1');
 			await Promise.all(tabBar.getAnimations().map((animation) => animation.finished));
-			expect(surface().dataset['agentPresentation']).toBe('sheet');
-			expect(main.contains(surface())).toBe(false);
-			expect(getComputedStyle(surface()).position).toBe('fixed');
 			const rect = surface().getBoundingClientRect();
 			expect(rect.left).toBeGreaterThanOrEqual(7);
 			expect(rect.right).toBeLessThanOrEqual(window.innerWidth - 7);
@@ -831,40 +818,58 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 			expect(rect.height).toBeLessThanOrEqual(window.innerHeight * 0.62 + 0.5);
 			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 			expect(surface().scrollWidth).toBeLessThanOrEqual(surface().clientWidth);
-			expect(
-				document.querySelector('[role="dialog"], [data-sb-page-backdrop], [data-sb-page-stage]'),
-			).toBeNull();
-			expect(main.inert).toBe(false);
-			await userEvent.click(page.getByRole('button', { name: 'Open approval' }));
-			expect(pageClicks()).toBe('1');
-			expect(surface().dataset['agentOpenness']).toBe('open');
-			await userEvent.hover(page.getByRole('button', { name: 'Minimize', exact: true }));
-			await expect.element(page.getByText('Close (Esc)')).toBeVisible();
-			await userEvent.click(page.getByRole('button', { name: 'Move agent to page' }));
-			expect(surface().dataset['agentPresentation']).toBe('pane');
-			expect(requireElement('[data-agent-surface-autofocus]')).toBe(input);
+
+			await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
+			expectNothingOnThePage();
+			expect(surface().dataset['agentLocation']).toBe(initialLocation);
+			expect(document.activeElement).toBe(fab);
+			await expect.poll(() => getComputedStyle(fab).opacity).toBe('1');
+			expect(fab.hasAttribute('aria-hidden')).toBe(false);
 		},
 	);
 
-	it.each(['floating', 'docked'] as const)(
-		'folds a phone %s card to a pill above the tabs',
-		async (initialLocation) => {
+	it.each([
+		{ keyboard: 336, offsetTop: 0 },
+		{ keyboard: 336, offsetTop: 60 },
+		{ keyboard: 301, offsetTop: 47 },
+		{ keyboard: 336, offsetTop: 336 },
+	])(
+		'keeps the header and input in the visible area with a $keyboard px keyboard panned $offsetTop px',
+		async ({ keyboard, offsetTop }) => {
 			await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
-			mountHarness({ initialLocation });
-			await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
-			expect(surface().dataset['agentPresentation']).toBe('sheet');
-			await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
-			expect(surface().dataset['agentPresentation']).toBe('pill');
-			expect(surface().dataset['agentLocation']).toBe(initialLocation);
-			await expect
-				.element(page.getByRole('button', { name: 'Draft waiting · New workspace · ⌘K' }))
-				.toBeVisible();
-			const tabBar = requireElement('[data-sb-phone-tab-bar]');
-			await expect.poll(() => getComputedStyle(tabBar).opacity).toBe('1');
-			await Promise.all(tabBar.getAnimations().map((animation) => animation.finished));
-			expect(surface().getBoundingClientRect().bottom).toBeLessThanOrEqual(
-				tabBar.getBoundingClientRect().top,
-			);
+			const visible = Object.assign(new EventTarget(), {
+				height: PHONE_VIEWPORT.height,
+				offsetTop: 0,
+			});
+			vi.stubGlobal('visualViewport', visible);
+			try {
+				mountHarness({ turnCount: 24, withCard: true });
+				await userEvent.click(page.elementLocator(requireElement('[data-sb-phone-agent-fab]')));
+				expect(surface().dataset['agentKbInset']).toBe('0');
+				Object.assign(visible, { height: PHONE_VIEWPORT.height - keyboard, offsetTop });
+				flushSync(() => visible.dispatchEvent(new Event('resize')));
+				await settleSurfaceAnimations();
+
+				const top = offsetTop;
+				const bottom = offsetTop + visible.height;
+				const header = requireElement('[data-agent-header]', surface()).getBoundingClientRect();
+				const input = requireElement(
+					'[data-agent-surface-autofocus]',
+					surface(),
+				).getBoundingClientRect();
+				expect(header.top).toBeGreaterThanOrEqual(top);
+				expect(input.top).toBeGreaterThanOrEqual(header.bottom);
+				expect(input.bottom).toBeLessThanOrEqual(bottom);
+				expect(surface().getBoundingClientRect().bottom).toBeLessThanOrEqual(bottom);
+				expect(surface().hasAttribute('style')).toBe(false);
+
+				Object.assign(visible, { height: PHONE_VIEWPORT.height, offsetTop: 0 });
+				flushSync(() => visible.dispatchEvent(new Event('resize')));
+				expect(surface().dataset['agentKbInset']).toBe('0');
+				expect(surface().dataset['agentVvHeight']).toBeUndefined();
+			} finally {
+				vi.unstubAllGlobals();
+			}
 		},
 	);
 
@@ -893,7 +898,7 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 	});
 });
 
-it('opens a static phone pane and connector with reduced motion', async () => {
+it('opens a static phone sheet with reduced motion', async () => {
 	const session = cdp();
 	if (!canSendBrowserCommand(session)) throw new Error('Missing media emulation');
 	await session.send('Emulation.setEmulatedMedia', {
@@ -905,7 +910,6 @@ it('opens a static phone pane and connector with reduced motion', async () => {
 		await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
 		expect(surface().dataset['agentTier']).toBe('phone');
 		expect(getComputedStyle(surface()).animationName).toBe('none');
-		expect(getComputedStyle(surface(), '::before').animationName).toBe('none');
 	} finally {
 		await session.send('Emulation.setEmulatedMedia', { features: [] });
 	}

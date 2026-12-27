@@ -1,13 +1,4 @@
-import {
-	Badge,
-	Button,
-	IconTooltip,
-	SearchInput,
-	Skeleton,
-	Tabs,
-	TabsList,
-	TabsTrigger,
-} from '@agent-collaboration/switchboard-ui';
+import { Badge, Button, IconTooltip, Skeleton } from '@agent-collaboration/switchboard-ui';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -17,27 +8,28 @@ import {
 } from '@agent-collaboration/switchboard-ui/ui/deferred-dropdown-menu';
 import { cn } from 'cn';
 import {
-	CheckCircle2Icon,
 	ChevronDownIcon,
 	ClockIcon,
 	CpuIcon,
 	LayersIcon,
-	ListIcon,
 	MessageSquareIcon,
+	RotateCcwIcon,
 	ShieldAlertIcon,
-	SlidersHorizontalIcon,
 	SquareTerminalIcon,
 	TerminalIcon,
 	XIcon,
 	type LucideIcon,
 } from 'lucide-react';
-import { Fragment, useId, useState, type ReactNode, type ReactElement } from 'react';
+import { Fragment, type ReactNode, type ReactElement } from 'react';
 
 import { formatShortId } from '../admin/format-short-id';
 import { formatDisplayIdentifier } from './approval-identifier';
 import type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
 import {
-	emptyApprovalsQueueFilters,
+	approvalCountLabel,
+	countApprovalTypes,
+	type ApprovalMachineOption,
+	type ApprovalTypeFilter,
 	type ApprovalWorkbenchItem,
 	type ApprovalsQueueFilters,
 } from './approvals-workbench-model';
@@ -103,34 +95,66 @@ export function ApprovalWorkspaces({
 	);
 }
 
+const STATUS_FILTERS = [
+	{ value: 'waiting', label: 'Waiting' },
+	{ value: 'terminal', label: 'Decided' },
+	{ value: 'all', label: 'All' },
+] as const satisfies readonly { value: M2ApprovalsStatusFilter; label: string }[];
+
+const TYPE_FILTERS = [
+	{ value: 'all-types', label: 'All' },
+	{ value: 'agent', label: 'Agent' },
+	{ value: 'sessions', label: 'Sessions' },
+	{ value: 'machines', label: 'Machines' },
+] as const satisfies readonly { value: ApprovalTypeFilter; label: string }[];
+
 interface FilterOption {
 	readonly value: string;
 	readonly label: string;
-	readonly count?: number;
+	readonly count?: string | undefined;
 }
 
+/**
+ * One filter chip and its menu. With `anyLabel` it can be cleared, from the menu or its own ×;
+ * without, one option always applies and the chip shows it as its resting text.
+ */
 function QueueFilter(props: {
 	readonly label: string;
+	readonly icon: ReactNode;
+	readonly anyLabel?: string;
 	readonly options: readonly FilterOption[];
 	readonly value: string;
 	readonly onSelect: (value: string) => void;
 }): ReactElement {
-	const { label, value, options, onSelect } = props;
-	const active = options.find((option: FilterOption): boolean => option.value === value);
+	const { label, value, options, anyLabel, onSelect } = props;
+	const clearable = anyLabel !== undefined;
+	const chosen =
+		options.find((option) => option.value === value) ??
+		(value === '' ? undefined : { value, label: formatDisplayIdentifier(value), count: undefined });
+	const narrowed = clearable && chosen !== undefined;
 	return (
 		<div
 			data-filter={label}
 			className={cn(
-				'inline-flex h-topbar-chip min-w-0 max-w-full items-center rounded-md border text-xs',
-				active
+				'inline-flex h-phone-control min-w-0 items-center rounded-md border text-xs',
+				narrowed
 					? 'border-wb-border-selected bg-primary-tint text-primary-text'
 					: 'border-border-strong text-muted-foreground hover:bg-wb-hover',
+				clearable ? '' : 'shrink-0 font-semibold text-foreground',
 			)}
 		>
 			<DropdownMenu>
-				<DropdownMenuTrigger variant="filter-chip">
-					<span className="truncate">{active ? `${label}: ${active.label}` : label}</span>
-					{active ? null : <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />}
+				<DropdownMenuTrigger
+					variant="filter-chip"
+					phoneHitbox
+					aria-label={chosen === undefined ? label : `${label}: ${optionText(chosen)}`}
+				>
+					{props.icon}
+					<span className="truncate">{chosen === undefined ? label : chosen.label}</span>
+					{clearable || chosen?.count === undefined ? null : (
+						<span className="font-mono tabular-nums opacity-75">{chosen.count}</span>
+					)}
+					{narrowed ? null : <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />}
 				</DropdownMenuTrigger>
 				<DropdownMenuContent side="bottom" aria-label={label}>
 					<DropdownMenuRadioGroup
@@ -139,24 +163,25 @@ function QueueFilter(props: {
 							if (typeof next === 'string') onSelect(next);
 						}}
 					>
-						<DropdownMenuRadioItem value="" closeOnClick>
-							Any {label.toLowerCase()}
-						</DropdownMenuRadioItem>
-						{options.map((option: FilterOption): ReactElement => (
+						{anyLabel === undefined ? null : (
+							<DropdownMenuRadioItem value="" closeOnClick>
+								{anyLabel}
+							</DropdownMenuRadioItem>
+						)}
+						{options.map((option) => (
 							<DropdownMenuRadioItem key={option.value} value={option.value} closeOnClick>
-								{option.label}
-								{option.count === undefined ? null : ` (${String(option.count)})`}
+								{option.count === undefined ? option.label : `${option.label} (${option.count})`}
 							</DropdownMenuRadioItem>
 						))}
 					</DropdownMenuRadioGroup>
 				</DropdownMenuContent>
 			</DropdownMenu>
-			{active ? (
+			{narrowed ? (
 				<IconTooltip label={`Clear ${label} filter`}>
 					<button
 						type="button"
 						aria-label={`Clear ${label} filter`}
-						className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md outline-none hover:bg-primary-tint focus-visible:ring-2 focus-visible:ring-ring"
+						className="sb-phone-hitbox grid size-6 shrink-0 cursor-pointer place-items-center rounded-md outline-none hover:bg-primary-tint focus-visible:ring-2 focus-visible:ring-ring"
 						onClick={(): void => onSelect('')}
 					>
 						<XIcon aria-hidden="true" className="size-3" />
@@ -167,18 +192,8 @@ function QueueFilter(props: {
 	);
 }
 
-function uniqueOptions(labels: readonly string[]): FilterOption[] {
-	return [...new Set(labels)].map((label: string): FilterOption => ({ value: label, label }));
-}
-
-function machineOptions(items: readonly ApprovalWorkbenchItem[]): FilterOption[] {
-	const machines = new Map<string, FilterOption>();
-	for (const item of items) {
-		const value = item.machineId ?? item.machineLabel;
-		if (value !== null)
-			machines.set(value, { value, label: formatDisplayIdentifier(item.machineLabel ?? value) });
-	}
-	return [...machines.values()];
+function optionText(option: FilterOption): string {
+	return option.count === undefined ? option.label : `${option.label} ${option.count}`;
 }
 
 interface QueueMetadataPart {
@@ -218,15 +233,8 @@ export function formatQueueExpiryLabel(expiresLabel: string): string {
 
 function workspaceOptions(items: readonly ApprovalWorkbenchItem[]): FilterOption[] {
 	const workspaces = new Map<string, FilterOption>();
-	for (const item of items) {
-		for (const workspace of item.workspaces) {
-			workspaces.set(workspace.id, {
-				value: workspace.id,
-				label: workspace.name,
-				count: (workspaces.get(workspace.id)?.count ?? 0) + 1,
-			});
-		}
-	}
+	for (const { id, name } of items.flatMap((item) => item.workspaces))
+		workspaces.set(id, { value: id, label: name });
 	return [...workspaces.values()];
 }
 
@@ -239,6 +247,9 @@ interface QueueListProps {
 	readonly historyUnavailable?: boolean;
 	readonly header?: ReactNode;
 	readonly items: readonly ApprovalWorkbenchItem[];
+	/** Items of the chosen status, which the type pills count. */
+	readonly statusItems: readonly ApprovalWorkbenchItem[];
+	readonly machines: readonly ApprovalMachineOption[];
 	readonly visible: readonly ApprovalWorkbenchItem[];
 	readonly selectedId: string | null;
 	readonly waitingCount: number;
@@ -246,6 +257,7 @@ interface QueueListProps {
 	readonly filters: ApprovalsQueueFilters;
 	readonly onStatusChange: (status: M2ApprovalsStatusFilter) => void;
 	readonly onFilter: (filters: ApprovalsQueueFilters) => void;
+	readonly onReset: () => void;
 	readonly onSelect: (id: string) => void;
 }
 
@@ -261,133 +273,120 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 		unavailable,
 		historyUnavailable,
 	} = props;
-	const hideHistoryCounts =
-		unavailable === true || historyUnavailable === true || props.historyCountIncomplete === true;
-	const hideAllCount = hideHistoryCounts || props.waitingCountIncomplete === true;
-	const machines = machineOptions(items);
-	const workspaces = workspaceOptions(items);
-	const [phoneFiltersOpen, setPhoneFiltersOpen] = useState(false);
-	const facetFiltersId = useId();
-	const hasFacetFilter =
-		filters.kind.length > 0 || filters.machine.length > 0 || filters.workspace.length > 0;
-	const hasActiveFilter = filters.query.trim().length > 0 || hasFacetFilter;
-	const showPhoneFilters = phoneFiltersOpen || hasFacetFilter;
+	const unavailableCounts = unavailable === true;
+	const historyIncomplete = historyUnavailable === true || props.historyCountIncomplete === true;
+	const incomplete = {
+		waiting: props.waitingCountIncomplete === true,
+		terminal: historyIncomplete,
+		all: historyIncomplete || props.waitingCountIncomplete === true,
+	} satisfies Record<M2ApprovalsStatusFilter, boolean>;
+	const statusCounts = {
+		waiting: waitingCount,
+		terminal: items.length - waitingCount,
+		all: items.length,
+	} satisfies Record<M2ApprovalsStatusFilter, number>;
+	const typeCounts = countApprovalTypes(props.statusItems, filters, props.machines);
+	const narrowed =
+		filters.type !== 'all-types' || filters.machine !== '' || filters.workspace !== '';
 	return (
 		<div className="flex min-h-full min-w-0 flex-1 flex-col px-3 pt-2.5 pb-3">
 			{props.header}
-			<Tabs
-				value={status}
-				onValueChange={(value: unknown): void => {
-					if (value === 'waiting' || value === 'terminal' || value === 'all')
-						props.onStatusChange(value);
-				}}
-			>
-				<TabsList aria-label="Filter by status" layout="workbench">
-					<TabsTrigger phoneHitbox size="sm" value="waiting">
-						<ClockIcon className="size-3.5" aria-hidden="true" />
-						{unavailable
-							? 'Waiting'
-							: `Waiting ${String(waitingCount)}${props.waitingCountIncomplete ? '+' : ''}`}
-					</TabsTrigger>
-					<TabsTrigger phoneHitbox size="sm" value="terminal">
-						<CheckCircle2Icon className="size-3.5" aria-hidden="true" />
-						{hideHistoryCounts ? 'Decided' : `Decided ${String(items.length - waitingCount)}`}
-					</TabsTrigger>
-					<TabsTrigger phoneHitbox size="sm" value="all">
-						<ListIcon className="size-3.5" aria-hidden="true" />
-						{hideAllCount ? 'All' : `All ${String(items.length)}`}
-					</TabsTrigger>
-				</TabsList>
-			</Tabs>
-			<div className="mt-phone-hitbox-gap mb-2.5 flex min-w-0 items-center gap-phone-hitbox-gap">
-				<div className="min-w-0 flex-1">
-					<SearchInput
-						surface="workbench"
-						searchSize="compact"
-						aria-label="Search approvals"
-						placeholder="Search requests…"
-						value={filters.query}
-						onValueChange={(query): void => onFilter({ ...filters, query })}
-					/>
-				</div>
-				<span className="shrink-0 sm:hidden">
-					<Button
-						type="button"
-						variant="topbar-control"
-						size="phone-control"
-						phoneHitbox
-						aria-label="Filter approvals"
-						aria-expanded={showPhoneFilters}
-						aria-controls={facetFiltersId}
-						onClick={(): void => setPhoneFiltersOpen((open) => !open)}
-					>
-						<SlidersHorizontalIcon aria-hidden="true" className="size-4" />
-						{hasFacetFilter ? (
-							<span
-								className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
-								aria-hidden="true"
-							/>
-						) : null}
-					</Button>
-				</span>
-			</div>
 			<div
-				id={facetFiltersId}
-				className={cn(
-					'mb-2.5 min-w-0 flex-wrap gap-1.5',
-					showPhoneFilters ? 'flex' : 'hidden sm:flex',
-				)}
+				data-approvals-filter-bar=""
+				className="mb-2.5 flex min-w-0 flex-col gap-phone-tab-stack-gap"
 			>
-				<QueueFilter
-					label="Kind"
-					value={filters.kind}
-					options={uniqueOptions(items.map((item: ApprovalWorkbenchItem): string => item.label))}
-					onSelect={(kind: string): void => onFilter({ ...filters, kind })}
-				/>
-				{machines.length > 0 ? (
+				<div
+					role="group"
+					aria-label="Filter approvals"
+					className="flex min-w-0 flex-wrap items-center gap-1.5"
+				>
+					<QueueFilter
+						label="Status"
+						icon={<ClockIcon className="size-3.5 shrink-0" aria-hidden="true" />}
+						value={status}
+						options={STATUS_FILTERS.map(({ value, label }) => ({
+							value,
+							label,
+							count: unavailableCounts
+								? undefined
+								: approvalCountLabel(statusCounts[value], incomplete[value]),
+						}))}
+						onSelect={(next): void => {
+							const chosen = STATUS_FILTERS.find((option) => option.value === next);
+							if (chosen !== undefined) props.onStatusChange(chosen.value);
+						}}
+					/>
+					<QueueFilter
+						label="Space"
+						icon={<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />}
+						anyLabel="Any space"
+						value={filters.workspace}
+						options={workspaceOptions(items)}
+						onSelect={(workspace): void => onFilter({ ...filters, workspace })}
+					/>
 					<QueueFilter
 						label="Machine"
+						icon={<CpuIcon className="size-3.5 shrink-0" aria-hidden="true" />}
+						anyLabel="Any machine"
 						value={filters.machine}
-						options={machines}
-						onSelect={(machine: string): void => onFilter({ ...filters, machine })}
+						options={props.machines.map(({ value, label }) => ({
+							value,
+							label: formatDisplayIdentifier(label),
+						}))}
+						onSelect={(machine): void => onFilter({ ...filters, machine })}
 					/>
-				) : null}
-				{workspaces.length > 0 ? (
-					<QueueFilter
-						label="Workspace"
-						value={filters.workspace}
-						options={workspaces}
-						onSelect={(workspace: string): void => onFilter({ ...filters, workspace })}
-					/>
-				) : null}
+				</div>
+				<div
+					role="group"
+					aria-label="Approval type"
+					className="flex min-w-0 flex-wrap items-center gap-1.5"
+				>
+					{TYPE_FILTERS.map(({ value, label }) => {
+						const count = unavailableCounts
+							? undefined
+							: approvalCountLabel(typeCounts[value], incomplete[status]);
+						return (
+							<Button
+								key={value}
+								type="button"
+								variant="filter-pill"
+								size="sm"
+								shape="pill"
+								phoneHitbox
+								data-approval-type={value}
+								aria-label={count === undefined ? label : `${label} ${count}`}
+								aria-pressed={filters.type === value}
+								onClick={(): void => onFilter({ ...filters, type: value })}
+							>
+								{label}
+								{count === undefined ? null : (
+									<span className="font-mono tabular-nums opacity-75">{count}</span>
+								)}
+							</Button>
+						);
+					})}
+				</div>
 			</div>
 			{visible.length === 0 && !loading && !unavailable ? (
 				<div
 					data-sb-first-content=""
 					className="flex flex-col items-center gap-1 py-5 text-sm text-muted-foreground"
 				>
-					{hasActiveFilter ? (
-						<>
-							No approvals match.
-							<button
-								type="button"
-								className="cursor-pointer text-primary-text hover:underline"
-								onClick={(): void => onFilter(emptyApprovalsQueueFilters)}
-							>
-								Clear search and filters
-							</button>
-						</>
-					) : status === 'terminal' ? (
-						historyUnavailable === true ? (
-							'Approval history could not be loaded right now.'
-						) : (
-							'No decided approvals yet.'
-						)
-					) : status === 'all' ? (
-						'No approvals yet.'
-					) : (
-						'Nothing is waiting on you.'
-					)}
+					{narrowed
+						? 'No approvals match.'
+						: status === 'terminal'
+							? historyUnavailable === true
+								? 'Approval history could not be loaded right now.'
+								: 'No decided approvals yet.'
+							: status === 'all'
+								? 'No approvals yet.'
+								: 'Nothing is waiting on you.'}
+					{narrowed || status !== 'waiting' ? (
+						<Button type="button" variant="ghost" size="sm" onClick={props.onReset}>
+							<RotateCcwIcon className="size-3.5" aria-hidden="true" />
+							Reset filters
+						</Button>
+					) : null}
 				</div>
 			) : null}
 			{loading && visible.length === 0 ? (

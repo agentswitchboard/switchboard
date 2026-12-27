@@ -257,6 +257,8 @@ function WorkspaceRoute(props: {
 		() => <div ref={setTabSlot} data-workspaces-switch="" className="flex h-full items-stretch" />,
 		[],
 	);
+	const [phoneTabSlot, setPhoneTabSlot] = useState<HTMLDivElement | null>(null);
+	const phoneTopbarViewSlot = useMemo(() => <div ref={setPhoneTabSlot} className="contents" />, []);
 	const owner = canJoinWorkspacesAsOwnerForState(state);
 	const [initialSubTab] = useState(() =>
 		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
@@ -436,6 +438,7 @@ function WorkspaceRoute(props: {
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
 			topbarRightSlot={topbarRightSlot}
+			phoneTopbarViewSlot={phoneTopbarViewSlot}
 			personLink={signedInPersonLink}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
 			statusElementId="shell-status"
@@ -459,6 +462,7 @@ function WorkspaceRoute(props: {
 					initialTab={activeSubTab}
 					activeTab={activeSubTab}
 					topbarSlot={tabSlot}
+					phoneTopbarSlot={phoneTabSlot}
 					manage={admin}
 					organizationId={state.organizationId}
 					workspaces={boardWorkspaces}

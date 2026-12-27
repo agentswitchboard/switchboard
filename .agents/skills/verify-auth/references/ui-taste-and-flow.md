@@ -51,9 +51,9 @@ Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for
 | `sign-in-landing` | `/sign-in` (signed out) | `[data-sign-in-island-mounted] [data-sb-view="sign-in-card"]` | Focus `Continue with Passkey` → button focused → blur and scroll reset |
 | `approvals` | `/approvals` (signed in, **8** waiting approvals so phone scrolls in Chromium and WebKit) | 8th `[data-approval-row]` rendered | Click 2nd queue row → selected `[data-sb-approval-card]` visible → click `Back to Queue` (or 1st row on desktop split pane) and scroll reset |
 | `workspaces` | `/organization-admin` (signed in, 15 active synthetic threads in `Design`, including a long title) | `01-before` measures the Inbox segment showing `[Design] 15`. `Inbox 0` means zero items need attention. The personal inbox is empty. | Click `All` segment → `All` `aria-selected="true"` → click `Inbox` and scroll reset |
-| `machines` | `/machines` (signed in, empty state) | `main [aria-busy="false"]` showing `No machines enrolled yet.` | Press `Control+k` → `combobox "Ask Switchboard"` visible → press `Escape` until `[data-agent-openness="folded"]` and scroll reset |
+| `machines` | `/machines` (signed in, empty state) | `main [aria-busy="false"]` showing `No machines enrolled yet.` | Tap the floating `⌘K` button on phone, or press `Control+k` elsewhere → `combobox "Ask Switchboard"` visible → press `Escape` until `[data-agent-openness="folded"]` and scroll reset |
 | `people` | `/people` (signed in, **5** directory rows: members `owner@example.invalid` and `bob@example.invalid`; pending invitations `browser-member-001@example.invalid`, `sam@example.invalid`, `lee@example.invalid`, so `/people` scrolls on both engines) | `Look up browser-member-001@example.invalid` and `Look up bob@example.invalid` rendered | `02-mid-transition` captured immediately after the scroll beat → click `Look up bob@example.invalid`, wait for `Member · Member`, scroll `#membership-email` into view → clear/blur input and scroll reset |
-| `security` | `/me` (signed in, empty passkeys) | `[data-sb-view="security"]` non-busy showing `No passkeys yet.` | Press `Control+k` → `combobox "Ask Switchboard"` visible → press `Escape` until folded and scroll reset |
+| `security` | `/me` (signed in, empty passkeys) | `[data-sb-view="security"]` non-busy showing `No passkeys yet.` | Tap the floating `⌘K` button on phone, or press `Control+k` elsewhere → `combobox "Ask Switchboard"` visible → press `Escape` until folded and scroll reset |
 
 **Seeded email scope:** The 5 synthetic addresses on `/people` intentionally use short `@`/`.`-delimited segments that fit inside the 3-column phone table. `midWordEmailBreaks` verifies `word-break !== 'break-all'` and single-rect text nodes across every visible email cell (`checkedEmails >= 5` on `/people`), while arbitrarily long unbroken email tokens remain outside this seeded fixture.
 
@@ -123,7 +123,7 @@ The screenshots-first taste and craft checklist (inspection order, accepted-desi
 
 ### Cmd+K focus and Enter: what each proof covers
 
-- **This storyboard (`machines` and `security` journeys):** `Control+k` opens `combobox "Ask Switchboard"` and `Escape` folds it to `[data-agent-openness="folded"]`, captured in Chromium and WebKit frames. It does not tap the trigger button, type, or press Enter.
+- **This storyboard (`machines` and `security` journeys):** the phone's floating `⌘K` button (`Control+k` elsewhere) opens `combobox "Ask Switchboard"` and `Escape` folds it to `[data-agent-openness="folded"]`, captured in Chromium and WebKit frames. It does not click the desktop topbar trigger, type, or press Enter.
 - **`agent-surface.host.e2e.test.ts`:** typed asks, Enter to progressive output, `Escape`, Stop and Retry, and approval grounding on both hosts at `1440 × 900` and `390 × 844` in Chromium ([agent surface](agent-surface.md)).
 - **Neither:** a physical iOS software keyboard staying up after a button tap. State which activation paths (button tap, shortcut) the reported runs covered, and name any path no run covered as a gap.
 

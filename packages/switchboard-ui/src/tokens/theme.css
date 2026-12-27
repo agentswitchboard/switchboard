@@ -128,9 +128,9 @@
 	padding-right: env(safe-area-inset-right);
 }
 
-/* Phone page content ends above the fixed bottom tab bar (and the home indicator under it). */
+/* Phone page content ends above the floating `⌘K` button, which sits above the bottom tab bar. */
 @utility phone-main-bottom-clearance {
-	padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+	padding-bottom: var(--sb-phone-content-clearance);
 }
 
 /*
@@ -396,6 +396,10 @@
 .dark {
 	color-scheme: dark;
 	--sb-phone-above-tab-bar-bottom: calc(4.75rem + env(safe-area-inset-bottom));
+	--sb-phone-content-clearance: calc(9.25rem + env(safe-area-inset-bottom));
+	--sb-phone-agent-fab-from: #243045;
+	--sb-phone-agent-fab-to: #1a2333;
+	--sb-agent-context: #2dd4bf;
 	--spacing-topbar: 52px;
 	--spacing-phone-reader-header: 44px;
 	--spacing-phone-boards-header: 84px;
@@ -537,6 +541,36 @@
 	bottom: var(--sb-phone-above-tab-bar-bottom);
 }
 
+/* A minimized composer lifts the `⌘K` button above its pill, and the page's end with it. */
+html:has([data-sb-compose-minimized='true']),
+[data-sb-compose-minimized='true'] {
+	--sb-phone-content-clearance: calc(12.5rem + env(safe-area-inset-bottom));
+}
+
+.sb-phone-agent-fab {
+	right: calc(14px + env(safe-area-inset-right));
+	bottom: var(--sb-phone-above-tab-bar-bottom);
+	width: 46px;
+	height: 46px;
+	border-radius: 15px;
+	background: linear-gradient(180deg, var(--sb-phone-agent-fab-from), var(--sb-phone-agent-fab-to));
+}
+
+[data-sb-compose-minimized='true'] .sb-phone-agent-fab {
+	bottom: calc(var(--sb-phone-above-tab-bar-bottom) + 3.25rem);
+}
+
+.sb-phone-agent-fab-dot {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--sb-agent-context);
+	box-shadow: 0 0 0 2px var(--sb-phone-agent-fab-from);
+}
+
 /* The sheet adds safe-area insets to its normal padding until it floats at desktop width. */
 [data-sb-phone='true'] .sb-phone-sheet-safe-area {
 	padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
@@ -554,7 +588,7 @@
 
 @media (max-width: 639px) {
 	html {
-		scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+		scroll-padding-bottom: var(--sb-phone-content-clearance);
 	}
 
 	[data-sb-shell-mode='responsive'] .sb-sticky-under-phone-topbar {
@@ -587,12 +621,22 @@
 		var(--sb-bg-canvas);
 }
 
+/* Leaves the card content at least 300px wide on a 360px screen, the verification widget's width. */
+@media (max-width: 400px) {
+	[data-sb-frame='ceremony-frame'][data-sb-narrow-compact='true'] {
+		padding-inline: 0.75rem;
+	}
+	[data-sb-frame='ceremony-frame'][data-sb-narrow-compact='true'] [data-slot='card'] {
+		padding-inline: 1rem;
+	}
+}
+
 .sb-composed-surface {
 	background: linear-gradient(180deg, rgba(64, 156, 255, 0.08), rgba(32, 36, 42, 0.96));
 }
 
 .sb-phone-frame {
-	scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+	scroll-padding-bottom: var(--sb-phone-content-clearance);
 	width: 402px;
 	height: 874px;
 	border-radius: 28px;

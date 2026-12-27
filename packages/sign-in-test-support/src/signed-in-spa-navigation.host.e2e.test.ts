@@ -266,7 +266,8 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 		expect(await page.locator('[data-agent-openness="open"]').first().isVisible()).toBe(true);
 	};
 	await assertSurvival();
-	expect(mints()).toBe(0);
+	// The document mints nothing; the shell opens the one link to count waiting approvals (R18).
+	await expect.poll(mints).toBe(1);
 	const go = async (path: string): Promise<BrowserResponse> => {
 		const context = waitForContext(page, path);
 		const transition =
@@ -297,13 +298,9 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 		.getByText(navigationOwnerEmail, { exact: true })
 		.waitFor();
 	await assertSurvival();
-	expect(mints()).toBe(0);
-	const mint = page.waitForResponse((response) => response.url().endsWith('/ws/web-token'));
-	const firstFrame = page
-		.waitForEvent('websocket')
-		.then((socket) => socket.waitForEvent('framereceived'));
-	const [admitted, minted] = await Promise.all([go('/approvals'), mint, firstFrame]);
-	expect(minted.status()).toBe(200);
+	// The document mints nothing; the shell opens the one link to count waiting approvals (R18).
+	await expect.poll(mints).toBe(1);
+	const admitted = await go('/approvals');
 	await page.getByText(deviceLabel, { exact: false }).first().waitFor();
 	const observed = facts.parse(await admitted.json());
 	expect(observed.navigation.pendingDevices).toContainEqual({
@@ -340,8 +337,8 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 		expect(await page.locator(railDot).isVisible()).toBe(true);
 		expect(await direct.locator(railDot).count()).toBe(1);
 		expect(await direct.locator(railDot).isVisible()).toBe(true);
-		const pageWaitingTab = page.getByRole('tab', { name: 'Waiting 1' });
-		const directWaitingTab = direct.getByRole('tab', { name: 'Waiting 1' });
+		const pageWaitingTab = page.getByRole('button', { name: 'Status: Waiting 1' });
+		const directWaitingTab = direct.getByRole('button', { name: 'Status: Waiting 1' });
 		await pageWaitingTab.waitFor();
 		await directWaitingTab.waitFor();
 		expect(await directWaitingTab.textContent()).toBe(await pageWaitingTab.textContent());
