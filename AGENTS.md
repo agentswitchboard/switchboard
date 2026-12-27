@@ -1,6 +1,6 @@
 # Switchboard contributor contract
 
-Switchboard is a pnpm TypeScript monorepo with an existing uv Python SDK. Read the affected package's README, contracts and permanent tests before changing it. Keep authorization decisions, runtime adapters and user interfaces in their current owning packages.
+Switchboard is a pnpm TypeScript monorepo. Read the affected package's README, contracts and permanent tests before changing it. Keep authorization decisions, runtime adapters and user interfaces in their current owning packages.
 
 ## Upgrades And Existing Data
 
@@ -52,7 +52,7 @@ Whose standards: this repository's own. Follow [.cursor/rules/ts-rules.md](.curs
 
 ## Commands and proof
 
-Run commands from the monorepo root with the pinned pnpm version in `package.json`. Use Node 24 or later and uv for Python.
+Run commands from the monorepo root with the pinned pnpm version in `package.json`. Use Node 24 or later.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -60,7 +60,6 @@ pnpm build
 pnpm check
 pnpm test:unit
 pnpm test:integration
-pnpm python:test:host
 pnpm test:e2e:host
 ```
 
@@ -72,7 +71,7 @@ The [verify-auth recipe](.agents/skills/verify-auth/SKILL.md) describes local si
 
 ## Reviews, automations, and skills
 
-Before judging any diff, every reviewer (Claude, OpenAI, Gemini or human) must load `AGENTS.md`, [REVIEW.md](REVIEW.md) and the entire [review-switchboard](.agents/skills/review-switchboard/SKILL.md) skill, including its references, from the destination commit before the change's own commits (`<policy-revision>`). Follow “Where the rules are read from” in that copy of `REVIEW.md`.
+Before judging any diff, every reviewer (Claude, OpenAI, Gemini or human) must load `AGENTS.md`, [REVIEW.md](REVIEW.md), [review-switchboard/SKILL.md](.agents/skills/review-switchboard/SKILL.md), and the matching references that `REVIEW.md` routes to, at the policy revision (the destination branch's commit before the change's own commits; see [Where the rules are read from](REVIEW.md#where-the-rules-are-read-from)).
 
 - Read [VERIFICATION.md](VERIFICATION.md) to match changed paths to mandatory verification checks and their recipes in [verify-auth](.agents/skills/verify-auth/SKILL.md).
 - Read [REVIEW.md](REVIEW.md) before opening a PR, preparing proof, or reviewing a diff. It defines the merge bar, blocking invariants, and changed-path routing to the checklists in [review-switchboard](.agents/skills/review-switchboard/SKILL.md). For PR review, follow REVIEW.md "Where the rules are read from".
