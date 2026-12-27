@@ -143,6 +143,8 @@ export function useApprovalOptionChoice(props: {
 			if (event.defaultPrevented || event.repeat) return;
 			if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 			if (target.closest('input, textarea, select, [contenteditable]') !== null) return;
+			// This card's open menu owns the keys, even while the focus is still on its button.
+			if (event.currentTarget.querySelector('[aria-expanded="true"]') !== null) return;
 			if (!/^[1-9]$/u.test(event.key)) return;
 			const { abort, decline, primaryAllow, timedAllow, extraAllows } = arrangement;
 			const option = [abort, decline, primaryAllow, timedAllow, ...extraAllows].find(

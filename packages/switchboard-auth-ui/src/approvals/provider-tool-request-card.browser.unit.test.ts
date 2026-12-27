@@ -253,9 +253,13 @@ it('chooses by digit only from inside the card, without a modifier and never twi
 	await userEvent.keyboard('7');
 	expect(onSelectOption).not.toHaveBeenCalled();
 
-	// The menu opens over the card, so its keys are its own.
+	// The menu opens over the card, so its keys are its own, also before the focus moves into it.
 	await userEvent.click(button('More allow scopes'));
 	await expect.element(page.getByRole('menuitem', { name: 'Always allow' })).toBeVisible();
+	button('More allow scopes').dispatchEvent(
+		new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }),
+	);
+	expect(onSelectOption).not.toHaveBeenCalled();
 	await userEvent.keyboard('2');
 	expect(onSelectOption).not.toHaveBeenCalled();
 	await userEvent.keyboard('{Escape}');
