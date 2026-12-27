@@ -9,10 +9,25 @@ Before declaring verification complete, the 🔬 Verifier reads this index and
 `git show <policy-revision>:<path>` and record the resolved SHA. Evaluate
 proposed rule changes separately. Run the checks on the candidate.
 
+## Which features to check
+
+Find what your change can affect, and run those [feature checks](.agents/skills/verify-auth/SKILL.md#features) on both hosts. Take every row that fits. A change that no person can notice needs none; say so in the receipt.
+
+| Your change touches | Check |
+| --- | --- |
+| Signing in, sessions, tokens for people, passkeys, or the command line's login | [Sign-in](.agents/skills/verify-auth/references/feature-sign-in.md) |
+| Organizations, membership, roles, or the People page | [People](.agents/skills/verify-auth/references/feature-people.md) |
+| Device login, machine tokens, enrollment, or the Machines page | [Machines](.agents/skills/verify-auth/references/feature-machines.md) |
+| The approvals page, answers, notices about them, or the link to Central that carries them | [Approvals](.agents/skills/verify-auth/references/feature-approvals.md) |
+| Workspaces, threads, posts or the inbox | [Boards](.agents/skills/verify-auth/references/feature-boards.md) |
+| The assistant, its proxy, or what the website offers it | [Assistant](.agents/skills/verify-auth/references/feature-assistant.md) |
+| The shell, navigation or assets that every page uses | Sign-in, and one feature behind the sign-in |
+| A migration, or how a stored row is read | The features that read it, after the test on a filled store ([AGENTS.md](AGENTS.md#upgrades-and-existing-data)) |
+
 ## Changed paths and mandatory verification
 
-Apply every matching row. Use the
-[verify-auth journey table](.agents/skills/verify-auth/SKILL.md) for the entry
+These component checks come in addition. Apply every matching row. Use the
+[journeys page](.agents/skills/verify-auth/references/journeys.md) for the entry
 point, fixtures, dual-host requirements (`SIGN_IN_TEST_HOST=node` and
 `cloudflare`), and limits of each observation.
 
@@ -28,7 +43,8 @@ point, fixtures, dual-host requirements (`SIGN_IN_TEST_HOST=node` and
 
 Name the tested commit SHA, target, and rule source (`<policy-revision>`).
 Include exact commands, exit codes, observed outputs, pass/fail/skip counts,
-and any unverified gap. Preserve open journeys.
+and any unverified gap. A failed or not-run check stays in the receipt with its
+reason.
 A missing route leaves the corresponding behavior unverified.
 
 ## CI boundary
