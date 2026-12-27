@@ -966,10 +966,12 @@ it.each(hosts)('opens a linked Portal approval on %s', async (host) => {
 });
 
 it.each(hosts)('keeps waiting requests when history fails on %s', async (host) => {
-	await withApprovalsBrowser(host, 'history-failure', async ({ proof, harness }) => {
+	await withApprovalsBrowser(host, 'history-failure', async ({ proof, central, harness }) => {
 		const { page } = proof;
 		await page.goto(`${harness.issuer}/approvals`);
 		await page.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
+		await awaitApprovalReadsAfter({ central }, 0);
+		const readsBeforeAll = countedApprovalReads({ central });
 		await chooseStatus(page, 'All');
 		await page
 			.locator('[data-sb-live-approvals-status]')
@@ -986,5 +988,9 @@ it.each(hosts)('keeps waiting requests when history fails on %s', async (host) =
 		expect(await context.innerText()).not.toContain('No related decisions found.');
 		expect(await context.getByRole('heading', { name: 'Workspace', exact: true }).count()).toBe(0);
 		expect(await page.locator('[data-approval-row]').count()).toBe(3);
+		// The dropped link leaves the Portal history read queued, and that read opens a second link with
+		// a new token. Closing before it arrives would leave the token request open in the proof server.
+		await awaitApprovalReadsAfter({ central }, readsBeforeAll);
+		expect(central.passages).toHaveLength(2);
 	});
 });

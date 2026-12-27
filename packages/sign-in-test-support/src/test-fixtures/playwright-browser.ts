@@ -229,10 +229,11 @@ export class PlaywrightBrowserPage {
 		expression: string,
 		schema: z.ZodType<TValue>,
 		observeAwait?: NativeAwaitObserver,
+		operation = 'page evaluation',
 	): Promise<TValue> {
-		if (observeAwait === undefined) this.recordAwait('page evaluation');
+		if (observeAwait === undefined) this.recordAwait(operation);
 		return schema.parse(
-			await (observeAwait ?? this.options.observeAwait)('Playwright page evaluation', () =>
+			await (observeAwait ?? this.options.observeAwait)(`Playwright ${operation}`, () =>
 				this.page.evaluate(expression),
 			),
 		);

@@ -8,13 +8,22 @@ import {
 interface FakeSession {
 	readonly session: HoldSession;
 	readonly sent: string[];
+	/** The paused responses the hold has let go on, by their pause id, in order. */
+	readonly resumed: string[];
 	readonly listenerCount: () => number;
 	readonly emit: (event: string, payload: object) => void;
 }
 
-function fakeSession(failing: { readonly method?: string } = {}): FakeSession {
+function fakeSession(
+	failing: {
+		readonly method?: string;
+		/** The browser's answer to letting one paused response go on. */
+		readonly answerResume?: (requestId: string) => Promise<unknown>;
+	} = {},
+): FakeSession {
 	const listeners = new Map<string, Set<(payload: never) => void>>();
 	const sent: string[] = [];
+	const resumed: string[] = [];
 	const session: HoldSession = {
 		on(event: string, listener: (payload: never) => void): void {
 			listeners.set(event, (listeners.get(event) ?? new Set()).add(listener));
@@ -26,6 +35,11 @@ function fakeSession(failing: { readonly method?: string } = {}): FakeSession {
 			sent.push(
 				method === 'Network.setCacheDisabled' ? `${method}:${JSON.stringify(params)}` : method,
 			);
+			if (params !== undefined && 'requestId' in params) {
+				const requestId = String(params.requestId);
+				resumed.push(requestId);
+				if (failing.answerResume !== undefined) return failing.answerResume(requestId);
+			}
 			return method === failing.method
 				? Promise.reject(new Error(`${method} failed`))
 				: Promise.resolve({});
@@ -34,6 +48,7 @@ function fakeSession(failing: { readonly method?: string } = {}): FakeSession {
 	return {
 		session,
 		sent,
+		resumed,
 		listenerCount: (): number => [...listeners.values()].reduce((sum, set) => sum + set.size, 0),
 		emit(event, payload): void {
 			for (const listener of listeners.get(event) ?? []) listener(payload as never);
@@ -115,5 +130,153 @@ it('restores the cache only after the last of two holds on one page closes', asy
 	await second.close();
 	expect(fake.sent).not.toContain('Network.setCacheDisabled:{"cacheDisabled":false}');
 	await first.close();
+	expect(fake.sent.at(-1)).toBe('Network.setCacheDisabled:{"cacheDisabled":false}');
+});
+
+function issue(fake: FakeSession, networkId: string, loaderId: string): void {
+	fake.emit('Network.requestWillBeSent', { requestId: networkId, loaderId });
+}
+function commit(fake: FakeSession, loaderId: string): void {
+	fake.emit('Page.frameNavigated', { frame: { loaderId } });
+}
+function pause(fake: FakeSession, requestId: string, networkId: string, status = 200): void {
+	fake.emit('Fetch.requestPaused', {
+		requestId,
+		networkId,
+		responseStatusCode: status,
+		request: { url: 'http://localhost/api/list' },
+	});
+}
+
+const eventOrders: readonly (readonly [string, (fake: FakeSession) => void])[] = [
+	[
+		'the commit',
+		(fake): void => {
+			issue(fake, 'network-1', 'document');
+			pause(fake, 'paused-1', 'network-1');
+			commit(fake, 'document');
+		},
+	],
+	[
+		'the request event',
+		(fake): void => {
+			commit(fake, 'document');
+			pause(fake, 'paused-1', 'network-1');
+			issue(fake, 'network-1', 'document');
+		},
+	],
+	[
+		'both the request event and the commit',
+		(fake): void => {
+			pause(fake, 'paused-1', 'network-1');
+			issue(fake, 'network-1', 'document');
+			commit(fake, 'document');
+		},
+	],
+];
+it.each(eventOrders)(
+	"holds the committed document's response when its pause arrives before %s",
+	async (_order, deliver) => {
+		const fake = fakeSession();
+		const held = await holdCommittedDocumentReply(fakeProof(fake.session), hold);
+		deliver(fake);
+		expect(fake.resumed).toEqual([]);
+		expect(await held.status).toBe(200);
+		expect(held.matchedRequests()).toBe(1);
+		held.release();
+		await held.close();
+		expect(fake.resumed).toEqual(['paused-1']);
+	},
+);
+
+it.each([
+	['still waits', (): Promise<unknown> => Promise.resolve({})],
+	[
+		// What Chromium answers for a paused request that the navigation has already cancelled.
+		'is already gone',
+		(requestId: string): Promise<unknown> =>
+			requestId === 'paused-old'
+				? Promise.reject(
+						new Error(
+							'cdpSession.send: Protocol error (Fetch.continueResponse): Invalid InterceptionId.',
+						),
+					)
+				: Promise.resolve({}),
+	],
+] as const)(
+	"lets the old document's response go at the commit and holds the new one's, when the old request %s",
+	async (_request, answerResume) => {
+		const fake = fakeSession({ answerResume });
+		const held = await holdCommittedDocumentReply(fakeProof(fake.session), hold);
+		issue(fake, 'network-old', 'old-document');
+		pause(fake, 'paused-old', 'network-old', 299);
+		commit(fake, 'document');
+		expect(fake.resumed).toEqual(['paused-old']);
+		issue(fake, 'network-new', 'document');
+		pause(fake, 'paused-new', 'network-new');
+		expect(await held.status).toBe(200);
+		expect(fake.resumed).toEqual(['paused-old']);
+		await held.close();
+		expect(fake.resumed).toEqual(['paused-old', 'paused-new']);
+	},
+);
+
+it('lets a response whose request was never announced go once the committed document is held', async () => {
+	const fake = fakeSession();
+	const held = await holdCommittedDocumentReply(fakeProof(fake.session), hold);
+	pause(fake, 'paused-unannounced', 'network-before-enable', 299);
+	commit(fake, 'document');
+	issue(fake, 'network-1', 'document');
+	pause(fake, 'paused-1', 'network-1');
+	expect(await held.status).toBe(200);
+	expect(fake.resumed).toEqual(['paused-unannounced']);
+	await held.close();
+	expect(fake.resumed).toEqual(['paused-unannounced', 'paused-1']);
+});
+
+it.each(['close', 'abort'] as const)(
+	'lets an undecided response go on %s, and stops pausing only after the browser has taken it',
+	async (ending) => {
+		const cancellation = new AbortController();
+		const resumeAsked = Promise.withResolvers<void>();
+		const resumeAnswered = Promise.withResolvers<unknown>();
+		const fake = fakeSession({
+			answerResume: (): Promise<unknown> => {
+				resumeAsked.resolve();
+				return resumeAnswered.promise;
+			},
+		});
+		const held = await holdCommittedDocumentReply(fakeProof(fake.session), {
+			...hold,
+			signal: cancellation.signal,
+		});
+		pause(fake, 'paused-unannounced', 'network-before-enable');
+		commit(fake, 'document');
+		if (ending === 'abort') {
+			cancellation.abort(new Error('scenario ended'));
+			await expect(held.status).rejects.toThrow('scenario ended');
+			expect(fake.resumed).toEqual(['paused-unannounced']);
+		}
+		const closed = held.close();
+		await resumeAsked.promise;
+		expect(fake.sent).not.toContain('Fetch.disable');
+		resumeAnswered.resolve({});
+		await closed;
+		expect(fake.resumed).toEqual(['paused-unannounced']);
+		expect(fake.sent.slice(-4)).toEqual([
+			'Fetch.disable',
+			'Network.disable',
+			'Page.disable',
+			'Network.setCacheDisabled:{"cacheDisabled":false}',
+		]);
+	},
+);
+
+it('restores the cache when an undecided response cannot be resumed on close, then reports the failure', async () => {
+	const fake = fakeSession({ method: 'Fetch.continueResponse' });
+	const held = await holdCommittedDocumentReply(fakeProof(fake.session), hold);
+	pause(fake, 'paused-unannounced', 'network-before-enable');
+	await expect(held.close()).rejects.toThrow('Fetch.continueResponse failed');
+	expect(fake.listenerCount()).toBe(0);
 	expect(fake.sent.at(-1)).toBe('Network.setCacheDisabled:{"cacheDisabled":false}');
 });

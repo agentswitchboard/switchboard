@@ -59,6 +59,14 @@ async function releaseNoCache(
 }
 
 /**
+ * Chromium's answer about a paused request that no longer exists, as when a navigation cancelled it.
+ * There is nothing left to let go, so it is no failure of a hold that was not holding it.
+ */
+function isRequestGone(error: unknown): boolean {
+	return error instanceof Error && error.message.includes('Invalid InterceptionId');
+}
+
+/**
  * Holds, once its headers have arrived, the first response to a request that the *committed*
  * main-frame document issued, and passes every other matching response through.
  *
@@ -67,8 +75,13 @@ async function releaseNoCache(
  * before the commit, is not held whatever its URL. It pauses responses on a protocol session of its
  * own rather than a Playwright route, because a route cannot say which document issued a request.
  *
+ * Chromium sends the pause, the request and the commit from different processes, so a pause can
+ * arrive before either event that says whose request it is. Such a response stays paused, in
+ * arrival order, until both have arrived, another response is held, or the hold ends.
+ *
  * `close()` runs every cleanup step even when an earlier one fails, restores the cache last of all,
- * then reports the first failure. The session stays attached: detaching it breaks the page's later
+ * then reports the first failure. It stops pausing only after every response it let go has gone, so
+ * the two never race. The session stays attached: detaching it breaks the page's later
  * WebAuthn registration. Its events stop and its listeners and request map go.
  */
 export async function holdCommittedDocumentReply<TPage extends { isClosed(): boolean }>(
@@ -88,22 +101,14 @@ export async function holdCommittedDocumentReply<TPage extends { isClosed(): boo
 	void requested.promise.catch(() => undefined);
 	void ended.promise.catch(() => undefined);
 	const loaderOfRequest = new Map<string, string>();
+	/** Matching responses whose document is not known yet, in arrival order. */
+	const pendingPaused: PausedResponse[] = [];
+	/** Every response being held or let go, until the browser has taken it. */
+	const unsettledResponses = new Set<Promise<void>>();
 	let committedLoaderId: string | null = null;
 	let entered = false;
 	let matchedRequests = 0;
-	function abort(): void {
-		requested.reject(signal.reason);
-		release.resolve();
-	}
-	if (signal.aborted) abort();
-	else signal.addEventListener('abort', abort, { once: true });
-	const requestIssued: HoldListeners['requestIssued'] = (event): void => {
-		loaderOfRequest.set(event.requestId, event.loaderId);
-	};
-	const mainFrameCommitted: HoldListeners['mainFrameCommitted'] = (event): void => {
-		if (event.frame.parentId === undefined && committedLoaderId === null)
-			committedLoaderId = event.frame.loaderId;
-	};
+	let closing: Promise<void> | undefined;
 	async function resume(requestId: string): Promise<void> {
 		try {
 			await session.send('Fetch.continueResponse', { requestId });
@@ -111,36 +116,89 @@ export async function holdCommittedDocumentReply<TPage extends { isClosed(): boo
 			if (!proof.page.isClosed()) throw error;
 		}
 	}
-	const paused: HoldListeners['paused'] = (event): void => {
-		void (async (): Promise<void> => {
-			if (!props.matches.test(event.request.url)) {
-				await resume(event.requestId);
-				return;
-			}
-			matchedRequests += 1;
-			const issuedByCommittedDocument =
-				committedLoaderId !== null &&
-				event.networkId !== undefined &&
-				loaderOfRequest.get(event.networkId) === committedLoaderId;
-			if (entered || !issuedByCommittedDocument) {
-				await resume(event.requestId);
-				return;
-			}
-			entered = true;
-			requested.resolve(event.responseStatusCode ?? 0);
-			await release.promise;
+	async function letGo(event: PausedResponse): Promise<void> {
+		try {
 			await resume(event.requestId);
-			ended.resolve();
-		})().catch((error: unknown): void => {
-			requested.reject(error);
-			ended.reject(error);
-		});
+		} catch (error) {
+			if (!isRequestGone(error)) throw error;
+		}
+	}
+	async function holdUntilReleased(event: PausedResponse): Promise<void> {
+		entered = true;
+		requested.resolve(event.responseStatusCode ?? 0);
+		await release.promise;
+		await resume(event.requestId);
+		ended.resolve();
+	}
+	function trackUntilSettled(response: Promise<void>): void {
+		const settled = response
+			.catch((error: unknown): void => {
+				requested.reject(error);
+				ended.reject(error);
+			})
+			.finally((): void => {
+				unsettledResponses.delete(settled);
+			});
+		unsettledResponses.add(settled);
+	}
+	async function awaitUnsettledResponses(): Promise<void> {
+		if (unsettledResponses.size === 0) return;
+		await Promise.all(unsettledResponses);
+		await awaitUnsettledResponses();
+	}
+	function letPendingGo(): void {
+		for (const event of pendingPaused.splice(0)) trackUntilSettled(letGo(event));
+	}
+	function loaderOf(event: PausedResponse): string | undefined {
+		return event.networkId === undefined ? undefined : loaderOfRequest.get(event.networkId);
+	}
+	/** Holds or lets go every pending response whose document is known by now. */
+	function reconcilePending(): void {
+		if (closing !== undefined || signal.aborted || entered) {
+			letPendingGo();
+			return;
+		}
+		if (committedLoaderId === null) return;
+		for (const event of pendingPaused.splice(0)) {
+			const loaderId = loaderOf(event);
+			if (loaderId === undefined) pendingPaused.push(event);
+			else if (loaderId === committedLoaderId && !entered)
+				trackUntilSettled(holdUntilReleased(event));
+			else trackUntilSettled(letGo(event));
+		}
+		// Only one response is ever held, so nothing still undecided has a reason to wait.
+		if (entered) letPendingGo();
+	}
+	function abort(): void {
+		requested.reject(signal.reason);
+		release.resolve();
+		letPendingGo();
+	}
+	if (signal.aborted) abort();
+	else signal.addEventListener('abort', abort, { once: true });
+	const requestIssued: HoldListeners['requestIssued'] = (event): void => {
+		loaderOfRequest.set(event.requestId, event.loaderId);
+		reconcilePending();
+	};
+	const mainFrameCommitted: HoldListeners['mainFrameCommitted'] = (event): void => {
+		if (event.frame.parentId !== undefined || committedLoaderId !== null) return;
+		committedLoaderId = event.frame.loaderId;
+		reconcilePending();
+	};
+	const paused: HoldListeners['paused'] = (event): void => {
+		const matches = props.matches.test(event.request.url);
+		if (matches) matchedRequests += 1;
+		if (!matches || event.networkId === undefined) {
+			trackUntilSettled(letGo(event));
+			return;
+		}
+		pendingPaused.push(event);
+		reconcilePending();
 	};
 	session.on('Network.requestWillBeSent', requestIssued);
 	session.on('Page.frameNavigated', mainFrameCommitted);
 	session.on('Fetch.requestPaused', paused);
 	let cacheHeld = false;
-	let closing: Promise<void> | undefined;
 	function close(): Promise<void> {
 		closing ??= (async (): Promise<void> => {
 			signal.removeEventListener('abort', abort);
@@ -153,7 +211,10 @@ export async function holdCommittedDocumentReply<TPage extends { isClosed(): boo
 					failures.push(error);
 				}
 			}
+			const undecided = pendingPaused.splice(0);
 			if (!proof.page.isClosed()) {
+				await Promise.all(undecided.map((event) => attempt(() => letGo(event))));
+				await awaitUnsettledResponses();
 				if (entered) await attempt(() => ended.promise);
 				await attempt(() => session.send('Fetch.disable'));
 				await attempt(() => session.send('Network.disable'));
