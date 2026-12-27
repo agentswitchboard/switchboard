@@ -19,7 +19,7 @@ import {
 	type ReactNode,
 } from 'react';
 
-import { ApprovalsWorkbenchCard } from './approvals-workbench-card';
+import { ApprovalsWorkbenchCard, preloadApprovalCardChunks } from './approvals-workbench-card';
 import {
 	ApprovalsWorkbenchContextPane,
 	type ApprovalWorkbenchContext,
@@ -248,6 +248,8 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	const markStackShown = useCallback((marker: HTMLElement | null): void => {
 		if (marker !== null) setStackShown(true);
 	}, []);
+	// The first cards appear together, so none of their code waits for another card's.
+	if (!phone && !stackShown && readerCards.length > 0) preloadApprovalCardChunks(readerCards);
 	const alignAfterReveal = useCallback((): void => alignJump('instant'), [alignJump]);
 	const [scrollRequest, setScrollRequest] = useState(0);
 	const lastNavigation = useRef({ scrollRequest, viewMode, selectedId });

@@ -3,6 +3,7 @@ import { act, cleanup, render, within } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { expect, it, vi } from 'vitest';
 
+import type { ApprovalRequestRecord } from './approval-schema';
 import { ApprovalsWorkbenchPanel } from './approvals-workbench-panel';
 import { formatQueueExpiryLabel } from './approvals-workbench-queue-pane';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
@@ -64,6 +65,85 @@ it('keeps the implicit first receipt in the reader when the next refresh reorder
 	} finally {
 		cleanup();
 		vi.useRealTimers();
+	}
+});
+
+it('starts the code of every kind of first card at once, not one after another', async () => {
+	// Arrange: no card's code has loaded, and none arrives until the test releases it.
+	const started: string[] = [];
+	const release = Promise.withResolvers<void>();
+	async function heldChunk(name: string, load: () => Promise<object>): Promise<object> {
+		started.push(name);
+		await release.promise;
+		return load();
+	}
+	vi.resetModules();
+	vi.doMock('./provider-tool-request-card', async (original) => heldChunk('tool', original));
+	vi.doMock('./approval-cards', async (original) => heldChunk('provider', original));
+	vi.doMock('./unknown-approval-card', async (original) => heldChunk('unknown', original));
+	const shared = { status: 'waiting', expiresLabel: 'Expires in 3m' } as const;
+	const options = [
+		{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+	] as const;
+	const requests: ApprovalRequestRecord[] = [
+		{
+			...shared,
+			kind: 'providerToolRequest',
+			requestId: 'tool',
+			offer: {
+				title: 'Run tests',
+				tool: null,
+				kind: 'execute',
+				input: { kind: 'reported', json: '{}' },
+				changes: [],
+				texts: [],
+				locations: [],
+				attachments: [],
+				options: [...options],
+			},
+		},
+		{
+			...shared,
+			kind: 'providerApproval',
+			requestId: 'provider',
+			offer: { title: 'Publish report', options: [...options] },
+		},
+		{ ...shared, kind: 'unknownApproval', requestId: 'unknown', rawKind: 'futureRequest' },
+	];
+	try {
+		const { ApprovalsWorkbenchPanel: ColdPanel } = await import('./approvals-workbench-panel');
+
+		// Act
+		const { container } = render(
+			createElement(ColdPanel, {
+				organizationId: 'org',
+				organizationName: 'Example',
+				requests,
+				pendingLogins: [],
+				nextOperationId: () => 'operation',
+				onDecide: vi.fn(),
+				forcedTier: 'full',
+			}),
+		);
+
+		// Assert: every one starts while the first is still on its way.
+		await vi.waitFor(() => expect(started.toSorted()).toEqual(['provider', 'tool', 'unknown']));
+		expect(container.querySelector('[data-sb-approval-card]')).toBeNull();
+		await act(async () => {
+			release.resolve();
+			await vi.dynamicImportSettled();
+		});
+		// React may hold a reveal for up to 300 ms after it showed the skeleton.
+		await vi.waitFor(() =>
+			expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(3),
+		);
+	} finally {
+		release.resolve();
+		cleanup();
+		vi.doUnmock('./provider-tool-request-card');
+		vi.doUnmock('./approval-cards');
+		vi.doUnmock('./unknown-approval-card');
+		vi.resetModules();
 	}
 });
 

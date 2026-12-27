@@ -16,27 +16,69 @@ import type { ApprovalWorkbenchItem } from './approvals-workbench-model';
 import type { ApprovalsWorkbenchPanelProps } from './approvals-workbench-panel';
 import { buildDeviceCodeHref } from './device-code-href';
 
-const SessionActionApprovalCard = lazyChunk(async () => ({
+const loadSessionActionApprovalCard = async (): Promise<{
+	default: typeof import('./session-action-approval-card').SessionActionApprovalCard;
+}> => ({
 	default: (await import('./session-action-approval-card')).SessionActionApprovalCard,
-}));
-const PortalApprovalCard = lazyChunk(async () => ({
+});
+const SessionActionApprovalCard = lazyChunk(loadSessionActionApprovalCard);
+const loadPortalApprovalCard = async (): Promise<{
+	default: typeof import('./portal-approval-card').PortalApprovalCard;
+}> => ({
 	default: (await import('./portal-approval-card')).PortalApprovalCard,
-}));
-const ProviderApprovalCard = lazyChunk(async () => ({
+});
+const PortalApprovalCard = lazyChunk(loadPortalApprovalCard);
+const loadProviderApprovalCard = async (): Promise<{
+	default: typeof import('./approval-cards').ProviderApprovalCard;
+}> => ({
 	default: (await import('./approval-cards')).ProviderApprovalCard,
-}));
-const UnknownApprovalCard = lazyChunk(async () => ({
+});
+const ProviderApprovalCard = lazyChunk(loadProviderApprovalCard);
+const loadUnknownApprovalCard = async (): Promise<{
+	default: typeof import('./unknown-approval-card').UnknownApprovalCard;
+}> => ({
 	default: (await import('./unknown-approval-card')).UnknownApprovalCard,
-}));
-const ProviderQuestionCard = lazyChunk(async () => ({
+});
+const UnknownApprovalCard = lazyChunk(loadUnknownApprovalCard);
+const loadProviderQuestionCard = async (): Promise<{
+	default: typeof import('./provider-question-card').ProviderQuestionCard;
+}> => ({
 	default: (await import('./provider-question-card')).ProviderQuestionCard,
-}));
-const ProviderToolRequestCard = lazyChunk(async () => ({
+});
+const ProviderQuestionCard = lazyChunk(loadProviderQuestionCard);
+const loadProviderToolRequestCard = async (): Promise<{
+	default: typeof import('./provider-tool-request-card').ProviderToolRequestCard;
+}> => ({
 	default: (await import('./provider-tool-request-card')).ProviderToolRequestCard,
-}));
-const SessionJoinApprovalCard = lazyChunk(async () => ({
+});
+const ProviderToolRequestCard = lazyChunk(loadProviderToolRequestCard);
+const loadSessionJoinApprovalCard = async (): Promise<{
+	default: typeof import('./session-join-approval-card').SessionJoinApprovalCard;
+}> => ({
 	default: (await import('./session-join-approval-card')).SessionJoinApprovalCard,
-}));
+});
+const SessionJoinApprovalCard = lazyChunk(loadSessionJoinApprovalCard);
+const cardChunkLoaders: Partial<
+	Readonly<Record<ApprovalWorkbenchItem['kind'], () => Promise<unknown>>>
+> = {
+	sessionAction: loadSessionActionApprovalCard,
+	portalToolApproval: loadPortalApprovalCard,
+	providerApproval: loadProviderApprovalCard,
+	unknownApproval: loadUnknownApprovalCard,
+	providerQuestion: loadProviderQuestionCard,
+	providerToolRequest: loadProviderToolRequestCard,
+	sessionJoin: loadSessionJoinApprovalCard,
+};
+
+/**
+ * Starts the code of every kind of card in `items` at once. A failure is left to the card, which
+ * reports it and offers a retry.
+ */
+export function preloadApprovalCardChunks(items: readonly ApprovalWorkbenchItem[]): void {
+	for (const kind of new Set(items.map((item) => item.kind)))
+		void cardChunkLoaders[kind]?.().catch(() => undefined);
+}
+
 function LoadingApprovalCard(): ReactElement {
 	return (
 		<Card padding="md" aria-busy="true" role="status">
