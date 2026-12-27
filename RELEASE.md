@@ -105,7 +105,12 @@ Every production Cloudflare candidate **MUST** pass a full staging cutover on th
      - `/approvals` renders the real pending approval(s) (never `"Approvals are unavailable right now"`) and completes an approve/decide round-trip end-to-end.
      - `/organization-admin` renders the real active workspace(s) (`Active Workspaces (>= 1)`), renders real change records (never `"Change records are unavailable"`), and exercises workspace `Join` / `Members` flows cleanly.
    - Prove live CLI round-trip against the same staging deployment (`codex-router session admit`, idempotent retry, Board post/read, and concurrent read wave).
-4. **Teardown & Local Process Safety:** Stop the direct child Host process, remove its ephemeral temp root, confirm ephemeral ports are free, confirm zero leftover LaunchAgents, and confirm running production Mac `codex-router` processes were untouched.
+4. **Feature Checks:** First list what this release changes: every merged pull request since the version now in production. Then run the [feature checks](.agents/skills/verify-auth/SKILL.md#features) that it needs:
+   - **Every release:** Sign-in and Approvals on staging. The browser proof in step 3 is the staging part of Approvals and People; do it once.
+   - **When [VERIFICATION.md](VERIFICATION.md#which-features-to-check) names them for a change in this release:** People, Machines, Boards, Assistant.
+   - **When the release changes Central, the link to it, or how an approval or a session is handled:** also the feature checks of the Router's repository against the same staging deployment, with real agent programs switched on (its `RELEASE.md` §3.9).
+   - Every check must pass, with one exception: one that fails in the same way on the version now in production, and that this release does not claim to repair, does not stop it. Name it in the receipt with its ticket. "Not run" is not a pass.
+5. **Teardown & Local Process Safety:** Stop the direct child Host process, remove its ephemeral temp root, confirm ephemeral ports are free, confirm zero leftover LaunchAgents, and confirm running production Mac `codex-router` processes were untouched.
 
 **Stop if any staging check fails.** Fix the defect via normal reviewed PRs and re-run staging from Step 1.
 
