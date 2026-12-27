@@ -22,6 +22,7 @@ import {
 	startStandInCentralApprovals,
 	type StandInCallResult,
 } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
+import type { StandInPortalApproval } from '#sign-in-test-support/test-fixtures/stand-in-central-portal-approvals';
 import {
 	installPageObservers,
 	isWebKitScreenshotConsoleError,
@@ -83,6 +84,9 @@ export interface StoryboardOptions {
 	readonly timeoutMs: number;
 }
 
+const storyboardPortalApprovalId = '019a3dce-2000-7000-8000-000000009500';
+const designWorkspaceId = '019a3dce-2000-7000-8000-0000000000c1';
+
 function waitingApprovals(): WireApprovalRequestView[] {
 	const sessionId = controlledSignInIds.nextId();
 	return [
@@ -93,8 +97,7 @@ function waitingApprovals(): WireApprovalRequestView[] {
 		'Compare recent changes',
 		'Verify production routing',
 		'Check deployment manifest',
-		'Approve environment update',
-	].map((title): WireApprovalRequestView => ({
+	].map((title, index): WireApprovalRequestView => ({
 		kind: 'providerApproval',
 		requestId: controlledSignInIds.nextId(),
 		sessionId,
@@ -108,11 +111,45 @@ function waitingApprovals(): WireApprovalRequestView[] {
 			],
 		},
 		state: { kind: 'waiting', status: 'pending' },
-		window: { raisedAt: '2029-12-31T23:00:00Z', deadline: '2099-01-01T00:00:00Z' },
+		window: {
+			raisedAt: '2029-12-31T23:00:00Z',
+			// Earliest deadline keeps row 1 as a provider approval so the Portal approval sorts 2nd.
+			deadline: index === 0 ? '2098-12-31T00:00:00Z' : '2099-01-01T00:00:00Z',
+		},
 	}));
 }
 
-const designWorkspaceId = '019a3dce-2000-7000-8000-0000000000c1';
+function waitingPortalApprovals(personId: string): readonly StandInPortalApproval[] {
+	return [
+		{
+			storedArguments: JSON.stringify({
+				to: 'ops@example.invalid',
+				subject: 'Q4 release checklist',
+				draftId: 'draft-4091',
+				attachSummary: true,
+			}),
+			approval: {
+				approvalId: storyboardPortalApprovalId,
+				operationId: '019a3dce-2000-7000-8000-000000009501',
+				workspaceId: designWorkspaceId,
+				caller: { kind: 'workspaceBot', botId: '019a3dce-2000-7000-8000-00000000b077' },
+				attachmentId: '019a3dce-2000-7000-8000-000000009502',
+				alias: 'gmail_personal',
+				toolName: 'send_draft',
+				accountId: '019a3dce-2000-7000-8000-000000009503',
+				intentDigest: 'storyboard-portal-digest',
+				requiredApproverPersonId: personId,
+				state: 'pending',
+				resolutionReason: null,
+				decidedByPersonId: null,
+				decidedAt: null,
+				consumedAt: null,
+				createdAt: '2029-12-31T23:00:00Z',
+				expiresAt: '2098-12-31T12:00:00Z',
+			},
+		},
+	];
+}
 const designThreads = [
 	[
 		'Agree on the handoff between the mobile inbox and the thread reader when returning from a reply',
@@ -216,6 +253,7 @@ export async function withUiTasteTarget<Result>(
 ): Promise<Result> {
 	const central = await startStandInCentralApprovals({
 		views: waitingApprovals(),
+		portalApprovals: waitingPortalApprovals,
 		endedAt: '2030-01-01T00:00:00Z',
 		onCall: answerDirectoryRead,
 	});
@@ -307,6 +345,10 @@ async function waitForRoute(page: Page, journey: JourneyName): Promise<void> {
 			break;
 		case 'approvals':
 			await page.locator('[data-approval-row]').nth(7).waitFor();
+			await page
+				.locator(`[data-approval-row="${storyboardPortalApprovalId}"]`)
+				.getByText('Design', { exact: true })
+				.waitFor();
 			break;
 		case 'workspaces':
 			await page.locator('[data-sb-view="boards-inbox"]').waitFor();
@@ -501,10 +543,13 @@ async function transition(page: Page, journey: JourneyName, capture: CaptureBeat
 			await page.locator('[data-sb-view="sign-in-card"] button:focus').waitFor();
 			break;
 		case 'approvals':
-			if (!selectedRequest) throw new Error('Missing approval selection target');
+			if (selectedRequest !== storyboardPortalApprovalId)
+				throw new Error(
+					`Expected 2nd approval row to be Portal ${storyboardPortalApprovalId}, got ${String(selectedRequest)}`,
+				);
 			await page
 				.locator(
-					`[data-approvals-card-item="${selectedRequest}"][data-approvals-card-selected="true"] [data-sb-approval-card]`,
+					`[data-approvals-card-item="${selectedRequest}"][data-approvals-card-selected="true"] [data-sb-approval-card="${selectedRequest}"][data-sb-approval-kind="portalToolApproval"] [data-sb-portal-arguments-summary]`,
 				)
 				.waitFor();
 			break;
