@@ -148,6 +148,13 @@ function pause(fake: FakeSession, requestId: string, networkId: string, status =
 	});
 }
 
+/** What Chromium answers for a paused request that a navigation has already cancelled. */
+function answerRequestGone(): Promise<unknown> {
+	return Promise.reject(
+		new Error('cdpSession.send: Protocol error (Fetch.continueResponse): Invalid InterceptionId.'),
+	);
+}
+
 const eventOrders: readonly (readonly [string, (fake: FakeSession) => void])[] = [
 	[
 		'the commit',
@@ -192,16 +199,9 @@ it.each(eventOrders)(
 it.each([
 	['still waits', (): Promise<unknown> => Promise.resolve({})],
 	[
-		// What Chromium answers for a paused request that the navigation has already cancelled.
 		'is already gone',
 		(requestId: string): Promise<unknown> =>
-			requestId === 'paused-old'
-				? Promise.reject(
-						new Error(
-							'cdpSession.send: Protocol error (Fetch.continueResponse): Invalid InterceptionId.',
-						),
-					)
-				: Promise.resolve({}),
+			requestId === 'paused-old' ? answerRequestGone() : Promise.resolve({}),
 	],
 ] as const)(
 	"lets the old document's response go at the commit and holds the new one's, when the old request %s",
@@ -277,6 +277,48 @@ it('restores the cache when an undecided response cannot be resumed on close, th
 	const held = await holdCommittedDocumentReply(fakeProof(fake.session), hold);
 	pause(fake, 'paused-unannounced', 'network-before-enable');
 	await expect(held.close()).rejects.toThrow('Fetch.continueResponse failed');
+	expect(fake.listenerCount()).toBe(0);
+	expect(fake.sent.at(-1)).toBe('Network.setCacheDisabled:{"cacheDisabled":false}');
+});
+
+it('reports a held response that is already gone on close, and still restores the cache', async () => {
+	const fake = fakeSession({ answerResume: answerRequestGone });
+	const held = await holdCommittedDocumentReply(fakeProof(fake.session), hold);
+	commit(fake, 'document');
+	issue(fake, 'network-1', 'document');
+	pause(fake, 'paused-1', 'network-1');
+	expect(await held.status).toBe(200);
+	await expect(held.close()).rejects.toThrow('Invalid InterceptionId');
+	expect(fake.listenerCount()).toBe(0);
+	expect(fake.sent.at(-1)).toBe('Network.setCacheDisabled:{"cacheDisabled":false}');
+});
+
+it('reports on close an undecided response that could not be resumed on abort, and still restores the cache', async () => {
+	const cancellation = new AbortController();
+	const fake = fakeSession({ method: 'Fetch.continueResponse' });
+	const held = await holdCommittedDocumentReply(fakeProof(fake.session), {
+		...hold,
+		signal: cancellation.signal,
+	});
+	pause(fake, 'paused-unannounced', 'network-before-enable');
+	cancellation.abort(new Error('scenario ended'));
+	await expect(held.status).rejects.toThrow('scenario ended');
+	await expect(held.close()).rejects.toThrow('Fetch.continueResponse failed');
+	expect(fake.listenerCount()).toBe(0);
+	expect(fake.sent.at(-1)).toBe('Network.setCacheDisabled:{"cacheDisabled":false}');
+});
+
+it('closes cleanly when an undecided response was already gone on abort', async () => {
+	const cancellation = new AbortController();
+	const fake = fakeSession({ answerResume: answerRequestGone });
+	const held = await holdCommittedDocumentReply(fakeProof(fake.session), {
+		...hold,
+		signal: cancellation.signal,
+	});
+	pause(fake, 'paused-unannounced', 'network-before-enable');
+	cancellation.abort(new Error('scenario ended'));
+	expect(fake.resumed).toEqual(['paused-unannounced']);
+	await held.close();
 	expect(fake.listenerCount()).toBe(0);
 	expect(fake.sent.at(-1)).toBe('Network.setCacheDisabled:{"cacheDisabled":false}');
 });

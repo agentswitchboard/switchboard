@@ -105,6 +105,8 @@ export async function holdCommittedDocumentReply<TPage extends { isClosed(): boo
 	const pendingPaused: PausedResponse[] = [];
 	/** Every response being held or let go, until the browser has taken it. */
 	const unsettledResponses = new Set<Promise<void>>();
+	/** Why responses could not be let go before the hold closed; `close()` reports them. */
+	const backgroundFailures: unknown[] = [];
 	let committedLoaderId: string | null = null;
 	let entered = false;
 	let matchedRequests = 0;
@@ -130,16 +132,27 @@ export async function holdCommittedDocumentReply<TPage extends { isClosed(): boo
 		await resume(event.requestId);
 		ended.resolve();
 	}
-	function trackUntilSettled(response: Promise<void>): void {
+	function trackUntilSettled(
+		response: Promise<void>,
+		recordFailure: (error: unknown) => void,
+	): void {
 		const settled = response
 			.catch((error: unknown): void => {
 				requested.reject(error);
-				ended.reject(error);
+				recordFailure(error);
 			})
 			.finally((): void => {
 				unsettledResponses.delete(settled);
 			});
 		unsettledResponses.add(settled);
+	}
+	function trackHeld(event: PausedResponse): void {
+		trackUntilSettled(holdUntilReleased(event), (error): void => ended.reject(error));
+	}
+	function trackLetGo(event: PausedResponse): void {
+		trackUntilSettled(letGo(event), (error): void => {
+			backgroundFailures.push(error);
+		});
 	}
 	async function awaitUnsettledResponses(): Promise<void> {
 		if (unsettledResponses.size === 0) return;
@@ -147,7 +160,7 @@ export async function holdCommittedDocumentReply<TPage extends { isClosed(): boo
 		await awaitUnsettledResponses();
 	}
 	function letPendingGo(): void {
-		for (const event of pendingPaused.splice(0)) trackUntilSettled(letGo(event));
+		for (const event of pendingPaused.splice(0)) trackLetGo(event);
 	}
 	function loaderOf(event: PausedResponse): string | undefined {
 		return event.networkId === undefined ? undefined : loaderOfRequest.get(event.networkId);
@@ -162,9 +175,8 @@ export async function holdCommittedDocumentReply<TPage extends { isClosed(): boo
 		for (const event of pendingPaused.splice(0)) {
 			const loaderId = loaderOf(event);
 			if (loaderId === undefined) pendingPaused.push(event);
-			else if (loaderId === committedLoaderId && !entered)
-				trackUntilSettled(holdUntilReleased(event));
-			else trackUntilSettled(letGo(event));
+			else if (loaderId === committedLoaderId && !entered) trackHeld(event);
+			else trackLetGo(event);
 		}
 		// Only one response is ever held, so nothing still undecided has a reason to wait.
 		if (entered) letPendingGo();
@@ -189,7 +201,7 @@ export async function holdCommittedDocumentReply<TPage extends { isClosed(): boo
 		const matches = props.matches.test(event.request.url);
 		if (matches) matchedRequests += 1;
 		if (!matches || event.networkId === undefined) {
-			trackUntilSettled(letGo(event));
+			trackLetGo(event);
 			return;
 		}
 		pendingPaused.push(event);
@@ -215,6 +227,7 @@ export async function holdCommittedDocumentReply<TPage extends { isClosed(): boo
 			if (!proof.page.isClosed()) {
 				await Promise.all(undecided.map((event) => attempt(() => letGo(event))));
 				await awaitUnsettledResponses();
+				failures.push(...backgroundFailures);
 				if (entered) await attempt(() => ended.promise);
 				await attempt(() => session.send('Fetch.disable'));
 				await attempt(() => session.send('Network.disable'));
