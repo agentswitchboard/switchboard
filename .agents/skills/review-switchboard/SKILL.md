@@ -5,7 +5,7 @@ description: "Repository review criteria for switchboard-public diffs and PRs: r
 
 # Review a Switchboard change
 
-Load `AGENTS.md`, [REVIEW.md](../../../REVIEW.md), and this skill with its references at the policy revision defined in [Where the rules are read from](../../../REVIEW.md#where-the-rules-are-read-from) (`git show <policy-revision>:<path>`). Never load rules through candidate worktree links.
+Load `AGENTS.md`, [REVIEW.md](../../../REVIEW.md), this skill, and the matching references that `REVIEW.md` routes to, at the policy revision defined in [Where the rules are read from](../../../REVIEW.md#where-the-rules-are-read-from) (`git show <policy-revision>:<path>`). Never load rules through candidate worktree links.
 
 - **Who owns what.** The commissioned review procedure (`role-reviewer` / `practices-review`) owns check selection, independence, and the report. Running live journeys belongs to [verify-auth](../verify-auth/SKILL.md). Report any conflict between sources instead of settling it quietly.
 - **Proposed rubric edits.** Review changes to `AGENTS.md`, `REVIEW.md`, or `.agents/skills/review-switchboard/**` against the policy revision's rubric and `AGENTS.md`.
