@@ -53,6 +53,7 @@ function mount(
 			| 'deviceHref'
 			| 'phoneControls'
 			| 'phoneQueueControls'
+			| 'loading'
 		>
 	> = {},
 ): (mode: ApprovalsViewMode, historyUnavailable?: boolean) => void {
@@ -365,6 +366,106 @@ it('keeps waiting rows and reports unavailable history on Decided', async (): Pr
 	render('all', true);
 	await userEvent.click(page.elementLocator(element('[data-approval-type="sessions"]')));
 	await expect.element(page.getByText('No approvals match.')).toBeVisible();
+});
+
+it.each([
+	['full', 1440],
+	['compact', 1024],
+] as const)(
+	'keeps the stack in place on a %s desktop when the first approval arrives',
+	async (_tier, width): Promise<void> => {
+		await page.viewport(width, 900);
+		const waiting = {
+			requests: [approval('first', 'Publish report')],
+			pendingLogins: [],
+			loading: false,
+		};
+		const stackTop = (): number => element('[data-approvals-stack]').getBoundingClientRect().top;
+		const readerHeader = (): Element | null =>
+			document.querySelector('[data-approvals-reader-header]');
+		const options = { requests: [], pendingLogins: [], loading: true };
+		const render = mount(undefined, true, undefined, options);
+		await document.fonts.ready;
+		const loadingTop = stackTop();
+		expect(readerHeader()).toBeNull();
+		expect(element('[data-wb-pane="reader"]').querySelectorAll('button, a')).toHaveLength(0);
+
+		Object.assign(options, waiting);
+		render('all');
+		expect(readerHeader()?.textContent).toContain('Publish report');
+		expect(Math.abs(stackTop() - loadingTop)).toBeLessThanOrEqual(1);
+
+		Object.assign(options, { requests: [] });
+		render('all');
+		expect(readerHeader()).toBeNull();
+		// Only the pane's own border stays above an empty stack.
+		expect(
+			stackTop() - element('[data-wb-pane="reader"]').getBoundingClientRect().top,
+		).toBeLessThanOrEqual(1);
+	},
+);
+
+it('shows the first cards together, never one placeholder per card', async (): Promise<void> => {
+	await page.viewport(1440, 900);
+	// No other test in this file shows this kind, so its card still has to load.
+	mount(undefined, true, undefined, {
+		requests: [
+			approval('first', 'Publish report'),
+			{
+				kind: 'providerToolRequest',
+				requestId: 'tool',
+				status: 'waiting',
+				expiresLabel: 'Expires in 9m',
+				offer: {
+					title: 'Run tests',
+					tool: null,
+					kind: 'execute',
+					input: { kind: 'reported', json: '{}' },
+					changes: [],
+					texts: [],
+					attachments: [],
+					locations: [],
+					options: [{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } }],
+				},
+			},
+		],
+		pendingLogins: [],
+	});
+	const stack = element('[data-approvals-stack]');
+	expect(shown()).toEqual(['first', 'tool']);
+	expect(stack.querySelectorAll('[role="status"]')).toHaveLength(1);
+	expect(stack.textContent).toContain('Loading approvals…');
+	expect(stack.querySelector('[data-sb-approval-card]')).toBeNull();
+	await vi.waitFor(() => element('[data-sb-approval-card="tool"]'));
+	expect(stack.querySelector('[data-sb-approval-card="first"]')).not.toBeNull();
+	expect(stack.textContent).not.toContain('Loading approvals…');
+});
+
+it('keeps the cards on screen while a new kind of request loads its card', async (): Promise<void> => {
+	await page.viewport(1440, 900);
+	const first = approval('first', 'Publish report');
+	const options: { requests: ApprovalRequestRecord[]; pendingLogins: [] } = {
+		requests: [first],
+		pendingLogins: [],
+	};
+	const render = mount(undefined, true, undefined, options);
+	const card = await vi.waitFor(() => element('[data-sb-approval-card="first"]'));
+	// No other test in this file shows this kind, so its card still has to load.
+	options.requests = [
+		first,
+		{
+			kind: 'unknownApproval',
+			requestId: 'new-kind',
+			status: 'waiting',
+			expiresLabel: 'Expires in 9m',
+			rawKind: 'futureKind',
+		},
+	];
+	render('all');
+	expect(document.querySelector('[data-sb-approval-card="new-kind"]')).toBeNull();
+	expect(card.checkVisibility()).toBe(true);
+	await vi.waitFor(() => element('[data-sb-approval-card="new-kind"]'));
+	expect(element('[data-sb-approval-card="first"]')).toBe(card);
 });
 
 it('keeps the selected approval header when a dock replaces Context on wide desktop', async (): Promise<void> => {

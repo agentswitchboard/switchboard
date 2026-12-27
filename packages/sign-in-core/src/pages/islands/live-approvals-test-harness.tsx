@@ -371,6 +371,28 @@ function LocationReader(props: {
 	return null;
 }
 
+function hasLoadingCardChunk(): boolean {
+	return Array.from(
+		document.querySelectorAll('[data-approvals-stack] [role="status"][aria-busy="true"]'),
+	).some(
+		({ textContent }) =>
+			textContent?.includes('Loading approvals…') === true ||
+			textContent?.includes('Loading request…') === true,
+	);
+}
+
+/**
+ * Waits for the cards' code, then for the cards. React may keep a skeleton up to 300 ms after the
+ * code is here. While a test holds a list, the queue still loads and there is no card to wait for.
+ */
+async function settleCards(): Promise<void> {
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	if (document.querySelector('[aria-label="Loading approvals"]') === null && hasLoadingCardChunk())
+		await vi.waitFor(() => expect(hasLoadingCardChunk()).toBe(false));
+}
+
 export async function renderLiveApprovals(props: {
 	readonly organizationId?: typeof organizationId;
 	readonly captureLocation?: (read: () => PublishedAgentLocation | null) => void;
@@ -417,9 +439,7 @@ export async function renderLiveApprovals(props: {
 			),
 		);
 	});
-	await React.act(async () => {
-		await vi.dynamicImportSettled();
-	});
+	await settleCards();
 }
 
 export function card(requestId: string): HTMLElement | null {
@@ -452,9 +472,7 @@ export async function click(button: HTMLButtonElement | undefined): Promise<void
 		button?.click();
 	});
 	// A card the click shows for the first time loads its code first.
-	await React.act(async () => {
-		await vi.dynamicImportSettled();
-	});
+	await settleCards();
 }
 
 /** The Status chip's text, for example `Waiting 3+`. It never has a clear button. */

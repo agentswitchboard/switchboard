@@ -16,27 +16,69 @@ import type { ApprovalWorkbenchItem } from './approvals-workbench-model';
 import type { ApprovalsWorkbenchPanelProps } from './approvals-workbench-panel';
 import { buildDeviceCodeHref } from './device-code-href';
 
-const SessionActionApprovalCard = lazyChunk(async () => ({
+const loadSessionActionApprovalCard = async (): Promise<{
+	default: typeof import('./session-action-approval-card').SessionActionApprovalCard;
+}> => ({
 	default: (await import('./session-action-approval-card')).SessionActionApprovalCard,
-}));
-const PortalApprovalCard = lazyChunk(async () => ({
+});
+const SessionActionApprovalCard = lazyChunk(loadSessionActionApprovalCard);
+const loadPortalApprovalCard = async (): Promise<{
+	default: typeof import('./portal-approval-card').PortalApprovalCard;
+}> => ({
 	default: (await import('./portal-approval-card')).PortalApprovalCard,
-}));
-const ProviderApprovalCard = lazyChunk(async () => ({
+});
+const PortalApprovalCard = lazyChunk(loadPortalApprovalCard);
+const loadProviderApprovalCard = async (): Promise<{
+	default: typeof import('./approval-cards').ProviderApprovalCard;
+}> => ({
 	default: (await import('./approval-cards')).ProviderApprovalCard,
-}));
-const UnknownApprovalCard = lazyChunk(async () => ({
+});
+const ProviderApprovalCard = lazyChunk(loadProviderApprovalCard);
+const loadUnknownApprovalCard = async (): Promise<{
+	default: typeof import('./unknown-approval-card').UnknownApprovalCard;
+}> => ({
 	default: (await import('./unknown-approval-card')).UnknownApprovalCard,
-}));
-const ProviderQuestionCard = lazyChunk(async () => ({
+});
+const UnknownApprovalCard = lazyChunk(loadUnknownApprovalCard);
+const loadProviderQuestionCard = async (): Promise<{
+	default: typeof import('./provider-question-card').ProviderQuestionCard;
+}> => ({
 	default: (await import('./provider-question-card')).ProviderQuestionCard,
-}));
-const ProviderToolRequestCard = lazyChunk(async () => ({
+});
+const ProviderQuestionCard = lazyChunk(loadProviderQuestionCard);
+const loadProviderToolRequestCard = async (): Promise<{
+	default: typeof import('./provider-tool-request-card').ProviderToolRequestCard;
+}> => ({
 	default: (await import('./provider-tool-request-card')).ProviderToolRequestCard,
-}));
-const SessionJoinApprovalCard = lazyChunk(async () => ({
+});
+const ProviderToolRequestCard = lazyChunk(loadProviderToolRequestCard);
+const loadSessionJoinApprovalCard = async (): Promise<{
+	default: typeof import('./session-join-approval-card').SessionJoinApprovalCard;
+}> => ({
 	default: (await import('./session-join-approval-card')).SessionJoinApprovalCard,
-}));
+});
+const SessionJoinApprovalCard = lazyChunk(loadSessionJoinApprovalCard);
+const cardChunkLoaders: Partial<
+	Readonly<Record<ApprovalWorkbenchItem['kind'], () => Promise<unknown>>>
+> = {
+	sessionAction: loadSessionActionApprovalCard,
+	portalToolApproval: loadPortalApprovalCard,
+	providerApproval: loadProviderApprovalCard,
+	unknownApproval: loadUnknownApprovalCard,
+	providerQuestion: loadProviderQuestionCard,
+	providerToolRequest: loadProviderToolRequestCard,
+	sessionJoin: loadSessionJoinApprovalCard,
+};
+
+/**
+ * Starts the code of every kind of card in `items` at once. A failure is left to the card, which
+ * reports it and offers a retry.
+ */
+export function preloadApprovalCardChunks(items: readonly ApprovalWorkbenchItem[]): void {
+	for (const kind of new Set(items.map((item) => item.kind)))
+		void cardChunkLoaders[kind]?.().catch(() => undefined);
+}
+
 function LoadingApprovalCard(): ReactElement {
 	return (
 		<Card padding="md" aria-busy="true" role="status">
@@ -47,11 +89,16 @@ function LoadingApprovalCard(): ReactElement {
 		</Card>
 	);
 }
-/** Shows a placeholder until the card's code is here, then says that the card took its place. */
+/**
+ * Waits for the card's code, then says that the card shows. Until the stack has shown its first
+ * cards the fallback waits too, so the stack's own skeleton covers them all and they appear at once.
+ * After that only the new card shows a placeholder, and the cards on screen stay.
+ */
 function LazyCard(props: {
 	readonly requestId: string;
 	readonly onRetry: () => void;
 	readonly onReveal: (() => void) | undefined;
+	readonly stackShown: boolean;
 	readonly children: ReactNode;
 }): ReactElement {
 	const { onReveal } = props;
@@ -63,7 +110,7 @@ function LazyCard(props: {
 	);
 	return (
 		<ChunkErrorBoundary resetKey={props.requestId} onRetry={props.onRetry}>
-			<Suspense fallback={<LoadingApprovalCard />}>
+			<Suspense fallback={props.stackShown ? <LoadingApprovalCard /> : props.children}>
 				{props.children}
 				<span hidden ref={revealed} />
 			</Suspense>
@@ -79,6 +126,7 @@ export function ApprovalsWorkbenchCard({
 	selectWorkspace,
 	selected,
 	phone,
+	stackShown,
 	onReveal,
 }: {
 	readonly item: ApprovalWorkbenchItem;
@@ -87,6 +135,8 @@ export function ApprovalsWorkbenchCard({
 	readonly selectWorkspace: (id: string) => void;
 	readonly selected: boolean;
 	readonly phone: boolean;
+	/** The stack already shows cards, so this one must not hide them while its code loads. */
+	readonly stackShown: boolean;
 	/** Called when a card replaces its placeholder, which is seldom as tall. */
 	readonly onReveal?: (() => void) | undefined;
 }): ReactElement | null {
@@ -162,7 +212,12 @@ export function ApprovalsWorkbenchCard({
 			);
 		case 'providerApproval':
 			return (
-				<LazyCard requestId={requestId} onRetry={ProviderApprovalCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={ProviderApprovalCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<ProviderApprovalCard
 						{...shared}
 						metaLine={providerMetaLine}
@@ -176,7 +231,12 @@ export function ApprovalsWorkbenchCard({
 			);
 		case 'providerToolRequest':
 			return (
-				<LazyCard requestId={requestId} onRetry={ProviderToolRequestCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={ProviderToolRequestCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<ProviderToolRequestCard
 						{...shared}
 						metaLine={providerMetaLine}
@@ -190,13 +250,23 @@ export function ApprovalsWorkbenchCard({
 			);
 		case 'unknownApproval':
 			return (
-				<LazyCard requestId={requestId} onRetry={UnknownApprovalCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={UnknownApprovalCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<UnknownApprovalCard {...shared} metaLine={providerMetaLine} request={item.request} />
 				</LazyCard>
 			);
 		case 'providerQuestion':
 			return (
-				<LazyCard requestId={requestId} onRetry={ProviderQuestionCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={ProviderQuestionCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<ProviderQuestionCard
 						{...shared}
 						metaLine={providerMetaLine}
@@ -219,6 +289,7 @@ export function ApprovalsWorkbenchCard({
 					requestId={requestId}
 					onRetry={SessionActionApprovalCard.retry}
 					onReveal={onReveal}
+					stackShown={stackShown}
 				>
 					<SessionActionApprovalCard
 						{...shared}
@@ -241,7 +312,12 @@ export function ApprovalsWorkbenchCard({
 			return (
 				<portal.ArgumentsReader requestId={requestId}>
 					{(argumentsState, onRetryArguments) => (
-						<LazyCard requestId={requestId} onRetry={PortalApprovalCard.retry} onReveal={onReveal}>
+						<LazyCard
+							requestId={requestId}
+							onRetry={PortalApprovalCard.retry}
+							onReveal={onReveal}
+							stackShown={stackShown}
+						>
 							<PortalApprovalCard
 								request={item.request}
 								argumentsState={argumentsState}
@@ -258,7 +334,12 @@ export function ApprovalsWorkbenchCard({
 		}
 		case 'sessionJoin':
 			return inbox.sessionJoins === undefined ? null : (
-				<LazyCard requestId={requestId} onRetry={SessionJoinApprovalCard.retry} onReveal={onReveal}>
+				<LazyCard
+					requestId={requestId}
+					onRetry={SessionJoinApprovalCard.retry}
+					onReveal={onReveal}
+					stackShown={stackShown}
+				>
 					<SessionJoinApprovalCard
 						{...shared}
 						request={item.request}
