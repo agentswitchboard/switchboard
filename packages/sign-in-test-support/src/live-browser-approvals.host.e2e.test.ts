@@ -38,15 +38,31 @@ const agentSessionId = '019a3dce-2000-7000-8000-0000000000c1';
 const approvalWindow = { raisedAt: '2026-11-23T12:00:00Z', deadline: '2099-01-01T00:00:00Z' };
 const endedAt = '2026-11-23T12:05:00.007Z';
 
+/** What each request says. The proofs below compare the page with these texts. */
+const migrationTexts = {
+	title: 'Run the database migration',
+	description: 'The new column has to exist before the workers restart; the old one stays.',
+	subject: 'pnpm db:migrate',
+};
+const reviewTexts = {
+	title: 'Start a review session',
+	description:
+		'Review these before the release:\n  1. *.ts under packages/_shared_\n  2. the "live" page  (two spaces)\n\n[x]: https://example.invalid/checklist\nThen stop & report <b>every</b> finding.',
+	subject: "review --scope 'packages/*' --out ./notes_v2.txt",
+};
+const questionTexts = {
+	prompt: 'Deploy the release?',
+	label: 'Proceed',
+	description: 'Yes starts the rollout at once; *nothing* else asks again.',
+};
+
 const waitingViews: readonly WireApprovalRequestView[] = [
 	{
 		kind: 'providerApproval',
 		requestId: approvalId,
 		sessionId: agentSessionId,
 		offer: {
-			title: 'Run the database migration',
-			description: null,
-			subject: 'pnpm db:migrate',
+			...migrationTexts,
 			options: [
 				{ id: 1, label: 'Allow once', effect: 'allow', lasts: { kind: 'thisRequest' } },
 				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
@@ -60,9 +76,7 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 		requestId: allowDeclineId,
 		sessionId: agentSessionId,
 		offer: {
-			title: 'Start a review session',
-			description: null,
-			subject: null,
+			...reviewTexts,
 			options: [
 				{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
 				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
@@ -76,13 +90,13 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 		requestId: questionId,
 		sessionId: agentSessionId,
 		offer: {
-			prompt: 'Deploy the release?',
+			prompt: questionTexts.prompt,
 			fields: [
 				{
 					kind: 'boolean',
 					fieldId: 1,
-					label: 'Proceed',
-					description: null,
+					label: questionTexts.label,
+					description: questionTexts.description,
 					required: true,
 				},
 			],
@@ -113,9 +127,20 @@ function longToolRequest(requestId: string, state: ToolRequestView['state']): To
 				json: '{"account":9007199254740993,"ratio":1.0,"command":"sudo \u202etee /etc/hosts"}',
 			},
 			changes: [
-				{ path: '/etc/hosts', oldText: null, newText: '127.0.0.1 localhost\n'.repeat(200) },
+				{ path: '/etc/hosts.new', oldText: null, newText: '# added by the agent\n10.0.0.7 build' },
+				{
+					path: '/etc/hosts',
+					oldText: '127.0.0.1 localhost\n\n  # keep *this* line',
+					newText: Array.from(
+						{ length: 200 },
+						(_, index) => `10.0.0.7 build-${String(index)}`,
+					).join('\n'),
+				},
 			],
-			texts: ['{"type":"diff","path":"/etc/hosts"}'],
+			texts: [
+				'The build host moved, so its name has to point at the new address.',
+				'{"type":"diff","path":"/etc/hosts"}',
+			],
 			locations: [{ path: '/etc/hosts', line: 7 }],
 			attachments: [{ kind: 'image', name: 'shot.png', size: 1_500_000 }],
 			options: [
@@ -132,8 +157,9 @@ function endedWithout(
 ): ToolRequestView['state'] {
 	return { kind: 'ended', ending, endedAt, delivery: { kind: 'owed' } };
 }
+const waitingToolRequest = longToolRequest(toolRequestId, { kind: 'waiting', status: 'pending' });
 const toolRequestViews: readonly WireApprovalRequestView[] = [
-	longToolRequest(toolRequestId, { kind: 'waiting', status: 'pending' }),
+	waitingToolRequest,
 	...waitingViews.filter((view) => view.requestId === allowDeclineId),
 	longToolRequest(
 		timedOutToolRequestId,
@@ -271,6 +297,72 @@ async function waitForCards(page: Page, requestIds: readonly string[]): Promise<
 	);
 }
 
+/** What a person reads on one card, in page order, with its spaces and line breaks. */
+function shownOn(page: Page, requestId: string, selector: string): Promise<readonly string[]> {
+	return page.locator(`[data-sb-approval-card="${requestId}"] ${selector}`).allInnerTexts();
+}
+function literalTexts(page: Page, requestId: string, place: string): Promise<readonly string[]> {
+	return shownOn(page, requestId, `[data-sb-literal-text="${place}"]`);
+}
+
+async function expectApprovalTexts(
+	page: Page,
+	requestId: string,
+	sent: typeof migrationTexts,
+): Promise<void> {
+	expect({
+		title: await literalTexts(page, requestId, 'approval-title'),
+		description: await literalTexts(page, requestId, 'approval-description'),
+		subject: await shownOn(page, requestId, '[data-sb-approval-command]'),
+	}).toStrictEqual({
+		title: [sent.title],
+		description: [sent.description],
+		subject: [sent.subject],
+	});
+}
+
+/** Compares every field of a tool request with what was sent. */
+async function expectWholeToolRequest(page: Page, view: ToolRequestView): Promise<void> {
+	const { requestId, offer } = view;
+	const shown = (place: string): Promise<readonly string[]> => literalTexts(page, requestId, place);
+	expect({
+		title: await shown('approval-title'),
+		tool: await shown('tool-name'),
+		inputNames: await shown('tool-input-name'),
+		inputValues: await shown('tool-input-value'),
+		changePaths: await shown('tool-change-path'),
+		oldTexts: await shown('tool-change-old'),
+		newTexts: await shown('tool-change-new'),
+		texts: await shown('tool-text'),
+		// The path and its line stand side by side, where `innerText` would report a line break.
+		locations: await page
+			.locator(
+				`[data-sb-approval-card="${requestId}"] [data-sb-tool-request-part="locations"] > div`,
+			)
+			.allTextContents(),
+		attachments: await shownOn(page, requestId, '[data-sb-tool-attachment] > span'),
+		attachmentNames: await shown('tool-attachment-name'),
+	}).toStrictEqual({
+		title: [offer.title],
+		tool: [offer.tool],
+		// Written out, not read from the JSON: parsing it here would lose what this has to show.
+		inputNames: ['command', 'account', 'ratio'],
+		inputValues: ['sudo <U+202E>tee /etc/hosts', '9007199254740993', '1.0'],
+		changePaths: offer.changes.map(({ path: changed }) => changed),
+		oldTexts: offer.changes.flatMap(({ oldText }) => (oldText === null ? [] : [oldText])),
+		newTexts: offer.changes.map(({ newText }) => newText),
+		texts: offer.texts,
+		locations: ['/etc/hosts:7'],
+		attachments: ['Image · 1.5 MB (1,500,000 bytes)'],
+		attachmentNames: ['shot.png'],
+	});
+}
+
+/** Allow opens once the end of the request was in view. */
+async function scrollToRequestEnd(page: Page, requestId: string): Promise<void> {
+	await page.locator(`[data-sb-approval-request-end="${requestId}"]`).scrollIntoViewIfNeeded();
+}
+
 async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	const { page } = proof;
 	await checkLayout(proof, 1280, 840);
@@ -322,6 +414,12 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	expect(await cards.first().getAttribute('data-sb-approval-card')).toBe(allowDeclineId);
 	await view.getByRole('tab', { name: 'View all' }).click();
 	expect(await cards.count()).toBe(3);
+	// The list scrolls to the selected card on the next frame. Let it, so that this scroll does not
+	// move the phone page instead.
+	await proof.evaluate(
+		'new Promise((resolve) => requestAnimationFrame(() => resolve(true)))',
+		z.literal(true),
+	);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await checkLayout(proof, 390, 844);
 	const back = page.getByRole('button', { name: 'Back to Queue' });
@@ -477,9 +575,11 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 					.locator('[data-approvals-card-selected="true"]')
 					.getAttribute('data-approvals-card-item'),
 			).toBe(approvalId);
+			await expectApprovalTexts(proof.page, approvalId, migrationTexts);
 			await checkWidth(proof, 1440);
 			await proof.page.setViewportSize({ width: 390, height: 844 });
 			await checkWidth(proof, 390);
+			await expectApprovalTexts(proof.page, approvalId, migrationTexts);
 			expect(await focusedCard.isVisible()).toBe(true);
 			await checkLayout(proof, 390, 844);
 			await proof.page.reload();
@@ -498,6 +598,7 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 					.getAttribute('data-sb-approval-card'),
 			).toBe(approvalId);
 
+			await scrollToRequestEnd(proof.page, approvalId);
 			await proof.page
 				.locator(`[data-sb-approval-card="${approvalId}"] button[aria-keyshortcuts="1"]`)
 				.click();
@@ -612,12 +713,26 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				0,
 			);
 
+			await expectApprovalTexts(proof.page, approvalId, migrationTexts);
+			await expectApprovalTexts(proof.page, allowDeclineId, reviewTexts);
+			expect({
+				prompt: await literalTexts(proof.page, questionId, 'question-prompt'),
+				label: await literalTexts(proof.page, questionId, 'question-field-label'),
+				description: await literalTexts(proof.page, questionId, 'question-field-description'),
+			}).toStrictEqual({
+				prompt: [questionTexts.prompt],
+				label: [questionTexts.label],
+				description: [questionTexts.description],
+			});
+
 			await exerciseQueue(proof);
 
+			await scrollToRequestEnd(proof.page, allowDeclineId);
 			await allowDeclineCard.getByRole('button', { name: 'Allow', exact: true }).click();
 			await proof.page
 				.locator(`[data-sb-approval-card="${allowDeclineId}"][data-sb-approval-status="decided"]`)
 				.waitFor();
+			await scrollToRequestEnd(proof.page, approvalId);
 			await proof.page
 				.locator(`[data-sb-approval-card="${approvalId}"] button[aria-keyshortcuts="1"]`)
 				.click();
@@ -724,6 +839,21 @@ it.each(hosts)(
 				const { page } = proof;
 				const cardOf = (requestId: string): ReturnType<Page['locator']> =>
 					page.locator(`[data-sb-approval-card="${requestId}"]`);
+				// On the request's own page, wide and on a phone, and then in the list.
+				await page.goto(`${harness.issuer}/approvals/${toolRequestId}`);
+				await page.locator('[data-sb-focused-approval="live"]').waitFor();
+				await waitForCards(page, [toolRequestId]);
+				await expectWholeToolRequest(page, waitingToolRequest);
+				expect(
+					await cardOf(toolRequestId)
+						.getByRole('button', { name: 'Allow', exact: true })
+						.isDisabled(),
+				).toBe(true);
+				await page.setViewportSize({ width: 390, height: 844 });
+				await expectWholeToolRequest(page, waitingToolRequest);
+				await checkWidth(proof, 390);
+				await page.setViewportSize({ width: 1280, height: 840 });
+
 				await page.goto(`${harness.issuer}/approvals`);
 				await page.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
 				await waitForCards(page, [toolRequestId, allowDeclineId, futureRequestId]);
@@ -734,16 +864,7 @@ it.each(hosts)(
 				expect(await cardOf(futureRequestId).getByRole('button').count()).toBe(0);
 
 				const request = cardOf(toolRequestId);
-				const shown = async (place: string): Promise<readonly (string | null)[]> =>
-					request.locator(`[data-sb-literal-text="${place}"]`).allTextContents();
-				expect(await shown('tool-input-name')).toEqual(['command', 'account', 'ratio']);
-				expect(await shown('tool-input-value')).toEqual([
-					'sudo <U+202E>tee /etc/hosts',
-					'9007199254740993',
-					'1.0',
-				]);
-				expect(await shown('tool-change-new')).toEqual(['127.0.0.1 localhost\n'.repeat(200)]);
-				expect(await shown('tool-text')).toEqual(['{"type":"diff","path":"/etc/hosts"}']);
+				await expectWholeToolRequest(page, waitingToolRequest);
 
 				for (const viewport of [
 					{ width: 390, height: 844 },
@@ -760,7 +881,7 @@ it.each(hosts)(
 				await request.focus();
 				await page.keyboard.press('1');
 				expect(central.calls.some(({ call }) => call === 'decidePersonApproval')).toBe(false);
-				await request.locator('[data-sb-approval-request-end]').scrollIntoViewIfNeeded();
+				await scrollToRequestEnd(page, toolRequestId);
 				await allow.click();
 				await page
 					.locator(`[data-sb-approval-card="${toolRequestId}"][data-sb-approval-status="decided"]`)
