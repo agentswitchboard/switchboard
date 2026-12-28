@@ -324,7 +324,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 							</div>
 						)}
 
-						<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+						<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 pb-2.5 sm:pb-0">
 							{factorNote !== '' ? (
 								<span className="text-xs text-faint-foreground">{factorNote}</span>
 							) : null}
@@ -334,6 +334,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 										id="device-deny"
 										type="button"
 										size="sm"
+										phoneHitbox
 										variant="destructive-outline"
 										tone="destructive"
 										state={confirmation.stateFor('denied')}
@@ -352,6 +353,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 									id="device-approve"
 									type="button"
 									size="sm"
+									phoneHitbox
 									variant="positive"
 									state={confirmation.stateFor('approved')}
 									confirmedLabel="Approved"
@@ -522,7 +524,7 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 							/>
 						</div>
 						<div className="flex">
-							<Button type="submit" disabled={props.codeEntryPending}>
+							<Button type="submit" phoneHitbox disabled={props.codeEntryPending}>
 								<span>Continue</span>
 								<ArrowRightIcon className="size-4" aria-hidden="true" />
 							</Button>
