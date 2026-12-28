@@ -7,7 +7,11 @@ import { page, userEvent } from 'vitest/browser';
 
 import { ProviderApprovalCard } from './approval-cards';
 import type { ApprovalRequestRecord, M2DecideCallRequest } from './approval-schema';
-import { ApprovalsHomeView, PendingMachineLoginsCard } from './device-approval-cards';
+import {
+	ApprovalsHomeView,
+	MachineLoginApprovalCard,
+	PendingMachineLoginsCard,
+} from './device-approval-cards';
 import { M2ApprovalsInboxView, type M2ApprovalsInboxViewProps } from './m2-approvals-inbox-view';
 import { ProviderQuestionCard } from './provider-question-card';
 import { SessionActionApprovalCard } from './session-action-approval-card';
@@ -586,6 +590,168 @@ describe('/approvals machine logins versus /device code entry in real Chromium',
 		expect(page.getByRole('link', { name: 'Enter a code from your machine' }).elements()).toEqual(
 			[],
 		);
+	});
+});
+
+const MINIMUM_PHONE_TARGET_PX = 44;
+
+/** Where the browser lays out the `::after` tap target, which is centred on its button. */
+function readPhoneHitbox(button: Element): DOMRect {
+	const style = getComputedStyle(button, '::after');
+	const width = Number.parseFloat(style.width);
+	const height = Number.parseFloat(style.height);
+	const box = button.getBoundingClientRect();
+	return new DOMRect(
+		box.left + (box.width - width) / 2,
+		box.top + (box.height - height) / 2,
+		width,
+		height,
+	);
+}
+
+/**
+ * Scrolls only the window. `scrollIntoView` would also scroll an `overflow: hidden` ancestor, which
+ * uncovers a tap target that ancestor clips.
+ */
+function centreInWindow(button: Element): void {
+	const box = button.getBoundingClientRect();
+	window.scrollBy({ top: box.top + box.height / 2 - window.innerHeight / 2, behavior: 'instant' });
+}
+
+/** The target is at least 44px each way, and all four of its edges really belong to the button. */
+function expectReachablePhoneHitbox(button: Element): DOMRect {
+	centreInWindow(button);
+	const label = button.textContent ?? '';
+	const hitbox = readPhoneHitbox(button);
+	expect(hitbox.width, `${label} width`).toBeGreaterThanOrEqual(MINIMUM_PHONE_TARGET_PX);
+	expect(hitbox.height, `${label} height`).toBeGreaterThanOrEqual(MINIMUM_PHONE_TARGET_PX);
+	const centerX = hitbox.left + hitbox.width / 2;
+	const centerY = hitbox.top + hitbox.height / 2;
+	const edges = {
+		top: [centerX, hitbox.top + 0.5],
+		bottom: [centerX, hitbox.bottom - 0.5],
+		left: [hitbox.left + 1.5, centerY],
+		right: [hitbox.right - 1.5, centerY],
+	} as const;
+	for (const [edge, [x, y]] of Object.entries(edges)) {
+		const hit = document.elementFromPoint(x, y);
+		expect(hit?.closest('button'), `${label} ${edge} edge`).toBe(button);
+	}
+	return hitbox;
+}
+
+/**
+ * Presses inside the tap target but below the painted button. The reach check comes first because
+ * the click may scroll a clipping ancestor to find its point.
+ */
+async function pressBelowPaintedButton(button: Element): Promise<void> {
+	const hitbox = expectReachablePhoneHitbox(button);
+	const box = button.getBoundingClientRect();
+	const overhang = hitbox.bottom - box.bottom;
+	expect(overhang).toBeGreaterThan(2);
+	await userEvent.click(button, {
+		position: { x: box.width / 2, y: box.height + overhang - 2 },
+	});
+}
+
+describe('/device phone tap targets in real Chromium', () => {
+	const workspaces = [
+		{ id: 'ws-staging', name: 'staging', description: 'Staging workspace' },
+		{ id: 'ws-review', name: 'review-lab', description: 'Review workspace' },
+	] as const;
+	const machineLogin = (
+		surface: 'card' | 'pane',
+		handlers: { readonly onApprove: () => void; readonly onDeny: () => void },
+	): ReactElement =>
+		inShell(
+			createElement(MachineLoginApprovalCard, {
+				surface,
+				userCode: 'WDJB-MJHT',
+				machineLabel: 'build-mac',
+				organizationName: 'Example Org',
+				status: 'waiting',
+				workspaces,
+				selectedWorkspaceIds: ['ws-staging'],
+				onToggleWorkspace: vi.fn(),
+				...handlers,
+			}),
+		);
+
+	it.each(['card', 'pane'] as const)(
+		'keeps the Deny and Approve login targets whole and apart on the %s surface',
+		async (surface) => {
+			await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+			const onApprove = vi.fn();
+			const onDeny = vi.fn();
+			const { container } = mountInBrowser(machineLogin(surface, { onApprove, onDeny }));
+			const deny = page.getByRole('button', { name: 'Deny' }).element();
+			const approve = page.getByRole('button', { name: 'Approve login' }).element();
+
+			expectReachablePhoneHitbox(deny);
+			expectReachablePhoneHitbox(approve);
+
+			expect(rectanglesOverlap(readPhoneHitbox(deny), readPhoneHitbox(approve))).toBe(false);
+			const workspaceList = requireElement(container.querySelector('fieldset'), 'workspace list');
+			expect(readPhoneHitbox(approve).top).toBeGreaterThanOrEqual(
+				workspaceList.getBoundingClientRect().bottom,
+			);
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+
+			await pressBelowPaintedButton(approve);
+			expect(onApprove).toHaveBeenCalledOnce();
+			expect(onDeny).not.toHaveBeenCalled();
+		},
+	);
+
+	it('denies from a press below the painted Deny button', async () => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		const onApprove = vi.fn();
+		const onDeny = vi.fn();
+		mountInBrowser(machineLogin('card', { onApprove, onDeny }));
+
+		await pressBelowPaintedButton(page.getByRole('button', { name: 'Deny' }).element());
+
+		expect(onDeny).toHaveBeenCalledOnce();
+		expect(onApprove).not.toHaveBeenCalled();
+	});
+
+	it('keeps the Continue target whole and clear of the code field', async () => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		const onSubmitCode = vi.fn<(userCode: string) => void>();
+		mountInBrowser(
+			inShell(
+				createElement(ApprovalsHomeView, {
+					organizationName: 'Example Org',
+					canApproveMachines: false,
+					pendingLogins: [],
+					showManualCodeEntry: true,
+					onSubmitCode,
+				}),
+			),
+		);
+		const codeField = page.getByRole('textbox', { name: 'Code shown on your machine' });
+		await userEvent.fill(codeField, 'WDJB-MJHT');
+		const submit = page.getByRole('button', { name: 'Continue' }).element();
+
+		const hitbox = expectReachablePhoneHitbox(submit);
+
+		expect(rectanglesOverlap(hitbox, codeField.element().getBoundingClientRect())).toBe(false);
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+		await pressBelowPaintedButton(submit);
+		expect(onSubmitCode).toHaveBeenCalledExactlyOnceWith('WDJB-MJHT');
+	});
+
+	it('adds no tap target and no action row padding on desktop', async () => {
+		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+		mountInBrowser(machineLogin('card', { onApprove: vi.fn(), onDeny: vi.fn() }));
+		const approve = page.getByRole('button', { name: 'Approve login' }).element();
+		const actionRow = requireElement(
+			approve.parentElement?.parentElement ?? null,
+			'machine login action row',
+		);
+
+		expect(getComputedStyle(approve, '::after').content).toBe('none');
+		expect(getComputedStyle(actionRow).paddingBottom).toBe('0px');
 	});
 });
 

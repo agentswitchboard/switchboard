@@ -70,6 +70,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 					<Button
 						type="button"
 						size={actionButtonSize}
+						phoneHitbox
 						disabled={busy}
 						onClick={props.onPasskeySignIn}
 					>
@@ -100,6 +101,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 						type="button"
 						variant="secondary"
 						size={actionButtonSize}
+						phoneHitbox
 						disabled={busy}
 						onClick={props.onGitHubSignIn}
 					>
@@ -110,6 +112,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 						type="button"
 						variant="secondary"
 						size={actionButtonSize}
+						phoneHitbox
 						disabled={busy}
 						onClick={props.onGoogleSignIn}
 					>

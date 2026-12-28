@@ -464,6 +464,30 @@ describe('Switchboard auth-ui ceremony views', () => {
 		).toBe(true);
 	});
 
+	it.each([{ passkeyPending: false }, { passkeyPending: true }])(
+		'gives every SignInCardView action the phone hitbox (passkey pending: $passkeyPending)',
+		({ passkeyPending }) => {
+			render(
+				createElement(SignInCardView, {
+					passkeyPending,
+					onPasskeySignIn: vi.fn(),
+					onGitHubSignIn: vi.fn(),
+					onGoogleSignIn: vi.fn(),
+				}),
+			);
+
+			const actions = [
+				passkeyPending ? 'Waiting for passkey…' : 'Continue with Passkey',
+				'Continue with GitHub',
+				'Continue with Google',
+			].map((name) => screen.getByText(name).closest('button'));
+			for (const action of actions) {
+				expect(action?.classList).toContain('sb-phone-hitbox');
+				expect(action?.disabled).toBe(passkeyPending);
+			}
+		},
+	);
+
 	it('auto-derives URL handle and trims whitespace on CreateOrganizationView submit', () => {
 		expect(deriveOrganizationSlug('  Acme Engineering!  ')).toBe('acme-engineering');
 

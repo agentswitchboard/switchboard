@@ -66,6 +66,12 @@ const SEND_FAILURE_TITLES: Readonly<Record<'refused' | 'uncertain' | 'network', 
 	network: 'Could not reach Switchboard',
 };
 
+const SEND_FAILURE_DRAFT_NOTES: Readonly<Record<'refused' | 'uncertain' | 'network', string>> = {
+	refused: 'Your draft is kept.',
+	uncertain: 'Your draft is kept; sending again repeats the same request.',
+	network: 'Your draft is kept; sending again repeats the same request.',
+};
+
 function describeTarget(target: ComposeDraftTarget): {
 	readonly title: string;
 	readonly subtitle: string;
@@ -304,7 +310,7 @@ export function FloatingNudgeComposer({
 					<div className="min-w-0">
 						<AlertTitle>{SEND_FAILURE_TITLES[visibleFailure.failure]}</AlertTitle>
 						<AlertDescription>
-							{visibleFailure.message} Your draft is kept; sending again repeats the same request.
+							{visibleFailure.message} {SEND_FAILURE_DRAFT_NOTES[visibleFailure.failure]}
 						</AlertDescription>
 					</div>
 				</Alert>

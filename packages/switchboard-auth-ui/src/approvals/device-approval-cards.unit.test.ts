@@ -133,6 +133,38 @@ it.each([
 	},
 );
 
+it.each([false, true])(
+	'gives the /device actions the phone hitbox (pending: %s)',
+	(pending: boolean): void => {
+		render(
+			createElement(ApprovalsHomeView, {
+				organizationName: 'Example',
+				canApproveMachines: false,
+				pendingLogins: [],
+				showManualCodeEntry: true,
+				codeEntryPending: pending,
+			}),
+		);
+		render(
+			createElement(MachineLoginApprovalCard, {
+				userCode: 'ABCD-EFGH',
+				machineLabel: 'Test machine',
+				workspaces: [],
+				status: 'waiting',
+				disabled: pending,
+				onApprove: vi.fn(),
+				onDeny: vi.fn(),
+			}),
+		);
+
+		for (const name of ['Continue', 'Deny', 'Approve login']) {
+			const action = screen.getByRole('button', { name });
+			expect(action.classList, name).toContain('sb-phone-hitbox');
+			expect(action, name).toHaveProperty('disabled', pending);
+		}
+	},
+);
+
 describe('MachineLoginApprovalCard collapse completion', (): void => {
 	it('uses the latest callback once without restarting either collapse timer', (): void => {
 		const { onComplete, showApproved } = approveMachineLogin();
