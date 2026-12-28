@@ -1,6 +1,11 @@
 import {
 	allBoardsFilter,
 	boardMachineLabel,
+	boardMachinesById,
+	boardMacsFromCentralMachines,
+	connectedCentralMachineIds,
+	effectiveSeatedAgentLiveness,
+	seatedAgentsOf,
 	filterBoardThreads,
 	type BoardsInboxPanelProps,
 	BoardsInboxPanel,
@@ -49,11 +54,13 @@ import { type PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { usePublishedValue, useMountedRef } from './island-subscriptions';
+import { centralQueryKey } from './person-link-query-factories';
 import {
 	createPersonLinkStore,
 	usePersonLinkStore,
 	type PersonLinkStore,
 } from './person-link-store';
+import { loadBoardOrganizationMachines } from './person-machines-calls';
 import { liveAgentsOf } from './workspace-board-live-agents';
 import {
 	boardFailure,
@@ -365,26 +372,6 @@ function ConnectedBoards(
 		[compose, loadedThreads],
 	);
 
-	const nudge = useCallback(
-		(target: BoardNudgeTarget): void => {
-			compose?.openComposer({
-				target: {
-					kind: 'directNudge',
-					workspaceId: target.workspaceId,
-					workspaceLabel: target.workspaceName,
-					machineId: target.machineId,
-					machineLabel: boardMachineLabel(target.machineId),
-					sessionId: target.sessionId,
-					recipientLabel: target.recipientLabel,
-					sourceThreadId: target.sourceThreadId,
-					sourceThreadLabel: target.sourceThreadTitle,
-				},
-				...(target.liveness === null ? {} : { recipientLiveness: target.liveness }),
-			});
-		},
-		[compose],
-	);
-
 	const active = useContext(AgentBoardsActive);
 	const [needsYou, setNeedsYou] = useState(false);
 	const unread = useMemo(
@@ -405,6 +392,73 @@ function ConnectedBoards(
 				: effectiveThreads,
 		[needsYou, effectiveThreads, unread],
 	);
+	const needsMachines =
+		workspaces !== null &&
+		(loadedThreads.some((thread) => seatedAgentsOf(thread).length > 0) ||
+			loadedInbox.some((item) => item.author.kind === 'agentSession'));
+	const machinesQuery = useQuery(
+		{
+			queryKey: centralQueryKey(
+				connection.getSnapshot().sessionGeneration,
+				organizationId,
+				'listOrganizationMachines',
+				{ shape: 'boards-presence' },
+			),
+			enabled: needsMachines,
+			retry: false,
+			networkMode: 'always',
+			refetchOnWindowFocus: false,
+			refetchOnReconnect: false,
+			staleTime: 15_000,
+			gcTime: 300_000,
+			queryFn: () =>
+				loadBoardOrganizationMachines({ link: connection.checked, nextId: ports.nextId }),
+		},
+		queryClient,
+	);
+	const machines = needsMachines && !machinesQuery.isError ? machinesQuery.data : undefined;
+	const machineLabels = useMemo(
+		() =>
+			new Map(
+				[...boardMachinesById(machines)].map(([id, machine]) => [
+					id,
+					machine.label.trim() || boardMachineLabel(id),
+				]),
+			),
+		[machines],
+	);
+	const onlineMacs = useMemo(
+		() => boardMacsFromCentralMachines(displayed, machines),
+		[displayed, machines],
+	);
+	const connectedMachineIds = useMemo(() => connectedCentralMachineIds(machines), [machines]);
+	const nudge = useCallback(
+		(target: BoardNudgeTarget): void => {
+			compose?.openComposer({
+				target: {
+					kind: 'directNudge',
+					workspaceId: target.workspaceId,
+					workspaceLabel: target.workspaceName,
+					machineId: target.machineId,
+					machineLabel: machineLabels.get(target.machineId) ?? boardMachineLabel(target.machineId),
+					sessionId: target.sessionId,
+					recipientLabel: target.recipientLabel,
+					sourceThreadId: target.sourceThreadId,
+					sourceThreadLabel: target.sourceThreadTitle,
+				},
+				...(target.liveness === null
+					? {}
+					: {
+							recipientLiveness: effectiveSeatedAgentLiveness(
+								{ machineId: target.machineId, liveness: target.liveness },
+								connectedMachineIds,
+							),
+						}),
+			});
+		},
+		[compose, machineLabels, connectedMachineIds],
+	);
+
 	const visible = filterBoardThreads(displayed, filter).filter(
 		(thread) => thread.state === 'active' || thread.threadId === selectedThreadId,
 	);
@@ -422,7 +476,10 @@ function ConnectedBoards(
 				},
 			}
 		: null;
-	const liveAgents = useMemo(() => liveAgentsOf(loadedThreads), [loadedThreads]);
+	const liveAgents = useMemo(
+		() => liveAgentsOf(loadedThreads, machineLabels, connectedMachineIds),
+		[loadedThreads, machineLabels, connectedMachineIds],
+	);
 	function openBoardThread(threadId: string): void {
 		if (needsYou && !displayed.some((thread) => thread.threadId === threadId)) setNeedsYou(false);
 		if (!filterBoardThreads(loadedThreads, filter).some((thread) => thread.threadId === threadId))
@@ -466,6 +523,8 @@ function ConnectedBoards(
 					),
 					boardThreads: loadedThreads,
 					unreadThreadIds: unread,
+					knownMachineLabels: machineLabels,
+					connectedMachineIds,
 					liveAgents,
 					onSelectBoardThread: openBoardThread,
 					...(compose === null ? {} : { onReplyOnBoard: replyOnBoard, onNudgeAgent: nudge }),
@@ -503,6 +562,9 @@ function ConnectedBoards(
 	}, []);
 	return (
 		<Panel
+			onlineMacs={onlineMacs}
+			connectedMachineIds={connectedMachineIds}
+			machineLabels={machineLabels}
 			workspaces={panelWorkspaces}
 			inbox={inbox}
 			inboxFailures={inboxFailures}

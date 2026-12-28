@@ -273,13 +273,14 @@ function MentionsList(props: {
 function ThreadCard(props: {
 	readonly thread: BoardThreadView;
 	readonly selected: boolean;
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	readonly needsAttention: boolean;
 	readonly onToggle: () => void;
 }): ReactElement {
 	const { thread, selected } = props;
 	const preview =
 		thread.lastPostPreview === null ? '' : stripMarkdownPreview(thread.lastPostPreview);
-	const status = boardThreadStatus(thread, props.needsAttention);
+	const status = boardThreadStatus(thread, props.needsAttention, props.connectedMachineIds);
 
 	return (
 		// A raw button: the whole card is the selection target and must wrap, unlike <Button>.
@@ -325,6 +326,7 @@ function ThreadGroups(props: {
 	readonly filteredToWorkspace: boolean;
 	readonly shownThreads: readonly BoardThreadView[];
 	readonly selectedThreadId: string | null;
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	readonly attentionThreadIds: ReadonlySet<string>;
 	readonly onSelectThread: (threadId: string | null) => void;
 }): ReactElement {
@@ -387,6 +389,7 @@ function ThreadGroups(props: {
 									<ThreadCard
 										thread={thread}
 										selected={selected}
+										connectedMachineIds={props.connectedMachineIds}
 										needsAttention={props.attentionThreadIds.has(thread.threadId)}
 										onToggle={(): void => {
 											props.onSelectThread(selected ? null : thread.threadId);
@@ -423,6 +426,7 @@ export function BoardsInboxListPane(props: {
 	readonly visibleInboxItems: readonly BoardInboxItemView[];
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
 	readonly visibleThreads: readonly BoardThreadView[];
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	readonly attentionThreadIds: ReadonlySet<string>;
 	readonly filter: BoardsInboxFilter;
 	readonly onFilterChange: (filter: BoardsInboxFilter) => void;
@@ -516,6 +520,7 @@ export function BoardsInboxListPane(props: {
 					threads={props.threads}
 					shownThreads={shownThreads}
 					selectedThreadId={props.selectedThreadId}
+					connectedMachineIds={props.connectedMachineIds}
 					attentionThreadIds={props.attentionThreadIds}
 					onSelectThread={props.onSelectThread}
 				/>

@@ -140,6 +140,8 @@ it('queues the inbox before the first loaded thread commit and updates seated au
 	const central = scriptedCentral({
 		holdReply: ({ call }) => (call === 'fetchPersonInbox' ? inboxReply.promise : undefined),
 		reply: ({ call }) => {
+			if (call === 'listOrganizationMachines')
+				return { kind: 'answer', body: { machines: [], next: null } };
 			if (call === 'fetchPersonInbox')
 				return {
 					kind: 'answer',
@@ -251,6 +253,7 @@ it('queues the inbox before the first loaded thread commit and updates seated au
 	expect(central.sent.map(({ call }) => call)).toEqual([
 		'listWorkspaceThreads',
 		'fetchPersonInbox',
+		'listOrganizationMachines',
 		'listWorkspaceThreads',
 	]);
 });

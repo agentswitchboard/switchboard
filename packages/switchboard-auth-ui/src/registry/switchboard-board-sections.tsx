@@ -29,15 +29,21 @@ function BoardResults(props: {
 	readonly label: string;
 	readonly workspaceId: string | null;
 	readonly machineId: string | null;
-	readonly knownWorkspaces: SwitchboardComposerCallbacks['knownWorkspaces'];
+	readonly callbacks: SwitchboardComposerCallbacks;
 	readonly noun: 'agent' | 'thread';
 	readonly children: readonly ReactElement[];
 }): ReactElement {
 	const { workspaceId, machineId, noun, children } = props;
+	const machine =
+		machineId === null
+			? null
+			: (props.callbacks.knownMachineLabels?.get(machineId) ??
+				props.callbacks.liveAgents?.find((agent) => agent.machineId === machineId)?.machineLabel ??
+				boardMachineLabel(machineId));
 	const workspace =
 		workspaceId === null
 			? null
-			: (props.knownWorkspaces?.find((ws) => ws.id === workspaceId)?.name ??
+			: (props.callbacks.knownWorkspaces?.find((ws) => ws.id === workspaceId)?.name ??
 				formatShortId(workspaceId));
 	return (
 		<div className="flex min-w-0 flex-col gap-2">
@@ -45,7 +51,7 @@ function BoardResults(props: {
 				<span className="min-w-0 truncate">
 					<strong className="text-foreground">{props.label}</strong>
 					{workspace === null ? null : ` · ${workspace}`}
-					{machineId === null ? null : ` · ${boardMachineLabel(machineId)}`}
+					{machine === null ? null : ` · ${machine}`}
 				</span>
 				<Badge variant="neutral">
 					{children.length} {noun}
@@ -90,7 +96,7 @@ export function BoardInboxList({
 			label={inboxLabels[section.filter]}
 			workspaceId={section.workspaceId}
 			machineId={null}
-			knownWorkspaces={callbacks.knownWorkspaces}
+			callbacks={callbacks}
 		>
 			{threads.map((thread) => (
 				<li
@@ -107,7 +113,11 @@ export function BoardInboxList({
 								</span>
 							)}
 							<ThreadStatusBadge
-								status={boardThreadStatus(thread, unreadThreadIds?.has(thread.threadId) === true)}
+								status={boardThreadStatus(
+									thread,
+									unreadThreadIds?.has(thread.threadId) === true,
+									callbacks.connectedMachineIds,
+								)}
 							/>
 						</div>
 					</div>
@@ -194,7 +204,7 @@ export function LiveAgentsList({
 			label={agentLabels[section.liveness]}
 			workspaceId={section.workspaceId}
 			machineId={section.machineId}
-			knownWorkspaces={callbacks.knownWorkspaces}
+			callbacks={callbacks}
 		>
 			{agents.map((agent) => (
 				<li

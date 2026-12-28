@@ -316,33 +316,50 @@ it.each(['select-item', 'open-detail'] as const)(
 			reply: ({ call }) => ({
 				kind: 'answer',
 				body:
-					call === 'fetchPersonInbox'
-						? { items: [], next: null }
-						: {
-								threads: [
+					call === 'listOrganizationMachines'
+						? {
+								machines: [
 									{
-										workspaceId: firstOperationId,
-										threadId,
-										title: 'Release',
+										machineId,
+										enrollmentId: actorId,
+										enrollmentGeneration: 1,
+										label: 'Studio',
 										state: 'active',
-										postCount: 1,
-										lastActivityAtMs: 10,
-										lastPostAtMs: 10,
-										lastPostPreview: null,
-										seatedActors: [
-											{
-												actorId,
-												machineId,
-												sessionId,
-												displayName: 'Builder',
-												sessionLiveness: 'idle',
-												identity: { kind: 'agentSession', session: { machineId, sessionId } },
-											},
-										],
+										presence: { kind: 'connected', connectedSinceMillis: 1 },
+										allowedWorkspaces: [],
+										createdAtMillis: 1,
+										updatedAtMillis: 1,
 									},
 								],
 								next: null,
-							},
+							}
+						: call === 'fetchPersonInbox'
+							? { items: [], next: null }
+							: {
+									threads: [
+										{
+											workspaceId: firstOperationId,
+											threadId,
+											title: 'Release',
+											state: 'active',
+											postCount: 1,
+											lastActivityAtMs: 10,
+											lastPostAtMs: 10,
+											lastPostPreview: null,
+											seatedActors: [
+												{
+													actorId,
+													machineId,
+													sessionId,
+													displayName: 'Builder',
+													sessionLiveness: 'idle',
+													identity: { kind: 'agentSession', session: { machineId, sessionId } },
+												},
+											],
+										},
+									],
+									next: null,
+								},
 			}),
 		});
 		const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
@@ -353,7 +370,10 @@ it.each(['select-item', 'open-detail'] as const)(
 			const location = usePublishedAgentLocation();
 			return createElement('button', {
 				id: 'select-agent',
-				disabled: !location?.knownLiveAgents.some((agent) => agent.actorId === actorId),
+				disabled:
+					!location?.knownLiveAgents.some((agent) => agent.actorId === actorId) ||
+					!location.connectedMachineIds?.has(machineId) ||
+					location.knownMachineLabels?.get(machineId) !== 'Studio',
 				onClick: (): void => {
 					if (location)
 						dispatchAgentViewAction(
@@ -387,6 +407,7 @@ it.each(['select-item', 'open-detail'] as const)(
 				expect.objectContaining({
 					target: expect.objectContaining({
 						kind: 'directNudge',
+						machineLabel: 'Studio',
 						workspaceId: firstOperationId,
 						machineId,
 						sessionId,

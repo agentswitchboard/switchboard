@@ -43,6 +43,8 @@ type BoardPublication = Pick<
 	SwitchboardComposerCallbacks,
 	| 'boardThreads'
 	| 'unreadThreadIds'
+	| 'knownMachineLabels'
+	| 'connectedMachineIds'
 	| 'liveAgents'
 	| 'onSelectBoardThread'
 	| 'onReplyOnBoard'
@@ -198,6 +200,12 @@ export function useAgentLocation(location: PublishedAgentLocationInput | null): 
 						...(location.localSearch ? { localSearch: location.localSearch } : {}),
 						...(location.boardThreads ? { boardThreads: location.boardThreads } : {}),
 						...(location.unreadThreadIds ? { unreadThreadIds: location.unreadThreadIds } : {}),
+						...(location.knownMachineLabels
+							? { knownMachineLabels: location.knownMachineLabels }
+							: {}),
+						...(location.connectedMachineIds
+							? { connectedMachineIds: location.connectedMachineIds }
+							: {}),
 						...(location.liveAgents ? { liveAgents: location.liveAgents } : {}),
 						...(location.onSelectBoardThread
 							? { onSelectBoardThread: location.onSelectBoardThread }

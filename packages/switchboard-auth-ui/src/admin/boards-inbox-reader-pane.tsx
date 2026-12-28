@@ -14,17 +14,19 @@ import {
 	PostMarkdown,
 	ThreadStateBadge,
 } from './boards-inbox-parts';
-import type {
-	BoardAuthorView,
-	BoardLoadable,
-	BoardPostView,
-	BoardReplyTarget,
-	BoardThreadView,
+import {
+	effectiveSeatedAgentLiveness,
+	type BoardAuthorView,
+	type BoardLoadable,
+	type BoardPostView,
+	type BoardReplyTarget,
+	type BoardThreadView,
 } from './boards-inbox-view-model';
 import { LoadMoreFooter, type LoadMorePaginationProps } from './load-more-pagination';
 
 /** How a post's metadata reads: Mac names where the page knows them, and times relative to now. */
 interface PostMetaContext {
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	readonly machineLabels: ReadonlyMap<string, string> | undefined;
 	readonly nowMs: number | undefined;
 }
@@ -99,7 +101,18 @@ function ReplyPost(props: {
 			className="sb-scroll-margin-under-boards-bars mt-4 flex min-w-0 flex-col gap-1 text-sm"
 		>
 			<div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-muted-foreground">
-				{author.kind === 'agentSession' ? <LivenessDot liveness={author.liveness} /> : null}
+				{author.kind === 'agentSession' ? (
+					<LivenessDot
+						liveness={
+							author.liveness === null
+								? null
+								: effectiveSeatedAgentLiveness(
+										{ machineId: author.machineId, liveness: author.liveness },
+										props.context.connectedMachineIds,
+									)
+						}
+					/>
+				) : null}
 				<PostMeta author={author} ms={post.createdAtMs} context={props.context} />
 			</div>
 			{props.namesPerson ? (
@@ -195,6 +208,7 @@ export interface BoardsInboxReaderPaneProps {
 	readonly backButton?: ReactNode;
 	/** The Workbench's inspector toggle, drawn at the right end of the header row. */
 	readonly inspectorToggle?: ReactNode;
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	/** Mac names by machine ID; a Mac missing from it shows its short ID. */
 	readonly machineLabels?: ReadonlyMap<string, string>;
 	/** The current time; given, a post from the last week reads `18m ago` and the like. */
@@ -308,7 +322,11 @@ export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactE
 				thread={thread}
 				posts={props.posts}
 				postIdsNamingPerson={props.postIdsNamingPerson}
-				context={{ machineLabels: props.machineLabels, nowMs: props.nowMs }}
+				context={{
+					connectedMachineIds: props.connectedMachineIds,
+					machineLabels: props.machineLabels,
+					nowMs: props.nowMs,
+				}}
 			/>
 		</div>
 	);
