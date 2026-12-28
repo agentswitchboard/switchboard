@@ -73,6 +73,36 @@ export async function loadOrganizationMachinesPage({
 	}
 }
 
+function boardMachineFallbackLabel(id: string): string {
+	return `Machine ${formatShortId(id)}`;
+}
+
+/** Keep Boards presence independent of the Machines screen's paging and filters. */
+export async function loadBoardOrganizationMachines({
+	link,
+	nextId,
+}: MachineClient): Promise<readonly OrganizationMachineSummary[]> {
+	const machines: OrganizationMachineSummary[] = [];
+	const seenCursors = new Set<string>();
+	return readPage(null);
+
+	async function readPage(after: string | null): Promise<readonly OrganizationMachineSummary[]> {
+		const result = await link.sendOnce({
+			call: 'listOrganizationMachines',
+			body: { operationId: nextId(), limit: 100, stateFilter: 'all', after },
+		});
+		if (result.kind !== 'answered') return [];
+		for (const wire of result.answer.machines)
+			machines.push(toOrganizationMachineSummary(wire, boardMachineFallbackLabel));
+		const { next } = result.answer;
+		if (next === null) return machines;
+		// An incomplete directory can omit a newer enrollment. Treat its presence as unknown.
+		if (seenCursors.has(next) || seenCursors.size >= 19) return [];
+		seenCursors.add(next);
+		return readPage(next);
+	}
+}
+
 export function machinePageFailure(page: Exclude<MachinesPage, { kind: 'loaded' }>): {
 	readonly kind: 'unavailable';
 	readonly message: string;

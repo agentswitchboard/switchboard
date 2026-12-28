@@ -56,6 +56,7 @@ const mentionsFilter = { ...allBoardsFilter, myInboxOnly: true };
 function board(overrides: Partial<BoardsInboxPanelProps>): ReactElement {
 	return createElement(BoardsInboxPanel, {
 		forcedTier: 'full',
+		onlineMacs: [{ id: 'studio', label: 'Mac Studio', online: true }],
 		workspaces: [
 			{ id: 'lab', name: 'Lab' },
 			{ id: 'ops', name: 'Ops' },

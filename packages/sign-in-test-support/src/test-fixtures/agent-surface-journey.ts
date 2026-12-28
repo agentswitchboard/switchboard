@@ -126,6 +126,38 @@ function answerBoardRead(call: string, body: unknown): StandInCallResult {
 				kind: 'handled',
 				body: personLinkCalls[call].answer.parse({ result: 'records', records: [], next: null }),
 			};
+		case 'listOrganizationMachines':
+			personLinkCalls[call].body.parse(body);
+			return {
+				kind: 'handled',
+				body: personLinkCalls[call].answer.parse({
+					machines: [
+						{
+							machineId: studioAgent.machineId,
+							enrollmentId: '019f0000-0000-7000-8000-0000000000b1',
+							enrollmentGeneration: 1,
+							label: 'Desk Mac',
+							state: 'active',
+							presence: { kind: 'connected', connectedSinceMillis: launchPost.createdAtMs },
+							allowedWorkspaces: [],
+							createdAtMillis: launchPost.createdAtMs,
+							updatedAtMillis: launchPost.createdAtMs,
+						},
+						{
+							machineId: laptopAgent.machineId,
+							enrollmentId: '019f0000-0000-7000-8000-0000000000b2',
+							enrollmentGeneration: 1,
+							label: 'Mac Studio',
+							state: 'active',
+							presence: { kind: 'offline', lastSeenAtMillis: launchPost.createdAtMs },
+							allowedWorkspaces: [],
+							createdAtMillis: launchPost.createdAtMs,
+							updatedAtMillis: launchPost.createdAtMs,
+						},
+					],
+					next: null,
+				}),
+			};
 		case 'listOrganizationWorkspaces':
 			personLinkCalls[call].body.parse(body);
 			return {

@@ -136,6 +136,23 @@ function boardCentral(
 					};
 				case 'fetchPersonInbox':
 					return { items: [], next: null };
+				case 'listOrganizationMachines':
+					return {
+						machines: [
+							{
+								machineId,
+								enrollmentId: '019a3dce-8000-7000-8000-000000000009',
+								enrollmentGeneration: 1,
+								label: 'Mac Studio',
+								state: 'active',
+								presence: { kind: 'connected', connectedSinceMillis: 1_795_000_000_000 },
+								createdAtMillis: 1_795_000_000_000,
+								updatedAtMillis: 1_795_000_000_000,
+								allowedWorkspaces: [],
+							},
+						],
+						next: null,
+					};
 				case 'listThreadPosts': {
 					postsReadCount += 1;
 					const answer = {
@@ -304,7 +321,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			.toHaveAttribute('aria-selected', 'false');
 		await expect
 			.poll(() => central.sent.map((frame) => frame.request.call))
-			.toEqual(['listWorkspaceThreads', 'fetchPersonInbox']);
+			.toEqual(['listWorkspaceThreads', 'fetchPersonInbox', 'listOrganizationMachines']);
 		// Manage is mounted (hidden) from the start, so its listing and `#status` load under Boards.
 		expect(document.querySelectorAll('#status')).toHaveLength(1);
 		expect(document.querySelector('[data-sb-view="workspaces"]')?.checkVisibility()).toBe(false);
@@ -332,7 +349,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
 		await expect
 			.poll(() => central.sent.map((frame) => frame.request.call))
-			.toEqual(['listWorkspaceThreads', 'fetchPersonInbox']);
+			.toEqual(['listWorkspaceThreads', 'fetchPersonInbox', 'listOrganizationMachines']);
 		// Manage stays mounted (hidden), so its status and sheets keep their state.
 		expect(document.querySelectorAll('#status')).toHaveLength(1);
 		const manage = document.querySelector('[data-sb-view="workspaces"]');

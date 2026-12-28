@@ -3,6 +3,7 @@
  * person Board calls maps its answers here, so this package never depends on a wire.
  */
 
+import type { OrganizationMachineSummary } from '../machines/machine-list-schema';
 import { formatShortId } from './format-short-id';
 
 export type BoardSessionLiveness = 'active' | 'idle' | 'offline';
@@ -453,46 +454,112 @@ export interface BoardLinkedApprovalView {
 	readonly onReview?: () => void;
 }
 
-/** A Mac in the inspector's Macs list. */
+export type BoardCentralMachineState = Readonly<
+	Pick<OrganizationMachineSummary, 'machineId' | 'label' | 'state' | 'presence'>
+>;
+export type BoardMacPresence = BoardCentralMachineState['presence']['kind'];
+
 export interface BoardOnlineMacView {
 	readonly id: string;
 	readonly label: string;
 	readonly online: boolean;
+	readonly presence?: BoardMacPresence;
+	readonly lastSeenAtMs?: number | null;
 }
 
-/**
- * The Macs the listed threads seat agents on, once each in first-seen order: online while any
- * agent seated there is active or idle, offline when all of them are offline.
- */
+function preferredEnrollment(
+	candidate: BoardCentralMachineState,
+	current: BoardCentralMachineState,
+): boolean {
+	if (candidate.state !== current.state) return candidate.state === 'active';
+	const priority = { connected: 2, offline: 1, unknown: 0 };
+	if (candidate.presence.kind === 'offline' && current.presence.kind === 'offline')
+		return (candidate.presence.lastSeenAtMillis ?? -1) > (current.presence.lastSeenAtMillis ?? -1);
+	return priority[candidate.presence.kind] > priority[current.presence.kind];
+}
+
+export function boardMachinesById(
+	machines: readonly BoardCentralMachineState[] | undefined,
+): ReadonlyMap<string, BoardCentralMachineState> {
+	const byId = new Map<string, BoardCentralMachineState>();
+	for (const machine of machines ?? []) {
+		const current = byId.get(machine.machineId);
+		if (!current || preferredEnrollment(machine, current)) byId.set(machine.machineId, machine);
+	}
+	return byId;
+}
+
+export function connectedCentralMachineIds(
+	machines: readonly BoardCentralMachineState[] | undefined,
+): ReadonlySet<string> {
+	const connected = new Set<string>();
+	for (const [id, machine] of boardMachinesById(machines)) {
+		if (machine.state === 'active' && machine.presence.kind === 'connected') connected.add(id);
+	}
+	return connected;
+}
+
+export function boardMacsFromCentralMachines(
+	threads: readonly BoardThreadView[],
+	machines: readonly BoardCentralMachineState[] | undefined,
+): readonly BoardOnlineMacView[] {
+	const byId = boardMachinesById(machines);
+	return seatedMachineIds(threads).map((id) => {
+		const machine = byId.get(id);
+		const presence =
+			machine?.state === 'revoked' ? 'offline' : (machine?.presence.kind ?? 'unknown');
+		return {
+			id,
+			label: machine?.label.trim() || boardMachineLabel(id),
+			online: presence === 'connected',
+			presence,
+			lastSeenAtMs: machine?.presence.kind === 'offline' ? machine.presence.lastSeenAtMillis : null,
+		};
+	});
+}
+
+/** Seats identify Macs. Only Central link data supplied through onlineMacs establishes presence. */
 export function boardMacsFromSeatedAgents(
 	threads: readonly BoardThreadView[],
 ): readonly BoardOnlineMacView[] {
-	const online = new Set<string>();
-	for (const thread of threads) {
-		for (const agent of seatedAgentsOf(thread)) {
-			if (agent.liveness !== 'offline') online.add(agent.machineId);
-		}
-	}
-	return seatedMachineIds(threads).map((machineId) => ({
-		id: machineId,
-		label: boardMachineLabel(machineId),
-		online: online.has(machineId),
-	}));
+	return boardMacsFromCentralMachines(threads, undefined);
+}
+
+export function isBoardMacConnected(mac: BoardOnlineMacView): boolean {
+	return mac.online && (mac.presence === undefined || mac.presence === 'connected');
+}
+
+export function connectedMachineIdSet(
+	macs: readonly BoardOnlineMacView[] | undefined,
+): ReadonlySet<string> {
+	return new Set((macs ?? []).filter(isBoardMacConnected).map((mac) => mac.id));
+}
+
+export function effectiveSeatedAgentLiveness(
+	agent: Pick<BoardSeatedAgentView, 'machineId' | 'liveness'>,
+	connectedMachineIds?: ReadonlySet<string>,
+): BoardSessionLiveness {
+	return connectedMachineIds && !connectedMachineIds.has(agent.machineId)
+		? 'offline'
+		: agent.liveness;
 }
 
 /**
  * What a thread card's status pill says: `archived` once resolved; `for-you` while a post on it
- * names the person unread; `working` while a seated agent is active; otherwise `waiting`.
+ * names the person unread; `working` while a seated agent is active on a connected Mac; otherwise `waiting`.
  */
 export type BoardThreadStatus = 'for-you' | 'working' | 'waiting' | 'archived';
 
 export function boardThreadStatus(
 	thread: BoardThreadView,
 	needsAttention: boolean,
+	connectedMachineIds: ReadonlySet<string> = new Set(),
 ): BoardThreadStatus {
 	if (thread.state === 'archived') return 'archived';
 	if (needsAttention) return 'for-you';
-	return seatedAgentsOf(thread).some((agent) => agent.liveness === 'active')
+	return seatedAgentsOf(thread).some(
+		(agent) => effectiveSeatedAgentLiveness(agent, connectedMachineIds) === 'active',
+	)
 		? 'working'
 		: 'waiting';
 }

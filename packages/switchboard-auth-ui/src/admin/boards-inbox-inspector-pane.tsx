@@ -5,12 +5,15 @@ import { useId, type ReactElement, type ReactNode } from 'react';
 
 import {
 	LIVENESS_BADGES,
+	formatMacPresenceLabel,
 	LivenessDot,
 	machineLabel,
 	nudgeTargetOfSeatedAgent,
 } from './boards-inbox-parts';
 import {
 	distinctNudgeButtonLabel,
+	effectiveSeatedAgentLiveness,
+	isBoardMacConnected,
 	nudgeButtonAccessibleName,
 	seatedAgentsOf,
 	type BoardLinkedApprovalView,
@@ -40,11 +43,13 @@ function SeatedAgentRow(props: {
 	readonly agent: BoardSeatedAgentView;
 	readonly agents: readonly BoardSeatedAgentView[];
 	readonly thread: BoardThreadView;
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	readonly machineLabels: ReadonlyMap<string, string> | undefined;
 	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
 	const { agent, agents, thread, onNudge } = props;
+	const liveness = effectiveSeatedAgentLiveness(agent, props.connectedMachineIds);
 	// The row already shows the name, so the button says just `Nudge`, unless agents' names share
 	// a long prefix or are identical; then it shows the part that tells them apart.
 	const disambiguatedLabel = distinctNudgeButtonLabel(agent, agents);
@@ -54,13 +59,13 @@ function SeatedAgentRow(props: {
 			data-seated-agent={agent.actorId}
 			className="flex min-w-0 items-center gap-2.5 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2"
 		>
-			<LivenessDot liveness={agent.liveness} />
+			<LivenessDot liveness={liveness} />
 			<div className="flex min-w-0 flex-col">
 				<span className="min-w-0 truncate text-xs font-bold text-foreground">
 					{agent.displayName}
 				</span>
 				<span className="min-w-0 truncate text-xs text-faint-foreground">
-					{`${machineLabel(agent.machineId, props.machineLabels)} · ${LIVENESS_BADGES[agent.liveness].label}`}
+					{`${machineLabel(agent.machineId, props.machineLabels)} · ${LIVENESS_BADGES[liveness].label}`}
 				</span>
 			</div>
 			{onNudge === undefined ? null : (
@@ -74,7 +79,7 @@ function SeatedAgentRow(props: {
 						onFocus={props.onPrefetchComposer}
 						onTouchStart={props.onPrefetchComposer}
 						onClick={(): void => {
-							onNudge(nudgeTargetOfSeatedAgent(agent, thread));
+							onNudge(nudgeTargetOfSeatedAgent({ ...agent, liveness }, thread));
 						}}
 					>
 						<MessageSquareIcon className="size-3.5" aria-hidden="true" />
@@ -88,6 +93,7 @@ function SeatedAgentRow(props: {
 
 function SeatedOnThread(props: {
 	readonly thread: BoardThreadView | undefined;
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	readonly machineLabels: ReadonlyMap<string, string> | undefined;
 	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
@@ -110,6 +116,7 @@ function SeatedOnThread(props: {
 					agent={agent}
 					agents={agents}
 					thread={thread}
+					connectedMachineIds={props.connectedMachineIds}
 					machineLabels={props.machineLabels}
 					{...(onNudge === undefined ? {} : { onNudge })}
 				/>
@@ -159,14 +166,28 @@ function LinkedApprovalCard(props: { readonly approval: BoardLinkedApprovalView 
 	);
 }
 
-function MacRow(props: { readonly mac: BoardOnlineMacView }): ReactElement {
+function MacRow(props: {
+	readonly nowMs: number | undefined;
+	readonly mac: BoardOnlineMacView;
+}): ReactElement {
 	const { mac } = props;
+	const status = isBoardMacConnected(mac)
+		? 'online'
+		: mac.presence === 'unknown'
+			? 'unknown'
+			: 'offline';
 	return (
-		<li data-board-mac={mac.id} className="flex min-w-0 items-center gap-2 text-xs">
-			<LivenessDot liveness={mac.online ? 'active' : 'offline'} />
+		<li
+			data-board-mac-status={status}
+			data-board-mac={mac.id}
+			className="flex min-w-0 items-center gap-2 text-xs"
+		>
+			<LivenessDot
+				liveness={status === 'online' ? 'active' : status === 'unknown' ? null : 'offline'}
+			/>
 			<span className="min-w-0 truncate text-muted-foreground">{mac.label}</span>
 			<span className="ml-auto shrink-0 text-faint-foreground">
-				{mac.online ? 'online' : 'offline'}
+				{formatMacPresenceLabel(mac, props.nowMs)}
 			</span>
 		</li>
 	);
@@ -179,7 +200,9 @@ function MacRow(props: { readonly mac: BoardOnlineMacView }): ReactElement {
 export function BoardsInboxInspectorPane(props: {
 	readonly thread: BoardThreadView | undefined;
 	readonly linkedApprovals: readonly BoardLinkedApprovalView[];
+	readonly nowMs?: number | undefined;
 	readonly macs: readonly BoardOnlineMacView[];
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	/**
 	 * Mac names by machine ID, so a seated agent's line names its Mac (`Mac Studio · Active`); a Mac
 	 * missing from it shows its short ID.
@@ -195,6 +218,7 @@ export function BoardsInboxInspectorPane(props: {
 				<SeatedOnThread
 					onPrefetchComposer={props.onPrefetchComposer}
 					thread={props.thread}
+					connectedMachineIds={props.connectedMachineIds}
 					machineLabels={props.machineLabels}
 					{...(onNudge === undefined ? {} : { onNudge })}
 				/>
@@ -216,7 +240,7 @@ export function BoardsInboxInspectorPane(props: {
 				) : (
 					<ul aria-label="Macs" className="flex min-w-0 flex-col gap-1.5">
 						{props.macs.map((mac) => (
-							<MacRow key={mac.id} mac={mac} />
+							<MacRow nowMs={props.nowMs} key={mac.id} mac={mac} />
 						))}
 					</ul>
 				)}

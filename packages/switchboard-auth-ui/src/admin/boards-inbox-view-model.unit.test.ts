@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	allBoardsFilter,
 	boardMacsFromSeatedAgents,
+	boardMacsFromCentralMachines,
+	connectedMachineIdSet,
+	type BoardCentralMachineState,
 	boardMachineLabel,
 	boardThreadsInScope,
 	boardThreadStatus,
@@ -237,18 +240,67 @@ describe('Boards list and inspector derivations', () => {
 			state,
 		};
 
-		expect(boardThreadStatus(item, attention)).toBe(status);
+		expect(boardThreadStatus(item, attention, new Set([studioMac]))).toBe(status);
 	});
 
-	it('lists each seating Mac once, online while any agent there is not offline', () => {
+	it('never infers Working without a connected Mac', () => {
+		const item = thread('t', 'ws-a', [agentWithLiveness(studioMac, 'agent', 'active')]);
+		expect(boardThreadStatus(item, false)).toBe('waiting');
+		expect(boardThreadStatus(item, false, new Set())).toBe('waiting');
+		expect(boardThreadStatus(item, false, new Set([laptopMac]))).toBe('waiting');
+		expect(boardMacsFromSeatedAgents([item])[0]).toMatchObject({
+			online: false,
+			presence: 'unknown',
+		});
+	});
+	it('prefers connected active enrollments and preserves last seen only for offline Macs', () => {
+		const ids = [studioMac, laptopMac, 'revoked', 'unknown', 'missing'];
+		const items = ids.map((id) => thread(id, 'ws-a', [agentWithLiveness(id, id, 'active')]));
+		const studio: BoardCentralMachineState = {
+			machineId: studioMac,
+			label: ' Studio ',
+			state: 'active',
+			presence: { kind: 'connected', connectedSinceMillis: 10 },
+		};
+		const laptop: BoardCentralMachineState = {
+			...studio,
+			machineId: laptopMac,
+			label: 'Laptop',
+			presence: { kind: 'offline', lastSeenAtMillis: 8 },
+		};
+		const macs = boardMacsFromCentralMachines(items, [
+			laptop,
+			{ ...laptop, machineId: studioMac },
+			studio,
+			{ ...studio, state: 'revoked', label: 'Retired' },
+			{ ...studio, machineId: 'revoked', state: 'revoked' },
+			{ ...studio, machineId: 'unknown', label: ' ', presence: { kind: 'unknown' } },
+		]);
+		expect(macs.map((m) => [m.id, m.label, m.online, m.presence, m.lastSeenAtMs])).toEqual([
+			[studioMac, 'Studio', true, 'connected', null],
+			[laptopMac, 'Laptop', false, 'offline', 8],
+			['revoked', 'Studio', false, 'offline', null],
+			['unknown', 'Machine unknown', false, 'unknown', null],
+			['missing', 'Machine missing', false, 'unknown', null],
+		]);
+		const connected = connectedMachineIdSet(macs);
+		expect(items.map((item) => boardThreadStatus(item, false, connected))).toEqual([
+			'working',
+			'waiting',
+			'waiting',
+			'waiting',
+			'waiting',
+		]);
+	});
+	it('lists each seating Mac once with unknown presence', () => {
 		const macs = boardMacsFromSeatedAgents([
 			thread('one', 'ws-a', [agentWithLiveness(studioMac, 'idle-agent', 'idle'), person]),
 			thread('two', 'ws-a', [agentWithLiveness(laptopMac, 'offline-agent', 'offline')]),
 		]);
 
-		expect(macs.map((mac) => [mac.id, mac.online])).toEqual([
-			[studioMac, true],
-			[laptopMac, false],
+		expect(macs.map((mac) => [mac.id, mac.online, mac.presence])).toEqual([
+			[studioMac, false, 'unknown'],
+			[laptopMac, false, 'unknown'],
 		]);
 		expect(macs[0]?.label).toBe('Machine mac-studio');
 		expect(boardMachineLabel('019a3dce-5000-7000-8000-0000000000a1')).toBe('Machine …000000a1');

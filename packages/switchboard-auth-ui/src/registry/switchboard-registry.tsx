@@ -84,6 +84,8 @@ export interface ComposerLiveAgentItem {
 export interface SwitchboardComposerCallbacks {
 	readonly boardThreads?: readonly BoardThreadView[];
 	readonly unreadThreadIds?: ReadonlySet<string>;
+	readonly knownMachineLabels?: ReadonlyMap<string, string>;
+	readonly connectedMachineIds?: ReadonlySet<string>;
 	readonly liveAgents?: readonly ComposerLiveAgentItem[];
 	readonly onSelectBoardThread?: (threadId: string) => void;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;

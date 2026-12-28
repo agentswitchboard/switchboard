@@ -133,6 +133,7 @@ it('queues the inbox before the first loaded thread commit and updates seated au
 	const personIdentity = { kind: 'person', personId: postId };
 	const mention = { workspaceId, threadId, body: 'Ready for review', createdAtMs: 10, read: false };
 	let refreshed = false;
+
 	// Use the browser's Query notification order and hold the inbox reply until
 	// the first commit with threads. The test observes sends, not settled data.
 	notifyManager.setScheduler(defaultScheduler);
@@ -140,6 +141,8 @@ it('queues the inbox before the first loaded thread commit and updates seated au
 	const central = scriptedCentral({
 		holdReply: ({ call }) => (call === 'fetchPersonInbox' ? inboxReply.promise : undefined),
 		reply: ({ call }) => {
+			if (call === 'listOrganizationMachines')
+				return { kind: 'answer', body: { machines: [], next: null } };
 			if (call === 'fetchPersonInbox')
 				return {
 					kind: 'answer',
@@ -196,9 +199,18 @@ it('queues the inbox before the first loaded thread commit and updates seated au
 	});
 	store = createPersonLinkStore({ organizationId, ports: central.ports });
 	let firstLoadedCalls: readonly string[] | undefined;
+	const firstLoaded = Promise.withResolvers<void>();
+	const inboxLoaded = Promise.withResolvers<void>();
+	const freshSeats = Promise.withResolvers<void>();
 	function recordCommit(): void {
-		if (panel().threads.kind === 'loaded')
+		const current = panel();
+		if (current.threads.kind === 'loaded') {
 			firstLoadedCalls ??= central.sent.map(({ call }) => call);
+			firstLoaded.resolve();
+			if (current.threads.value[0]?.seatedActors[0]?.displayName === 'Reviewer')
+				freshSeats.resolve();
+		}
+		if (current.inbox.kind === 'loaded') inboxLoaded.resolve();
 	}
 	await act(async () =>
 		root.render(
@@ -213,11 +225,13 @@ it('queues the inbox before the first loaded thread commit and updates seated au
 			),
 		),
 	);
-	await until('first loaded threads', () => firstLoadedCalls !== undefined);
+	await act(async () => firstLoaded.promise);
 	expect(firstLoadedCalls).toEqual(['listWorkspaceThreads', 'fetchPersonInbox']);
 	expect(panel().inbox.kind).toBe('loading');
-	await act(async () => inboxReply.resolve());
-	await until('inbox authors', () => panel().inbox.kind === 'loaded');
+	await act(async () => {
+		inboxReply.resolve();
+		await inboxLoaded.promise;
+	});
 	expect(panel().inbox).toMatchObject({
 		value: [
 			{ author: { kind: 'agentSession', label: 'Builder', liveness: 'idle' } },
@@ -226,21 +240,16 @@ it('queues the inbox before the first loaded thread commit and updates seated au
 	});
 
 	refreshed = true;
-	await act(async () =>
-		store.queryClient.invalidateQueries({
+	await act(async () => {
+		await store.queryClient.invalidateQueries({
 			queryKey: [
 				'central',
 				store.getSnapshot().sessionGeneration,
 				organizationId,
 				'listWorkspaceThreads',
 			],
-		}),
-	);
-	await until('fresh seats', () => {
-		const threads = panel().threads;
-		return (
-			threads.kind === 'loaded' && threads.value[0]?.seatedActors[0]?.displayName === 'Reviewer'
-		);
+		});
+		await freshSeats.promise;
 	});
 	expect(panel().inbox).toMatchObject({
 		value: [
@@ -251,6 +260,7 @@ it('queues the inbox before the first loaded thread commit and updates seated au
 	expect(central.sent.map(({ call }) => call)).toEqual([
 		'listWorkspaceThreads',
 		'fetchPersonInbox',
+		'listOrganizationMachines',
 		'listWorkspaceThreads',
 	]);
 });

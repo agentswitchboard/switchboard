@@ -339,6 +339,8 @@ export function agentSectionCallbacks(props: AgentSectionContext): SwitchboardCo
 		onOpenApproval,
 		unreadThreadIds,
 		liveAgents,
+		knownMachineLabels,
+		connectedMachineIds,
 		onSelectBoardThread,
 		onReplyOnBoard,
 		onNudgeAgent,
@@ -359,6 +361,8 @@ export function agentSectionCallbacks(props: AgentSectionContext): SwitchboardCo
 			: {}),
 		...(boardThreads ? { boardThreads } : {}),
 		...(unreadThreadIds ? { unreadThreadIds } : {}),
+		...(knownMachineLabels ? { knownMachineLabels } : {}),
+		...(connectedMachineIds ? { connectedMachineIds } : {}),
 		...(liveAgents ? { liveAgents } : {}),
 		...(onSelectBoardThread
 			? {
