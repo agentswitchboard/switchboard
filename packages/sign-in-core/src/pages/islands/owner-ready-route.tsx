@@ -51,7 +51,7 @@ const ownerBootstrapResponseSchema = z.object({
 
 /**
  * A signed-in browser person with nothing left to do on `/owner-ready` (no factor step, no
- * organization to choose or create, no CLI to continue, fleet setup not pending) goes straight to
+ * organization to choose or create, no CLI or `/device` to continue, fleet setup not pending) goes straight to
  * Approvals instead of a page of destination buttons.
  */
 export function ownerReadyGoesStraightToApprovals(state: OwnerReadyState): boolean {
@@ -59,6 +59,8 @@ export function ownerReadyGoesStraightToApprovals(state: OwnerReadyState): boole
 		state.showNavigationLink &&
 		!state.noOrganization &&
 		state.resume === null &&
+		state.deviceUserCode === undefined &&
+		state.deviceReturnTo === undefined &&
 		!state.selectionRequired &&
 		!state.createOrganization &&
 		state.factorPage !== 'enroll-app' &&
@@ -108,6 +110,7 @@ export function OwnerReadyRouteView(props: {
 		state.resume,
 		state.deviceUserCode,
 		state.approvalRequestId,
+		state.deviceReturnTo,
 	);
 	const [factorTab, setFactorTab] = React.useState<'passkey' | 'totp'>('totp');
 	const [enrollment, setEnrollment] = React.useState<{

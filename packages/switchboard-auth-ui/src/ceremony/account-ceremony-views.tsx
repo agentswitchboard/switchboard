@@ -170,13 +170,13 @@ export function DeviceSignInView(props: DeviceSignInViewProps): ReactElement {
 					description={
 						machineLogin
 							? 'Sign in to Switchboard before reviewing or approving this machine.'
-							: 'Sign in to Switchboard first and finish every step until you see Approvals. Then open this page again and type the code from your terminal.'
+							: 'Sign in to Switchboard, and you’ll return right here to enter the code from your terminal.'
 					}
 				/>
 				<div className="mt-7 flex flex-col">
 					<a
 						href={props.signInLocation}
-						className={buttonVariants({ size: isPhone ? 'xl' : 'lg' })}
+						className={buttonVariants({ size: isPhone ? 'xl' : 'lg', phoneHitbox: true })}
 					>
 						{machineLogin ? 'Sign in to approve this machine' : 'Sign in'}
 					</a>

@@ -205,9 +205,9 @@ it.each([
 		userCode: null,
 		title: 'Approve a sign-in',
 		description:
-			'Sign in to Switchboard first and finish every step until you see Approvals. Then open this page again and type the code from your terminal.',
+			'Sign in to Switchboard, and you’ll return right here to enter the code from your terminal.',
 		label: 'Sign in',
-		href: '/sign-in',
+		href: '/sign-in?returnTo=%2Fdevice',
 	},
 	{
 		purpose: 'machine-login',
@@ -235,6 +235,7 @@ it.each([
 		expect(view?.textContent).toContain(description);
 		expect(view?.querySelector('a')?.textContent).toBe(label);
 		expect(view?.querySelector('a')?.getAttribute('href')).toBe(href);
+		expect(view?.querySelector('a')?.classList.contains('sb-phone-hitbox')).toBe(true);
 	},
 );
 

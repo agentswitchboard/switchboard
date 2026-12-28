@@ -16,6 +16,12 @@ import {
 	signedInNavigationMembership,
 } from '#sign-in-core/better-auth/sign-in-navigation';
 import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
+import {
+	deviceContinuationLandingPath,
+	deviceContinuationOwnerReadyLocation,
+	deviceContinuationPageProps,
+	type DeviceContinuation,
+} from '#sign-in-core/contracts/device-continuation';
 import { organizationPeoplePermission } from '#sign-in-core/contracts/sign-in-navigation';
 import { uuid7Schema, type Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import type { OrganizationFleetState } from '#sign-in-core/organizations/organization-provisioning';
@@ -29,11 +35,17 @@ interface PageRequest {
 export async function respondToOwnerPage(
 	input: PageRequest & {
 		readonly approvalRequestId: Uuid7 | null;
-		readonly deviceUserCode: string | null;
+		readonly deviceContinuation: Exclude<DeviceContinuation, { readonly kind: 'refused' }>;
 	},
 ): Promise<Response> {
-	const { request, state, configuration, readCurrentAccount, approvalRequestId, deviceUserCode } =
-		input;
+	const {
+		request,
+		state,
+		configuration,
+		readCurrentAccount,
+		approvalRequestId,
+		deviceContinuation,
+	} = input;
 	const machineLogin = configuration.configuration.machineLogin;
 	const url = new URL(request.url);
 
@@ -43,10 +55,15 @@ export async function respondToOwnerPage(
 	if (
 		url.pathname === '/sign-in' &&
 		pageContinuation.kind === 'absent' &&
-		deviceUserCode === null &&
 		!url.searchParams.has('error')
 	) {
 		const existingAccount = await readCurrentAccount();
+		if (existingAccount !== null && deviceContinuation.kind !== 'absent')
+			return seeOtherPath(
+				existingAccount.activeOrganization === null
+					? deviceContinuationOwnerReadyLocation(deviceContinuation)
+					: deviceContinuationLandingPath(deviceContinuation),
+			);
 		if (existingAccount !== null)
 			return seeOtherPath(
 				approvalRequestId === null
@@ -104,8 +121,9 @@ export async function respondToOwnerPage(
 		return seeOtherPath(`/sign-in${url.search}`);
 	const memberships = account?.choices ?? [];
 	const activeOrganizationId = account?.activeOrganization?.organizationId ?? null;
-	if (deviceUserCode !== null && activeOrganizationId !== null)
-		return seeOtherPath(`/device?user_code=${encodeURIComponent(deviceUserCode)}`);
+	// `/device` sends an account here only while no organization is active, so this cannot loop.
+	if (deviceContinuation.kind !== 'absent' && activeOrganizationId !== null)
+		return seeOtherPath(deviceContinuationLandingPath(deviceContinuation));
 	if (approvalRequestId !== null && account !== null) {
 		const approvalLanding = approvalContinuationLandingPath(account, url, approvalRequestId);
 		if (approvalLanding.kind === 'approval') return seeOtherPath(approvalLanding.location);
@@ -159,7 +177,7 @@ export async function respondToOwnerPage(
 		createOrganization,
 		ready: url.pathname === '/owner-ready',
 		configuration: configuration.configuration,
-		...(deviceUserCode === null ? {} : { deviceUserCode }),
+		...deviceContinuationPageProps(deviceContinuation),
 		...(approvalRequestId === null ? {} : { approvalRequestId }),
 		resume: pageContinuation.kind === 'resume' ? pageContinuation.authorization : null,
 		resumeProfile: pageContinuation.kind === 'resume' ? pageContinuation.profile : undefined,

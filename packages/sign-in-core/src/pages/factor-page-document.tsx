@@ -1,5 +1,6 @@
 import type { FactorPageState } from '#sign-in-core/better-auth/factor-enrollment-page';
 import type { OwnerAuthorizationProfile } from '#sign-in-core/better-auth/minimal-owner-pages';
+import type { DeviceReturnToPath } from '#sign-in-core/contracts/device-continuation';
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
 import type { Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import { factorAction } from '#sign-in-core/pages/factor-management-cards';
@@ -30,6 +31,7 @@ export function renderFactorPage(props: {
 	readonly resume: string | null;
 	readonly resumeProfile?: OwnerAuthorizationProfile | undefined;
 	readonly deviceUserCode?: string | undefined;
+	readonly deviceReturnTo?: DeviceReturnToPath | undefined;
 	readonly approvalRequestId?: Uuid7 | undefined;
 	readonly headers: Headers;
 	readonly status: number;
@@ -39,6 +41,7 @@ export function renderFactorPage(props: {
 		props.resume,
 		props.deviceUserCode,
 		props.approvalRequestId,
+		props.deviceReturnTo,
 	);
 	const profilePart =
 		props.resumeProfile === undefined ? {} : { resumeProfile: props.resumeProfile };
@@ -55,6 +58,7 @@ export function renderFactorPage(props: {
 					resume: props.resume,
 					...profilePart,
 					...(props.deviceUserCode === undefined ? {} : { deviceUserCode: props.deviceUserCode }),
+					...(props.deviceReturnTo === undefined ? {} : { deviceReturnTo: props.deviceReturnTo }),
 					...(props.approvalRequestId === undefined
 						? {}
 						: { approvalRequestId: props.approvalRequestId }),
