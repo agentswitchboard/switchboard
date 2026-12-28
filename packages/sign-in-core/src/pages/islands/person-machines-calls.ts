@@ -1,5 +1,4 @@
 import { formatShortId } from '@agent-collaboration/switchboard-auth-ui/admin';
-import { boardMachineLabel } from '@agent-collaboration/switchboard-auth-ui/boards';
 import type {
 	MachineWorkspaceOption,
 	OrganizationMachineSummary,
@@ -74,6 +73,10 @@ export async function loadOrganizationMachinesPage({
 	}
 }
 
+function boardMachineFallbackLabel(id: string): string {
+	return `Machine ${formatShortId(id)}`;
+}
+
 /** Keep Boards presence independent of the Machines screen's paging and filters. */
 export async function loadBoardOrganizationMachines({
 	link,
@@ -90,7 +93,7 @@ export async function loadBoardOrganizationMachines({
 		});
 		if (result.kind !== 'answered') return [];
 		for (const wire of result.answer.machines)
-			machines.push(toOrganizationMachineSummary(wire, boardMachineLabel));
+			machines.push(toOrganizationMachineSummary(wire, boardMachineFallbackLabel));
 		const { next } = result.answer;
 		if (next === null) return machines;
 		// An incomplete directory can omit a newer enrollment. Treat its presence as unknown.
