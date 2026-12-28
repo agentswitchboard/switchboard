@@ -17,6 +17,7 @@ import {
 import {
 	boardThreadsInScope,
 	boardThreadStatus,
+	effectiveSeatedAgentLiveness,
 	formatPartialBoardFailureMessage,
 	groupBoardThreadsByWorkspace,
 	stripMarkdownPreview,
@@ -119,6 +120,7 @@ function BoardsSegmentBar(props: {
 }
 
 function MentionCard(props: {
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	readonly item: BoardInboxItemView;
 	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
@@ -183,7 +185,14 @@ function MentionCard(props: {
 							onFocus={props.onPrefetchComposer}
 							onTouchStart={props.onPrefetchComposer}
 							onClick={(): void => {
-								onNudge(nudgeTargetOfAuthor(author, item));
+								const liveness =
+									author.liveness === null
+										? null
+										: effectiveSeatedAgentLiveness(
+												{ machineId: author.machineId, liveness: author.liveness },
+												props.connectedMachineIds,
+											);
+								onNudge(nudgeTargetOfAuthor({ ...author, liveness }, item));
 							}}
 						>
 							<MessageSquareIcon aria-hidden="true" />
@@ -213,6 +222,7 @@ const emptyBoardMessageClass =
 
 /** The @Mentions slice: each post naming the person, in the order the page gives them. */
 function MentionsList(props: {
+	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
 	readonly inboxPagination?: LoadMorePaginationProps | undefined;
 	readonly visibleInboxFailures: readonly BoardWorkspaceFailure[];
@@ -252,6 +262,7 @@ function MentionsList(props: {
 		<ul data-sb-first-content="" aria-label="Mentions" className="flex min-w-0 flex-col gap-2">
 			{props.visibleItems.map((item) => (
 				<MentionCard
+					connectedMachineIds={props.connectedMachineIds}
 					onPrefetchComposer={props.onPrefetchComposer}
 					key={item.postId}
 					item={item}
@@ -503,6 +514,7 @@ export function BoardsInboxListPane(props: {
 			/>
 			{segment === 'mentions' ? (
 				<MentionsList
+					connectedMachineIds={props.connectedMachineIds}
 					onPrefetchComposer={props.onPrefetchComposer}
 					inboxPagination={props.inboxPagination}
 					visibleInboxFailures={props.visibleInboxFailures}

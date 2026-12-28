@@ -590,6 +590,22 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		expect(personItem.element().querySelector('[aria-label^="Nudge"]')).toBeNull();
 	});
 
+	it('nudges a mention author as offline when no Mac is connected', async () => {
+		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
+		mountInBrowser(
+			createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge, onlineMacs: [] }),
+		);
+		await userEvent.click(segment('@Mentions'));
+		await userEvent.click(
+			page
+				.getByRole('list', { name: 'Mentions' })
+				.getByRole('button', { name: 'Nudge builder-agent' }),
+		);
+		expect(onNudge).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ machineId: studioMac, liveness: 'offline' }),
+		);
+	});
+
 	it('selects a thread with a blue border and bar, and reads it with one-line seated agents and their Nudges', async () => {
 		// Arrange
 		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
@@ -808,7 +824,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 				onlineMacs: [
 					{
 						id: studioMac,
-						label: 'Sunbook',
+						label: 'Desk Mac',
 						online,
 						presence: online ? 'connected' : 'offline',
 						lastSeenAtMs: online ? null : 100,
@@ -829,17 +845,17 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		await userEvent.click(row);
 		const card = row.element();
 		expect(card.getAttribute('data-thread-status')).toBe('waiting');
-		expect(requireElement('[data-seated-agent]').textContent).toContain('Sunbook · Idle');
+		expect(requireElement('[data-seated-agent]').textContent).toContain('Desk Mac · Idle');
 		rerender(panel(true, 'active'));
 		expect(card.getAttribute('data-thread-status')).toBe('working');
-		expect(requireElement('[data-board-mac-status="online"]').textContent).toContain('Sunbook');
-		expect(requireElement('[data-seated-agent]').textContent).toContain('Sunbook · Active');
+		expect(requireElement('[data-board-mac-status="online"]').textContent).toContain('Desk Mac');
+		expect(requireElement('[data-seated-agent]').textContent).toContain('Desk Mac · Active');
 		rerender(panel(false, 'active'));
 		expect(row.element()).toBe(card);
 		expect(card.getAttribute('data-thread-status')).toBe('waiting');
 		expect(requireElement('[data-board-mac-status="offline"]').textContent).toContain('Last seen');
-		expect(requireElement('[data-seated-agent]').textContent).toContain('Sunbook · Offline');
-		expect(requireElement('[data-board-post="reply"]').textContent).toContain('Sunbook');
+		expect(requireElement('[data-seated-agent]').textContent).toContain('Desk Mac · Offline');
+		expect(requireElement('[data-board-post="reply"]').textContent).toContain('Desk Mac');
 		expect(
 			requireElement('[data-board-post="reply"] [data-liveness-dot]').dataset['livenessDot'],
 		).toBe('offline');
@@ -860,14 +876,14 @@ describe('BoardsInboxPanel in real Chromium', () => {
 					sessionId: 's',
 					liveness: 'active',
 				},
-				machineLabels: new Map([[studioMac, 'Sunbook']]),
+				machineLabels: new Map([[studioMac, 'Desk Mac']]),
 				connectedMachineIds: new Set<string>(),
 			}),
 		);
 		await userEvent.hover(requireElement('[data-seated-agent-chip]'));
 		await expect
 			.poll(() => document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? null)
-			.toBe('Builder on Sunbook: Offline');
+			.toBe('Builder on Desk Mac: Offline');
 		expect(requireElement('[data-seated-agent-chip]').getAttribute('aria-describedby')).toBe(
 			requireElement('[data-slot="tooltip-content"]').id,
 		);

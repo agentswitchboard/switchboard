@@ -30,6 +30,7 @@ beforeEach(() => {
 afterEach(async () => {
 	await act(async () => root.unmount());
 	store.close();
+	vi.useRealTimers();
 	document.body.replaceChildren();
 	notifyManager.setScheduler(defaultScheduler);
 	vi.restoreAllMocks();
@@ -40,14 +41,17 @@ type LinkState = 'connected' | 'offline' | 'denied' | 'unavailable';
 async function mountBoard(
 	sessionLiveness: 'active' | 'idle',
 	state: LinkState,
+	directory?: 'cycle' | 'over-cap',
 ): Promise<{
 	readonly card: HTMLButtonElement;
 	readonly central: ReturnType<typeof scriptedCentral>;
 	readonly latest: () => location.PublishedAgentLocationInput | null | undefined;
 	readonly openComposer: composeNudge.ComposeNudgeControls['openComposer'];
+	readonly disconnect: () => void;
 	readonly refresh: (next: LinkState) => Promise<void>;
 }> {
 	let current = state;
+	let page = 0;
 	const central = scriptedCentral({
 		reply: ({ call, body }) => {
 			if (call === 'fetchPersonInbox') return { kind: 'answer', body: { items: [], next: null } };
@@ -84,7 +88,9 @@ async function mountBoard(
 			if (call !== 'listOrganizationMachines') throw new Error('Unexpected call');
 			if (current === 'denied') return { kind: 'refuse', reason: { kind: 'notPermitted' } };
 			if (current === 'unavailable') return { kind: 'refuse', reason: { kind: 'centralFault' } };
-			if (body['after'] !== cursor) return { kind: 'answer', body: { machines: [], next: cursor } };
+			page += 1;
+			if (!directory && body['after'] !== cursor)
+				return { kind: 'answer', body: { machines: [], next: cursor } };
 			const presence =
 				current === 'connected'
 					? { kind: 'connected', connectedSinceMillis: 1 }
@@ -97,7 +103,7 @@ async function mountBoard(
 							machineId,
 							enrollmentId: uuid7('f1'),
 							enrollmentGeneration: 1,
-							label: 'Sunbook',
+							label: 'Desk Mac',
 							state: 'active',
 							presence,
 							createdAtMillis: 1,
@@ -105,7 +111,12 @@ async function mountBoard(
 							allowedWorkspaces: [],
 						},
 					],
-					next: null,
+					next:
+						directory === 'cycle' && page <= 2
+							? cursor
+							: directory === 'over-cap' && page <= 20
+								? uuid7(page.toString(16))
+								: null,
 				},
 			};
 		},
@@ -149,6 +160,9 @@ async function mountBoard(
 		openComposer,
 		central,
 		latest: () => publication.mock.calls.at(-1)?.[0],
+		disconnect: (): void => {
+			current = 'offline';
+		},
 		refresh: async (next: LinkState) => {
 			current = next;
 			await act(async () =>
@@ -165,6 +179,58 @@ async function mountBoard(
 	};
 }
 
+it('polls Central after 15 seconds and updates the same card when the Mac disconnects', async () => {
+	vi.useFakeTimers();
+	const board = await mountBoard('active', 'connected');
+	const machineReads = (): number =>
+		board.central.sent.filter(({ call }) => call === 'listOrganizationMachines').length;
+	expect(board.card.dataset['threadStatus']).toBe('working');
+	expect(document.body.textContent).toContain('Desk Mac · Active');
+	expect(document.querySelector('[data-board-mac-status="online"]')).not.toBeNull();
+
+	board.disconnect();
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(14_999);
+	});
+	expect(machineReads()).toBe(2);
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(1);
+	});
+
+	expect(machineReads()).toBe(4);
+	expect(document.querySelector('[data-thread-status]')).toBe(board.card);
+	expect(board.card.dataset['threadStatus']).toBe('waiting');
+	expect(document.body.textContent).toContain('Desk Mac · Offline');
+	expect(document.querySelector('[data-board-mac-status="online"]')).toBeNull();
+	expect(document.querySelector('[data-board-mac-status="offline"]')?.textContent).toContain(
+		'Last seen',
+	);
+});
+
+it.each([
+	['cycle', 2],
+	['over-cap', 20],
+] as const)('discards incomplete machine pages on %s after %i reads', async (directory, reads) => {
+	const board = await mountBoard('active', 'connected', directory);
+	expect(board.central.sent.filter(({ call }) => call === 'listOrganizationMachines')).toHaveLength(
+		reads,
+	);
+	expect(
+		store.queryClient
+			.getQueriesData({
+				queryKey: [
+					'central',
+					store.getSnapshot().sessionGeneration,
+					organizationId,
+					'listOrganizationMachines',
+				],
+			})
+			.map(([, data]) => data),
+	).toEqual([[]]);
+	expect(board.card.dataset['threadStatus']).toBe('waiting');
+	expect(document.body.textContent).toContain('Status unknown');
+});
+
 it('updates the mounted card, inspector, live agents and Nudge after a page-two Mac disconnects', async () => {
 	const board = await mountBoard('active', 'connected');
 	expect(
@@ -174,17 +240,17 @@ it('updates the mounted card, inspector, live agents and Nudge after a page-two 
 	).toMatchObject([{ limit: 100, stateFilter: 'all' }, { after: cursor }]);
 	expect(board.card.dataset['threadStatus']).toBe('working');
 	expect(board.latest()?.liveAgents?.[0]).toMatchObject({
-		machineLabel: 'Sunbook',
+		machineLabel: 'Desk Mac',
 		liveness: 'active',
 	});
-	expect(document.body.textContent).toContain('Sunbook · Active');
+	expect(document.body.textContent).toContain('Desk Mac · Active');
 	await board.refresh('offline');
 	expect(document.querySelector('[data-thread-status]')).toBe(board.card);
 	expect(board.card.dataset['threadStatus']).toBe('waiting');
-	expect(document.body.textContent).toContain('Sunbook · Offline');
+	expect(document.body.textContent).toContain('Desk Mac · Offline');
 	expect(document.body.textContent).toContain('Last seen');
 	expect(board.latest()?.liveAgents?.[0]).toMatchObject({
-		machineLabel: 'Sunbook',
+		machineLabel: 'Desk Mac',
 		liveness: 'offline',
 	});
 	await act(async () =>
@@ -192,7 +258,7 @@ it('updates the mounted card, inspector, live agents and Nudge after a page-two 
 	);
 	expect(board.openComposer).toHaveBeenCalledWith(
 		expect.objectContaining({
-			target: expect.objectContaining({ machineLabel: 'Sunbook' }),
+			target: expect.objectContaining({ machineLabel: 'Desk Mac' }),
 			recipientLiveness: 'offline',
 		}),
 	);
@@ -215,17 +281,17 @@ it('starts offline even with an active seat', async () => {
 	expect(document.querySelector('[data-board-mac-status="offline"]')?.textContent).toContain(
 		'Last seen',
 	);
-	expect(document.body.textContent).toContain('Sunbook · Offline');
+	expect(document.body.textContent).toContain('Desk Mac · Offline');
 });
 
 it('keeps a connected idle seat waiting', async () => {
 	const board = await mountBoard('idle', 'connected');
 	expect(board.card.dataset['threadStatus']).toBe('waiting');
 	expect(board.latest()?.liveAgents?.[0]).toMatchObject({
-		machineLabel: 'Sunbook',
+		machineLabel: 'Desk Mac',
 		liveness: 'idle',
 	});
-	expect(document.body.textContent).toContain('Sunbook · Idle');
+	expect(document.body.textContent).toContain('Desk Mac · Idle');
 });
 it.each(['denied', 'unavailable'] as const)(
 	'keeps threads and clears stale online state on %s',
