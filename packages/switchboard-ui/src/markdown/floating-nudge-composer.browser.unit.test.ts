@@ -276,7 +276,11 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		);
 		const failure = page.getByRole('alert').filter({ hasText: 'Not delivered' });
 		await expect.element(failure).toBeVisible();
-		await expect.element(failure).toHaveTextContent(/The session refused the nudge\./u);
+		// Repeating a refused request is refused again, so the note promises only the kept draft.
+		expect(failure.element().querySelector('[data-slot="alert-description"]')?.textContent).toBe(
+			'The session refused the nudge. Your draft is kept.',
+		);
+		await expect.element(failure).not.toHaveTextContent('sending again repeats the same request');
 		await expect.element(nudgeEditor()).toHaveTextContent('Ship it');
 
 		await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
@@ -297,6 +301,43 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		});
 		expectEverySentOperationIdIsUuidV7(onSend);
 	});
+
+	it.each([
+		{ failure: 'uncertain', title: 'Delivery not confirmed', message: 'No answer came back.' },
+		{ failure: 'network', title: 'Could not reach Switchboard', message: 'The link is down.' },
+	] as const)(
+		'says a repeat is the same request after a $failure failure, and repeats it',
+		async ({ failure, title, message }) => {
+			const store = createBrowserDraftStore();
+			const onSend = vi.fn<(request: ComposeSendRequest) => void>();
+			const createOperationId = createSequentialUuidV7s();
+			const harness = (sendStatus: ComposeSendStatus): ReactElement =>
+				createElement(NudgeComposerHarness, {
+					initialDraft: createComposeDraft(nudgeTarget, 'Ship it'),
+					store,
+					onSend,
+					recipientLiveness: 'idle',
+					sendStatus,
+					createOperationId,
+				});
+			const { rerender } = mountInBrowser(harness({ kind: 'idle' }));
+			await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
+
+			rerender(harness({ kind: 'failed', operationId: FIRST_OPERATION_ID, failure, message }));
+
+			const alert = page.getByRole('alert').filter({ hasText: title });
+			await expect.element(alert).toBeVisible();
+			expect(alert.element().querySelector('[data-slot="alert-description"]')?.textContent).toBe(
+				`${message} Your draft is kept; sending again repeats the same request.`,
+			);
+			await expect.element(nudgeEditor()).toHaveTextContent('Ship it');
+			await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
+			expect(onSend.mock.calls.map(([request]) => request.operationId)).toEqual([
+				FIRST_OPERATION_ID,
+				FIRST_OPERATION_ID,
+			]);
+		},
+	);
 
 	it('discards the draft from the pill and clears browser storage', async () => {
 		const store = createBrowserDraftStore();
