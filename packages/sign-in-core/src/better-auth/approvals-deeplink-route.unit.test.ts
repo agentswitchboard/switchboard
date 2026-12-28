@@ -24,7 +24,7 @@ import {
 	type SignInPlatform,
 } from '#sign-in-core/contracts/sign-in-platform';
 import { organizationSessionViewSchema } from '#sign-in-core/organizations/person-organization-context';
-import { ownerReadyLocation } from '#sign-in-core/pages/factor-management-cards';
+import { factorAction, ownerReadyLocation } from '#sign-in-core/pages/factor-management-cards';
 import { signedInRouteAnswerSchema } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { signInIslandStateSchema } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
@@ -318,6 +318,7 @@ describe('approval= sign-in continuation (D118)', () => {
 		['an uppercase spelling', '?approval=019A3DCE-2000-7000-8000-0000000000A9'],
 		['a duplicate approval', `?approval=${approvalRequestId}&approval=${approvalRequestId}`],
 		['a machine login device code', `?approval=${approvalRequestId}&device=ABCD-EFGH`],
+		['a bare /device return', `?approval=${approvalRequestId}&returnTo=%2Fdevice`],
 		[
 			'a native CLI authorization',
 			`?approval=${approvalRequestId}&authorize=${encodeURIComponent('https://sign-in.invalid/api/auth/oauth2/authorize')}`,
@@ -376,6 +377,25 @@ describe('approval= sign-in continuation (D118)', () => {
 		);
 		expect(ownerReadyLocation(null)).toBe('/owner-ready');
 	});
+
+	it('carries the bare /device return through setup and factor steps, behind a code or CLI request', (): void => {
+		// Act / Assert
+		expect(ownerReadyLocation(null, undefined, undefined, '/device')).toBe(
+			'/owner-ready?returnTo=%2Fdevice',
+		);
+		expect(ownerReadyLocation(null, 'ABCDEFGH', undefined, '/device')).toBe(
+			'/owner-ready?device=ABCDEFGH',
+		);
+		expect(ownerReadyLocation('/resume', undefined, undefined, '/device')).toBe(
+			'/owner-ready?authorize=%2Fresume',
+		);
+		expect(factorAction('enable', null, undefined, '/device')).toBe(
+			'/api/auth/two-factor/enable?returnTo=%2Fdevice',
+		);
+		expect(factorAction('verify-totp', null, 'ABCDEFGH', '/device')).toBe(
+			'/api/auth/two-factor/verify-totp?device=ABCDEFGH',
+		);
+	});
 });
 
 describe('owner-ready island state approval continuation', () => {
@@ -405,6 +425,18 @@ describe('owner-ready island state approval continuation', () => {
 			signInIslandStateSchema.safeParse({ ...ownerReadyState, approvalRequestId: 'not-a-uuid' })
 				.success,
 		).toBe(false);
+	});
+
+	it('accepts only the literal /device return', (): void => {
+		// Act / Assert
+		expect(
+			signInIslandStateSchema.safeParse({ ...ownerReadyState, deviceReturnTo: '/device' }).success,
+		).toBe(true);
+		for (const deviceReturnTo of ['/approvals', '/device/', 'https://evil.example', ''])
+			expect(
+				signInIslandStateSchema.safeParse({ ...ownerReadyState, deviceReturnTo }).success,
+				deviceReturnTo,
+			).toBe(false);
 	});
 });
 

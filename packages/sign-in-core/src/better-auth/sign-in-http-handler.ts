@@ -72,6 +72,11 @@ import {
 } from '#sign-in-core/composer-edge/sign-in-compose-route';
 import { deriveOriginTopology } from '#sign-in-core/contracts/deployment-configuration';
 import {
+	deviceContinuationPageProps,
+	readDeviceContinuation,
+	type DeviceContinuation,
+} from '#sign-in-core/contracts/device-continuation';
+import {
 	matchMcpPortalMintPath,
 	matchMcpSessionMintPath,
 } from '#sign-in-core/contracts/mcp-portal-mint';
@@ -81,7 +86,6 @@ import { organizationPeoplePermission } from '#sign-in-core/contracts/sign-in-na
 import { signedInRouteContextPath } from '#sign-in-core/contracts/sign-in-route-bundles';
 import { noopSignInTracer, type SignInTracer } from '#sign-in-core/contracts/sign-in-tracing';
 import type { StagingVerificationSecret } from '#sign-in-core/contracts/staging-verification-secret';
-import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
 import { machineDeviceRequestIsValid } from '#sign-in-core/machine-login/machine-device-requests';
 import {
@@ -480,20 +484,13 @@ export function createSignInHttpHandler(
 			const factorRoute = url.pathname.startsWith('/api/auth/two-factor/');
 			const ownerPage =
 				request.method === 'GET' && ['/sign-in', '/owner-ready'].includes(url.pathname);
-			const deviceRequest =
-				machineLogin !== undefined && (factorRoute || ownerPage)
-					? url.searchParams.get('device')
-					: null;
-			const deviceUserCode = parseDeviceUserCode(deviceRequest);
-			if (
-				deviceRequest !== null &&
-				(deviceUserCode === null ||
-					url.searchParams.has('authorize') ||
-					(ownerPage && url.searchParams.has('client_id')) ||
-					url.searchParams.getAll('device').length !== 1)
-			)
-				return invalidRequestResponse();
-			// D118's `approval=` continuation follows `device=`: one canonical request ID, never
+			// The way back to `/device`, refused before any session read or factor effect.
+			const deviceContinuation: DeviceContinuation =
+				factorRoute || ownerPage
+					? readDeviceContinuation(url, { machineLoginEnabled: machineLogin !== undefined })
+					: { kind: 'absent' };
+			if (deviceContinuation.kind === 'refused') return invalidRequestResponse();
+			// D118's `approval=` continuation follows `/device`'s: one canonical request ID, never
 			// beside another continuation, refused before any session read or factor effect.
 			const approvalContinuation: ApprovalContinuation =
 				factorRoute || ownerPage ? readApprovalContinuation(url) : { kind: 'absent' };
@@ -530,7 +527,7 @@ export function createSignInHttpHandler(
 					state,
 					request,
 					readCurrentAccount,
-					deviceUserCode,
+					deviceContinuation,
 					approvalRequestId,
 				});
 			const body =
@@ -615,7 +612,7 @@ export function createSignInHttpHandler(
 					crypto: configuration.platform.crypto,
 					resume: factorResume,
 					resumeProfile: factorResumeProfile,
-					deviceUserCode: factorRoute ? (deviceUserCode ?? undefined) : undefined,
+					...deviceContinuationPageProps(deviceContinuation),
 					approvalRequestId: factorRoute ? (approvalRequestId ?? undefined) : undefined,
 					response: providerLimitedResponse({
 						response,
@@ -640,7 +637,7 @@ export function createSignInHttpHandler(
 				crypto: configuration.platform.crypto,
 				resume: factorResume,
 				resumeProfile: factorResumeProfile,
-				deviceUserCode: factorRoute ? (deviceUserCode ?? undefined) : undefined,
+				...deviceContinuationPageProps(deviceContinuation),
 				approvalRequestId: factorRoute ? (approvalRequestId ?? undefined) : undefined,
 			});
 		} catch {

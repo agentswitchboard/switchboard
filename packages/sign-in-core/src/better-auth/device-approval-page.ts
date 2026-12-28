@@ -3,6 +3,7 @@ import type { SignInProvider } from '#sign-in-core/better-auth/provider-configur
 import type { SignInHttpConfiguration } from '#sign-in-core/better-auth/sign-in-http-handler';
 import { readSignedInNavigationAccount } from '#sign-in-core/better-auth/sign-in-navigation';
 import type { DeviceApprovalPageState } from '#sign-in-core/contracts/device-approval-state';
+import { deviceContinuationOwnerReadyLocation } from '#sign-in-core/contracts/device-continuation';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { signedInNavigationRoutes } from '#sign-in-core/contracts/sign-in-navigation';
 import { deviceApprovalClaimSchema } from '#sign-in-core/machine-login/device-approval-claim';
@@ -44,10 +45,9 @@ export async function respondToDeviceApprovalPage(props: {
 		return new Response(null, {
 			status: 303,
 			headers: {
-				location:
-					userCode === null
-						? '/owner-ready'
-						: `/owner-ready?device=${encodeURIComponent(userCode)}`,
+				location: deviceContinuationOwnerReadyLocation(
+					userCode === null ? { kind: 'enter' } : { kind: 'code', userCode },
+				),
 				'cache-control': 'no-store',
 			},
 		});

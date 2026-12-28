@@ -9,6 +9,7 @@ import { Card } from '@agent-collaboration/switchboard-ui';
 import { useMemo, useSyncExternalStore, useRef, useState, type ReactElement } from 'react';
 
 import type { DeviceApprovalPageState } from '#sign-in-core/contracts/device-approval-state';
+import { deviceContinuationSignInLocation } from '#sign-in-core/contracts/device-continuation';
 import { formatDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import {
 	deviceDeniedCopy,
@@ -271,7 +272,7 @@ function ReviewDeviceApproval(props: {
 						message="Your session ended."
 						tone="destructive"
 						actionLabel="Sign in"
-						actionHref="/sign-in"
+						actionHref={deviceContinuationSignInLocation(state.userCode)}
 					/>
 				);
 			default:

@@ -351,36 +351,86 @@ it('matches loopback owner claims on device login and refresh, then mints a CLI 
 	}
 });
 
-it('tells a signed-out visitor to reopen /device and enter the terminal code in Chromium', async () => {
-	const { harness } = await setupFleetCli(machineLogin);
-	try {
-		await runProofBrowserScenario(async (signal) => {
-			const browser = await launchProofBrowser({
-				evidence: await mkdtemp(join(tmpdir(), 'cli-device-sign-in-')),
-				origin: harness.issuer,
-				scenarioSignal: signal,
+it.each([false, true])(
+	'returns a signed-out visitor to /device after sign-in and approves the terminal code in Chromium (machine login %s)',
+	async (enabled) => {
+		const fixture = await setupFleetCli(enabled ? machineLogin : undefined);
+		const { harness } = fixture;
+		try {
+			harness.centralProvisioning.replyWith('provisioned');
+			harness.centralProvisioning.replyToPushesWith('acknowledge');
+			await fixture.setTime(initialTime + 930000);
+			const flow = await device(fixture);
+			await runProofBrowserScenario(async (signal) => {
+				const browser = await launchProofBrowser({
+					evidence: await mkdtemp(join(tmpdir(), 'cli-device-sign-in-')),
+					origin: harness.issuer,
+					scenarioSignal: signal,
+				});
+				try {
+					const { page } = browser;
+					page.setDefaultTimeout(8000);
+					// Only the outside services are controlled: the challenge widget and Google's own page.
+					const captcha = harness.turnstile.issueToken({
+						action: 'sign_in_social',
+						hostname: new URL(harness.issuer).hostname,
+						verdict: 'accepted',
+					});
+					await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', (route) =>
+						route.fulfill({
+							contentType: 'application/javascript',
+							body: `window.turnstile={render:(_,options)=>{if(options.action==='sign_in_social')options.callback(${JSON.stringify(captcha)});return 'fixture-widget';},reset:()=>{},execute:()=>{}};window.onSignInTurnstileReady();`,
+						}),
+					);
+					await page.route('https://accounts.google.com/**', (route) =>
+						route.fulfill({
+							status: 302,
+							headers: {
+								location: harness
+									.providerCallback('google', new URL(route.request().url()), ownerEmail, true)
+									.toString(),
+							},
+						}),
+					);
+
+					await page.goto(flow.code.verification_uri);
+					await page.getByRole('heading', { name: 'Approve a sign-in', exact: true }).waitFor();
+					await page
+						.getByText(
+							'Sign in to Switchboard, and you’ll return right here to enter the code from your terminal.',
+							{ exact: true },
+						)
+						.waitFor();
+					const signIn = page.getByRole('link', { name: 'Sign in', exact: true });
+					expect(await signIn.getAttribute('href')).toBe('/sign-in?returnTo=%2Fdevice');
+					await signIn.click();
+					await page.getByRole('button', { name: 'Continue with Google' }).click();
+
+					// Back on `/device` without retyping the address.
+					const input = page.locator('#device-code-entry');
+					await input.waitFor();
+					expect(page.url()).toBe(flow.code.verification_uri);
+					await input.fill(flow.code.user_code);
+					await page.getByRole('button', { name: 'Continue' }).click();
+					await page.locator('#cli-device-approve').click();
+					await page.locator('[data-device-page-state="confirm-again"] #step-up').waitFor();
+					if (await page.locator('#step-up-passkey').count())
+						await page.getByRole('button', { name: 'Use 6-digit code' }).click();
+					await page
+						.locator('#step-up-app input[name="code"]')
+						.fill(await harness.totpAuthenticator.currentCode(ownerEmail));
+					await page.getByText('CLI sign-in approved').waitFor();
+				} finally {
+					await browser.close();
+				}
 			});
-			try {
-				const { page } = browser;
-				await page.goto(harness.issuer + '/device');
-				await page.getByRole('heading', { name: 'Approve a sign-in', exact: true }).waitFor();
-				await page
-					.getByText(
-						'Sign in to Switchboard first and finish every step until you see Approvals. Then open this page again and type the code from your terminal.',
-						{ exact: true },
-					)
-					.waitFor();
-				expect(
-					await page.getByRole('link', { name: 'Sign in', exact: true }).getAttribute('href'),
-				).toBe('/sign-in');
-			} finally {
-				await browser.close();
-			}
-		});
-	} finally {
-		await harness.close();
-	}
-});
+			expect((await flow.read())?.status).toBe('approved');
+			await checkIssuedCredentials(fixture, flow);
+		} finally {
+			await harness.close();
+		}
+	},
+);
 
 it.each([false, true])(
 	'requires manual entry, switches organization and confirms a stale factor in Chromium (machine login %s)',

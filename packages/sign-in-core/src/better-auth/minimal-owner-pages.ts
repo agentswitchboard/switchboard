@@ -81,6 +81,7 @@ export function ownerAuthorizationContinuation(
 		].some((field) => params.has(field));
 		if (
 			params.has('device') ||
+			params.has('returnTo') ||
 			nested.length > 1 ||
 			(nested.length > 0 && hasOuterAuthorizationFields)
 		)

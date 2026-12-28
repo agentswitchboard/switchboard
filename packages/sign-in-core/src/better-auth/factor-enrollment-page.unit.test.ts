@@ -158,6 +158,38 @@ it('carries the validated pending authorization through setup, confirmation and 
 	expect(confirmed.headers.getSetCookie()).toEqual(['rotated-native-cookie=kept; HttpOnly']);
 });
 
+it('carries the bare /device return through setup, confirmation, refusal and rate-limit pages', async () => {
+	const respond = (path: string, response: Response): Promise<Response> =>
+		renderFactorFormResponse({
+			crypto: fixedBytesCrypto,
+			request: formRequest(path),
+			deviceReturnTo: '/device',
+			response,
+		});
+	const carried = '&quot;ownerReadyLocation&quot;:&quot;/owner-ready?returnTo=%2Fdevice&quot;';
+	const pages = await Promise.all([
+		respond(
+			'enable',
+			Response.json({ method: 'totp', totpURI: uri, backupCodes: ['saved-code-one'] }),
+		),
+		respond('generate-backup-codes', Response.json({ backupCodes: ['saved-code-one'] })),
+		respond('verify-totp', Response.json({}, { status: 401 })),
+		respond('verify-totp', Response.json({}, { status: 429 })),
+	]);
+	const pageHtml = await Promise.all(pages.map((page) => page.text()));
+	for (const html of pageHtml) expect(html).toContain(carried);
+
+	const redirects = await Promise.all(
+		['verify-totp', 'verify-backup-code', 'remove-app'].map((path) =>
+			respond(path, Response.json({ status: true })),
+		),
+	);
+	for (const redirect of redirects) {
+		expect(redirect.status).toBe(303);
+		expect(redirect.headers.get('location')).toBe('/owner-ready?returnTo=%2Fdevice');
+	}
+});
+
 /** Counts the host's random draws; each draw returns 0xcd bytes. */
 function countingCrypto(): { readonly crypto: SignInCrypto; readonly draws: () => number } {
 	let draws = 0;

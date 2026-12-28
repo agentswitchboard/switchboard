@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { OwnerAuthorizationProfile } from '#sign-in-core/better-auth/minimal-owner-pages';
+import type { DeviceReturnToPath } from '#sign-in-core/contracts/device-continuation';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import type { SignInCrypto, Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import { ownerReadyLocation, type FactorPageContent } from '#sign-in-core/pages/factor-page';
@@ -23,6 +24,7 @@ export async function renderFactorFormResponse(props: {
 	readonly resume?: string | null;
 	readonly resumeProfile?: OwnerAuthorizationProfile | undefined;
 	readonly deviceUserCode?: string | undefined;
+	readonly deviceReturnTo?: DeviceReturnToPath | undefined;
 	/** The validated D118 `approval=` continuation, kept like `deviceUserCode`. */
 	readonly approvalRequestId?: Uuid7 | undefined;
 }): Promise<Response> {
@@ -65,7 +67,12 @@ export async function renderFactorFormResponse(props: {
 	} else {
 		headers.set(
 			'location',
-			ownerReadyLocation(resume, props.deviceUserCode, props.approvalRequestId),
+			ownerReadyLocation(
+				resume,
+				props.deviceUserCode,
+				props.approvalRequestId,
+				props.deviceReturnTo,
+			),
 		);
 		return new Response(null, { status: 303, headers });
 	}
@@ -74,6 +81,7 @@ export async function renderFactorFormResponse(props: {
 		resume,
 		resumeProfile: props.resumeProfile,
 		deviceUserCode: props.deviceUserCode,
+		deviceReturnTo: props.deviceReturnTo,
 		approvalRequestId: props.approvalRequestId,
 		headers,
 		status: props.response.status,

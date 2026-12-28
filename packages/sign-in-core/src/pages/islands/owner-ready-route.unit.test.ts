@@ -112,6 +112,18 @@ it.each([
 	expect(linkHrefs()).toEqual(['/approvals']);
 });
 
+it.each([
+	{ name: 'a bare /device return', overrides: { deviceReturnTo: '/device' } },
+	{ name: 'a machine login code', overrides: { deviceUserCode: 'ABCDEFGH' } },
+])('never opens Approvals over $name', async ({ overrides }) => {
+	// Act
+	const replaced = await renderOwnerReady(ownerReadyState(overrides));
+
+	// Assert
+	expect(replaced).toEqual([]);
+	expect(document.querySelector('[data-owner-ready-redirect="/approvals"]')).toBeNull();
+});
+
 it('keeps a pending fleet setup on /owner-ready with its retry and no Approve Device link', async () => {
 	// Act
 	const replaced = await renderOwnerReady(
