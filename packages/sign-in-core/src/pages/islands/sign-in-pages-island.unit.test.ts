@@ -235,6 +235,7 @@ it.each([
 		expect(view?.textContent).toContain(description);
 		expect(view?.querySelector('a')?.textContent).toBe(label);
 		expect(view?.querySelector('a')?.getAttribute('href')).toBe(href);
+		expect(view?.querySelector('a')?.classList.contains('sb-phone-hitbox')).toBe(true);
 	},
 );
 

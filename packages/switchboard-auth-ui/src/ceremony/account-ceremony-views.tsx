@@ -176,7 +176,7 @@ export function DeviceSignInView(props: DeviceSignInViewProps): ReactElement {
 				<div className="mt-7 flex flex-col">
 					<a
 						href={props.signInLocation}
-						className={buttonVariants({ size: isPhone ? 'xl' : 'lg' })}
+						className={buttonVariants({ size: isPhone ? 'xl' : 'lg', phoneHitbox: true })}
 					>
 						{machineLogin ? 'Sign in to approve this machine' : 'Sign in'}
 					</a>
