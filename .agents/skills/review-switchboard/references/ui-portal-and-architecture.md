@@ -92,7 +92,7 @@ Required `check` CI gate runs `pnpm check` (all 12 gates in `scripts/run-check-g
   - **Trigger:** Editing the Cmd+K trigger, lazy Agent Surface host, command intents/destinations, approval grounding (`approvalSummaryList`, `visibleItems`), `clarifyChoices`, or `packages/composer-proxy` prompt/schema/grounding.
   - **Check:** First activation (both button tap and keyboard shortcut) focuses the input immediately; typing and Enter work before the lazy host settles; Escape restores focus. Approval answers use browser-local data with explicit loading/unavailable states (never invented `"0 pending"`); `/machines` stays a destination; `clarifyChoices` stay clickable; outbound payload obeys compose privacy above.
   - **Source:** [verify-auth agent surface](../../verify-auth/references/agent-surface.md), #151, #152, #156.
-  - **Insufficient:** `Control+k` alone without button-tap coverage; scripted SSE alone for prompt/schema/grounding accuracy (needs the #151 live intent eval set or a named gap).
+  - **Insufficient:** `Control+k` alone without button-tap coverage; scripted SSE alone for prompt/schema/grounding accuracy (needs the #151 live intent eval set).
   - **Retire:** When host suites cover both activation paths and the intent eval is a required gate.
 
 ## 5b. Approvals truthfulness and populated cold load
