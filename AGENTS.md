@@ -73,10 +73,10 @@ The [verify-auth recipe](.agents/skills/verify-auth/SKILL.md) describes local si
 
 Before judging any diff, every reviewer (Claude, OpenAI, Gemini or human) must load `AGENTS.md`, [REVIEW.md](REVIEW.md), [review-switchboard/SKILL.md](.agents/skills/review-switchboard/SKILL.md), and the matching references that `REVIEW.md` routes to, at the policy revision (the destination branch's commit before the change's own commits; see [Where the rules are read from](REVIEW.md#where-the-rules-are-read-from)).
 
-- Read [VERIFICATION.md](VERIFICATION.md) to match changed paths to mandatory verification checks and their recipes in [verify-auth](.agents/skills/verify-auth/SKILL.md).
-- Read [REVIEW.md](REVIEW.md) before opening a PR, preparing proof, or reviewing a diff. It defines the merge bar, blocking invariants, and changed-path routing to the checklists in [review-switchboard](.agents/skills/review-switchboard/SKILL.md). For PR review, follow REVIEW.md "Where the rules are read from".
-- Read [RELEASE.md](RELEASE.md) before any staging cutover, production Cloudflare deploy, cross-repo wire-parity audit, GitHub release tag, or Homebrew publication.
-- Read [AUTOMATIONS.md](AUTOMATIONS.md) when checking CI, investigating a PR or nightly failure, editing `.github/workflows/`, or deciding which evidence PR CI supplies and which behavior still needs local dual-host proof.
+- [VERIFICATION.md](VERIFICATION.md): mandatory verification checks by changed path and their recipes in [verify-auth](.agents/skills/verify-auth/SKILL.md); read by the Verifier before observing a change and the Builder before handing one over.
+- [REVIEW.md](REVIEW.md): merge bar, blocking invariants, and changed-path routing to [review-switchboard](.agents/skills/review-switchboard/SKILL.md); also read by the Builder before opening a pull request or preparing proof.
+- [RELEASE.md](RELEASE.md): staging cutover, production Cloudflare deploy, cross-repo wire-parity audit, GitHub release tag, and Homebrew publication steps; read by the Initiative Lead, or whoever releases, before staging, a deploy, or a release.
+- [AUTOMATIONS.md](AUTOMATIONS.md): PR, main-branch, and scheduled CI coverage, evidence, and failure diagnosis (`.github/workflows/`); read by whoever reads a red check, edits CI, or checks which behavior still needs local dual-host proof.
 - Keep `AGENTS.md`, `VERIFICATION.md`, `RELEASE.md`, and `AUTOMATIONS.md` brief. Follow [verify-auth](.agents/skills/verify-auth/SKILL.md) and [review-switchboard](.agents/skills/review-switchboard/SKILL.md) for verification and review procedures, and `sunstack-dev:debug-investigation` for root-cause investigation. Start failure diagnosis with the failing job logs.
 
 ## Hotfixes
