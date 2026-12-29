@@ -14,9 +14,34 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Select CI plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.select.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.7.0
+
+      - name: Select CI plan
+        id: select
+        env:
+          CI_EVENT_NAME: ${{ github.event_name }}
+          CI_DIFF_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_DIFF_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/select-ci-plan.ts
+
   validation:
     name: Validation
-    if: github.event_name != 'push'
+    needs: plan
+    if: github.event_name != 'push' && needs.plan.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,6 +69,8 @@ jobs:
 
   build-workspace:
     name: Build workspace
+    needs: plan
+    if: github.event_name == 'push' || needs.plan.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -107,9 +134,9 @@ jobs:
           key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
 
   e2e-host:
-    name: E2E (host ${{ matrix.shard }}/5)
-    if: github.event_name != 'push'
-    needs: build-workspace
+    name: E2E (host ${{ matrix.shard }}/4)
+    if: github.event_name != 'push' && needs.plan.outputs.docs_only != 'true'
+    needs: [plan, build-workspace]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -117,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -141,7 +168,9 @@ jobs:
       - name: Install Chromium for Playwright
         id: chromium
         background: true
-        run: pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium
+        env:
+          PLAYWRIGHT_CACHE_HIT: ${{ steps.restore-chromium.outputs.cache-hit }}
+        run: node scripts/ensure-playwright-chromium.ts
 
       - name: Download workspace build
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -169,85 +198,16 @@ jobs:
           AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'
         run: >-
           pnpm exec vitest run --config vitest.config.ts --project e2e-host
-          --shard=${{ matrix.shard }}/5
+          --shard=${{ matrix.shard }}/4
           --reporter=default --reporter=json
           --outputFile.json=${{ runner.temp }}/e2e-host-shard-${{ matrix.shard }}.json
 
-      - name: Upload shard timing report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-host-timings-${{ matrix.shard }}
-          path: ${{ runner.temp }}/e2e-host-shard-${{ matrix.shard }}.json
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Upload browser failure summaries
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sign-in-browser-failures-${{ matrix.shard }}
-          path: ${{ runner.temp }}/switchboard-browser-failures/*.txt
-          if-no-files-found: ignore
-
-  e2e-host-node-parity:
-    name: E2E (node parity)
-    if: github.event_name != 'push'
-    needs: build-workspace
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Restore Chromium
-        id: restore-chromium
-        background: true
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .cache/ms-playwright
-          key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
-
-      - name: Set up Node workspace
-        uses: ./.github/actions/setup-agent-vm
-        with:
-          build: 'false'
-
-      - wait: restore-chromium
-
-      - name: Install Chromium for Playwright
-        id: chromium
-        background: true
-        run: pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium
-
-      - name: Download workspace build
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: ${{ needs.build-workspace.outputs.artifact-name }}
-          path: ${{ runner.temp }}
-
-      - name: Verify and extract workspace build
-        env:
-          BUILD_SHA512: ${{ needs.build-workspace.outputs.build_sha512 }}
-        run: |
-          set -euo pipefail
-          trap 'rm -f "${RUNNER_TEMP}/workspace-build.tar.zst"' EXIT
-          printf '%s  %s\n' "$BUILD_SHA512" "${RUNNER_TEMP}/workspace-build.tar.zst" | sha512sum --check -
-          tar --zstd -xf "${RUNNER_TEMP}/workspace-build.tar.zst"
-          test -x packages/sign-in-host-node/dist/cli/sign-in-host-node.js
-
-      - wait: chromium
-
-      - name: Record browser version
-        run: pnpm --filter ./packages/sign-in-test-support exec playwright --version
-
       - name: Browser component tests
+        if: matrix.shard == 3
         run: pnpm test:browser
 
       - name: Run focused Node/SQLite parity E2E
+        if: matrix.shard == 4
         env:
           AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'
           SIGN_IN_TEST_HOST: 'node'
@@ -262,8 +222,17 @@ jobs:
           --reporter=default --reporter=json
           --outputFile.json=${{ runner.temp }}/e2e-host-node-parity.json
 
-      - name: Upload node parity timing report
+      - name: Upload shard timing report
         if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-host-timings-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-host-shard-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload node parity timing report
+        if: always() && matrix.shard == 4
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-host-node-parity-timings
@@ -275,7 +244,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sign-in-browser-failures-node-parity
+          name: sign-in-browser-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/switchboard-browser-failures/*.txt
           if-no-files-found: ignore
 
@@ -310,7 +279,9 @@ jobs:
       - name: Install Chromium for Playwright
         id: chromium
         background: true
-        run: pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium
+        env:
+          PLAYWRIGHT_CACHE_HIT: ${{ steps.restore-chromium.outputs.cache-hit }}
+        run: node scripts/ensure-playwright-chromium.ts
 
       - name: Download workspace build
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -353,38 +324,44 @@ jobs:
     name: check
     if: always()
     needs:
+      - plan
       - validation
       - build-workspace
       - e2e-host
-      - e2e-host-node-parity
       - e2e-main-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require CI lanes to pass
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          DOCS_ONLY: ${{ needs.plan.outputs.docs_only }}
           VALIDATION_RESULT: ${{ needs.validation.result }}
           BUILD_WORKSPACE_RESULT: ${{ needs.build-workspace.result }}
           E2E_HOST_RESULT: ${{ needs.e2e-host.result }}
-          E2E_HOST_NODE_PARITY_RESULT: ${{ needs.e2e-host-node-parity.result }}
           E2E_MAIN_SMOKE_RESULT: ${{ needs.e2e-main-smoke.result }}
         run: |
           set -euo pipefail
+          echo "plan=$PLAN_RESULT docs_only=$DOCS_ONLY"
+          if [[ "$PLAN_RESULT" != success ]]; then exit 1; fi
+          case "$GITHUB_EVENT_NAME:$DOCS_ONLY" in
+            push:false) allowed_skips='validation e2e-host' ;;
+            pull_request:true) allowed_skips='validation build-workspace e2e-host e2e-main-smoke' ;;
+            pull_request:false) allowed_skips='e2e-main-smoke' ;;
+            *) echo "Invalid CI plan" >&2; exit 1 ;;
+          esac
           results=(
             "validation=${VALIDATION_RESULT}"
             "build-workspace=${BUILD_WORKSPACE_RESULT}"
             "e2e-host=${E2E_HOST_RESULT}"
-            "e2e-host-node-parity=${E2E_HOST_NODE_PARITY_RESULT}"
             "e2e-main-smoke=${E2E_MAIN_SMOKE_RESULT}"
           )
           printf '%s\n' "${results[@]}"
           for result in "${results[@]}"; do
             case "$result" in
               *=success) continue ;;
-              validation=skipped|e2e-host=skipped|e2e-host-node-parity=skipped)
-                if [[ "$GITHUB_EVENT_NAME" == push ]]; then continue; fi ;;
-              e2e-main-smoke=skipped)
-                if [[ "$GITHUB_EVENT_NAME" != push ]]; then continue; fi ;;
+              *=skipped)
+                if [[ " $allowed_skips " == *" ${result%=*} "* ]]; then continue; fi ;;
             esac
             echo "CI lane did not pass: ${result}" >&2
             exit 1
