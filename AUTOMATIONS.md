@@ -19,22 +19,28 @@ Only the Lead may approve a quarantine. The registry records approvals and does 
 Each entry must include a tracking ticket (`issueUrl`), a `reason` for quarantine and
 the suspected root `cause` (10–300 characters after trimming). If the cause is unknown,
 write `cause unknown, being looked at`.
+PR reviewers verify the `approvedByLead` attribution and reject attempts to re-add
+expired entries. The validator checks the current file only. It does not verify signatures.
 
-Only presentation tests whose `testName` starts with `packages/switchboard-ui/`,
-`packages/switchboard-ui-demo/` or `packages/switchboard-genui/` are eligible.
-All other packages, including future packages, are protected by default. The
+Only presentation tests whose `testName` starts with `packages/switchboard-ui/src/tokens/`
+or `packages/switchboard-ui/src/topology/` are eligible. All other paths are protected
+by default, including future packages, all of `switchboard-genui` and `switchboard-ui-demo`,
+and the send, safety and dialog modules in `switchboard-ui`. The
 [validator](scripts/validate-flake-quarantine.ts) rejects bare names, traversal
 (`..`), backslashes and a second `packages/` path anywhere in the name.
 
-Even in these UI packages, core safety and invariant tests cannot be quarantined.
-The validator matches whole segments without regard to case, including inflected
-forms such as `cancelled`, `interrupted`, `approved`, `authenticated` and `migrating`.
+Even under these two paths, core safety and invariant tests cannot be quarantined.
+The validator splits camelCase and PascalCase identifiers before matching whole
+segments without regard to case. It catches `stop` in `stopWorkingTurn`, `crypto`
+in `webCryptoHelper` and inflected forms such as `interrupted` and `authenticated`.
 Protected terms cover message delivery and loss, stop and interrupt, approvals,
 store upgrades and migrations, sign-in, authentication, security and custody.
 
-[CODEOWNERS](.github/CODEOWNERS) covers workflows, actions, CI scripts, the registry,
-CODEOWNERS itself and governance documents. Owner review enforcement starts once
-the bot PR identity is active.
+[CODEOWNERS](.github/CODEOWNERS) covers workflows, composite actions, the listed CI
+scripts, the registry, CODEOWNERS itself, `AUTOMATIONS.md`, `RELEASE.md` and `REVIEW.md`.
+It excludes `AGENTS.md`, `VERIFICATION.md` and `.agents/skills/**`. Automated enforcement
+requires both a separate bot PR identity and enabling `require_code_owner_review`
+on ruleset `28646107`.
 
 A full PR or merge group can use five runners at once for Validation and the four shards.
 The docs-only path covers eligible top-level Markdown and documentation or images

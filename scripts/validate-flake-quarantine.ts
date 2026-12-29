@@ -5,14 +5,13 @@ import { z } from 'zod';
 
 export const MAX_QUARANTINE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
-const allowedQuarantinePackagePrefixes = [
-	'packages/switchboard-ui/',
-	'packages/switchboard-ui-demo/',
-	'packages/switchboard-genui/',
+const allowedQuarantinePathPrefixes = [
+	'packages/switchboard-ui/src/tokens/',
+	'packages/switchboard-ui/src/topology/',
 ] as const;
 
 function hasAllowedQuarantinePath(testName: string): boolean {
-	const prefix = allowedQuarantinePackagePrefixes.find((path: string): boolean =>
+	const prefix = allowedQuarantinePathPrefixes.find((path: string): boolean =>
 		testName.startsWith(path),
 	);
 	if (!prefix || testName.includes('..') || testName.includes('\\')) return false;
@@ -74,8 +73,10 @@ const protectedTestTerms = [
 	'authentication',
 	'authenticated',
 	'authenticate',
+	'authenticates',
 	'authenticating',
 	'authorize',
+	'authorizes',
 	'authorized',
 	'authorizing',
 	'authorization',
@@ -89,6 +90,9 @@ const protectedTestTerms = [
 	'secret',
 	'secrets',
 	'custody',
+	'crypto',
+	'cryptographic',
+	'webcrypto',
 	'mldsa',
 	'ml-dsa',
 	'mlkem',
@@ -102,6 +106,9 @@ const protectedTestTerms = [
 	'pinning',
 	'refusal',
 	'refusals',
+	'reject',
+	'rejects',
+	'rejected',
 	'security',
 	'permission',
 	'permissions',
@@ -112,6 +119,7 @@ const protectedTestTerms = [
 	'migration',
 	'migrations',
 	'migrate',
+	'migrates',
 	'migrated',
 	'migrating',
 	'upgrade',
@@ -127,6 +135,7 @@ const protectedTestTerms = [
 	'corruption',
 	'recovery',
 	'recover',
+	'recovers',
 	'recovered',
 	'recovering',
 	'reopen',
@@ -141,6 +150,17 @@ const protectedTestTerms = [
 ];
 
 function isProtectedTest(testName: string): boolean {
+	const splitCamel = testName
+		.replace(/([a-z0-9])([A-Z])/gu, '$1-$2')
+		.replace(/([A-Z]+)([A-Z][a-z])/gu, '$1-$2');
+	// Keep the original spelling for mixed-case terms such as WebAuthn, DPoP and mTLS.
+	return (
+		containsProtectedTerm(splitCamel) ||
+		(splitCamel !== testName && containsProtectedTerm(testName))
+	);
+}
+
+function containsProtectedTerm(testName: string): boolean {
 	// Pad both ends so only complete segments match (e.g. "pin" never matches "spinning").
 	const segments = testName.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
 	const paddedName = `-${segments}-`;
@@ -204,14 +224,14 @@ export function validateFlakeQuarantine(raw: unknown, nowMs: number): FlakeQuara
 		const addedAtMs = Date.parse(entry.addedAt);
 		const expiresAtMs = Date.parse(entry.expiresAt);
 		if (nowMs < addedAtMs) throw new Error(`${entry.id}: addedAt is in the future`);
-		if (expiresAtMs <= addedAtMs) throw new Error(entry.id + ': expiresAt must follow addedAt');
+		if (expiresAtMs <= addedAtMs) throw new Error(`${entry.id}: expiresAt must follow addedAt`);
 		if (expiresAtMs - addedAtMs > MAX_QUARANTINE_TTL_MS)
-			throw new Error(entry.id + ': quarantine exceeds 14 days');
-		if (nowMs > expiresAtMs) throw new Error(entry.id + ': quarantine expired');
-		if (ids.has(entry.id)) throw new Error('Duplicate quarantine id: ' + entry.id);
+			throw new Error(`${entry.id}: quarantine exceeds 14 days`);
+		if (nowMs > expiresAtMs) throw new Error(`${entry.id}: quarantine expired`);
+		if (ids.has(entry.id)) throw new Error(`Duplicate quarantine id: ${entry.id}`);
 		ids.add(entry.id);
-		const testKey = entry.suite + ':' + entry.testName;
-		if (tests.has(testKey)) throw new Error('Duplicate quarantined test: ' + testKey);
+		const testKey = `${entry.suite}:${entry.testName}`;
+		if (tests.has(testKey)) throw new Error(`Duplicate quarantined test: ${testKey}`);
 		tests.add(testKey);
 	}
 	return quarantine;

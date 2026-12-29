@@ -43,9 +43,8 @@ describe('flake quarantine', (): void => {
 
 	it.each([
 		'packages/switchboard-ui/src/tokens/layout-grid.unit.test.ts > wraps narrow columns cleanly',
-		'packages/switchboard-ui/src/layout/spinner.unit.test.ts > spinning icons in the unstoppable animation',
-		'packages/switchboard-ui-demo/src/gallery.unit.test.ts > renders narrow cards',
-		'packages/switchboard-genui/src/grid.unit.test.ts > wraps columns',
+		'packages/switchboard-ui/src/tokens/semantic-tones.unit.test.ts > layoutGrid wraps cleanly',
+		'packages/switchboard-ui/src/topology/layout-grid.unit.test.ts > spinningIcons in unstoppable animation',
 	])('allows non-safety layout tests such as %s', (testName: string): void => {
 		const layout = { ...entry, testName, cause: '  Font metrics change during layout  ' };
 		expect(validateFlakeQuarantine({ version: 1, entries: [layout] }, nowMs).entries).toEqual([
@@ -54,6 +53,15 @@ describe('flake quarantine', (): void => {
 	});
 
 	it.each([
+		'packages/switchboard-ui/src/markdown/compose-draft-store.unit.test.ts > compose draft send lifecycle > reuses the pending operation ID when the same body is retried after a lost reply',
+		'packages/switchboard-ui/src/markdown/compose-draft-store.unit.test.ts > keeps newer text when a late confirmation arrives for an operation the edit replaced',
+		'packages/switchboard-ui/src/ui/armed-action-button.unit.test.ts > ArmedActionButton two-stage arming > arms for 180 ms, ignores presses while arming, then confirms on the second press',
+		'packages/switchboard-ui/src/ui/confirmed-destructive-button.unit.test.ts > confirms exactly once when the dialog action is pressed twice before the dialog closes',
+		'packages/switchboard-genui/src/index.unit.test.ts > stopWorkingTurn halts active turn',
+		'packages/switchboard-ui-demo/src/approvals-inbox-view.unit.test.ts > renders',
+		'packages/switchboard-ui/src/layout/spinner.unit.test.ts > spinning icons in the unstoppable animation',
+		'packages/switchboard-ui-demo/src/gallery.unit.test.ts > renders narrow cards',
+		'packages/switchboard-genui/src/grid.unit.test.ts > wraps columns',
 		'packages/sign-in-core/src/render.unit.test.ts',
 		'packages/oauth-broker/src/render.unit.test.ts',
 		'packages/tool-vault-core/src/render.unit.test.ts',
@@ -77,10 +85,11 @@ describe('flake quarantine', (): void => {
 		'packages/switchboard-ui-extra/src/render.unit.test.ts',
 		'reports completion',
 		'packages/switchboard-ui/../sign-in-core/src/a.unit.test.ts',
-		'packages/switchboard-ui/src/../grid.unit.test.ts',
-		'packages/switchboard-ui/src\\grid.unit.test.ts',
-		'packages/switchboard-ui/src/packages/composer-proxy/src/grid.unit.test.ts',
-		'packages/switchboard-genui/src/grid.unit.test.ts > packages/switchboard-ui/src/grid.unit.test.ts',
+		'packages/switchboard-ui/src/tokens/',
+		'packages/switchboard-ui/src/topology/../grid.unit.test.ts',
+		'packages/switchboard-ui/src/tokens/src\\grid.unit.test.ts',
+		'packages/switchboard-ui/src/tokens/packages/composer-proxy/src/grid.unit.test.ts',
+		'packages/switchboard-ui/src/topology/grid.unit.test.ts > packages/switchboard-ui/src/grid.unit.test.ts',
 	])('requires a single allowed UI package path for %s', (testName: string): void => {
 		expect((): unknown =>
 			validateFlakeQuarantine({ version: 1, entries: [{ ...entry, testName }] }, nowMs),
@@ -88,6 +97,30 @@ describe('flake quarantine', (): void => {
 	});
 
 	it.each([
+		'packages/switchboard-ui/src/tokens/stopWorkingTurn.unit.test.ts > halts',
+		'packages/switchboard-ui/src/tokens/webCryptoHelper.unit.test.ts > validates',
+		'packages/switchboard-ui/src/topology/XMLHttpAuth.unit.test.ts > validates',
+		'packages/switchboard-ui/src/tokens/HTTPStop.unit.test.ts > halts',
+	])('protects identifier segments in %s', (testName: string): void => {
+		expect((): unknown =>
+			validateFlakeQuarantine({ version: 1, entries: [{ ...entry, testName }] }, nowMs),
+		).toThrow('cannot quarantine core safety or invariant tests');
+	});
+
+	it.each([
+		'crypto',
+		'cryptographic',
+		'webcrypto',
+		'reject',
+		'rejects',
+		'rejected',
+		'authenticates',
+		'authorizes',
+		'migrates',
+		'recovers',
+		'WebAuthn',
+		'DPoP',
+		'mTLS',
 		'queue::lost_message',
 		'lost messages',
 		'message.loss',
@@ -202,8 +235,8 @@ describe('flake quarantine', (): void => {
 		'pinning',
 		'Message_Deliveries',
 		'run::INTERRUPTED',
-	])('forbids quarantine of %s inside an allowed UI package', (term: string): void => {
-		const testName = `packages/switchboard-ui/src/grid.unit.test.ts > ${term}`;
+	])('forbids quarantine of %s inside an allowed UI subpath', (term: string): void => {
+		const testName = `packages/switchboard-ui/src/tokens/grid.unit.test.ts > ${term}`;
 		expect((): unknown =>
 			validateFlakeQuarantine({ version: 1, entries: [{ ...entry, testName }] }, nowMs),
 		).toThrow('cannot quarantine core safety or invariant tests');
@@ -271,7 +304,7 @@ describe('flake quarantine', (): void => {
 		{ expiresAt: '2026-02-02T00:00:00+00:00' },
 		{ addedAt: '2026-02-01T00:00:00.1Z' },
 		{ issueUrl: 'https://github.com/other/switchboard/issues/123' },
-		{ issueUrl: entry.issueUrl + '?extra' },
+		{ issueUrl: `${entry.issueUrl}?extra` },
 		{ id: 'bad id' },
 		{ suite: 'other' },
 		{ testName: '  ' },
