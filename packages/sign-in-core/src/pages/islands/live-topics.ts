@@ -16,7 +16,7 @@ export function createLiveTopics(input: {
 	readonly isActive: () => boolean;
 	readonly isVisible: () => boolean;
 }): {
-	readonly markChanged: (topics: readonly LiveTopic[], reconnected?: boolean) => void;
+	readonly markChanged: (topics: readonly LiveTopic[]) => void;
 	readonly onVisible: () => void;
 	readonly close: () => void;
 } {
@@ -30,10 +30,10 @@ export function createLiveTopics(input: {
 			key[2] === scope.organizationId &&
 			callsOfTopic[topic].some((call) => call === key[3]);
 	}
-	async function refresh(topic: LiveTopic, reconnected: boolean): Promise<void> {
+	async function refresh(topic: LiveTopic): Promise<void> {
 		const predicate = matches(topic);
 		running.add(topic);
-		let joining = !reconnected;
+		let joining = true;
 		try {
 			do {
 				pending.delete(topic);
@@ -50,14 +50,14 @@ export function createLiveTopics(input: {
 			running.delete(topic);
 		}
 	}
-	function markChanged(topics: readonly LiveTopic[], reconnected = false): void {
+	function markChanged(topics: readonly LiveTopic[]): void {
 		if (!isActive()) return;
 		for (const topic of new Set(topics)) {
 			if (!isVisible()) {
 				pending.add(topic);
 				void queryClient.invalidateQueries({ predicate: matches(topic), refetchType: 'none' });
 			} else if (running.has(topic)) pending.add(topic);
-			else void refresh(topic, reconnected);
+			else void refresh(topic);
 		}
 	}
 	return {

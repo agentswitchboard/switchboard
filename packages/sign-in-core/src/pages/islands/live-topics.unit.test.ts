@@ -1,6 +1,6 @@
 import * as hegel from '@hegeldev/hegel';
 import * as generators from '@hegeldev/hegel/generators';
-import { QueryObserver } from '@tanstack/react-query';
+import { InfiniteQueryObserver, QueryObserver } from '@tanstack/react-query';
 import { it, expect } from 'vitest';
 
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
@@ -71,7 +71,7 @@ function scenario(now?: () => number): {
 				controller.markChanged(['approvals']);
 				break;
 			case 'reconnect':
-				controller.markChanged(['approvals', 'machines'], true);
+				controller.markChanged(['approvals', 'machines']);
 				break;
 			case 'success':
 				reads.at(-1)?.resolve(reads.length);
@@ -244,3 +244,43 @@ it('matches the version visible at each read across 1000 generated histories', a
 		]),
 	);
 }, 30000);
+
+it('rereads page one once when a reconnect spans a multi-page refresh', async () => {
+	const queryClient = createSignedInQueryClient();
+	const topics = createLiveTopics({
+		queryClient,
+		scope,
+		isActive: () => true,
+		isVisible: () => true,
+	});
+	const second = Promise.withResolvers<string>();
+	const calls: number[] = [];
+	const observer = new InfiniteQueryObserver(queryClient, {
+		queryKey,
+		initialPageParam: 1,
+		initialData: { pages: ['first', 'second'], pageParams: [1, 2] },
+		staleTime: Infinity,
+		getNextPageParam: (_, pages) => (pages.length === 1 ? 2 : undefined),
+		queryFn: async ({ pageParam }) => {
+			calls.push(pageParam);
+			if (calls.length === 2) return second.promise;
+			return calls.length === 1 ? 'before' : 'after';
+		},
+	});
+	const stop = observer.subscribe(() => {});
+	try {
+		const refresh = observer.refetch();
+		await drain();
+		expect(calls).toEqual([1, 2]);
+		topics.markChanged(['approvals']);
+		second.resolve('after');
+		await refresh;
+		await drain();
+		expect(calls).toEqual([1, 2, 1, 2]);
+		expect(observer.getCurrentResult().data?.pages).toEqual(['after', 'after']);
+	} finally {
+		stop();
+		topics.close();
+		queryClient.clear();
+	}
+});

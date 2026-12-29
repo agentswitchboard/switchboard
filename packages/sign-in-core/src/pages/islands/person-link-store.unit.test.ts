@@ -768,7 +768,10 @@ interface KeeperSocket {
 	receive(text: string): void;
 	dispatchEvent(event: Event): boolean;
 }
-function keeperHarness(randomSample: number = 0.5): {
+function keeperHarness(
+	randomSample: number = 0.5,
+	beforeMint?: () => Promise<Response | undefined>,
+): {
 	readonly store: ReturnType<typeof createPersonLinkStore>;
 	readonly stop: () => void;
 	readonly sockets: readonly KeeperSocket[];
@@ -810,11 +813,13 @@ function keeperHarness(randomSample: number = 0.5): {
 				},
 			},
 			nextId: () => firstOperationId,
-			openPersonLink: () =>
+			openPersonLink: (_, canDial) =>
 				openBrowserPersonLink({
 					organizationId,
 					ports: {
+						isVisible: canDial ?? (() => visible),
 						fetch: async () =>
+							(await beforeMint?.()) ??
 							Response.json({
 								token: 'local',
 								url: 'ws://127.0.0.1:9/v1/organizations/' + organizationId + '/ws/web',
@@ -1145,10 +1150,11 @@ it('only catches up active stale or failed reads in this session and organizatio
 				}),
 		),
 	];
+	store.preconnect();
+	const socket = await acknowledge(0);
 	const stops = observers.map((o) => o.subscribe(() => {}));
 	try {
-		store.preconnect();
-		const socket = await acknowledge(0);
+		await tick();
 		expect(store.queryClient.getQueryState(failedKey)?.status).toBe('error');
 		setVisible(false);
 		await tick(16000);
@@ -1208,6 +1214,169 @@ it('invalidates a five-second-old inactive list on resubscription and reads it o
 		expect(observer.getCurrentResult().data).toBe('fresh');
 		unmount();
 	} finally {
+		store.close();
+	}
+});
+
+function answerKeeperCall(socket: KeeperSocket, call: string, body: object): void {
+	socket.receive(
+		JSON.stringify({
+			kind: 'centralCallReply',
+			correlationId: firstOperationId,
+			result: { kind: 'answered', reply: { call, envelope: { target: organizationId, body } } },
+		}),
+	);
+}
+
+it.each(['failed mint', 'hidden during mint', 'hidden on entry'])(
+	'recovers the first active list after %s',
+	async (scenario) => {
+		const first = Promise.withResolvers<Response | undefined>();
+		const mint = vi
+			.fn(async (): Promise<Response | undefined> => undefined)
+			.mockReturnValueOnce(first.promise);
+		if (scenario === 'hidden on entry')
+			mint.mockResolvedValueOnce(new Response(null, { status: 503 }));
+		const { store, tick, acknowledge, setVisible } = keeperHarness(0.5, mint);
+		if (scenario === 'hidden on entry') setVisible(false);
+		const observer = new QueryObserver(store.queryClient, personApprovalsListQuery(store, 'all'));
+		const stop = observer.subscribe(() => {});
+		try {
+			await tick();
+			if (scenario === 'hidden on entry') {
+				expect(mint).not.toHaveBeenCalled();
+				setVisible(true);
+				await tick();
+			}
+			expect(mint).toHaveBeenCalledTimes(1);
+			if (scenario === 'hidden during mint') setVisible(false);
+			first.resolve(
+				scenario === 'hidden during mint' ? undefined : new Response(null, { status: 503 }),
+			);
+			await tick();
+			expect(observer.getCurrentResult().status).toBe('error');
+			if (scenario === 'hidden on entry') {
+				const refresh = observer.refetch();
+				await tick();
+				expect(mint).toHaveBeenCalledTimes(2);
+				expect((await refresh).isError).toBe(true);
+			}
+			if (scenario === 'hidden during mint') setVisible(true);
+			else await tick(scenario === 'hidden on entry' ? 3000 : 1000);
+			const socket = await acknowledge(0);
+			await vi.dynamicImportSettled();
+			expect(store.getSnapshot().connectionGeneration).toBe(1);
+			expect(socket.sent).toHaveLength(2);
+			answerKeeperCall(socket, 'listPersonApprovals', { kind: 'page', items: [], next: null });
+			await tick();
+			expect(observer.getCurrentResult().isSuccess).toBe(true);
+			expect(socket.sent).toHaveLength(2);
+		} finally {
+			stop();
+			store.close();
+		}
+	},
+);
+
+it.each(['subscribed', 'minting', 'awaiting acknowledgement', 'hidden with a waiting read'])(
+	'retries a confirmed write on a fresh token when the keeper is %s during confirmation',
+	async (phase) => {
+		const minting = Promise.withResolvers<Response | undefined>();
+		const mint = vi
+			.fn(async (): Promise<Response | undefined> => undefined)
+			.mockResolvedValueOnce(undefined);
+		if (phase === 'minting') mint.mockReturnValueOnce(minting.promise);
+		const { store, tick, sockets, acknowledge, setVisible } = keeperHarness(0.5, mint);
+		const confirmation = Promise.withResolvers<boolean>();
+		const confirm = vi.fn(() => confirmation.promise);
+		try {
+			const result = store.call(create, confirm);
+			const original = await acknowledge(0);
+			await vi.dynamicImportSettled();
+			answerKeeperCall(original, create.call, secondFactorRequired);
+			await tick();
+			expect(confirm).toHaveBeenCalledTimes(1);
+			original.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+			await tick(1000);
+			if (phase === 'subscribed' || phase === 'hidden with a waiting read') await acknowledge(1);
+			if (phase === 'hidden with a waiting read') {
+				setVisible(false);
+				void store.sendOnce(audit);
+				await tick();
+			}
+			expect(mint).toHaveBeenCalledTimes(2);
+			confirmation.resolve(true);
+			await tick();
+			minting.resolve(undefined);
+			await tick();
+			expect(mint).toHaveBeenCalledTimes(3);
+			expect(sockets[1]?.readyState).toBe(3);
+			expect(sockets[1]?.sent.length).toBeLessThanOrEqual(1);
+			const fresh = await acknowledge(2);
+			await vi.dynamicImportSettled();
+			expect(JSON.parse(fresh.sent[1] ?? '')).toMatchObject({
+				request: { call: create.call, envelope: { body: create.body } },
+			});
+			answerKeeperCall(fresh, create.call, {
+				result: 'created',
+				workspace: workspace(firstOperationId, 'Lab'),
+			});
+			expect(await result).toMatchObject({ kind: 'answered', answer: { result: 'created' } });
+			expect(fresh.sent).toHaveLength(2);
+		} finally {
+			store.close();
+		}
+	},
+);
+
+it('finishes a write joining a reconnect even if the tab hides during mint', async () => {
+	const minting = Promise.withResolvers<Response | undefined>();
+	const { store, tick, acknowledge, setVisible } = keeperHarness(
+		0.5,
+		vi.fn(() => minting.promise).mockResolvedValueOnce(undefined),
+	);
+	try {
+		store.preconnect();
+		const original = await acknowledge(0);
+		original.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+		await tick(1000);
+		const write = store.sendOnce(create);
+		setVisible(false);
+		await tick();
+		minting.resolve(undefined);
+		const socket = await acknowledge(1);
+		await vi.dynamicImportSettled();
+		expect(socket.sent).toHaveLength(2);
+		answerKeeperCall(socket, create.call, {
+			result: 'created',
+			workspace: workspace(firstOperationId, 'Lab'),
+		});
+		expect(await write).toMatchObject({ kind: 'answered', answer: { result: 'created' } });
+	} finally {
+		store.close();
+	}
+});
+
+it('recovers an active Central error outside the live topics on a first opening', async () => {
+	const { store, tick, acknowledge } = keeperHarness();
+	const key = centralQueryKey(
+		store.getSnapshot().sessionGeneration,
+		organizationId,
+		audit.call,
+		audit.body,
+	);
+	const read = vi.fn(async () => 'recovered').mockRejectedValueOnce(new Error('Unavailable'));
+	const observer = new QueryObserver(store.queryClient, { queryKey: key, queryFn: read });
+	const stop = observer.subscribe(() => {});
+	try {
+		await tick();
+		expect(observer.getCurrentResult().isError).toBe(true);
+		store.preconnect();
+		await acknowledge(0);
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(observer.getCurrentResult().data).toBe('recovered');
+	} finally {
+		stop();
 		store.close();
 	}
 });

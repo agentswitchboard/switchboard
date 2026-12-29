@@ -265,6 +265,8 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		queryClient,
 	);
 	const waiting = useQuery(listOptions('waiting'), queryClient);
+	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
+	if (waiting.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
 	// `⌘K` can load the history to search it while the queue stays on Waiting.
 	const [historyRequested, setHistoryRequested] = useState(false);
 	const historyEnabled = activeStatusFilter !== 'waiting' || historyRequested;
@@ -275,7 +277,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		ReadonlyMap<string, PersonApprovalSettlement & { readonly savedView?: WireApprovalRequestView }>
 	>(new Map());
 	const central = useMemo((): CentralApprovalsState => {
-		if (waiting.isError) {
+		if (waiting.isError && (!waiting.data || explicitRefreshFailed)) {
 			const failure = waiting.error;
 			return {
 				kind:
@@ -301,7 +303,15 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 			hasMoreHistory: historyPage?.hasMore ?? true,
 			historyFailed: history.isError,
 		};
-	}, [waiting.isError, waiting.error, waiting.data, history.data, history.isError, settlements]);
+	}, [
+		explicitRefreshFailed,
+		waiting.isError,
+		waiting.error,
+		waiting.data,
+		history.data,
+		history.isError,
+		settlements,
+	]);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [busyRequestIds, setBusyRequestIds] = useState<ReadonlySet<string>>(new Set());
 	const linkRef = useRef<OrganizationAdminLink | null>(null);
@@ -319,6 +329,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		setLoadedFor({ organizationId, personLink });
 		setStatusFilter(focusedApprovalId ? 'all' : 'waiting');
 		setHistoryRequested(false);
+		setExplicitRefreshFailed(false);
 		setNotice(null);
 		setBusyRequestIds(new Set());
 		setSettlements(new Map());
@@ -732,7 +743,11 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 				refetchType: 'none',
 			});
 		setFocusRefreshToken((current) => current + 1);
-		void waiting.refetch();
+		setExplicitRefreshFailed(false);
+		void waiting.refetch().then((result) => {
+			if (connection.isActive() && linkRef.current === link && result.isError)
+				setExplicitRefreshFailed(true);
+		});
 		reloadSessions();
 		portal.reload();
 		if (workspaces.data) void workspaces.refetch();

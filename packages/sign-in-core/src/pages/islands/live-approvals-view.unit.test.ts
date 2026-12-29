@@ -687,9 +687,10 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 		expect(card(allowDeclineId)).not.toBeNull();
 	});
 	expect(statusWords()).toBe('');
-	expect(listings).toBe(2);
-	await chooseFilter('Status', 'All');
+	// The reconnect joins Refresh, then reads Waiting once more to cover the gap.
 	expect(listings).toBe(3);
+	await chooseFilter('Status', 'All');
+	expect(listings).toBe(4);
 	expect(shownStatus()).toBe('All 1');
 	// With no machine login waiting, `/approvals` shows no machine-login card at all.
 	expect(document.querySelector('[data-sb-approval-kind="machineLogin"]')).toBeNull();
@@ -1119,3 +1120,87 @@ it('renders a warm Waiting row on the first commit and requests history only on 
 		container.remove();
 	}
 });
+
+it.each(['Refresh', 'permission loss'])(
+	'keeps both cached approval lists through background failure until %s',
+	async (next) => {
+		let fault = false,
+			denied = false;
+		const central = standInCentral({
+			views: [waitingAllowDecline],
+			list: () =>
+				denied
+					? { kind: 'refuse', reason: { kind: 'notPermitted' } }
+					: fault
+						? { kind: 'refuse', reason: { kind: 'centralFault' } }
+						: undefined,
+			sessionApproval: () =>
+				denied
+					? { kind: 'answer', body: { result: 'refused', reason: { kind: 'notMember' } } }
+					: fault
+						? { kind: 'refuse', reason: { kind: 'centralFault' } }
+						: {
+								kind: 'answer',
+								body: { result: 'page', approvals: [admissionApproval], next: null },
+							},
+		});
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		const container = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(container);
+		const background = async (): Promise<void> =>
+			React.act(async () => {
+				await store.queryClient.invalidateQueries(
+					{
+						predicate: ({ queryKey }) =>
+							queryKey[3] === 'listPersonApprovals' || queryKey[3] === 'personSessionApproval',
+					},
+					{ cancelRefetch: false },
+				);
+			});
+		try {
+			await React.act(async () =>
+				root.render(
+					React.createElement(
+						PersonLinkStoreProvider,
+						{ value: store },
+						React.createElement(LiveApprovalsView, {
+							organizationId,
+							organizationName: 'Research',
+							personLink: central.ports,
+							pendingLogins: [],
+							now: () => Date.parse('2026-11-23T12:00:30Z'),
+						}),
+					),
+				),
+			);
+			await React.act(async () => {
+				await vi.dynamicImportSettled();
+			});
+			expect(card(allowDeclineId)).not.toBeNull();
+			expect(card(admissionApproval.approvalId)).not.toBeNull();
+			fault = true;
+			await background();
+			expect(
+				central.calls.filter(
+					(sent) => sent.call === 'listPersonApprovals' && sent.body['filter'] === 'waiting',
+				),
+			).toHaveLength(2);
+			expect(central.sessionCalls).toHaveLength(2);
+			expect.soft(card(allowDeclineId)).not.toBeNull();
+			expect.soft(card(admissionApproval.approvalId)).not.toBeNull();
+			if (next === 'Refresh') {
+				await click(pageButton('Refresh'));
+				expect(statusWords()).toContain('unavailable');
+			} else {
+				denied = true;
+				await background();
+			}
+			expect(card(allowDeclineId)).toBeNull();
+			expect(card(admissionApproval.approvalId)).toBeNull();
+		} finally {
+			await React.act(async () => root.unmount());
+			store.close();
+			container.remove();
+		}
+	},
+);

@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import type { QueryClient, QueryFilters } from '@tanstack/react-query';
 import { hashKey } from '@tanstack/react-query';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
@@ -161,6 +161,7 @@ export function createPersonLinkStore(props: {
 	let cancelTimer: (() => void) | undefined;
 	let stopListening: (() => void) | undefined;
 	let pendingVisibilityCatchUp = false;
+	let needsRecoveryCatchUp = false;
 	let visibleAgain: PromiseWithResolvers<void> | undefined;
 	function waitForVisibility(): Promise<void> {
 		startKeeper();
@@ -209,7 +210,10 @@ export function createPersonLinkStore(props: {
 			pendingVisibilityCatchUp = true;
 			transport.ping();
 			schedulePing();
-		} else transport.preconnect();
+		} else {
+			releaseVisibleReads();
+			transport.preconnect();
+		}
 	}
 	function onStateChange(next: LinkState): void {
 		if (!isActive()) return;
@@ -217,10 +221,27 @@ export function createPersonLinkStore(props: {
 		state = next;
 		pendingVisibilityCatchUp = false;
 		cancelTimer?.();
+		if (next === 'idle' || next === 'reconnecting') {
+			needsRecoveryCatchUp = true;
+			if (isVisible()) releaseVisibleReads();
+		}
 		if (next === 'open') {
 			if (isVisible()) releaseVisibleReads();
 			schedulePing();
-			if (transport.connectionGeneration() > 1) topics.markChanged(liveTopicsRequested, true);
+			const failedReads: QueryFilters = {
+				queryKey: ['central', snapshot.sessionGeneration, snapshot.organizationId],
+				type: 'active',
+				predicate: (query) => query.state.status === 'error',
+			};
+			const recover =
+				needsRecoveryCatchUp ||
+				transport.connectionGeneration() > 1 ||
+				queryClient.getQueryCache().findAll(failedReads).length > 0;
+			needsRecoveryCatchUp = false;
+			if (recover) {
+				topics.markChanged(liveTopicsRequested);
+				if (isVisible()) void queryClient.refetchQueries(failedReads, { cancelRefetch: false });
+			}
 		} else if (lifecycle && isVisible() && (next === 'idle' || next === 'reconnecting')) {
 			const minimumMs = retryCeilingMs === firstRetryCeilingMs ? 0 : retryCeilingMs / 2;
 			const waitMs = Math.floor(minimumMs + lifecycle.random() * (retryCeilingMs - minimumMs));
@@ -320,7 +341,7 @@ export function createPersonLinkStore(props: {
 		])
 			.then(async (confirmed): Promise<boolean> => {
 				if (!confirmed || !isActive()) return false;
-				await transport.renewLinkForGeneration(generation);
+				await transport.renewLinkAfterConfirmation();
 				renewedThrough = Math.max(renewedThrough, generation);
 				return isActive();
 			})

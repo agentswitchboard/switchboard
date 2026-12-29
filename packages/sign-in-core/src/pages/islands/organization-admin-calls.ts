@@ -47,7 +47,10 @@ export interface PersonLinkCallPorts {
 		readonly after: ScheduleLinkTimer;
 		readonly random: () => number;
 	};
-	readonly openPersonLink: (organizationId: OrganizationId) => Promise<PersonLinkConnection>;
+	readonly openPersonLink: (
+		organizationId: OrganizationId,
+		canDial?: () => boolean,
+	) => Promise<PersonLinkConnection>;
 	/** A fresh UUIDv7: each call's correlation ID and each operation ID a call body carries. */
 	readonly nextId: () => string;
 }
@@ -139,6 +142,7 @@ export interface StepUpRequest {
 	readonly request?: OrganizationAdminCall<PersonLinkCallName>;
 }
 export type OrganizationAdminTransport = OrganizationAdminLink & {
+	readonly renewLinkAfterConfirmation: () => Promise<void>;
 	readonly preconnect: () => void;
 	readonly ping: () => void;
 	readonly pause: () => void;
@@ -215,6 +219,10 @@ export function createOrganizationAdminLink(props: {
 	let closed = false;
 	let signedOut = false;
 	let generation = 0;
+	let mintEpoch = 0;
+	let connectionMintEpoch = 0;
+	let minFreshMintEpoch = 0;
+	let openingForWrite = false;
 	// An earlier read cannot restore a list after another call on it lost authority.
 	const pendingReads = new Set<{ readonly resource: string; revoked: boolean }>();
 	let writeQueue: Promise<unknown> = Promise.resolve();
@@ -238,19 +246,31 @@ export function createOrganizationAdminLink(props: {
 		if (!closed) props.onStateChange?.('reconnecting');
 	}
 	function renewLinkForGeneration(expectedGeneration?: number): Promise<void> {
+		return renewWhen(() => expectedGeneration === undefined || generation === expectedGeneration);
+	}
+	function renewLinkAfterConfirmation(): Promise<void> {
+		// A keeper reconnect during the prompt may have a newer generation but an older token.
+		const requiredMintEpoch = ++mintEpoch;
+		minFreshMintEpoch = requiredMintEpoch;
+		return renewWhen(() => connectionMintEpoch < requiredMintEpoch);
+	}
+	function renewWhen(shouldDrop: () => boolean): Promise<void> {
 		const draining = [...reads];
 		renewal = serialize(async (): Promise<void> => {
 			await Promise.allSettled(draining);
-			if (connection && (expectedGeneration === undefined || generation === expectedGeneration))
-				dropLink();
+			if (connection && shouldDrop()) dropLink();
 		});
 		return renewal;
 	}
+	function canDial(): boolean {
+		return openingForWrite || visible();
+	}
 	async function openLink(): Promise<Router | null> {
-		if (closed || !visible()) return null;
+		if (closed || !canDial()) return null;
+		const attemptMintEpoch = mintEpoch;
 		props.onStateChange?.('connecting');
 		const opened = await props.ports
-			.openPersonLink(props.organizationId)
+			.openPersonLink(props.organizationId, canDial)
 			.catch(() => ({ kind: 'not-opened' }) as const);
 		if (opened.kind !== 'open') {
 			if (!closed) {
@@ -260,11 +280,16 @@ export function createOrganizationAdminLink(props: {
 			}
 			return null;
 		}
-		if (closed || !visible()) {
+		if (closed || !canDial()) {
 			opened.close();
 			if (!closed) props.onStateChange?.('idle');
 			return null;
 		}
+		if (attemptMintEpoch < minFreshMintEpoch) {
+			opened.close();
+			return openLink();
+		}
+		connectionMintEpoch = attemptMintEpoch;
 		connection = opened;
 		const onDrop = (): void => {
 			if (connection === opened) dropLink();
@@ -280,16 +305,26 @@ export function createOrganizationAdminLink(props: {
 		});
 		if (connection !== opened) return null;
 		router = current;
-		if (!(await current.ready) || closed || connection !== opened) return null;
+		const ready = await current.ready;
+		if (!closed && attemptMintEpoch < minFreshMintEpoch) {
+			if (connection === opened) dropLink();
+			return openLink();
+		}
+		if (!ready || closed || connection !== opened) return null;
 		generation++;
 		props.onStateChange?.('open');
 		return current;
 	}
-	function currentLink(): Promise<Router | null> {
-		if (opening) return opening;
+	function currentLink(allowHidden = false): Promise<Router | null> {
+		if (opening) {
+			if (allowHidden) openingForWrite = true;
+			return opening;
+		}
 		if (connection && !connection.isOpen()) dropLink();
 		if (router) return Promise.resolve(router);
+		openingForWrite = allowHidden;
 		opening = openLink().finally(() => {
+			openingForWrite = false;
 			opening = undefined;
 		});
 		return opening;
@@ -300,19 +335,24 @@ export function createOrganizationAdminLink(props: {
 		onGeneration?: (generation: number) => void,
 	): Promise<OrganizationAdminCallOutcome<Name>> {
 		const read = isParallelRead(request);
+		// A read waiting for visibility has no frame on the old link to drain.
+		if (read && !closed && !visible() && props.waitForVisibility) {
+			if (shouldContinue?.() === false) return Promise.resolve({ kind: 'not-confirmed' });
+			return props.waitForVisibility().then(() => sendOnce(request, shouldContinue, onGeneration));
+		}
 		const previousSend = lastReadSent;
 		const dispatched = read ? Promise.withResolvers<void>() : undefined;
 		if (dispatched) lastReadSent = dispatched.promise;
 		async function send(): Promise<OrganizationAdminCallOutcome<Name>> {
 			if (closed) return signedOut ? { kind: 'signed-out' } : { kind: 'unavailable' };
 			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
-			if (read && !visible()) await props.waitForVisibility?.();
-			if (closed || !visible()) return { kind: 'unavailable' };
-			const current = await currentLink();
+			if (closed || (read && !visible())) return { kind: 'unavailable' };
+			const current = await currentLink(!read);
 			if (!current || closed) return signedOut ? { kind: 'signed-out' } : { kind: 'unavailable' };
 			const codec = await browserCodecs[request.call]().catch(() => undefined);
 			if (dispatched) await previousSend;
-			if (!codec || current !== router || closed || !visible()) return { kind: 'unavailable' };
+			if (!codec || current !== router || closed || (read && !visible()))
+				return { kind: 'unavailable' };
 			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
 			onGeneration?.(generation);
 			const guard = {
@@ -371,6 +411,7 @@ export function createOrganizationAdminLink(props: {
 		},
 		connectionGeneration: () => generation,
 		renewLinkForGeneration,
+		renewLinkAfterConfirmation,
 		call: async <Name extends PersonLinkCallName>(
 			request: OrganizationAdminCall<Name>,
 			confirmSecondFactor: ConfirmSecondFactor,
@@ -392,7 +433,7 @@ export function createOrganizationAdminLink(props: {
 				if (!confirmed) return { kind: 'not-confirmed' };
 			} else {
 				if (!(await confirmSecondFactor())) return { kind: 'not-confirmed' };
-				await renewLinkForGeneration(refusedGeneration);
+				await renewLinkAfterConfirmation();
 			}
 			return sendOnce(request, shouldContinue);
 		},

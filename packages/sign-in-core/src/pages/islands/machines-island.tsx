@@ -152,6 +152,8 @@ function useInventory(
 		},
 		store.queryClient,
 	);
+	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
+	if (inventory.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
 	const [operation, setOperation] = useState<MachinesOperationState>({ kind: 'idle' });
 	const refreshing =
 		(inventory.isFetching && !inventory.isFetchingNextPage) || workspaces.isFetching;
@@ -162,7 +164,8 @@ function useInventory(
 			? 'You do not have permission to view machines.'
 			: 'Machines could not be loaded right now. Try again.';
 	const view: MachinesViewState =
-		inventory.isError && (!inventory.isFetchNextPageError || !inventory.data)
+		inventory.isError &&
+		(!inventory.data || (explicitRefreshFailed && !inventory.isFetchNextPageError))
 			? { kind: 'unavailable', message: failure }
 			: inventory.data
 				? {
@@ -184,7 +187,10 @@ function useInventory(
 					pageParams: previous.pageParams.slice(0, 1),
 				},
 		);
-		void inventory.refetch({ cancelRefetch: true });
+		setExplicitRefreshFailed(false);
+		void inventory.refetch({ cancelRefetch: true }).then((result) => {
+			if (current() && result.isError) setExplicitRefreshFailed(true);
+		});
 		void workspaces.refetch();
 	}
 	async function loadMore(): Promise<void> {

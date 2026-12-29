@@ -24,13 +24,13 @@ export function hasPrebootTokenForOrganization(organizationId: string): boolean 
 
 const isVisible = (): boolean => !document.hidden;
 export const personLinkCallPorts: PersonLinkCallPorts = {
-	openPersonLink: (organizationId) =>
+	openPersonLink: (organizationId, canDial = isVisible) =>
 		openBrowserPersonLink({
 			organizationId,
 			ports: {
 				fetch: (input, init) => fetch(input, { ...init, redirect: 'manual' }),
 				WebSocket,
-				isVisible,
+				isVisible: canDial,
 				consumePreboot,
 			},
 		}),

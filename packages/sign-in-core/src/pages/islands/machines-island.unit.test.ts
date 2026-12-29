@@ -573,19 +573,72 @@ it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }
 	async (reason) => {
 		let permitted = true;
 		const central = scriptedCentral({
-			reply: ({ call }) =>
-				call === 'listOrganizationWorkspaces'
+			reply: ({ call, link }) => {
+				// Bound a regression that would otherwise remount the catalog and redial indefinitely.
+				if (link > 1) return { kind: 'close' };
+				return call === 'listOrganizationWorkspaces'
 					? { kind: 'answer', body: catalog }
 					: permitted
 						? { kind: 'answer', body: first }
-						: { kind: 'refuse', reason },
+						: { kind: 'refuse', reason };
+			},
 		});
 		await mount(central);
 		expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
 		permitted = false;
 		await click('Refresh');
+		expect(central.linksOpened()).toBe(1);
 		expect(document.querySelector('[data-machine-row]')).toBeNull();
 		expect(readLocation()?.visibleItems).toEqual([]);
 		expect(central.sent.filter((sent) => sent.call === 'listOrganizationMachines')).toHaveLength(2);
 	},
 );
+
+it('keeps the open Revoke dialog through a background fault and removes rows on permission loss', async () => {
+	let failure: 'centralFault' | 'notPermitted' | undefined;
+	const central = scriptedCentral({
+		reply: ({ call }) => {
+			if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
+			return failure
+				? { kind: 'refuse', reason: { kind: failure } }
+				: { kind: 'answer', body: first };
+		},
+	});
+	await mount(central);
+	const store = stores.at(-1);
+	if (!store) throw new Error('Missing machine store');
+	const refresh = async (): Promise<void> =>
+		act(async () => {
+			await store.queryClient.invalidateQueries(
+				{
+					queryKey: [
+						'central',
+						store.getSnapshot().sessionGeneration,
+						organizationId,
+						'listOrganizationMachines',
+					],
+				},
+				{ cancelRefetch: false },
+			);
+		});
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	const revoke = element('[aria-label="Studio"] [data-sb-confirm-phase]', HTMLButtonElement);
+	await act(async () => revoke.click());
+	await act(async () => {
+		vi.advanceTimersByTime(180);
+	});
+	await click('Confirm revoke');
+	await act(async () => {
+		vi.advanceTimersByTime(150);
+	});
+	const dialog = element('[role="alertdialog"]', HTMLElement);
+	failure = 'centralFault';
+	await refresh();
+	expect(central.sent.filter((sent) => sent.call === 'listOrganizationMachines')).toHaveLength(2);
+	expect(document.querySelector('[role="alertdialog"]')).toBe(dialog);
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+	failure = 'notPermitted';
+	await refresh();
+	expect(document.querySelector('[data-machine-row]')).toBeNull();
+	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
