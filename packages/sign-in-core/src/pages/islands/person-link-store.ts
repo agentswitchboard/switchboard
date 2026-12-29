@@ -2,9 +2,11 @@ import type { QueryClient } from '@tanstack/react-query';
 import { hashKey } from '@tanstack/react-query';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
+import { liveTopicsRequested } from '#sign-in-core/person-link/browser-person-link-codecs';
 import type { PersonLinkCallName } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { createLiveTopics } from './live-topics';
 import type { OrganizationAdminCall } from './organization-admin-calls';
 import {
 	createOrganizationAdminLink,
@@ -150,10 +152,59 @@ export function createPersonLinkStore(props: {
 		});
 		for (const listener of listeners) listener();
 	}
+
+	const { lifecycle } = props.ports;
+	const isVisible = lifecycle?.isVisible ?? (() => true);
+	const topics = createLiveTopics({ queryClient, scope: snapshot, isActive, isVisible });
+	let delay = 2000;
+	let cancelTimer: (() => void) | undefined;
+	let stopListening: (() => void) | undefined;
+	let visibleAgain: PromiseWithResolvers<void> | undefined;
+	function waitForVisibility(): Promise<void> {
+		startKeeper();
+		visibleAgain ??= Promise.withResolvers<void>();
+		return visibleAgain.promise;
+	}
+	function schedulePing(): void {
+		if (!lifecycle || state !== 'open' || !isVisible()) return;
+		cancelTimer = lifecycle.after(45000, () => {
+			if (state !== 'open' || !isVisible()) return;
+			transport.ping();
+			schedulePing();
+		});
+	}
+	function wake(): void {
+		cancelTimer?.();
+		if (!isActive()) return;
+		if (!isVisible()) {
+			transport.pause();
+			return;
+		}
+		visibleAgain?.resolve();
+		visibleAgain = undefined;
+		if (state === 'open') {
+			transport.ping();
+			schedulePing();
+		} else transport.preconnect();
+		topics.onVisible();
+	}
 	function onStateChange(next: LinkState): void {
 		if (!isActive()) return;
+		startKeeper();
 		state = next;
+		cancelTimer?.();
+		if (next === 'open') {
+			delay = 2000;
+			schedulePing();
+			if (transport.connectionGeneration() > 1) topics.markChanged(liveTopicsRequested, true);
+		} else if (lifecycle && isVisible() && (next === 'idle' || next === 'reconnecting')) {
+			cancelTimer = lifecycle.after(Math.floor(lifecycle.random() * delay), transport.preconnect);
+			delay = Math.min(30000, delay * 2);
+		}
 		if (!isActive()) {
+			stopListening?.();
+			visibleAgain?.resolve();
+			topics.close();
 			for (const prompt of pending.values()) prompt.cancel();
 			pending.clear();
 			writes.clear();
@@ -268,7 +319,17 @@ export function createPersonLinkStore(props: {
 		if (expectedId === undefined || writes.get(writeKey)?.operationId === expectedId)
 			writes.delete(writeKey);
 	}
-	const transport = createOrganizationAdminLink({ ...props, onStateChange, requestStepUp });
+	const transport = createOrganizationAdminLink({
+		...props,
+		onStateChange,
+		requestStepUp,
+		onCentralChanged: topics.markChanged,
+		waitForVisibility,
+	});
+	// Arm the keeper only for a document that actually uses its Central link.
+	function startKeeper(): void {
+		if (isActive()) stopListening ??= lifecycle?.listen(wake);
+	}
 	const link = createQueryLink({
 		transport,
 		queryClient,
@@ -319,7 +380,10 @@ export function createPersonLinkStore(props: {
 	return {
 		hasFreshStepUpRequest,
 		takeFreshStepUpRequest,
-		preconnect: transport.preconnect,
+		preconnect: () => {
+			startKeeper();
+			transport.preconnect();
+		},
 		link,
 		checked: link.checked,
 		call: link.call,

@@ -141,7 +141,7 @@ export function personLinkPrebootScript(
 	}).replaceAll('<', '\\u003c');
 	// The deadline owns the socket until the consumer synchronously replaces the
 	// buffering listeners. Keep the original response readable for schema validation.
-	return `<script>if(globalThis.fetch){
+	return `<script>if(globalThis.fetch && !globalThis.document?.hidden){
  const {organizationId,url,path,protocols}=${settings};
  const mark=name=>globalThis.performance?.mark?.('sb:'+name);
  mark('preboot-token-start');
@@ -160,7 +160,7 @@ export function personLinkPrebootScript(
    if(response.status!==200)return 'invalid-answer';
    const answer=await response.clone().json();
    if(!answer||Object.keys(answer).length!==2||answer.url!==url||typeof answer.token!=='string'||!answer.token)return 'invalid-answer';
-   if(aborted)return null;
+   if(aborted||globalThis.document?.hidden)return null;
    try{
      mark('ws-dial-start');
      socket=new WebSocket(url,[protocols[0],protocols[1]+answer.token]);

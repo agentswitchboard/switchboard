@@ -77,7 +77,7 @@ export type PersonFleetJwtInputClaims = Omit<
 >;
 
 /** A signed person-fleet token as the release fence reads it: the application claims plus native ones. */
-export const personFleetTokenClaimsSchema = z.object({
+const signedPersonFleetShape = z.object({
 	...personFleetApplicationClaimsShape,
 	second_factor_at: confirmedFactorShape.second_factor_at.optional(),
 	second_factor_method: confirmedFactorShape.second_factor_method.optional(),
@@ -89,6 +89,10 @@ export const personFleetTokenClaimsSchema = z.object({
 	exp: z.number().int(),
 	cnf: z.object({ jkt: z.string().min(1) }),
 });
+
+export const personFleetTokenClaimsSchema = signedPersonFleetShape.refine(
+	authorizationSnapshotWindowHolds,
+);
 
 /** The native issuer's local policy narrows the Central decoder's broader input. */
 export type PersonFleetTokenClaims = Omit<
@@ -119,7 +123,7 @@ type ExtraLocalClaimMatches = WireTypesEqual<
 // @ts-expect-error The decoder does not expose an unrelated additional claim.
 export type RejectExtraPersonClaim = AssertWireType<ExtraLocalClaimMatches>;
 
-export const personFleetTokenBindingSchema = personFleetTokenClaimsSchema.pick({
+export const personFleetTokenBindingSchema = signedPersonFleetShape.pick({
 	aud: true,
 	token_profile: true,
 	cnf: true,

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 
+import { personFleetTokenClaimsSchema } from '#sign-in-core/contracts/person-fleet-token';
 import { decidePersonFleetRelease } from '#sign-in-core/response-release/person-fleet-release';
 
 const snapshotAt = 2_208_988_800_000;
@@ -116,6 +117,15 @@ it.each<{ readonly name: string; readonly claims: Record<string, unknown> }>([
 		claims: signedClaims({ permission_policy_digest: 'D'.repeat(64) }),
 	},
 ])('refuses $name as an invalid profile', ({ claims }): void => {
+	expect(decidePersonFleetRelease({ signedClaims: claims, now: snapshotAt + 1 })).toEqual({
+		kind: 'refused',
+		reason: 'profile-invalid',
+	});
+});
+
+it('rejects a one-hour OAuth snapshot in the token schema and release fence', (): void => {
+	const claims = signedClaims({ authorization_snapshot_valid_until_ms: snapshotAt + 3_600_000 });
+	expect(personFleetTokenClaimsSchema.safeParse(claims).success).toBe(false);
 	expect(decidePersonFleetRelease({ signedClaims: claims, now: snapshotAt + 1 })).toEqual({
 		kind: 'refused',
 		reason: 'profile-invalid',

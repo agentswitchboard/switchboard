@@ -488,7 +488,7 @@ it('searches active and revoked machines by name or workspace and shows the chos
 	expect(readLocation()?.selection).toBeNull();
 });
 
-it('starts both queries before the first reply, preserves socket order and tolerates a refused catalog', async () => {
+it('sends both reads before the first reply and tolerates a refused catalog', async () => {
 	const gate = Promise.withResolvers<void>();
 	const central = scriptedCentral({
 		repliesHeld: gate.promise,
@@ -508,11 +508,11 @@ it('starts both queries before the first reply, preserves socket order and toler
 	expect(inFlight).toEqual(
 		expect.arrayContaining(['listOrganizationMachines', 'listOrganizationWorkspaces']),
 	);
-	expect(beforeReply).toEqual(['listOrganizationMachines']);
-	expect(central.sent.map((sent) => sent.call)).toEqual([
+	expect(beforeReply.toSorted()).toEqual([
 		'listOrganizationMachines',
 		'listOrganizationWorkspaces',
 	]);
+	expect(central.sent.map((sent) => sent.call)).toEqual(beforeReply);
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Enrollment gen 1');
 	expect(document.querySelector('[data-machine-badges]')?.textContent).not.toContain('gen 1');
 });

@@ -398,8 +398,7 @@ export function createQueryLink(
 	input: QueryLinkOptions,
 ): OrganizationAdminLink & { readonly checked: OrganizationAdminLink } {
 	const { transport, scope, queryClient } = input;
-	// The transport drains replies in order. A page already queued at refusal
-	// must not publish under the authority that was just lost.
+	// Pending pages must not publish under authority lost while their reads overlapped.
 	interface PendingRead {
 		readonly call: PersonLinkCallName;
 		readonly resource: string;

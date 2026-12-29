@@ -15,10 +15,7 @@ import {
 	useCurrentAgentLocation,
 	type PublishedAgentLocation,
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
-import {
-	LiveApprovalsView,
-	type CentralWaitingApprovals,
-} from '#sign-in-core/pages/islands/live-approvals-view';
+import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
 import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-session-approvals';
 import type {
 	PersonLinkCallPorts,
@@ -31,6 +28,8 @@ import type {
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 import type { ApprovalViewer } from './mcp-tool-approval-records';
+import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
+import { observeWaitingApprovals } from './waiting-approval-observer';
 
 export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 export const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
@@ -330,6 +329,7 @@ export const timedOutAllowDecline = allowDeclineApprovalView(endedAllowDeclineId
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
+let stopBadge: (() => void) | undefined;
 
 /** A fresh root per test in the calling file, unmounted after it. */
 export function useLiveApprovalsRoot(): void {
@@ -354,6 +354,8 @@ export async function unmountLiveApprovals(): Promise<void> {
 		root?.unmount();
 	});
 	root = null;
+	stopBadge?.();
+	stopBadge = undefined;
 }
 
 function LocationReader(props: {
@@ -405,38 +407,51 @@ export async function renderLiveApprovals(props: {
 	readonly sessionApprovalFactors?: SessionApprovalFactors;
 }): Promise<void> {
 	const waitingCounts = props.waitingCounts;
+	const store = waitingCounts
+		? createPersonLinkStore({
+				organizationId: props.organizationId ?? organizationId,
+				ports: props.ports,
+			})
+		: undefined;
+	if (store && waitingCounts) {
+		stopBadge?.();
+		const stop = observeWaitingApprovals({
+			store,
+			onCount: (waiting): void => {
+				if (waiting.kind === 'counted') waitingCounts.push(waiting.count);
+			},
+		});
+		stopBadge = (): void => {
+			stop();
+			store.close();
+		};
+	}
 	await React.act(async () => {
+		const view = React.createElement(
+			AgentLocationProvider,
+			null,
+			props.captureLocation
+				? React.createElement(LocationReader, { capture: props.captureLocation })
+				: null,
+			React.createElement(LiveApprovalsView, {
+				organizationId: props.organizationId ?? organizationId,
+				organizationName: 'Research',
+				personLink: props.ports,
+				pendingLogins: props.pendingLogins ?? [
+					{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
+				],
+				now: props.now ?? fixedNow,
+				...(props.viewer === undefined ? {} : { viewer: props.viewer }),
+				...(props.focusedApprovalId === undefined
+					? {}
+					: { focusedApprovalId: props.focusedApprovalId }),
+				...(props.sessionApprovalFactors === undefined
+					? {}
+					: { sessionApprovalFactors: props.sessionApprovalFactors }),
+			}),
+		);
 		root?.render(
-			React.createElement(
-				AgentLocationProvider,
-				null,
-				props.captureLocation
-					? React.createElement(LocationReader, { capture: props.captureLocation })
-					: null,
-				React.createElement(LiveApprovalsView, {
-					organizationId: props.organizationId ?? organizationId,
-					organizationName: 'Research',
-					personLink: props.ports,
-					pendingLogins: props.pendingLogins ?? [
-						{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
-					],
-					now: props.now ?? fixedNow,
-					...(props.viewer === undefined ? {} : { viewer: props.viewer }),
-					...(props.focusedApprovalId === undefined
-						? {}
-						: { focusedApprovalId: props.focusedApprovalId }),
-					...(props.sessionApprovalFactors === undefined
-						? {}
-						: { sessionApprovalFactors: props.sessionApprovalFactors }),
-					...(waitingCounts === undefined
-						? {}
-						: {
-								onWaitingChange: (waiting: CentralWaitingApprovals | undefined): void => {
-									if (waiting !== undefined) waitingCounts.push(waiting.count);
-								},
-							}),
-				}),
-			),
+			store ? React.createElement(PersonLinkStoreProvider, { value: store }, view) : view,
 		);
 	});
 	await settleCards();

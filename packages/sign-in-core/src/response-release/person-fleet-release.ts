@@ -1,7 +1,4 @@
-import {
-	personFleetSnapshotWindowMaximumMilliseconds,
-	personFleetTokenClaimsSchema,
-} from '#sign-in-core/contracts/person-fleet-token';
+import { personFleetTokenClaimsSchema } from '#sign-in-core/contracts/person-fleet-token';
 
 export type PersonFleetReleaseRefusal =
 	| 'profile-invalid'
@@ -29,9 +26,6 @@ export function decidePersonFleetRelease(props: {
 	const claims = personFleetTokenClaimsSchema.safeParse(props.signedClaims);
 	if (!claims.success) return { kind: 'refused', reason: 'profile-invalid' };
 	const signed = claims.data;
-	const window = signed.authorization_snapshot_valid_until_ms - signed.authorization_snapshot_at_ms;
-	if (window <= 0 || window > personFleetSnapshotWindowMaximumMilliseconds)
-		return { kind: 'refused', reason: 'profile-invalid' };
 	if (props.now >= signed.authorization_snapshot_valid_until_ms)
 		return { kind: 'refused', reason: 'snapshot-elapsed' };
 	if (props.now >= signed.session_expires_at_ms)

@@ -12,6 +12,12 @@ import type {
 	personLinkCalls,
 	personLinkReconnectCloseCode,
 } from '#sign-in-core/person-link/person-link-calls';
+import type {
+	LiveTopic,
+	SubscribeChangesEnvelope,
+	ChangesSubscribedEnvelope,
+	CentralChangedEnvelope,
+} from '#sign-in-core/person-link/person-link-core-frame';
 
 // JSON omits undefined object properties. Keep required keys and explicit nulls intact.
 type JsonRequest<Body> = {
@@ -112,7 +118,17 @@ type ToolRequestReplyMatches = WireTypesEqual<
 	Wire.RequestView_Serialize
 >;
 
+type NoticeWithIdMatches = WireTypesEqual<
+	CentralChangedEnvelope & { id: string },
+	Wire.CentralChangedEnvelope
+>;
 export type PersonLinkWireParity = [
+	AssertWireType<WireTypesEqual<LiveTopic, Wire.LiveTopic>>,
+	AssertWireType<WireTypesEqual<SubscribeChangesEnvelope, Wire.SubscribeChangesEnvelope>>,
+	AssertWireType<WireTypesEqual<ChangesSubscribedEnvelope, Wire.ChangesSubscribedEnvelope>>,
+	AssertWireType<WireTypesEqual<CentralChangedEnvelope, Wire.CentralChangedEnvelope>>,
+	// @ts-expect-error A notice cannot carry resource identifiers.
+	AssertWireType<NoticeWithIdMatches>,
 	AssertWireType<WireTypesEqual<Requests, ProducerRequests>>,
 	AssertWireType<WireTypesEqual<Replies, ProducerReplies>>,
 	AssertWireType<WireTypesEqual<KnownAuditRecord, Wire.AuditRecord>>,

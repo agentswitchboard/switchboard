@@ -26,7 +26,6 @@ import {
 import {
 	personFleetTokenClaimsSchema,
 	personFleetTokenProfile,
-	authorizationSnapshotWindowHolds,
 } from '#sign-in-core/contracts/person-fleet-token';
 import {
 	personLinkTokenClaimsSchema,
@@ -70,8 +69,7 @@ const machine = z.strictObject({
 });
 const fleet = personFleetTokenClaimsSchema
 	.strict()
-	.extend({ sub: required, sid: required })
-	.refine(authorizationSnapshotWindowHolds)
+	.safeExtend({ sub: required, sid: required })
 	.refine(
 		(claims) =>
 			(claims.second_factor_at === undefined) === (claims.second_factor_method === undefined),

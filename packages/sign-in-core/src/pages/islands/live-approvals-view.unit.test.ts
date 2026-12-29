@@ -580,8 +580,8 @@ it('says the person may not decide approvals and still shows their machine login
 	expect(document.querySelectorAll('[data-approval-row]')).toHaveLength(1);
 	expect(card('WDJB-MJHT')?.textContent).toContain('build-mac');
 	await expectUnavailableQueue();
-	// Nothing is known yet, so the shell is told no count rather than 0.
-	expect(waitingCounts).toEqual([]);
+	// A refusal to this person contributes no waiting items to the shared badge.
+	expect(waitingCounts.at(-1)).toBe(0);
 	expect(central.calls).toHaveLength(1);
 });
 

@@ -50,7 +50,23 @@ class AnsweringWebSocket extends EventTarget {
 		});
 	}
 	send(text: string): void {
-		const frame = sentFrameSchema.parse(JSON.parse(text));
+		const parsed: unknown = JSON.parse(text);
+		if (
+			z
+				.strictObject({
+					kind: z.literal('subscribeChanges'),
+					topics: z.tuple([z.literal('approvals'), z.literal('machines')]),
+				})
+				.safeParse(parsed).success
+		) {
+			this.dispatchEvent(
+				new MessageEvent('message', {
+					data: JSON.stringify({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] }),
+				}),
+			);
+			return;
+		}
+		const frame = sentFrameSchema.parse(parsed);
 		this.correlationIds.push(frame.correlationId);
 		queueMicrotask((): void => {
 			this.dispatchEvent(

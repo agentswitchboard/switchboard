@@ -53,14 +53,11 @@ function isRefusedToPerson(error: unknown): boolean {
 	);
 }
 
-/**
- * Counts what waits on the person while a page other than Approvals shows, until the returned
- * function stops it. It loads on demand, so the page's own first reads take the ordered link ahead
- * of it, and starting again on another page rereads whatever has gone stale.
- */
+/** The badge and Approvals observe the same three cache entries on every route. */
 export function observeWaitingApprovals(input: {
 	readonly store: PersonLinkStore;
 	/** Absent when this person cannot approve machines. */
+	readonly pendingLoginCount?: number;
 	readonly readPendingLoginCount?: (signal: AbortSignal) => Promise<number>;
 	readonly onCount: (count: WaitingApprovalCount) => void;
 }): () => void {
@@ -89,7 +86,9 @@ export function observeWaitingApprovals(input: {
 		if (data === undefined) return { kind: 'unknown' };
 		return {
 			kind: 'read',
-			waiting: data.views.filter(isWaitingApprovalView).length,
+			waiting: data.views.filter(
+				(view) => isWaitingApprovalView(view) && !data.settledIds?.includes(view.requestId),
+			).length,
 			hasMore: data.hasMore || isError,
 		};
 	}
@@ -105,6 +104,8 @@ export function observeWaitingApprovals(input: {
 		return { kind: 'read', waiting: waiting.size, hasMore: hasNextPage || isError };
 	}
 	function readLogins(): WaitingListRead | null {
+		if (input.pendingLoginCount !== undefined)
+			return { kind: 'read', waiting: input.pendingLoginCount, hasMore: false };
 		if (logins === null) return null;
 		const { data, isError } = logins.getCurrentResult();
 		return data === undefined

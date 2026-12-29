@@ -157,7 +157,7 @@ it.each(['/machines', '/people', '/me'] as const)(
 	},
 );
 
-it('adds approvals, session approvals and machine logins, reading its own page first', async () => {
+it('adds approvals, session approvals and machine logins, with independent page and badge reads', async () => {
 	const page = await openPage('/machines', {
 		personApprovals: oneWaitingPersonApproval,
 		sessionApprovals: oneSessionApproval,
@@ -165,7 +165,13 @@ it('adds approvals, session approvals and machine logins, reading its own page f
 	});
 	try {
 		await vi.waitFor(() => expect(badge()).toBe('3'));
-		expect(page.central.sent[0]?.call).toBe('listOrganizationMachines');
+		for (const name of [
+			'listOrganizationMachines',
+			'listPersonApprovals',
+			'personSessionApproval',
+			'mcpPerson',
+		])
+			expect(page.central.sent.filter(({ call }) => call === name)).toHaveLength(1);
 	} finally {
 		page.close();
 	}

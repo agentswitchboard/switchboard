@@ -81,7 +81,7 @@ import {
 } from './approvals-agent-location';
 import { markStartup } from './browser-person-link';
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
-import { createIslandStore, usePublishedValue } from './island-subscriptions';
+import { createIslandStore } from './island-subscriptions';
 import { useLiveMcpToolApprovals } from './live-mcp-tool-approvals';
 import { createPortalArgumentsReader } from './live-mcp-tool-arguments';
 import { mapMcpToolApprovalToRecord, type ApprovalViewer } from './mcp-tool-approval-records';
@@ -95,12 +95,6 @@ const FocusedApprovalPanel = lazyChunk(async () => ({
 		),
 	),
 }));
-/** `incomplete`: a list has not answered or holds more, so the count is a lower bound. */
-export interface CentralWaitingApprovals {
-	readonly count: number;
-	readonly incomplete: boolean;
-}
-
 export interface LiveApprovalsViewProps {
 	readonly initialStepUpRemainingMs?: number;
 	readonly initialStepUpAnchorMs?: number;
@@ -120,11 +114,6 @@ export interface LiveApprovalsViewProps {
 	readonly refreshSlot?: HTMLDivElement | null;
 	/** The clock that labels each request's remaining time; injected so tests fix it. */
 	readonly now?: () => number;
-	/**
-	 * Central's waiting approvals, so the shell's badge counts exactly what the page shows, with the
-	 * decisions just made here. Undefined until either list has answered.
-	 */
-	readonly onWaitingChange?: (waiting: CentralWaitingApprovals | undefined) => void;
 	/** `/approvals/<id>` (D118): this approval is focused above the list. */
 	readonly focusedApprovalId?: string;
 	/** Central's durable `session_join` approvals, once migration 0028's transport is wired. */
@@ -198,7 +187,7 @@ function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySe
 export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	const shared = usePersonLinkStore();
 	// A standalone surface owns its transport. Retire that scope on a focus change.
-	// Routed surfaces keep using the session's ordered connection.
+	// Routed surfaces keep using the session's shared connection.
 	return (
 		<ApprovalsInbox
 			key={
@@ -211,7 +200,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	);
 }
 function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
-	const { organizationId, personLink, onWaitingChange, focusedApprovalId } = props;
+	const { organizationId, personLink, focusedApprovalId } = props;
 	const shared = usePersonLinkStore();
 	const connection = useMemo(
 		() => shared ?? createPersonLinkStore({ organizationId, ports: personLink }),
@@ -280,6 +269,11 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 	const [historyRequested, setHistoryRequested] = useState(false);
 	const historyEnabled = activeStatusFilter !== 'waiting' || historyRequested;
 	const history = useQuery({ ...listOptions('all'), enabled: historyEnabled }, queryClient);
+	// Keep the local confirmation visible when the waiting-only refresh omits it.
+	// Other tabs have no local settlement and simply remove the row.
+	const [settlements, setSettlements] = useState<
+		ReadonlyMap<string, PersonApprovalSettlement & { readonly savedView?: WireApprovalRequestView }>
+	>(new Map());
 	const central = useMemo((): CentralApprovalsState => {
 		if (waiting.isError) {
 			const failure = waiting.error;
@@ -297,6 +291,9 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		const rows = new Map(waiting.data.views.map((view) => [view.requestId, view]));
 		for (const view of historyPage?.views ?? [])
 			if (!rows.has(view.requestId)) rows.set(view.requestId, view);
+		for (const [id, settlement] of settlements) {
+			if (settlement.savedView && !rows.has(id)) rows.set(id, settlement.savedView);
+		}
 		return {
 			kind: 'loaded',
 			views: [...rows.values()],
@@ -304,14 +301,9 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 			hasMoreHistory: historyPage?.hasMore ?? true,
 			historyFailed: history.isError,
 		};
-	}, [waiting.isError, waiting.error, waiting.data, history.data, history.isError]);
+	}, [waiting.isError, waiting.error, waiting.data, history.data, history.isError, settlements]);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [busyRequestIds, setBusyRequestIds] = useState<ReadonlySet<string>>(new Set());
-	// Each request central answered a decision for: it never shows as waiting again, whatever order
-	// later reads and refreshes arrive in.
-	const [settlements, setSettlements] = useState<ReadonlyMap<string, PersonApprovalSettlement>>(
-		new Map(),
-	);
 	const linkRef = useRef<OrganizationAdminLink | null>(null);
 	// The focused request as central answered a direct read of it: the authority over any listing
 	// row for the same request (`view: null` when it is not visible).
@@ -575,33 +567,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		return map;
 	}, [views, sessionApprovals.approvals, portal.approvals]);
 
-	const waitingKnown =
-		central.kind === 'loaded' ||
-		sessionApprovals.listing.kind === 'loaded' ||
-		portal.listing === 'loaded' ||
-		waitingCount > 0;
 	const portalUnavailable = portal.listing === 'unavailable';
-	const waitingIncomplete =
-		central.kind === 'loading' ||
-		central.kind === 'unavailable' ||
-		(central.kind === 'loaded' && central.hasMoreWaiting) ||
-		sessionApprovals.listing.kind === 'loading' ||
-		sessionApprovals.hasMore ||
-		sessionApprovalsUnavailable(sessionApprovals.listing) ||
-		portal.listing === 'loading' ||
-		portalUnavailable ||
-		portal.hasMore;
-	const publishedWaiting = useMemo(
-		() => ({
-			waiting: waitingKnown ? { count: waitingCount, incomplete: waitingIncomplete } : undefined,
-		}),
-		[waitingKnown, waitingCount, waitingIncomplete],
-	);
-	const publishWaiting = useCallback(
-		({ waiting: known }: typeof publishedWaiting): void => onWaitingChange?.(known),
-		[onWaitingChange],
-	);
-	usePublishedValue(publishedWaiting, publishWaiting);
 
 	/**
 	 * Reads one request's current view into the list: `unread` when central gave no view, and
@@ -674,7 +640,17 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		if (settlement === null) return;
 		// Settle the request now, before central's fresh view arrives, so it cannot be decided again
 		// if that read fails or an older refresh lands after it.
-		setSettlements((current) => new Map(current).set(request.requestId, settlement));
+		setSettlements((current) =>
+			new Map(current).set(
+				request.requestId,
+				settlement.kind === 'saved' ? { ...settlement, savedView: view } : settlement,
+			),
+		);
+		queryClient.setQueryData<typeof waiting.data>(
+			listOptions('waiting').queryKey,
+			(current) =>
+				current && { ...current, settledIds: [...(current.settledIds ?? []), request.requestId] },
+		);
 		if ((await rereadRequest(link, request.requestId)) === 'unread')
 			setNotice(unreadAfterDecisionNotice(outcome));
 	}

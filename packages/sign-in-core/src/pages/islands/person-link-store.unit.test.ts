@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryObserver } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { StrictMode, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -757,4 +758,137 @@ it('does not lapse approval freshness on an already-renewed generation shortcut'
 	} finally {
 		store.close();
 	}
+});
+
+it('subscribes once per opening, checks visibility and catches up after missed pong and hidden close', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	let visible = true;
+	let wake = (): void => {};
+	const stop = vi.fn();
+	const after = signedInPersonLink.lifecycle?.after;
+	if (!after) throw new Error('Missing browser lifecycle');
+	class Socket extends EventTarget {
+		readonly sent: string[] = [];
+		readyState = 1;
+		send(text: string): void {
+			this.sent.push(text);
+		}
+		close(): void {
+			this.readyState = 3;
+		}
+		receive(text: string): void {
+			this.dispatchEvent(new MessageEvent('message', { data: text }));
+		}
+	}
+	const sockets: Socket[] = [];
+	const store = createPersonLinkStore({
+		organizationId,
+		ports: {
+			lifecycle: {
+				isVisible: () => visible,
+				random: () => 0.5,
+				after,
+				listen: (handler) => {
+					wake = handler;
+					return stop;
+				},
+			},
+			nextId: () => firstOperationId,
+			openPersonLink: () =>
+				openBrowserPersonLink({
+					organizationId,
+					ports: {
+						fetch: async () =>
+							Response.json({
+								token: 'local',
+								url: 'ws://127.0.0.1:9/v1/organizations/' + organizationId + '/ws/web',
+							}),
+						WebSocket: class extends Socket {
+							constructor() {
+								super();
+								sockets.push(this);
+								queueMicrotask(() => this.dispatchEvent(new Event('open')));
+							}
+						},
+					},
+				}),
+		},
+	});
+	const { sessionGeneration } = store.getSnapshot();
+	const counts = [0, 0];
+	const stops = (['listPersonApprovals', 'listOrganizationMachines'] as const).map((call, i) => {
+		const observer = new QueryObserver(store.queryClient, {
+			queryKey: centralQueryKey(sessionGeneration, organizationId, call, {}),
+			queryFn: async () => {
+				counts[i] = (counts[i] ?? 0) + 1;
+				return counts[i];
+			},
+		});
+		return observer.subscribe(() => {});
+	});
+	const tick = async (ms = 0): Promise<void> => {
+		await vi.advanceTimersByTimeAsync(ms);
+	};
+	async function acknowledge(index: number): Promise<Socket> {
+		await tick();
+		const socket = sockets[index];
+		if (!socket) throw new Error('Missing dial');
+		expect(socket.sent).toEqual([
+			JSON.stringify({ kind: 'subscribeChanges', topics: ['approvals', 'machines'] }),
+		]);
+		socket.receive(
+			JSON.stringify({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] }),
+		);
+		await tick();
+		return socket;
+	}
+	try {
+		store.preconnect();
+		const first = await acknowledge(0);
+		expect(counts).toEqual([1, 1]);
+		await tick(44999);
+		expect(first.sent).toHaveLength(1);
+		await tick(1);
+		expect(first.sent.at(-1)).toBe('ping');
+		first.receive('pong');
+		await tick(5000);
+		expect(first.readyState).toBe(1);
+		visible = false;
+		wake();
+		first.receive(JSON.stringify({ kind: 'centralChanged', topics: ['approvals'] }));
+		await tick(90000);
+		expect(first.sent).toHaveLength(2);
+		expect(counts).toEqual([1, 1]);
+		visible = true;
+		wake();
+		await tick();
+		expect(first.sent).toHaveLength(3);
+		expect(counts).toEqual([2, 1]);
+		await tick(4999);
+		expect(first.readyState).toBe(1);
+		await tick(1);
+		expect(first.readyState).toBe(3);
+		await tick(999);
+		expect(sockets).toHaveLength(1);
+		await tick(1);
+		const second = await acknowledge(1);
+		expect(counts).toEqual([3, 2]);
+		visible = false;
+		wake();
+		second.dispatchEvent(new CloseEvent('close', { code: 4104 }));
+		await tick(60000);
+		expect(sockets).toHaveLength(2);
+		visible = true;
+		wake();
+		const third = await acknowledge(2);
+		expect(counts).toEqual([4, 3]);
+		wake();
+		expect(third.sent.at(-1)).toBe('ping');
+	} finally {
+		for (const unsubscribe of stops) unsubscribe();
+		store.close();
+	}
+	expect(stop).toHaveBeenCalledTimes(1);
+	await tick(60000);
+	expect(sockets).toHaveLength(3);
 });

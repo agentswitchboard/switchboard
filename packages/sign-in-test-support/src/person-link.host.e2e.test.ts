@@ -187,6 +187,10 @@ describe('person-link mints, with a stand-in central that only provisions', () =
 			organization_id: organizationId(),
 		});
 		expect(Number(checked.claims.exp) - Number(checked.claims.iat)).toBe(60);
+		expect(
+			Number(checked.claims.authorization_snapshot_valid_until_ms) -
+				Number(checked.claims.authorization_snapshot_at_ms),
+		).toBe(3_600_000);
 		const permissions = z.array(z.string()).parse(checked.claims.permissions);
 		expect(permissions).toContain('approval:decide');
 		expect(permissions).toContain('organization:repairWork');
@@ -363,6 +367,10 @@ describe('TUI gateway person links', () => {
 			target_machine_id: targetMachineId,
 		});
 		expect(Number(checked.claims.exp) - Number(checked.claims.iat)).toBe(60);
+		expect(
+			Number(checked.claims.authorization_snapshot_valid_until_ms) -
+				Number(checked.claims.authorization_snapshot_at_ms),
+		).toBe(300_000);
 		// Check the exported decoder separately against the signed payload and two invalid projections.
 		const { target_machine_id: _target, ...unpinned } = checked.claims;
 		expect(personLinkTokenClaimsSchema.safeParse(checked.claims).success).toBe(true);
