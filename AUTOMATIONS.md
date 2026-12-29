@@ -20,11 +20,17 @@ Each entry must include a tracking ticket (`issueUrl`), a `reason` for quarantin
 the suspected root `cause` (10–300 characters after trimming). If the cause is unknown,
 write `cause unknown, being looked at`.
 
-Core safety and invariant tests cannot be quarantined. The
-[validator](scripts/validate-flake-quarantine.ts) rejects names and paths covering
-lost messages and delivery, stop and interrupt, approvals, store upgrades and
-migrations, sign-in, authentication, security and custody. It also rejects tests in
-`sign-in-core`, `oauth-broker`, `tool-vault-core`, `tool-access` and `tool-engine`.
+Only presentation tests whose `testName` starts with `packages/switchboard-ui/`,
+`packages/switchboard-ui-demo/` or `packages/switchboard-genui/` are eligible.
+All other packages, including future packages, are protected by default. The
+[validator](scripts/validate-flake-quarantine.ts) rejects bare names, traversal
+(`..`), backslashes and a second `packages/` path anywhere in the name.
+
+Even in these UI packages, core safety and invariant tests cannot be quarantined.
+The validator matches whole segments without regard to case, including inflected
+forms such as `cancelled`, `interrupted`, `approved`, `authenticated` and `migrating`.
+Protected terms cover message delivery and loss, stop and interrupt, approvals,
+store upgrades and migrations, sign-in, authentication, security and custody.
 
 [CODEOWNERS](.github/CODEOWNERS) covers workflows, actions, CI scripts, the registry,
 CODEOWNERS itself and governance documents. Owner review enforcement starts once

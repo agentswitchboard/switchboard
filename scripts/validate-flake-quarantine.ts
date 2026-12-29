@@ -5,6 +5,21 @@ import { z } from 'zod';
 
 export const MAX_QUARANTINE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
+const allowedQuarantinePackagePrefixes = [
+	'packages/switchboard-ui/',
+	'packages/switchboard-ui-demo/',
+	'packages/switchboard-genui/',
+] as const;
+
+function hasAllowedQuarantinePath(testName: string): boolean {
+	const prefix = allowedQuarantinePackagePrefixes.find((path: string): boolean =>
+		testName.startsWith(path),
+	);
+	if (!prefix || testName.includes('..') || testName.includes('\\')) return false;
+	const remainder = testName.slice(prefix.length);
+	return remainder.length > 0 && !/\bpackages\//iu.test(remainder);
+}
+
 const protectedTestTerms = [
 	'sign-in-core',
 	'oauth-broker',
@@ -15,52 +30,114 @@ const protectedTestTerms = [
 	'lost-messages',
 	'message-loss',
 	'message-delivery',
+	'message-deliveries',
 	'message-settlement',
 	'outbox',
+	'outboxes',
 	'mail',
 	'receipt',
+	'receipts',
 	'durable',
+	'durability',
 	'interrupt',
+	'interrupts',
+	'interrupted',
+	'interrupting',
+	'interruption',
 	'stop',
+	'stops',
+	'stopped',
+	'stopping',
 	'cancel',
+	'cancels',
+	'canceled',
+	'cancelled',
+	'canceling',
+	'cancelling',
+	'cancellation',
 	'abort',
+	'aborts',
+	'aborted',
+	'aborting',
 	'revoke',
+	'revokes',
+	'revoked',
+	'revoking',
 	'revocation',
 	'approval',
 	'approvals',
+	'approve',
+	'approves',
+	'approved',
+	'approving',
 	'auth',
+	'authentication',
+	'authenticated',
+	'authenticate',
+	'authenticating',
 	'authorize',
+	'authorized',
+	'authorizing',
 	'authorization',
 	'signin',
 	'sign-in',
 	'passkey',
+	'passkeys',
 	'webauthn',
 	'dpop',
 	'keychain',
 	'secret',
+	'secrets',
 	'custody',
 	'mldsa',
 	'ml-dsa',
+	'mlkem',
+	'ml-kem',
 	'pq2',
 	'tls',
+	'mtls',
 	'pin',
+	'pins',
+	'pinned',
+	'pinning',
 	'refusal',
+	'refusals',
 	'security',
 	'permission',
+	'permissions',
 	'boundary',
 	'boundaries',
 	'step-up',
 	'stepup',
 	'migration',
 	'migrations',
+	'migrate',
+	'migrated',
+	'migrating',
 	'upgrade',
 	'upgrades',
+	'upgraded',
+	'upgrading',
 	'rollback',
+	'rollbacks',
 	'schema',
+	'schemas',
 	'corrupt',
+	'corrupted',
+	'corruption',
 	'recovery',
+	'recover',
+	'recovered',
+	'recovering',
 	'reopen',
+	'reopens',
+	'reopened',
+	'reopening',
 	'persist',
+	'persists',
+	'persisted',
+	'persisting',
+	'persistence',
 ];
 
 function isProtectedTest(testName: string): boolean {
@@ -120,6 +197,8 @@ export function validateFlakeQuarantine(raw: unknown, nowMs: number): FlakeQuara
 	const ids = new Set<string>();
 	const tests = new Set<string>();
 	for (const entry of quarantine.entries) {
+		if (!hasAllowedQuarantinePath(entry.testName))
+			throw new Error(`${entry.id}: quarantine requires a single allowed UI package path`);
 		if (isProtectedTest(entry.testName))
 			throw new Error(`${entry.id}: cannot quarantine core safety or invariant tests`);
 		const addedAtMs = Date.parse(entry.addedAt);

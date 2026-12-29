@@ -14,7 +14,7 @@ import {
 const entryWithoutCause = {
 	id: 'sample-test',
 	suite: 'unit',
-	testName: 'reports completion',
+	testName: 'packages/switchboard-ui/src/tokens/layout-grid.unit.test.ts > reports completion',
 	reason: 'Intermittent ordering failure',
 	issueUrl: 'https://github.com/agentswitchboard/switchboard/issues/123',
 	approvedByLead: 'Example Lead',
@@ -43,7 +43,9 @@ describe('flake quarantine', (): void => {
 
 	it.each([
 		'packages/switchboard-ui/src/tokens/layout-grid.unit.test.ts > wraps narrow columns cleanly',
-		'layout::spinning icons in the unstoppable animation',
+		'packages/switchboard-ui/src/layout/spinner.unit.test.ts > spinning icons in the unstoppable animation',
+		'packages/switchboard-ui-demo/src/gallery.unit.test.ts > renders narrow cards',
+		'packages/switchboard-genui/src/grid.unit.test.ts > wraps columns',
 	])('allows non-safety layout tests such as %s', (testName: string): void => {
 		const layout = { ...entry, testName, cause: '  Font metrics change during layout  ' };
 		expect(validateFlakeQuarantine({ version: 1, entries: [layout] }, nowMs).entries).toEqual([
@@ -57,6 +59,35 @@ describe('flake quarantine', (): void => {
 		'packages/tool-vault-core/src/render.unit.test.ts',
 		'packages/tool-access/src/render.unit.test.ts',
 		'packages/tool-engine/src/render.unit.test.ts',
+		'packages/sign-in-host-cloudflare/src/render.unit.test.ts',
+		'packages/sign-in-host-node/src/render.unit.test.ts',
+		'packages/sign-in-owner-cli/src/render.unit.test.ts',
+		'packages/sign-in-platform-web/src/render.unit.test.ts',
+		'packages/oauth-approval-ui/src/render.unit.test.ts',
+		'packages/switchboard-auth-ui/src/render.unit.test.ts',
+		'packages/tool-access-ui/src/render.unit.test.ts',
+		'packages/tool-host-cloudflare/src/render.unit.test.ts',
+		'packages/tool-host-core/src/render.unit.test.ts',
+		'packages/tool-host-node/src/render.unit.test.ts',
+		'packages/state-machine-core/src/render.unit.test.ts',
+		'packages/app-host-cloudflare/src/render.unit.test.ts',
+		'packages/composer-proxy/src/render.unit.test.ts',
+		'packages/future-security-pkg/src/render.unit.test.ts',
+		'packages/future-widget/src/render.unit.test.ts',
+		'packages/switchboard-ui-extra/src/render.unit.test.ts',
+		'reports completion',
+		'packages/switchboard-ui/../sign-in-core/src/a.unit.test.ts',
+		'packages/switchboard-ui/src/../grid.unit.test.ts',
+		'packages/switchboard-ui/src\\grid.unit.test.ts',
+		'packages/switchboard-ui/src/packages/composer-proxy/src/grid.unit.test.ts',
+		'packages/switchboard-genui/src/grid.unit.test.ts > packages/switchboard-ui/src/grid.unit.test.ts',
+	])('requires a single allowed UI package path for %s', (testName: string): void => {
+		expect((): unknown =>
+			validateFlakeQuarantine({ version: 1, entries: [{ ...entry, testName }] }, nowMs),
+		).toThrow('requires a single allowed UI package path');
+	});
+
+	it.each([
 		'queue::lost_message',
 		'lost messages',
 		'message.loss',
@@ -107,7 +138,72 @@ describe('flake quarantine', (): void => {
 		'recovery',
 		'reopen',
 		'persist',
-	])('forbids quarantine of %s', (testName: string): void => {
+		'authentication',
+		'authenticated',
+		'authenticate',
+		'authenticating',
+		'authorized',
+		'authorizing',
+		'cancels',
+		'canceled',
+		'cancelled',
+		'canceling',
+		'cancelling',
+		'cancellation',
+		'stops',
+		'stopped',
+		'stopping',
+		'interrupts',
+		'interrupted',
+		'interrupting',
+		'interruption',
+		'aborts',
+		'aborted',
+		'aborting',
+		'revokes',
+		'revoked',
+		'revoking',
+		'receipts',
+		'approve',
+		'approves',
+		'approved',
+		'approving',
+		'permissions',
+		'persists',
+		'persisted',
+		'persisting',
+		'persistence',
+		'secrets',
+		'refusals',
+		'message-deliveries',
+		'outboxes',
+		'durability',
+		'migrate',
+		'migrated',
+		'migrating',
+		'upgraded',
+		'upgrading',
+		'rollbacks',
+		'schemas',
+		'corrupted',
+		'corruption',
+		'recover',
+		'recovered',
+		'recovering',
+		'reopens',
+		'reopened',
+		'reopening',
+		'passkeys',
+		'mlkem',
+		'ml-kem',
+		'mtls',
+		'pins',
+		'pinned',
+		'pinning',
+		'Message_Deliveries',
+		'run::INTERRUPTED',
+	])('forbids quarantine of %s inside an allowed UI package', (term: string): void => {
+		const testName = `packages/switchboard-ui/src/grid.unit.test.ts > ${term}`;
 		expect((): unknown =>
 			validateFlakeQuarantine({ version: 1, entries: [{ ...entry, testName }] }, nowMs),
 		).toThrow('cannot quarantine core safety or invariant tests');
@@ -201,8 +297,8 @@ describe('flake quarantine', (): void => {
 	});
 
 	it('checks each uniqueness rule independently after trimming', (): void => {
-		const sameId = { ...entry, id: ' sample-test ', testName: 'another test' };
-		const sameTest = { ...entry, id: 'another-id', testName: ' reports completion ' };
+		const sameId = { ...entry, id: ' sample-test ', testName: `${entry.testName} again` };
+		const sameTest = { ...entry, id: 'another-id', testName: ` ${entry.testName} ` };
 		expect((): unknown =>
 			validateFlakeQuarantine({ version: 1, entries: [entry, sameId] }, nowMs),
 		).toThrow('Duplicate quarantine id');
