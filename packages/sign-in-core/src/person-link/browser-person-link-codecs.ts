@@ -98,6 +98,7 @@ export function routeBrowserFrames(input: {
 	readonly isVisible: () => boolean;
 	readonly onChange: (topics: readonly LiveTopic[]) => void;
 	readonly onDrop: () => void;
+	readonly onPong?: () => void;
 }): {
 	readonly ready: Promise<boolean>;
 	readonly send: <Name extends PersonLinkCallName>(
@@ -145,14 +146,16 @@ export function routeBrowserFrames(input: {
 			drop();
 		}
 	}
+	function confirmAlive(): void {
+		if (!cancelPing) return;
+		pause();
+		input.onPong?.();
+	}
 	function receive(text: string): void {
-		if (text === 'pong') {
-			pause();
-			return;
-		}
+		if (text === 'pong') return confirmAlive();
 		if (text === 'ping') {
 			socket.send('pong');
-			return;
+			return confirmAlive();
 		}
 		const frame = incomingBrowserFrameSchema.parse(JSON.parse(text));
 		switch (frame.kind) {
@@ -161,23 +164,27 @@ export function routeBrowserFrames(input: {
 				awaitingSubscription = false;
 				cancelSubscription?.();
 				ready.resolve(true);
-				return;
+				break;
 			case 'centralChanged':
+				// Start the notice read first so wake-up catch-up joins it.
 				input.onChange(frame.topics);
-				return;
+				break;
 			case 'centralCallReply': {
 				const call = pending.get(frame.correlationId);
 				if (!call) {
-					if (expired.delete(frame.correlationId)) return;
+					if (expired.delete(frame.correlationId)) break;
 					return drop();
 				}
 				pending.delete(frame.correlationId);
 				call.finish(frame);
-				return;
+				// The call-specific decoder may have rejected the target or answer.
+				if (closed) return;
+				break;
 			}
 			default:
 				return frame satisfies never;
 		}
+		confirmAlive();
 	}
 	async function readFrames(): Promise<void> {
 		if (reading) return;

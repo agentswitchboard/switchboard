@@ -159,6 +159,7 @@ export function createPersonLinkStore(props: {
 	let delay = 2000;
 	let cancelTimer: (() => void) | undefined;
 	let stopListening: (() => void) | undefined;
+	let pendingVisibilityCatchUp = false;
 	let visibleAgain: PromiseWithResolvers<void> | undefined;
 	function waitForVisibility(): Promise<void> {
 		startKeeper();
@@ -173,27 +174,47 @@ export function createPersonLinkStore(props: {
 			schedulePing();
 		});
 	}
+	function releaseVisibleReads(): void {
+		visibleAgain?.resolve();
+		visibleAgain = undefined;
+	}
+	function onPong(): void {
+		if (!pendingVisibilityCatchUp || state !== 'open' || !isVisible()) return;
+		pendingVisibilityCatchUp = false;
+		releaseVisibleReads();
+		topics.onVisible();
+		// A failed refresh may still have recent data. Join reads started by a notice during the ping.
+		void queryClient.refetchQueries(
+			{
+				queryKey: ['central', snapshot.sessionGeneration, snapshot.organizationId],
+				type: 'active',
+				predicate: (query) => query.isStale() || query.state.status === 'error',
+			},
+			{ cancelRefetch: false },
+		);
+	}
 	function wake(): void {
 		cancelTimer?.();
+		pendingVisibilityCatchUp = false;
 		if (!isActive()) return;
 		if (!isVisible()) {
 			transport.pause();
 			return;
 		}
-		visibleAgain?.resolve();
-		visibleAgain = undefined;
 		if (state === 'open') {
+			pendingVisibilityCatchUp = true;
 			transport.ping();
 			schedulePing();
 		} else transport.preconnect();
-		topics.onVisible();
 	}
 	function onStateChange(next: LinkState): void {
 		if (!isActive()) return;
 		startKeeper();
 		state = next;
+		pendingVisibilityCatchUp = false;
 		cancelTimer?.();
 		if (next === 'open') {
+			if (isVisible()) releaseVisibleReads();
 			delay = 2000;
 			schedulePing();
 			if (transport.connectionGeneration() > 1) topics.markChanged(liveTopicsRequested, true);
@@ -324,6 +345,7 @@ export function createPersonLinkStore(props: {
 		onStateChange,
 		requestStepUp,
 		onCentralChanged: topics.markChanged,
+		onPong,
 		waitForVisibility,
 	});
 	// Arm the keeper only for a document that actually uses its Central link.

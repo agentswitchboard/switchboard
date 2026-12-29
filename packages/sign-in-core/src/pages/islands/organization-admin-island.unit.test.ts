@@ -153,6 +153,10 @@ it.each(['standalone', 'hosted', 'router'])(
 				expect(requests.filter((input) => input.includes('signed-in-route-context'))).toHaveLength(
 					1,
 				);
+				// The redirect commits before the lazy signing-key panel can send its first read.
+				await act(async () => {
+					await vi.dynamicImportSettled();
+				});
 				await vi.waitFor(() =>
 					expect(central.sent.map((entry) => entry.call)).toEqual([
 						'organizationTicketSigningKeys',

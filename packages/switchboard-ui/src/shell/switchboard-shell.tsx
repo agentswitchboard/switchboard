@@ -9,6 +9,7 @@ import {
 	XIcon,
 } from 'lucide-react';
 import {
+	Suspense,
 	useState,
 	type MouseEvent,
 	type ReactElement,
@@ -17,16 +18,9 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 
+import { ChunkErrorBoundary, lazyChunk } from '../primitives/chunk-error-boundary';
 import { BrandMark } from '../ui/brand-mark';
 import { Button, buttonVariants } from '../ui/button';
-import {
-	Sheet,
-	SheetClose,
-	SheetContent,
-	SheetDescription,
-	SheetHeader,
-	SheetTitle,
-} from '../ui/sheet';
 import { IconTooltip } from '../ui/tooltip';
 import { PhoneAgentFab, type ShellComposeState } from './phone-agent-fab';
 import { PhoneBottomTabBar } from './phone-bottom-tab-bar';
@@ -488,13 +482,30 @@ function renderDrawerSecurityItem(
  * Phone slide-over drawer. Its header row has the top bar's height and border so both dividers
  * line up, and its outlined close button replaces the Sheet's floating `×`.
  */
-function PhoneNavDrawer(props: {
+interface PhoneNavDrawerProps {
 	readonly shell: SwitchboardShellProps;
 	readonly items: readonly ResolvedShellNavItem[];
 	readonly pendingLabel: string | null;
 	readonly open: boolean;
 	readonly onOpenChange: (open: boolean) => void;
-}): ReactElement {
+}
+const PhoneNavDrawer = lazyChunk<PhoneNavDrawerProps>(async () => {
+	const sheet = await import('../ui/sheet');
+	return {
+		default: (props: PhoneNavDrawerProps): ReactElement => renderPhoneNavDrawer(props, sheet),
+	};
+});
+function renderPhoneNavDrawer(
+	props: PhoneNavDrawerProps,
+	{
+		Sheet,
+		SheetClose,
+		SheetContent,
+		SheetDescription,
+		SheetHeader,
+		SheetTitle,
+	}: typeof import('../ui/sheet'),
+): ReactElement {
 	const { shell } = props;
 	const closeDrawer = (): void => {
 		props.onOpenChange(false);
@@ -595,7 +606,8 @@ function mainColumnPaddingClassName(mode: ShellChromeMode, fullBleed: boolean): 
 }
 
 export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
-	const [internalMobileNavOpen, setInternalMobileNavOpen] = useState(false);
+	// Mount on first use and keep the sheet mounted for its close animation and focus return.
+	const [internalMobileNavOpen, setInternalMobileNavOpen] = useState<boolean | null>(null);
 	const isExplicitPhone = props.isPhone === true;
 	const isExplicitDesktop = props.isPhone === false;
 	const chromeMode: ShellChromeMode = isExplicitPhone
@@ -732,14 +744,27 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				/>
 			) : null}
 
-			{ownsPhoneDrawer ? (
-				<PhoneNavDrawer
-					shell={props}
-					items={visibleNavItems}
-					pendingLabel={pendingLabel}
-					open={internalMobileNavOpen}
-					onOpenChange={setInternalMobileNavOpen}
-				/>
+			{ownsPhoneDrawer && internalMobileNavOpen !== null ? (
+				<ChunkErrorBoundary
+					onRetry={PhoneNavDrawer.retry}
+					onClose={() => setInternalMobileNavOpen(null)}
+				>
+					<Suspense
+						fallback={
+							<span role="status" className="sr-only">
+								Loading menu…
+							</span>
+						}
+					>
+						<PhoneNavDrawer
+							shell={props}
+							items={visibleNavItems}
+							pendingLabel={pendingLabel}
+							open={internalMobileNavOpen}
+							onOpenChange={setInternalMobileNavOpen}
+						/>
+					</Suspense>
+				</ChunkErrorBoundary>
 			) : null}
 		</div>
 	);

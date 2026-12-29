@@ -18,6 +18,7 @@ import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store'
 
 import {
 	loadOrganizationAdminOverview,
+	protectedResource,
 	type OrganizationAdminCall,
 	type OrganizationAdminCallOutcome,
 	type OrganizationAdminLink,
@@ -338,17 +339,6 @@ function matchesCall<Name extends PersonLinkCallName>(
 	return error instanceof RefusedAnswer && error.call === call;
 }
 
-function protectedResource({ body }: OrganizationAdminCall<PersonLinkCallName>): object {
-	return Object.fromEntries(
-		Object.entries(body).filter(
-			([field, value]) =>
-				value !== null &&
-				['workspaceId', 'threadId', 'requestId', 'approvalId', 'filter', 'operation'].includes(
-					field,
-				),
-		),
-	);
-}
 function rejectsAuthority(reason: string): boolean {
 	return reason === 'authorityLapsed' || reason === 'sessionProofNotAccepted';
 }

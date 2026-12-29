@@ -181,6 +181,7 @@ it.each([false, true])(
 it('matches the version visible at each read across 1000 generated histories', async () => {
 	let histories = 0;
 	const reached = new Set<Step>();
+	const branches = new Set<string>();
 	await hegel.testAsync(
 		async (testCase): Promise<void> => {
 			const history = testCase.draw(
@@ -199,6 +200,8 @@ it('matches the version visible at each read across 1000 generated histories', a
 			try {
 				for (const event of history) {
 					clock++;
+					const duringRead = active && reading;
+					const hidden = active && !visible;
 					if (active) {
 						if (event === 'notice' || event === 'reconnect') lastChange = clock;
 						if (event === 'show' || event === 'hide') visible = event === 'show';
@@ -219,6 +222,9 @@ it('matches the version visible at each read across 1000 generated histories', a
 						expect(test.queryClient.getQueryData(queryKey)).toBe(published);
 					} else expect(test.queryClient.getQueryData(queryKey)).toBeUndefined();
 					reached.add(event);
+					if (duringRead && (event === 'notice' || event === 'failure' || event === 'sign-out'))
+						branches.add(event + '-during-read');
+					if (hidden && event === 'notice') branches.add('notice-while-hidden');
 				}
 				histories++;
 			} finally {
@@ -229,4 +235,12 @@ it('matches the version visible at each read across 1000 generated histories', a
 	);
 	expect(histories).toBe(1000);
 	expect(reached).toEqual(new Set(events));
+	expect(branches).toEqual(
+		new Set([
+			'notice-during-read',
+			'failure-during-read',
+			'sign-out-during-read',
+			'notice-while-hidden',
+		]),
+	);
 }, 30000);

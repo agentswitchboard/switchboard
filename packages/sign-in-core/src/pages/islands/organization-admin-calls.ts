@@ -1,3 +1,5 @@
+import { hashKey } from '@tanstack/react-query';
+
 import type { DirectoryKeyRange } from '#sign-in-core/pages/islands/workspace-members-view-model';
 import {
 	browserCodecs,
@@ -143,6 +145,19 @@ export type OrganizationAdminTransport = OrganizationAdminLink & {
 };
 export type LinkState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'signed-out' | 'closed';
 
+// Pagination, correlation and operation IDs do not change which list a refusal protects.
+export function protectedResource({ body }: OrganizationAdminCall<PersonLinkCallName>): object {
+	return Object.fromEntries(
+		Object.entries(body).filter(
+			([field, value]) =>
+				value !== null &&
+				['workspaceId', 'threadId', 'requestId', 'approvalId', 'filter', 'operation'].includes(
+					field,
+				),
+		),
+	);
+}
+
 function isParallelRead({ call, body }: OrganizationAdminCall<PersonLinkCallName>): boolean {
 	const operation = 'operation' in body ? body.operation : undefined;
 	switch (call) {
@@ -183,6 +198,7 @@ function isParallelRead({ call, body }: OrganizationAdminCall<PersonLinkCallName
 }
 
 export function createOrganizationAdminLink(props: {
+	readonly onPong?: () => void;
 	readonly onCentralChanged?: (topics: readonly LiveTopic[]) => void;
 	readonly waitForVisibility?: () => Promise<void>;
 
@@ -200,7 +216,7 @@ export function createOrganizationAdminLink(props: {
 	let signedOut = false;
 	let generation = 0;
 	// An earlier read cannot restore a list after another call on it lost authority.
-	const refusals = new Map<PersonLinkCallName, number>();
+	const pendingReads = new Set<{ readonly resource: string; revoked: boolean }>();
 	let writeQueue: Promise<unknown> = Promise.resolve();
 	let renewal: Promise<void> = Promise.resolve();
 	// Preserve request order through lazy codec loading (in particular the focused
@@ -259,6 +275,7 @@ export function createOrganizationAdminLink(props: {
 			after: opened.after,
 			isVisible: visible,
 			onChange: (topics) => props.onCentralChanged?.(topics),
+			onPong: () => props.onPong?.(),
 			onDrop,
 		});
 		if (connection !== opened) return null;
@@ -298,24 +315,36 @@ export function createOrganizationAdminLink(props: {
 			if (!codec || current !== router || closed || !visible()) return { kind: 'unavailable' };
 			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
 			onGeneration?.(generation);
-			const version = refusals.get(request.call) ?? 0;
+			const guard = {
+				resource: hashKey([request.call, protectedResource(request)]),
+				revoked: false,
+			};
+			function markRefused(): void {
+				for (const pending of pendingReads)
+					if (pending.resource === guard.resource) pending.revoked = true;
+			}
 			const reply = current.send(
 				{ ...request, correlationId: props.ports.nextId(), organizationId: props.organizationId },
 				codec,
 			);
 			dispatched?.resolve();
+			if (read) pendingReads.add(guard);
 			const outcome = await reply;
+			pendingReads.delete(guard);
 			if (closed) return { kind: 'unavailable' };
 			switch (outcome.kind) {
 				case 'answered': {
 					if ('result' in outcome.answer && outcome.answer.result === 'refused') {
-						if (outcome.answer.reason.kind === 'secondFactorRequired')
-							refusals.set(request.call, (refusals.get(request.call) ?? 0) + 1);
-					} else if (read && version !== (refusals.get(request.call) ?? 0))
-						return { kind: 'unavailable' };
+						if (
+							outcome.answer.reason.kind === 'secondFactorRequired' ||
+							outcome.answer.reason.kind === 'notPermitted'
+						)
+							markRefused();
+					} else if (guard.revoked) return { kind: 'unavailable' };
 					return outcome;
 				}
 				case 'refused':
+					if (outcome.reason.kind === 'notPermitted') markRefused();
 					return { kind: 'link-refused', reason: outcome.reason };
 				case 'reconnect':
 				case 'protocol-violation':

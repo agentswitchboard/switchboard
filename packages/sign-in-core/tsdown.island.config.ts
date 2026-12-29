@@ -91,8 +91,10 @@ export default defineConfig({
 					minShareCount: 2,
 				},
 				{
+					// The router and dialog controls share this hook. Keep it in the runtime so
+					// importing the router cannot pull in the lazy dialog chunk.
 					name: 'island-runtime',
-					test: /src\/(?:contracts\/sign-in-platform|pages\/islands\/island-subscriptions|person-link\/zod-without-jit)\.ts$/u,
+					test: /node_modules\/use-sync-external-store\/|src\/(?:contracts\/sign-in-platform|pages\/islands\/island-subscriptions|person-link\/zod-without-jit)\.ts$/u,
 					priority: 18,
 					minShareCount: 2,
 				},
@@ -139,14 +141,20 @@ export default defineConfig({
 					priority: 20,
 				},
 				{
+					// Keep the phone navigation sheet and confirmation dialogs out of the initial shell.
+					name: 'dialog-controls',
+					test: /packages\/switchboard-ui\/dist\/ui\/(?:alert-dialog|destructive-confirm-dialog|sheet)\.js$/u,
+					priority: 12,
+				},
+				{
 					name: 'switchboard-ui-ceremony',
-					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:alert|alert-dialog|badge|button|card|input|spinner|tabs)|cn)\.js$/u,
+					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:alert|badge|button|card|input|spinner|tabs)|cn)\.js$/u,
 					minShareCount: 2,
 					priority: 19,
 				},
 				{
 					name: 'switchboard-ui-signed-in',
-					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:agent-surface-chrome|armed-action-button|confirm-action-button|destructive-confirm-dialog|skeleton|icon-tooltip|use-armed-trigger)|(?:agent-surface-chrome|phone-keyboard-viewport|workbench-tier)(?:-[^/]+)?)\.js$/u,
+					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:agent-surface-chrome|armed-action-button|confirm-action-button|skeleton|icon-tooltip|use-armed-trigger)|(?:agent-surface-chrome|phone-keyboard-viewport|workbench-tier)(?:-[^/]+)?)\.js$/u,
 					minShareCount: 2,
 					priority: 16,
 				},

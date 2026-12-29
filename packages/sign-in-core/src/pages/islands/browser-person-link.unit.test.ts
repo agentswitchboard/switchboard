@@ -162,7 +162,7 @@ const ids = [
 	'019a3dce-2000-7000-8000-0000000000a3',
 	'019a3dce-2000-7000-8000-0000000000a4',
 ] as const;
-async function parallelLink(): Promise<{
+async function parallelLink(onPong?: () => void): Promise<{
 	link: ReturnType<typeof createOrganizationAdminLink>;
 	socket: ScriptedWebSocket;
 	first: ReturnType<ReturnType<typeof createOrganizationAdminLink>['sendOnce']>;
@@ -171,6 +171,7 @@ async function parallelLink(): Promise<{
 	const { ports } = scriptedPorts([minted('first')]);
 	let index = 0;
 	const link = createOrganizationAdminLink({
+		...(onPong ? { onPong } : {}),
 		organizationId: organizationIdSchema.parse(organizationId),
 		ports: {
 			nextId: () => ids[index++] ?? ids[0],
@@ -186,6 +187,86 @@ async function parallelLink(): Promise<{
 	await sentCalls(socket, 1);
 	return { link, socket, first };
 }
+
+it('accepts a server ping and a correlated reply as separate signs of life', async () => {
+	const alive = vi.fn<() => void>();
+	const { link, socket, first } = await parallelLink(alive);
+	link.ping();
+	socket.receive('ping');
+	await vi.advanceTimersByTimeAsync(5001);
+	expect(socket.sent.slice(-2)).toEqual(['ping', 'pong']);
+	expect(alive).toHaveBeenCalledTimes(1);
+	link.ping();
+	socket.receive(answerFrame(ids[0]));
+	expect(await first).toMatchObject({ kind: 'answered' });
+	await vi.advanceTimersByTimeAsync(5001);
+	expect(alive).toHaveBeenCalledTimes(2);
+	expect(socket.closedWith).toEqual([]);
+	link.close();
+});
+
+it('matches three different list cursors to their callers when all replies arrive in reverse', async () => {
+	const { link, socket, first } = await parallelLink();
+	const second = link.sendOnce(waitingRequest);
+	const third = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 3);
+	const cursors = [ids[1], ids[2], ids[0]] as const;
+	socket.receive(answerFrame(ids[2], cursors[2]));
+	socket.receive(answerFrame(ids[1], cursors[1]));
+	socket.receive(answerFrame(ids[0], cursors[0]));
+	expect(await Promise.all([first, second, third])).toEqual(
+		cursors.map((next) => ({ kind: 'answered', answer: { kind: 'page', items: [], next } })),
+	);
+	link.close();
+});
+
+it('keeps the independent history read when waiting permission is refused', async () => {
+	const { link, socket, first } = await parallelLink();
+	const history = link.sendOnce({ call: 'listPersonApprovals', body: { filter: 'all' } });
+	await sentCalls(socket, 2);
+	const newer = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 3);
+	socket.receive(
+		JSON.stringify({
+			kind: 'centralCallReply',
+			correlationId: ids[2],
+			result: { kind: 'refused', reason: { kind: 'notPermitted' } },
+		}),
+	);
+	expect(await newer).toEqual({ kind: 'link-refused', reason: { kind: 'notPermitted' } });
+	socket.receive(answerFrame(ids[0]));
+	socket.receive(answerFrame(ids[1], ids[2]));
+	expect(await first).toEqual({ kind: 'unavailable' });
+	expect(await history).toEqual({
+		kind: 'answered',
+		answer: { kind: 'page', items: [], next: ids[2] },
+	});
+	link.close();
+});
+it('discards an older waiting list answer after a newer notPermitted refusal', async () => {
+	const { link, socket, first } = await parallelLink();
+	const newer = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 2);
+	socket.receive(
+		JSON.stringify({
+			kind: 'centralCallReply',
+			correlationId: ids[1],
+			result: { kind: 'refused', reason: { kind: 'notPermitted' } },
+		}),
+	);
+	expect(await newer).toEqual({ kind: 'link-refused', reason: { kind: 'notPermitted' } });
+	socket.receive(answerFrame(ids[0], ids[2]));
+	expect(await first).toEqual({ kind: 'unavailable' });
+	const retry = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 3);
+	socket.receive(answerFrame(ids[2]));
+	expect(await retry).toEqual({
+		kind: 'answered',
+		answer: { kind: 'page', items: [], next: null },
+	});
+	link.close();
+});
+
 it('correlates simultaneous reads in reverse order and fails both remaining reads on drop', async () => {
 	const { link, socket, first } = await parallelLink();
 	const second = link.sendOnce(waitingRequest);
@@ -674,11 +755,16 @@ it.each([
 	new ArrayBuffer(1),
 	'bad JSON',
 	JSON.stringify({ kind: 'centralChanged', topics: ['machines'], machineId: 'invalid' }),
+	acknowledged,
+	answerFrame(ids[0], 'invalid-cursor'),
 	answerFrame(ids[2]),
 ])('drops a malformed or uncorrelated frame', async (frame) => {
-	const { link, socket, first } = await parallelLink();
+	const alive = vi.fn<() => void>();
+	const { link, socket, first } = await parallelLink(alive);
+	link.ping();
 	socket.receive(frame);
 	expect(await first).toEqual({ kind: 'unavailable' });
+	expect(alive).not.toHaveBeenCalled();
 	expect(socket.closedWith).toEqual([1000]);
 	link.close();
 });
