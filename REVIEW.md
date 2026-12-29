@@ -46,7 +46,16 @@ These repository-wide rules come from [AGENTS.md](AGENTS.md) and adopted owner d
 
 ## Local rules
 
-Repository local rules (six-part format: **Handle**, **Trigger**, **Check**, **Source**, **Insufficient**, **Retire**) live in the area reference loaded by the routing table above:
+Repository-wide local rule:
+
+- **Handle:** `PROOF-REQUIRED`
+  - **Trigger:** Any diff whose changed paths match a routing row above that owes proof beyond the required `check` CI gate (an affected `SIGN_IN_TEST_HOST=node` suite outside CI's focused Node subset, a filled-store upgrade test on a migration or stricter stored-row read, a `composer-proxy` live intent eval when prompt/schema/grounding changes, deciding UI frames covering the touched states, a self-hosted pair check on `tool-host-node`, or an affected [VERIFICATION.md](VERIFICATION.md#which-features-to-check) feature check).
+  - **Check:** Confirm the author's proof report supplies a passing run (command, exit code, counts, or deciding full-resolution frames) for every check owed by every matched routing row, or an explicit owner waiver for an omitted run with the real programs. Block any omitted required check even when named as a gap or accepted by the Lead; do not block changes whose matched rows owe no extra proof or that honestly report out-of-scope limits (such as hosted Cloudflare edge or physical iOS) no matched row requires.
+  - **Source:** Owner's decision of 28 December 2026 (missing required proof blocks; only the owner waives a run with the real programs), [AGENTS.md](AGENTS.md#commands-and-proof), [VERIFICATION.md](VERIFICATION.md#what-the-verification-receipt-must-contain); past misses `700f4a58` → `371675c1`/`5e5c6aaa` and `3311fc3c` → `daece07e`.
+  - **Insufficient:** Naming a required check as a `"named gap"`, `"Lead accepted"`, `"will run in nightly/staging"`, or `notRun`/`skipped`; green `check` CI alone when a matched row owes an additional local Node, UI-frame, filled-store, or live-eval check; or scripted/waiting-only runs standing in for a live-model eval or touched state that the matched row requires.
+  - **Retire:** When every check owed by the routing table runs in a required pre-merge CI gate proven to fail on the omitted case (recorded failing run plus branch protection), or when the owner changes the waiver policy.
+
+Area local rules (six-part format: **Handle**, **Trigger**, **Check**, **Source**, **Insufficient**, **Retire**) live in the reference loaded by the routing table above:
 
 - Design system & Layer 1 controls: `UI-DS-TOKENS`, `UI-CONFIRM-TIERS`, `UI-SHARED-CONTROLS` ([ui-portal-and-architecture.md §4a](.agents/skills/review-switchboard/references/ui-portal-and-architecture.md#4a-settled-design-system-and-layer-1-controls))
 - Signed-in state, Suspense & bundle budgets: `UI-EFFECT-BAN`, `UI-TANSTACK-OWNERSHIP`, `UI-SUSPENSE-PRELOAD`, `UI-BUNDLE-BUDGETS` ([ui-portal-and-architecture.md §4b](.agents/skills/review-switchboard/references/ui-portal-and-architecture.md#4b-react-effect-ban-personlinkstore-tanstack-and-bundle-budgets))
@@ -80,7 +89,7 @@ Do not report these unless the change breaks their stated condition:
 - Breaks a core blocking invariant above, `AGENTS.md`, or a public contract literal.
 - Allows a passing fault to return terminal `400 invalid_grant`/`invalid_client` or `503 sign-in-unavailable` on a machine-classified request, or allows refresh rotation to leave zero or two active successors.
 - Causes Cloudflare and Node host behavior to diverge, or omits an affected host leg the claim relies on.
-- Weakens a test so it cannot fail for the wrong behavior, or omits a required proof check. Only the owner waives a run with the real programs.
+- Weakens a test so it cannot fail for the wrong behavior, or omits a required proof check without an owner waiver (`PROOF-REQUIRED`).
 - Drops or falsely closes an open route in `.agents/skills/verify-auth/references/journeys.md` without proof.
 - Claims UI readiness with Quality `FAIL` or `UNKNOWN`, adds a React effect hook / unapproved effect-ban exception, or breaks Layer 1 / Layer 3A isolation.
 - Leaks any secret, private identifier, machine name, or local path across diff, commit messages, PR body, or screenshots, or edits the verbatim CLA section.
