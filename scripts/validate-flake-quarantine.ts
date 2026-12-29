@@ -49,12 +49,14 @@ const quarantineSchema = z
 type FlakeQuarantine = z.infer<typeof quarantineSchema>;
 
 export function validateFlakeQuarantine(raw: unknown, nowMs: number): FlakeQuarantine {
+	if (!Number.isFinite(nowMs)) throw new Error('Invalid validation clock: nowMs must be finite');
 	const quarantine = quarantineSchema.parse(raw);
 	const ids = new Set<string>();
 	const tests = new Set<string>();
 	for (const entry of quarantine.entries) {
 		const addedAtMs = Date.parse(entry.addedAt);
 		const expiresAtMs = Date.parse(entry.expiresAt);
+		if (nowMs < addedAtMs) throw new Error(`${entry.id}: addedAt is in the future`);
 		if (expiresAtMs <= addedAtMs) throw new Error(entry.id + ': expiresAt must follow addedAt');
 		if (expiresAtMs - addedAtMs > MAX_QUARANTINE_TTL_MS)
 			throw new Error(entry.id + ': quarantine exceeds 14 days');

@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
 	loadAndValidateFlakeQuarantine,
@@ -25,8 +26,31 @@ const registry = { version: 1, entries: [entry] };
 
 describe('flake quarantine', (): void => {
 	it('loads the checked-in registry', (): void => {
-		expect(loadAndValidateFlakeQuarantine('scripts/flake-quarantine.json', nowMs).version).toBe(1);
+		const file = 'scripts/flake-quarantine.json';
+		const raw: unknown = JSON.parse(readFileSync(file, 'utf8'));
+		const { entries } = z
+			.object({ entries: z.array(z.object({ addedAt: z.string() })) })
+			.parse(raw);
+		const starts = entries.map(({ addedAt }: { addedAt: string }): number => Date.parse(addedAt));
+		const registryNowMs = starts.length === 0 ? nowMs : Math.max(...starts);
+		expect(loadAndValidateFlakeQuarantine(file, registryNowMs).version).toBe(1);
 	});
+
+	it('accepts the instant addedAt but rejects one millisecond earlier', (): void => {
+		expect(validateFlakeQuarantine(registry, nowMs)).toEqual(registry);
+		expect((): unknown => validateFlakeQuarantine(registry, nowMs - 1)).toThrow(
+			'sample-test: addedAt is in the future',
+		);
+	});
+
+	it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+		'rejects a non-finite validation clock (%s) even without entries',
+		(clock: number): void => {
+			expect((): unknown => validateFlakeQuarantine({ version: 1, entries: [] }, clock)).toThrow(
+				'Invalid validation clock: nowMs must be finite',
+			);
+		},
+	);
 
 	it('accepts exactly 14 days through the last millisecond and rejects the next', (): void => {
 		const expiry = Date.parse(entry.expiresAt);
