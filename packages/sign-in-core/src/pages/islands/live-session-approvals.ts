@@ -24,7 +24,7 @@ import type {
 	SessionActionApprovalRecord,
 } from '#sign-in-core/person-link/session-approvals-wire';
 
-import { sessionApprovalsListQuery } from './approval-list-queries';
+import { isSessionApprovalExpired, sessionApprovalsListQuery } from './approval-list-queries';
 import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
 import type { PersonLinkStore } from './person-link-store';
 import { passkeyNotCompletedWords } from './step-up-notices';
@@ -392,7 +392,12 @@ export function useLiveSessionApprovals(props: {
 					props.machineLabels?.get(approval.machineId) ??
 					props.machineLabels?.get(approval.enrollmentId) ??
 					approval.machineId,
-				status: approval.state === 'pending' ? 'waiting' : approval.state,
+				status:
+					approval.state === 'pending'
+						? isSessionApprovalExpired(approval.expiresAt, deadlineTick)
+							? 'expired'
+							: 'waiting'
+						: approval.state,
 				subject: approval.subject,
 				expiresLabel: formatApprovalDeadline(approval.expiresAt, deadlineTick),
 				decidedAt: approval.decidedAt,

@@ -417,6 +417,7 @@ export async function renderLiveApprovals(props: {
 		stopBadge?.();
 		const stop = observeWaitingApprovals({
 			store,
+			now: props.now ?? fixedNow,
 			onCount: (waiting): void => {
 				if (waiting.kind === 'counted') waitingCounts.push(waiting.count);
 			},

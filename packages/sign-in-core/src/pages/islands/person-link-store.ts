@@ -156,7 +156,8 @@ export function createPersonLinkStore(props: {
 	const { lifecycle } = props.ports;
 	const isVisible = lifecycle?.isVisible ?? (() => true);
 	const topics = createLiveTopics({ queryClient, scope: snapshot, isActive, isVisible });
-	let delay = 2000;
+	const firstRetryCeilingMs = 2_000;
+	let retryCeilingMs = firstRetryCeilingMs;
 	let cancelTimer: (() => void) | undefined;
 	let stopListening: (() => void) | undefined;
 	let pendingVisibilityCatchUp = false;
@@ -168,8 +169,10 @@ export function createPersonLinkStore(props: {
 	}
 	function schedulePing(): void {
 		if (!lifecycle || state !== 'open' || !isVisible()) return;
-		cancelTimer = lifecycle.after(45000, () => {
+		cancelTimer = lifecycle.after(45_000, () => {
 			if (state !== 'open' || !isVisible()) return;
+			// Catch-up can immediately drop a newly subscribed socket. Wait for a full keepalive interval.
+			retryCeilingMs = firstRetryCeilingMs;
 			transport.ping();
 			schedulePing();
 		});
@@ -201,6 +204,7 @@ export function createPersonLinkStore(props: {
 			transport.pause();
 			return;
 		}
+		retryCeilingMs = firstRetryCeilingMs;
 		if (state === 'open') {
 			pendingVisibilityCatchUp = true;
 			transport.ping();
@@ -215,12 +219,13 @@ export function createPersonLinkStore(props: {
 		cancelTimer?.();
 		if (next === 'open') {
 			if (isVisible()) releaseVisibleReads();
-			delay = 2000;
 			schedulePing();
 			if (transport.connectionGeneration() > 1) topics.markChanged(liveTopicsRequested, true);
 		} else if (lifecycle && isVisible() && (next === 'idle' || next === 'reconnecting')) {
-			cancelTimer = lifecycle.after(Math.floor(lifecycle.random() * delay), transport.preconnect);
-			delay = Math.min(30000, delay * 2);
+			const minimumMs = retryCeilingMs === firstRetryCeilingMs ? 0 : retryCeilingMs / 2;
+			const waitMs = Math.floor(minimumMs + lifecycle.random() * (retryCeilingMs - minimumMs));
+			cancelTimer = lifecycle.after(waitMs, transport.preconnect);
+			retryCeilingMs = Math.min(30_000, retryCeilingMs * 2);
 		}
 		if (!isActive()) {
 			stopListening?.();

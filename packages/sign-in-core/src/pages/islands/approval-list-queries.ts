@@ -56,6 +56,11 @@ export function personApprovalsListQuery(
 	};
 }
 
+export function isSessionApprovalExpired(expiresAt: string, nowMs: number): boolean {
+	const deadlineMs = Date.parse(expiresAt);
+	return Number.isFinite(deadlineMs) && nowMs >= deadlineMs;
+}
+
 export function sessionApprovalsListQuery(store: PersonLinkStore): {
 	readonly queryKey: CentralKey;
 	readonly staleTime: number;

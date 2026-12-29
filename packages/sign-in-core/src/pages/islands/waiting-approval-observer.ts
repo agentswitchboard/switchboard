@@ -1,6 +1,7 @@
 import { InfiniteQueryObserver, QueryObserver } from '@tanstack/react-query';
 
 import {
+	isSessionApprovalExpired,
 	isWaitingApprovalView,
 	mcpToolApprovalsListQuery,
 	personApprovalsListQuery,
@@ -53,15 +54,30 @@ function isRefusedToPerson(error: unknown): boolean {
 	);
 }
 
+function scheduleDeadline(delayMs: number, run: () => void): () => void {
+	const timer = globalThis.setTimeout(run, delayMs);
+	return (): void => globalThis.clearTimeout(timer);
+}
+
 /** The badge and Approvals observe the same three cache entries on every route. */
 export function observeWaitingApprovals(input: {
 	readonly store: PersonLinkStore;
+	readonly now?: () => number;
+	readonly schedule?: (delayMs: number, run: () => void) => () => void;
 	/** Absent when this person cannot approve machines. */
 	readonly pendingLoginCount?: number;
 	readonly readPendingLoginCount?: (signal: AbortSignal) => Promise<number>;
 	readonly onCount: (count: WaitingApprovalCount) => void;
 }): () => void {
-	const { store, readPendingLoginCount, onCount } = input;
+	const {
+		store,
+		readPendingLoginCount,
+		onCount,
+		now = Date.now,
+		schedule = scheduleDeadline,
+	} = input;
+	let cancelDeadline: (() => void) | undefined;
+	let stopped = false;
 	const person = new QueryObserver(store.queryClient, personApprovalsListQuery(store, 'waiting'));
 	const sessions = new InfiniteQueryObserver(store.queryClient, sessionApprovalsListQuery(store));
 	const portal = new InfiniteQueryObserver(
@@ -92,15 +108,20 @@ export function observeWaitingApprovals(input: {
 			hasMore: data.hasMore || isError,
 		};
 	}
-	function readDurable(observed: typeof sessions | typeof portal): WaitingListRead {
+	function readDurable(
+		observed: typeof sessions | typeof portal,
+		includePending?: (expiresAt: string) => boolean,
+	): WaitingListRead {
 		const { data, error, isError, hasNextPage } = observed.getCurrentResult();
 		if (isRefusedToPerson(error)) return NOTHING_TO_DECIDE;
 		if (data === undefined) return { kind: 'unknown' };
-		const waiting = new Set(
-			data.pages.flatMap((page) =>
-				page.approvals.flatMap((row) => (row.state === 'pending' ? [row.approvalId] : [])),
-			),
-		);
+		const waiting = new Set<string>();
+		for (const page of data.pages) {
+			for (const row of page.approvals) {
+				if (row.state === 'pending' && (includePending?.(row.expiresAt) ?? true))
+					waiting.add(row.approvalId);
+			}
+		}
 		return { kind: 'read', waiting: waiting.size, hasMore: hasNextPage || isError };
 	}
 	function readLogins(): WaitingListRead | null {
@@ -113,10 +134,24 @@ export function observeWaitingApprovals(input: {
 			: { kind: 'read', waiting: data, hasMore: isError };
 	}
 	function publish(): void {
+		if (stopped) return;
+		cancelDeadline?.();
+		cancelDeadline = undefined;
+		// An untouched session can expire without a Central notice. Recount cached rows only.
+		const nowMs = now();
+		let earliest = Infinity;
+		const sessionApprovals = readDurable(sessions, (expiresAt) => {
+			if (isSessionApprovalExpired(expiresAt, nowMs)) return false;
+			const deadline = Date.parse(expiresAt);
+			if (deadline < earliest) earliest = deadline;
+			return true;
+		});
+		if (Number.isFinite(earliest))
+			cancelDeadline = schedule(Math.min(earliest - nowMs, 2_147_483_647), publish);
 		onCount(
 			combineWaitingApprovalCount({
 				personApprovals: readPerson(),
-				sessionApprovals: readDurable(sessions),
+				sessionApprovals,
 				portalApprovals: readDurable(portal),
 				pendingLogins: readLogins(),
 			}),
@@ -130,6 +165,8 @@ export function observeWaitingApprovals(input: {
 	];
 	publish();
 	return (): void => {
+		stopped = true;
+		cancelDeadline?.();
 		for (const stop of stops) stop();
 	};
 }

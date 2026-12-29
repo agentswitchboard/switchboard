@@ -9,7 +9,11 @@ import {
 	personalPortalApproval,
 	sharedPortalApproval,
 } from '#sign-in-core/person-link/mcp-tool-approval-test-fixtures';
-import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
+import {
+	admissionApproval,
+	createSessionApproval,
+} from '#sign-in-core/person-link/session-approvals-test-fixtures';
+import type { SessionActionApprovalRecord } from '#sign-in-core/person-link/session-approvals-wire';
 
 import { allowDeclineApprovalView, allowDeclineId } from './live-approvals-test-harness';
 import { signedInPersonLink } from './live-switchboard-shell';
@@ -19,9 +23,15 @@ import {
 	type ScriptedCentral,
 	type ScriptedReply,
 } from './organization-admin-test-harness';
+import { createPersonLinkStore } from './person-link-store';
 import { signedInAppStateSchema } from './sign-in-island-state';
 import { createSignedInApp } from './signed-in-app-factory';
-import { combineWaitingApprovalCount, type WaitingListRead } from './waiting-approval-observer';
+import type { WaitingApprovalCount } from './waiting-approval-count';
+import {
+	combineWaitingApprovalCount,
+	observeWaitingApprovals,
+	type WaitingListRead,
+} from './waiting-approval-observer';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -78,6 +88,111 @@ const oneSessionApproval = (): ScriptedReply => ({
 	body: { result: 'page', approvals: [admissionApproval], next: null },
 });
 
+const expiresAt = Date.parse(admissionApproval.expiresAt);
+
+function watchDeadlines(
+	nowMs: number,
+	approvals: readonly SessionActionApprovalRecord[],
+): {
+	readonly central: ScriptedCentral;
+	readonly count: () => WaitingApprovalCount;
+	readonly delays: () => readonly number[];
+	readonly fire: (delay: number) => void;
+	readonly close: () => void;
+} {
+	const central = scriptedCentral({
+		reply: ({ call }) => {
+			if (call === 'listPersonApprovals') return noPersonApprovals();
+			if (call === 'mcpPerson') return noPortalApprovals();
+			if (call === 'personSessionApproval')
+				return { kind: 'answer', body: { result: 'page', approvals, next: null } };
+			throw new Error('Unexpected badge read');
+		},
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const timers = new Map<() => void, number>();
+	let clock = nowMs;
+	let latest: WaitingApprovalCount = { kind: 'unknown' };
+	const stop = observeWaitingApprovals({
+		store,
+		now: () => clock,
+		schedule: (delay, run) => {
+			expect(timers.size).toBe(0);
+			timers.set(run, delay);
+			return (): void => {
+				timers.delete(run);
+			};
+		},
+		onCount: (count): void => {
+			latest = count;
+		},
+	});
+	return {
+		central,
+		count: () => latest,
+		delays: () => [...timers.values()],
+		fire: (delay): void => {
+			const [run] = timers.keys();
+			if (!run) throw new Error('Missing deadline timer');
+			expect(timers.get(run)).toBe(delay);
+			timers.delete(run);
+			clock += delay;
+			run();
+		},
+		close: (): void => {
+			stop();
+			store.close();
+		},
+	};
+}
+
+it.each([0, 1])('excludes a pending session at the deadline plus %i ms', async (offset) => {
+	const badge = watchDeadlines(expiresAt + offset, [admissionApproval]);
+	try {
+		await vi.waitFor(() =>
+			expect(badge.count()).toEqual({ kind: 'counted', count: 0, incomplete: false }),
+		);
+		expect(badge.delays()).toEqual([]);
+	} finally {
+		badge.close();
+	}
+});
+
+it('rolls the badge over at the earliest session deadline without another Central read', async () => {
+	const later = { ...createSessionApproval, expiresAt: '2026-11-23T12:09:00Z' };
+	const badge = watchDeadlines(expiresAt - 1, [later, admissionApproval]);
+	try {
+		await vi.waitFor(() =>
+			expect(badge.count()).toEqual({ kind: 'counted', count: 2, incomplete: false }),
+		);
+		expect(badge.central.sent).toHaveLength(3);
+		badge.fire(1);
+		expect(badge.count()).toEqual({ kind: 'counted', count: 1, incomplete: false });
+		badge.fire(60_000);
+		expect(badge.count()).toEqual({ kind: 'counted', count: 0, incomplete: false });
+		expect(badge.delays()).toEqual([]);
+		await vi.dynamicImportSettled();
+		expect(badge.central.sent).toHaveLength(3);
+	} finally {
+		badge.close();
+	}
+});
+
+it('rechecks a distant session deadline at the timer limit and cancels on disposal', async () => {
+	const badge = watchDeadlines(expiresAt - 2_147_483_657, [admissionApproval]);
+	try {
+		await vi.waitFor(() =>
+			expect(badge.count()).toEqual({ kind: 'counted', count: 1, incomplete: false }),
+		);
+		badge.fire(2_147_483_647);
+		expect(badge.delays()).toEqual([10]);
+		expect(badge.central.sent).toHaveLength(3);
+	} finally {
+		badge.close();
+	}
+	expect(badge.delays()).toEqual([]);
+});
+
 async function openPage(
 	path: '/machines' | '/people' | '/me',
 	script: Script,
@@ -86,6 +201,7 @@ async function openPage(
 	readonly app: ReturnType<typeof createSignedInApp>;
 	readonly close: () => void;
 }> {
+	vi.spyOn(Date, 'now').mockReturnValue(Date.parse(admissionApproval.createdAt));
 	const central = scriptedCentral({
 		reply: ({ call }) => {
 			switch (call) {
@@ -120,16 +236,21 @@ async function openPage(
 		history: createMemoryHistory({ initialEntries: [path] }),
 	});
 	const root = createRoot(document.body.appendChild(document.createElement('div')));
-	root.render(createElement(RouterProvider, { router: app.router }));
-	await vi.waitFor(() => expect(document.querySelector('[data-sb-phone-tab-bar]')).not.toBeNull());
-	return {
-		central,
-		app,
-		close: (): void => {
-			root.unmount();
-			app.dispose();
-		},
-	};
+	function close(): void {
+		root.unmount();
+		app.dispose();
+	}
+	try {
+		root.render(createElement(RouterProvider, { router: app.router }));
+		await vi.dynamicImportSettled();
+		await vi.waitFor(() =>
+			expect(document.querySelector('[data-sb-phone-tab-bar]')).not.toBeNull(),
+		);
+		return { central, app, close };
+	} catch (error) {
+		close();
+		throw error;
+	}
 }
 
 const badge = (): string | undefined =>

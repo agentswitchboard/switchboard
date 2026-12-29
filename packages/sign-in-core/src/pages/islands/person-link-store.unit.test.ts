@@ -11,6 +11,7 @@ import { admissionApproval } from '#sign-in-core/person-link/session-approvals-t
 import { createWorkspaceMembershipClient } from '#sign-in-core/person-link/workspace-membership-client';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import { personApprovalsListQuery } from './approval-list-queries';
 import { openBrowserPersonLink } from './browser-person-link';
 import { signedInPersonLink } from './live-switchboard-shell';
 import {
@@ -767,7 +768,7 @@ interface KeeperSocket {
 	receive(text: string): void;
 	dispatchEvent(event: Event): boolean;
 }
-function keeperHarness(): {
+function keeperHarness(randomSample: number = 0.5): {
 	readonly store: ReturnType<typeof createPersonLinkStore>;
 	readonly stop: () => void;
 	readonly sockets: readonly KeeperSocket[];
@@ -801,7 +802,7 @@ function keeperHarness(): {
 		ports: {
 			lifecycle: {
 				isVisible: () => visible,
-				random: () => 0.5,
+				random: () => randomSample,
 				after,
 				listen: (handler) => {
 					wake = handler;
@@ -859,6 +860,83 @@ function keeperHarness(): {
 		},
 	};
 }
+
+it.each([
+	{ sample: 0.005, first: 10, second: 2010, third: 4020, fourth: 8040, capped: 15075 },
+	{ sample: 0.99999, first: 1999, second: 3999, third: 7999, fourth: 15999, capped: 29999 },
+])(
+	'backs off across repeated history catch-up drops and resets after keepalive or wake (random $sample)',
+	async ({ sample, first, second, third, fourth, capped }) => {
+		const { store, sockets, acknowledge, tick, wake } = keeperHarness(sample);
+		store.preconnect();
+		let socket = await acknowledge(0);
+		const history = new QueryObserver(store.queryClient, personApprovalsListQuery(store, 'all'));
+		const stop = history.subscribe(() => {});
+
+		async function dropOnHistoryAndReconnect(waitMs: number): Promise<void> {
+			await vi.dynamicImportSettled();
+			expect(socket.sent).toHaveLength(2);
+			expect(JSON.parse(socket.sent[1] ?? '')).toMatchObject({
+				kind: 'callCentral',
+				request: { call: 'listPersonApprovals', envelope: { body: { filter: 'all' } } },
+			});
+			const count = sockets.length;
+			socket.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+			await tick(waitMs - 1);
+			expect(sockets).toHaveLength(count);
+			await tick(1);
+			expect(sockets).toHaveLength(count + 1);
+			socket = await acknowledge(count);
+		}
+
+		try {
+			await dropOnHistoryAndReconnect(first);
+			await dropOnHistoryAndReconnect(second);
+			await dropOnHistoryAndReconnect(third);
+			await dropOnHistoryAndReconnect(fourth);
+			await dropOnHistoryAndReconnect(capped);
+			await dropOnHistoryAndReconnect(capped);
+
+			// The next connection answers history and stays up through its first keepalive.
+			await vi.dynamicImportSettled();
+			socket.receive(
+				JSON.stringify({
+					kind: 'centralCallReply',
+					correlationId: firstOperationId,
+					result: {
+						kind: 'answered',
+						reply: {
+							call: 'listPersonApprovals',
+							envelope: { target: organizationId, body: { kind: 'page', items: [], next: null } },
+						},
+					},
+				}),
+			);
+			await tick(45_000);
+			expect(history.getCurrentResult().isSuccess).toBe(true);
+			expect(socket.sent.at(-1)).toBe('ping');
+			socket.receive('pong');
+			await tick();
+			socket.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+			await tick(first - 1);
+			expect(sockets).toHaveLength(7);
+			await tick(1);
+			socket = await acknowledge(7);
+			await dropOnHistoryAndReconnect(second);
+			// An online event interrupts a pending retry and restarts the sequence.
+			socket.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+			await tick(1);
+			expect(store.getSnapshot().status).toBe('reconnecting');
+			wake();
+			socket = await acknowledge(9);
+			await dropOnHistoryAndReconnect(first);
+		} finally {
+			stop();
+			store.close();
+		}
+	},
+);
+
 it('subscribes once per opening, checks visibility and catches up after missed pong and hidden close', async () => {
 	const { store, sockets, acknowledge, stop, wake, setVisible, tick } = keeperHarness();
 	const { sessionGeneration } = store.getSnapshot();
