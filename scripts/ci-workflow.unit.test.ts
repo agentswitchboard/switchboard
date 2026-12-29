@@ -157,12 +157,12 @@ function assertChromiumCache(step: string, operation: 'restore' | 'save'): void 
 }
 
 describe('Switchboard CI workflow topology', () => {
-	it('cancels superseded PR runs without evicting pending or running pushes to main', async () => {
+	it('cancels superseded PR runs without evicting merge groups or main pushes', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
 		expect(workflow.match(/branches: \[main\]/gu)).toHaveLength(2);
 		expect(workflow).toContain('concurrency:');
 		expect(workflow).toContain(
-			"group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-push-{0}-{1}', github.ref, github.run_id) }}",
+			"group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}-{2}', github.event_name, github.ref, github.run_id) }}",
 		);
 		expect(workflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
 	});
@@ -183,6 +183,9 @@ describe('Switchboard CI workflow topology', () => {
 		).rejects.toThrow();
 		expect(validation).not.toContain('python:test:host');
 
+		expect(requireNamedStep(validation, 'Validate flake quarantine').trim()).toBe(
+			'- name: Validate flake quarantine\n        run: node scripts/validate-flake-quarantine.ts',
+		);
 		for (const command of ['pnpm check', 'pnpm test:unit', 'pnpm test:integration']) {
 			expect(validation).toContain(`run: ${command}`);
 		}
@@ -193,6 +196,7 @@ describe('Switchboard CI workflow topology', () => {
 				.map((step) => step.split('\n')[0]?.trim()),
 		).toEqual([
 			'- name: Set up Node workspace',
+			'- name: Validate flake quarantine',
 			'- name: Quality checks',
 			'- name: Integration tests',
 			'- name: Unit tests',
@@ -264,24 +268,25 @@ describe('Switchboard CI workflow topology', () => {
 		expect(steps[2]).toContain('run: node scripts/select-ci-plan.ts');
 	});
 
-	it('routes full PRs, docs-only PRs and main pushes through the plan', async () => {
+	it('routes merge groups, full PRs, docs-only PRs and main pushes through the plan', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
 		expect(parseTopLevelJobIds(workflow)).toEqual([...ciLanes, 'check']);
 		expect(workflow).toContain(
-			'on:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\n\n',
+			'on:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\n  merge_group:\n    types: [checks_requested]\n\n',
 		);
 		for (const [index, lane] of ciLanes.entries()) {
 			const job = sliceJobSection(workflow, lane, ciLanes[index + 1] ?? 'check');
 			if (lane !== 'e2e-host') expect(job).not.toMatch(/^      matrix:/mu);
 			expect(job).not.toContain('continue-on-error');
 			if (lane === 'plan') continue;
-			const fullPr = "github.event_name != 'push' && needs.plan.outputs.docs_only != 'true'";
+			const fullValidation =
+				"github.event_name != 'push' && needs.plan.outputs.docs_only != 'true'";
 			const buildCondition =
 				"github.event_name == 'push' || needs.plan.outputs.docs_only != 'true'";
 			const routing = {
-				validation: [fullPr, 'plan'],
+				validation: [fullValidation, 'plan'],
 				'build-workspace': [buildCondition, 'plan'],
-				'e2e-host': [fullPr, '[plan, build-workspace]'],
+				'e2e-host': [fullValidation, '[plan, build-workspace]'],
 				'e2e-main-smoke': [mainPush, 'build-workspace'],
 			} as const;
 			const [condition, needs] = routing[lane];
@@ -462,9 +467,13 @@ describe('Switchboard CI workflow topology', () => {
 		const shard = requireNamedStep(host, 'Run E2E shard');
 		expect(host.indexOf(browserComponents)).toBeGreaterThan(host.indexOf(shard));
 		expect(host.indexOf(run)).toBeGreaterThan(host.indexOf(shard));
-		expect(browserComponents).toContain('\n        if: matrix.shard == 3\n');
+		expect(browserComponents).toContain(
+			"\n        if: success() && matrix.shard == 3 && steps.chromium.outcome == 'success'\n",
+		);
 		expect(browserComponents).toContain('\n        run: pnpm test:browser\n');
-		expect(run).toContain('\n        if: matrix.shard == 4\n');
+		expect(run).toContain(
+			"\n        if: success() && matrix.shard == 4 && steps.chromium.outcome == 'success'\n",
+		);
 		expect(run).toContain("AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'\n");
 		expect(run).toContain("\n          SIGN_IN_TEST_HOST: 'node'\n");
 		expect(extractRunBlockScript(run, '>-').split('\n')).toEqual([
@@ -534,7 +543,7 @@ describe('Switchboard CI workflow topology', () => {
 				'case "$GITHUB_EVENT_NAME:$DOCS_ONLY" in',
 				"  push:false) allowed_skips='validation e2e-host' ;;",
 				"  pull_request:true) allowed_skips='validation build-workspace e2e-host e2e-main-smoke' ;;",
-				"  pull_request:false) allowed_skips='e2e-main-smoke' ;;",
+				"  pull_request:false|merge_group:false) allowed_skips='e2e-main-smoke' ;;",
 				'  *) echo "Invalid CI plan" >&2; exit 1 ;;',
 				'esac',
 				'results=(',
@@ -563,6 +572,14 @@ describe('Switchboard CI workflow topology', () => {
 			docsOnly: 'false',
 			required: ['plan', 'validation', 'build-workspace', 'e2e-host'],
 		},
+		{
+			event: 'merge_group',
+			docsOnly: 'false',
+			required: ['plan', 'validation', 'build-workspace', 'e2e-host'],
+		},
+		{ event: 'merge_group', docsOnly: 'true', required: null },
+		{ event: 'merge_group', docsOnly: '', required: null },
+		{ event: 'merge_group', docsOnly: 'invalid', required: null },
 		{ event: 'pull_request', docsOnly: 'true', required: ['plan'] },
 		{ event: 'push', docsOnly: 'false', required: ['plan', 'build-workspace', 'e2e-main-smoke'] },
 		{ event: 'push', docsOnly: 'true', required: null },
@@ -576,10 +593,10 @@ describe('Switchboard CI workflow topology', () => {
 			const workflow = await readRepositoryFile(ciWorkflowPath);
 			const script = extractRunBlockScript(sliceJobSection(workflow, 'check'));
 			const skipCases = [
-				...script.matchAll(/^  ([a-z_]+:[a-z]+)\) allowed_skips='([a-z0-9 -]+)' ;;/gmu),
+				...script.matchAll(/^  ([a-z_:|]+)\) allowed_skips='([a-z0-9 -]+)' ;;/gmu),
 			];
 			const allowedSkips = skipCases
-				.find((match) => match[1] === `${event}:${docsOnly}`)?.[2]
+				.find((match) => match[1]?.split('|').includes(`${event}:${docsOnly}`))?.[2]
 				?.split(' ');
 			const outcomes = ['success', 'failure', 'cancelled', 'skipped'];
 			const combinations = ciLanes.reduce<string[][]>(

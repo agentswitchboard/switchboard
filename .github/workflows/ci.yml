@@ -5,12 +5,14 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-push-{0}-{1}', github.ref, github.run_id) }}
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}-{2}', github.event_name, github.ref, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -53,6 +55,9 @@ jobs:
         uses: ./.github/actions/setup-agent-vm
         with:
           build: 'false'
+
+      - name: Validate flake quarantine
+        run: node scripts/validate-flake-quarantine.ts
 
       - name: Quality checks
         run: pnpm check
@@ -203,11 +208,11 @@ jobs:
           --outputFile.json=${{ runner.temp }}/e2e-host-shard-${{ matrix.shard }}.json
 
       - name: Browser component tests
-        if: matrix.shard == 3
+        if: success() && matrix.shard == 3 && steps.chromium.outcome == 'success'
         run: pnpm test:browser
 
       - name: Run focused Node/SQLite parity E2E
-        if: matrix.shard == 4
+        if: success() && matrix.shard == 4 && steps.chromium.outcome == 'success'
         env:
           AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'
           SIGN_IN_TEST_HOST: 'node'
@@ -347,7 +352,7 @@ jobs:
           case "$GITHUB_EVENT_NAME:$DOCS_ONLY" in
             push:false) allowed_skips='validation e2e-host' ;;
             pull_request:true) allowed_skips='validation build-workspace e2e-host e2e-main-smoke' ;;
-            pull_request:false) allowed_skips='e2e-main-smoke' ;;
+            pull_request:false|merge_group:false) allowed_skips='e2e-main-smoke' ;;
             *) echo "Invalid CI plan" >&2; exit 1 ;;
           esac
           results=(

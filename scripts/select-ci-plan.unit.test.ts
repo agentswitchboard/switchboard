@@ -19,6 +19,7 @@ describe('docs-only eligibility', () => {
 			docsOnly: false,
 		});
 		expect(evaluateCiPlan('pull_request', [])).toEqual({ docsOnly: false });
+		expect(evaluateCiPlan('merge_group', docs)).toEqual({ docsOnly: false });
 		expect(evaluateCiPlan('push', docs)).toEqual({ docsOnly: false });
 		expect(evaluateCiPlan('workflow_dispatch', docs)).toEqual({ docsOnly: false });
 	});
@@ -134,13 +135,16 @@ describe('CI plan output', () => {
 		expect(append).toHaveBeenCalledWith('outputs', 'docs_only=true\n');
 	});
 
-	it('writes the full plan without needing a diff on push', () => {
-		const git = vi.fn();
-		const append = vi.fn();
-		selectCiPlan({ CI_EVENT_NAME: 'push', GITHUB_OUTPUT: 'outputs' }, git, append);
-		expect(git).not.toHaveBeenCalled();
-		expect(append).toHaveBeenCalledWith('outputs', 'docs_only=false\n');
-	});
+	it.each(['push', 'merge_group'])(
+		'writes the full plan without needing a diff on %s',
+		(event: string): void => {
+			const git = vi.fn();
+			const append = vi.fn();
+			selectCiPlan({ CI_EVENT_NAME: event, GITHUB_OUTPUT: 'outputs' }, git, append);
+			expect(git).not.toHaveBeenCalled();
+			expect(append).toHaveBeenCalledWith('outputs', 'docs_only=false\n');
+		},
+	);
 
 	it.each([
 		{ CI_EVENT_NAME: '' },
@@ -153,7 +157,9 @@ describe('CI plan output', () => {
 	])('refuses invalid inputs %o before calling git or writing outputs', (invalid) => {
 		const git = vi.fn();
 		const append = vi.fn();
-		expect(() => selectCiPlan({ ...pullRequest, ...invalid }, git, append)).toThrow();
+		expect(() => selectCiPlan({ ...pullRequest, ...invalid }, git, append)).toThrow(
+			'CI_EVENT_NAME' in invalid ? 'Invalid CI_EVENT_NAME' : undefined,
+		);
 		expect(git).not.toHaveBeenCalled();
 		expect(append).not.toHaveBeenCalled();
 	});

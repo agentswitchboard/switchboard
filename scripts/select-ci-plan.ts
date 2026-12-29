@@ -70,7 +70,8 @@ export function selectCiPlan(
 		GITHUB_OUTPUT: output,
 	} = env;
 	if (!output?.trim()) throw new Error('Missing GITHUB_OUTPUT');
-	if (event !== 'pull_request' && event !== 'push') throw new Error('Invalid CI_EVENT_NAME');
+	if (event !== 'pull_request' && event !== 'push' && event !== 'merge_group')
+		throw new Error('Invalid CI_EVENT_NAME');
 
 	let docsOnly = false;
 	if (event === 'pull_request') {
@@ -88,7 +89,8 @@ export function selectCiPlan(
 if (import.meta.main) {
 	selectCiPlan(
 		process.env,
-		(args) => execFileSync('git', args, { encoding: 'utf8' }),
+		(args: readonly string[]): string =>
+			execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }),
 		appendFileSync,
 	);
 }
