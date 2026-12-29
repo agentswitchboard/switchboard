@@ -1,21 +1,48 @@
 # Switchboard automations
 
-This index covers PR, main-branch, and scheduled CI. Each row names the evidence
+This index covers PR, merge queue, main-branch, and scheduled CI. Each row names the evidence
 the job produces, how failures surface, and where to start verification and
 failure diagnosis. Local dual-host verification still applies where [REVIEW.md](REVIEW.md) requires it.
 
 | Workflow and job | Trigger | Evidence and limits | Failure signal | Skills and diagnosis |
 | --- | --- | --- | --- | --- |
-| [CI](.github/workflows/ci.yml) · `Select CI plan` | PR targeting `main` or push to `main` | [Planner](scripts/select-ci-plan.ts) checks both sides of renames in the PR diff. Only an eligible, nonempty documentation change skips the build and tests. Pushes always build. | Invalid event inputs or Git errors fail planning | Inspect the event SHAs and planner logs |
-| [CI](.github/workflows/ci.yml) · `Validation` | Full PR | `pnpm check` (12 quality gates), `pnpm test:integration`, and `pnpm test:unit`. | Failed Validation job and step output | [review-switchboard](.agents/skills/review-switchboard/SKILL.md), job logs |
-| [CI](.github/workflows/ci.yml) · `Build workspace` | Full PR or push to `main` | One `pnpm build` shared by all E2E jobs in the run. Uploads package build outputs and generated UI assets for one day. | Failed build or artifact upload | [review-switchboard](.agents/skills/review-switchboard/SKILL.md), build logs |
-| [CI](.github/workflows/ci.yml) · `E2E (host 1/4..4/4)` | Full PR | Full `e2e-host` project across four shards using the shared build. Sign-in fixtures default to `cloudflare` (workerd + D1). After the host suite, shard 3 runs `pnpm test:browser` in Chromium against the built sign-in stylesheet and shard 4 runs focused Node parity. | Failed shard, `e2e-host-timings-*`, `e2e-host-node-parity-timings`, and `sign-in-browser-failures-*` when produced | [verify-auth](.agents/skills/verify-auth/SKILL.md), shard logs |
+| [CI](.github/workflows/ci.yml) · `Select CI plan` | PR targeting `main`, `merge_group`, or push to `main` | [Planner](scripts/select-ci-plan.ts) checks both sides of renames in the PR diff. Only an eligible, nonempty documentation change skips the build and tests. Pushes and merge groups always build without inspecting a diff. | Invalid event inputs or Git errors fail planning | Inspect the event SHAs and planner logs |
+| [CI](.github/workflows/ci.yml) · `Validation` | Full PR or `merge_group` | `Validate flake quarantine` rejects malformed, expired or over-14-day entries in [the registry](scripts/flake-quarantine.json) before `pnpm check` (12 quality gates), `pnpm test:integration`, and `pnpm test:unit`. | Failed Validation job and step output | [review-switchboard](.agents/skills/review-switchboard/SKILL.md), job logs |
+| [CI](.github/workflows/ci.yml) · `Build workspace` | Full PR, `merge_group`, or push to `main` | One `pnpm build` shared by all E2E jobs in the run. Uploads package build outputs and generated UI assets for one day. | Failed build or artifact upload | [review-switchboard](.agents/skills/review-switchboard/SKILL.md), build logs |
+| [CI](.github/workflows/ci.yml) · `E2E (host 1/4..4/4)` | Full PR or `merge_group` | Full `e2e-host` project across four shards using the shared build. Sign-in fixtures default to `cloudflare` (workerd + D1). After the host suite, shard 3 runs `pnpm test:browser` in Chromium against the built sign-in stylesheet and shard 4 runs focused Node parity. | Failed shard, `e2e-host-timings-*`, `e2e-host-node-parity-timings`, and `sign-in-browser-failures-*` when produced | [verify-auth](.agents/skills/verify-auth/SKILL.md), shard logs |
 | [CI](.github/workflows/ci.yml) · `E2E (main smoke)` | Push to `main` | Runs `people-passkey-sign-in` and `management-boundaries` with the shared build on the default host. | Failed smoke job and `sign-in-browser-failures-main-smoke` when produced | [verify-auth](.agents/skills/verify-auth/SKILL.md), smoke logs |
-| [CI](.github/workflows/ci.yml) · `check` | PR targeting `main` or push to `main` | Requires a successful plan with a valid boolean. Full PRs require validation, build and all four shards. Docs-only PRs may skip those jobs. Pushes require a full plan, build and main smoke. | Any failure, cancellation or unexpected skip fails the gate | [review-switchboard](.agents/skills/review-switchboard/SKILL.md), lane results |
+| [CI](.github/workflows/ci.yml) · `check` | PR targeting `main`, `merge_group`, or push to `main` | Requires a successful plan with a valid boolean. Full PRs and merge groups require validation, build and all four shards. Docs-only PRs may skip those jobs. Pushes require a full plan, build and main smoke. | Any failure, cancellation or unexpected skip fails the gate | [review-switchboard](.agents/skills/review-switchboard/SKILL.md), lane results |
 | [Nightly Node Parity](.github/workflows/nightly-node-parity.yml) · `E2E (node 1/3..3/3)` | Daily at 07:00 UTC and manual `workflow_dispatch` | Full `e2e-host` project across three shards with `SIGN_IN_TEST_HOST=node`. This is a scheduled fixture run. | Failed nightly run, `e2e-host-node-timings-*`, and `sign-in-browser-failures-node-*` when produced | [verify-auth](.agents/skills/verify-auth/SKILL.md), job logs for failure diagnosis, [review-switchboard](.agents/skills/review-switchboard/SKILL.md) for rubric changes |
 | [Nightly Page Performance](.github/workflows/nightly-page-performance.yml) | Daily at 08:00 UTC and manual `workflow_dispatch` | Chromium measurements on Cloudflare and Node fixtures, including populated mobile WAN Approvals on Cloudflare. Job summary and `nightly-page-performance-report` JSON for 30 days. | Failed measurement or report step | Check the host step and its report against [page performance assertions](packages/sign-in-test-support/src/page-performance.host.e2e.test.ts) |
 
-A full PR can use five runners at once for Validation and the four shards.
+Only the Lead may approve a quarantine. The registry records approvals and does not skip tests.
+Each entry must include a tracking ticket (`issueUrl`), a `reason` for quarantine and
+the suspected root `cause` (10–300 characters after trimming). If the cause is unknown,
+write `cause unknown, being looked at`.
+PR reviewers verify the `approvedByLead` attribution and reject attempts to re-add
+expired entries. The validator checks the current file only. It does not verify signatures.
+
+Only presentation tests whose `testName` starts with `packages/switchboard-ui/src/tokens/`
+or `packages/switchboard-ui/src/topology/` are eligible. All other paths are protected
+by default, including future packages, all of `switchboard-genui` and `switchboard-ui-demo`,
+and the send, safety and dialog modules in `switchboard-ui`. The
+[validator](scripts/validate-flake-quarantine.ts) rejects bare names, traversal
+(`..`), backslashes and a second `packages/` path anywhere in the name.
+
+Even under these two paths, core safety and invariant tests cannot be quarantined.
+The validator splits camelCase and PascalCase identifiers before matching whole
+segments without regard to case. It catches `stop` in `stopWorkingTurn`, `crypto`
+in `webCryptoHelper` and inflected forms such as `interrupted` and `authenticated`.
+Protected terms cover message delivery and loss, stop and interrupt, approvals,
+store upgrades and migrations, sign-in, authentication, security and custody.
+
+[CODEOWNERS](.github/CODEOWNERS) covers workflows, composite actions, the listed CI
+scripts, the registry, CODEOWNERS itself, `AUTOMATIONS.md`, `RELEASE.md` and `REVIEW.md`.
+It excludes `AGENTS.md`, `VERIFICATION.md` and `.agents/skills/**`. Automated enforcement
+requires both a separate bot PR identity and enabling `require_code_owner_review`
+on ruleset `28646107`.
+
+A full PR or merge group can use five runners at once for Validation and the four shards.
 The docs-only path covers eligible top-level Markdown and documentation or images
 under `docs/`. Files checked by the licensing and documentation audits, active
 Markdown with forbidden CLI references, and unknown paths require full CI.
@@ -36,7 +63,7 @@ checks the archive against the build job's SHA-512 checksum before extracting it
 at the repository root, then checks that the Node sign-in CLI is executable.
 If the artifact has expired, rerun the whole workflow to produce a fresh build.
 
-PR jobs only restore the pnpm store and Playwright Chromium caches. On a push
+PR and merge group jobs only restore the pnpm store and Playwright Chromium caches. On a push
 to `main`, only `build-workspace` saves these caches on a miss. Both nightly workflows
 use the workspace build cache. Nightly Node parity runs across three shards.
 
