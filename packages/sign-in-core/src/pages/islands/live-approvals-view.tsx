@@ -270,48 +270,11 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 	// `⌘K` can load the history to search it while the queue stays on Waiting.
 	const [historyRequested, setHistoryRequested] = useState(false);
 	const historyEnabled = activeStatusFilter !== 'waiting' || historyRequested;
-	const history = useQuery({ ...listOptions('all'), enabled: historyEnabled }, queryClient);
 	// Keep the local confirmation visible when the waiting-only refresh omits it.
 	// Other tabs have no local settlement and simply remove the row.
 	const [settlements, setSettlements] = useState<
 		ReadonlyMap<string, PersonApprovalSettlement & { readonly savedView?: WireApprovalRequestView }>
 	>(new Map());
-	const central = useMemo((): CentralApprovalsState => {
-		if (waiting.isError && (!waiting.data || explicitRefreshFailed)) {
-			const failure = waiting.error;
-			return {
-				kind:
-					failure instanceof PersonLinkQueryFailure &&
-					failure.detail.kind === 'link-refused' &&
-					failure.detail.reason.kind === 'notPermitted'
-						? 'not-permitted'
-						: 'unavailable',
-			};
-		}
-		if (!waiting.data) return { kind: 'loading' };
-		const historyPage = history.isError ? undefined : history.data;
-		const rows = new Map(waiting.data.views.map((view) => [view.requestId, view]));
-		for (const view of historyPage?.views ?? [])
-			if (!rows.has(view.requestId)) rows.set(view.requestId, view);
-		for (const [id, settlement] of settlements) {
-			if (settlement.savedView && !rows.has(id)) rows.set(id, settlement.savedView);
-		}
-		return {
-			kind: 'loaded',
-			views: [...rows.values()],
-			hasMoreWaiting: waiting.data.hasMore,
-			hasMoreHistory: historyPage?.hasMore ?? true,
-			historyFailed: history.isError,
-		};
-	}, [
-		explicitRefreshFailed,
-		waiting.isError,
-		waiting.error,
-		waiting.data,
-		history.data,
-		history.isError,
-		settlements,
-	]);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [busyRequestIds, setBusyRequestIds] = useState<ReadonlySet<string>>(new Set());
 	const linkRef = useRef<OrganizationAdminLink | null>(null);
@@ -367,6 +330,44 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		historyEnabled,
 		focusedApprovalId,
 	});
+	// Reconnect visits queries in registration order. A failed history read can close the link.
+	const history = useQuery({ ...listOptions('all'), enabled: historyEnabled }, queryClient);
+	const central = useMemo((): CentralApprovalsState => {
+		if (waiting.isError && (!waiting.data || explicitRefreshFailed)) {
+			const failure = waiting.error;
+			return {
+				kind:
+					failure instanceof PersonLinkQueryFailure &&
+					failure.detail.kind === 'link-refused' &&
+					failure.detail.reason.kind === 'notPermitted'
+						? 'not-permitted'
+						: 'unavailable',
+			};
+		}
+		if (!waiting.data) return { kind: 'loading' };
+		const historyPage = history.isError ? undefined : history.data;
+		const rows = new Map(waiting.data.views.map((view) => [view.requestId, view]));
+		for (const view of historyPage?.views ?? [])
+			if (!rows.has(view.requestId)) rows.set(view.requestId, view);
+		for (const [id, settlement] of settlements) {
+			if (settlement.savedView && !rows.has(id)) rows.set(id, settlement.savedView);
+		}
+		return {
+			kind: 'loaded',
+			views: [...rows.values()],
+			hasMoreWaiting: waiting.data.hasMore,
+			hasMoreHistory: historyPage?.hasMore ?? true,
+			historyFailed: history.isError,
+		};
+	}, [
+		explicitRefreshFailed,
+		waiting.isError,
+		waiting.error,
+		waiting.data,
+		history.data,
+		history.isError,
+		settlements,
+	]);
 	const ArgumentsReader = useMemo(() => createPortalArgumentsReader(connection), [connection]);
 
 	const refreshing = waiting.isFetching || sessionApprovals.refreshing || portal.refreshing;

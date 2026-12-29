@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { QueryObserver } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { StrictMode, createElement } from 'react';
+import { act, StrictMode, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { switchboardSignOutPath } from '#sign-in-core/contracts/sign-in-navigation';
@@ -13,6 +13,13 @@ import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store
 
 import { personApprovalsListQuery } from './approval-list-queries';
 import { openBrowserPersonLink } from './browser-person-link';
+import {
+	chooseFilter,
+	renderLiveApprovals,
+	standInCentral,
+	useLiveApprovalsRoot,
+	waitingAllowDecline,
+} from './live-approvals-test-harness';
 import { signedInPersonLink } from './live-switchboard-shell';
 import {
 	organizationId,
@@ -866,12 +873,14 @@ function keeperHarness(
 	};
 }
 
-it.each([
-	{ sample: 0.005, first: 10, second: 2010, third: 4020, fourth: 8040, capped: 15075 },
-	{ sample: 0.99999, first: 1999, second: 3999, third: 7999, fourth: 15999, capped: 29999 },
-])(
-	'backs off across repeated history catch-up drops and resets after keepalive or wake (random $sample)',
-	async ({ sample, first, second, third, fourth, capped }) => {
+it.each(
+	[
+		{ sample: 0.005, first: 10, second: 2010, third: 4020, fourth: 8040, capped: 15075 },
+		{ sample: 0.99999, first: 1999, second: 3999, third: 7999, fourth: 15999, capped: 29999 },
+	].flatMap((timing) => [false, true].map((notice) => ({ ...timing, notice }))),
+)(
+	'backs off across repeated history catch-up drops and resets after keepalive or wake (random $sample, notice $notice)',
+	async ({ sample, first, second, third, fourth, capped, notice }) => {
 		const { store, sockets, acknowledge, tick, wake } = keeperHarness(sample);
 		store.preconnect();
 		let socket = await acknowledge(0);
@@ -885,6 +894,11 @@ it.each([
 				kind: 'callCentral',
 				request: { call: 'listPersonApprovals', envelope: { body: { filter: 'all' } } },
 			});
+			if (notice) {
+				// A notice joins the in-flight history read. Its follow-up must wait for the keeper.
+				socket.receive(JSON.stringify({ kind: 'centralChanged', topics: ['approvals'] }));
+				await tick();
+			}
 			const count = sockets.length;
 			socket.dispatchEvent(new CloseEvent('close', { code: 1006 }));
 			await tick(waitMs - 1);
@@ -1379,4 +1393,120 @@ it('recovers an active Central error outside the live topics on a first opening'
 		stop();
 		store.close();
 	}
+});
+
+it('leaves a failed history read with its in-flight topic while other Central errors recover', async () => {
+	const { store, tick, acknowledge } = keeperHarness();
+	const { sessionGeneration } = store.getSnapshot();
+	const held = Promise.withResolvers<string>();
+	const history = vi
+		.fn(async () => 'history')
+		.mockRejectedValueOnce(new Error('History unavailable'));
+	const auditRead = vi
+		.fn(async () => 'records')
+		.mockRejectedValueOnce(new Error('Audit unavailable'));
+	const observers = [
+		new QueryObserver(store.queryClient, {
+			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listPersonApprovals', {
+				filter: 'waiting',
+			}),
+			initialData: 'waiting',
+			staleTime: Infinity,
+			queryFn: () => held.promise,
+		}),
+		new QueryObserver(store.queryClient, {
+			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listPersonApprovals', {
+				filter: 'all',
+			}),
+			initialData: 'old',
+			staleTime: Infinity,
+			queryFn: history,
+		}),
+		new QueryObserver(store.queryClient, {
+			queryKey: centralQueryKey(sessionGeneration, organizationId, audit.call, audit.body),
+			initialData: 'old',
+			staleTime: Infinity,
+			queryFn: auditRead,
+		}),
+	];
+	const stops = observers.map((observer) => observer.subscribe(() => {}));
+	try {
+		store.preconnect();
+		const first = await acknowledge(0);
+		first.receive(JSON.stringify({ kind: 'centralChanged', topics: ['approvals'] }));
+		await observers[2]?.refetch();
+		await tick();
+		expect(history).toHaveBeenCalledTimes(1);
+		first.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+		await tick(1000);
+		await acknowledge(1);
+		expect(auditRead).toHaveBeenCalledTimes(2);
+		expect(history).toHaveBeenCalledTimes(1);
+		held.resolve('current');
+		await tick();
+		expect(history).toHaveBeenCalledTimes(2);
+		expect(observers[1]?.getCurrentResult().data).toBe('history');
+	} finally {
+		for (const stop of stops) stop();
+		store.close();
+	}
+});
+
+describe('Approvals recovery', () => {
+	useLiveApprovalsRoot();
+	it('sends waiting queues before history on each reconnect and respects backoff', async () => {
+		const calls: string[] = [];
+		const central = standInCentral({
+			views: [waitingAllowDecline],
+			list: (body) => {
+				calls.push('person-' + String(body['filter']));
+				return body['filter'] === 'all' ? { kind: 'close' } : undefined;
+			},
+			sessionApproval: () => {
+				calls.push('sessions');
+				return { kind: 'answer', body: { result: 'page', approvals: [], next: null } };
+			},
+			portal: (body) => {
+				calls.push('tool-' + String(body['filter']));
+				return undefined;
+			},
+		});
+		const lifecycle = signedInPersonLink.lifecycle;
+		if (!lifecycle) throw new Error('Missing browser lifecycle');
+		const openPersonLink = vi.fn(central.ports.openPersonLink);
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+		await renderLiveApprovals({
+			pendingLogins: [],
+			ports: {
+				...central.ports,
+				openPersonLink,
+				lifecycle: { ...lifecycle, isVisible: () => true, random: () => 0.5 },
+			},
+		});
+		expect(calls).toEqual(['person-waiting', 'sessions', 'tool-waiting']);
+		await chooseFilter('Status', 'All');
+		expect(calls).toContain('person-all');
+		async function reconnect(delay: number, prior: number): Promise<void> {
+			calls.length = 0;
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(delay - 1);
+			});
+			expect(openPersonLink).toHaveBeenCalledTimes(prior);
+			expect(calls).toEqual([]);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1);
+			});
+			expect(openPersonLink).toHaveBeenCalledTimes(prior + 1);
+			expect(calls).toEqual([
+				'person-waiting',
+				'sessions',
+				'tool-waiting',
+				'tool-all',
+				'person-all',
+			]);
+		}
+		await reconnect(1000, 1);
+		await reconnect(3000, 2);
+		await reconnect(6000, 3);
+	});
 });

@@ -1,4 +1,4 @@
-import type { QueryClient, QueryFilters } from '@tanstack/react-query';
+import type { Query, QueryClient, QueryFilters } from '@tanstack/react-query';
 import { hashKey } from '@tanstack/react-query';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
@@ -6,7 +6,7 @@ import { liveTopicsRequested } from '#sign-in-core/person-link/browser-person-li
 import type { PersonLinkCallName } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-import { createLiveTopics } from './live-topics';
+import { createLiveTopics, isLiveTopicCall } from './live-topics';
 import type { OrganizationAdminCall } from './organization-admin-calls';
 import {
 	createOrganizationAdminLink,
@@ -155,7 +155,13 @@ export function createPersonLinkStore(props: {
 
 	const { lifecycle } = props.ports;
 	const isVisible = lifecycle?.isVisible ?? (() => true);
-	const topics = createLiveTopics({ queryClient, scope: snapshot, isActive, isVisible });
+	const topics = createLiveTopics({
+		queryClient,
+		scope: snapshot,
+		isActive,
+		isVisible,
+		isOpen: () => state === 'open',
+	});
 	const firstRetryCeilingMs = 2_000;
 	let retryCeilingMs = firstRetryCeilingMs;
 	let cancelTimer: (() => void) | undefined;
@@ -228,19 +234,28 @@ export function createPersonLinkStore(props: {
 		if (next === 'open') {
 			if (isVisible()) releaseVisibleReads();
 			schedulePing();
-			const failedReads: QueryFilters = {
+			const activeReads: QueryFilters = {
 				queryKey: ['central', snapshot.sessionGeneration, snapshot.organizationId],
 				type: 'active',
-				predicate: (query) => query.state.status === 'error',
 			};
+			const anyActiveFailedRead = (query: Query): boolean => query.state.status === 'error';
 			const recover =
 				needsRecoveryCatchUp ||
 				transport.connectionGeneration() > 1 ||
-				queryClient.getQueryCache().findAll(failedReads).length > 0;
+				queryClient.getQueryCache().findAll({ ...activeReads, predicate: anyActiveFailedRead })
+					.length > 0;
 			needsRecoveryCatchUp = false;
 			if (recover) {
 				topics.markChanged(liveTopicsRequested);
-				if (isVisible()) void queryClient.refetchQueries(failedReads, { cancelRefetch: false });
+				if (isVisible())
+					void queryClient.refetchQueries(
+						{
+							...activeReads,
+							predicate: (query) =>
+								anyActiveFailedRead(query) && !isLiveTopicCall(query.queryKey[3]),
+						},
+						{ cancelRefetch: false },
+					);
 			}
 		} else if (lifecycle && isVisible() && (next === 'idle' || next === 'reconnecting')) {
 			const minimumMs = retryCeilingMs === firstRetryCeilingMs ? 0 : retryCeilingMs / 2;

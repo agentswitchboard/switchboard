@@ -18,7 +18,10 @@ const queryKey = centralQueryKey(1, scope.organizationId, 'listPersonApprovals',
 const events = ['notice', 'reconnect', 'hide', 'show', 'success', 'failure', 'sign-out'] as const;
 type Step = (typeof events)[number];
 
-function scenario(now?: () => number): {
+function scenario(
+	now?: () => number,
+	isOpen = () => true,
+): {
 	readonly queryClient: ReturnType<typeof createSignedInQueryClient>;
 	readonly step: (event: Step) => void;
 	readonly reads: readonly PromiseWithResolvers<number>[];
@@ -32,6 +35,7 @@ function scenario(now?: () => number): {
 		queryClient,
 		scope,
 		isVisible: () => visible,
+		isOpen,
 		isActive: () => active,
 	});
 	const reads: PromiseWithResolvers<number>[] = [];
@@ -282,5 +286,32 @@ it('rereads page one once when a reconnect spans a multi-page refresh', async ()
 		stop();
 		topics.close();
 		queryClient.clear();
+	}
+});
+
+it('defers pending and new notices after a drop until the keeper reopens', async () => {
+	let open = true;
+	const test = scenario(undefined, () => open);
+	try {
+		const initial = test.queryClient.invalidateQueries({ queryKey });
+		test.step('notice');
+		open = false;
+		test.step('failure');
+		await initial;
+		await drain();
+		expect(test.reads).toHaveLength(1);
+		test.step('notice');
+		expect(test.reads).toHaveLength(1);
+		expect(test.queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+		open = true;
+		test.step('reconnect');
+		expect(test.reads).toHaveLength(2);
+		test.step('success');
+		await drain();
+		expect(test.queryClient.getQueryData(queryKey)).toBe(2);
+		expect(test.reads).toHaveLength(2);
+		expect(test.aborted).toEqual([]);
+	} finally {
+		test.close();
 	}
 });

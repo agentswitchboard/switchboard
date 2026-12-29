@@ -10,17 +10,25 @@ const callsOfTopic = {
 	machines: ['listOrganizationMachines'],
 } satisfies Record<LiveTopic, readonly PersonLinkCallName[]>;
 
+export function isLiveTopicCall(call: unknown): boolean {
+	return (
+		callsOfTopic.approvals.some((name) => name === call) ||
+		callsOfTopic.machines.some((name) => name === call)
+	);
+}
+
 export function createLiveTopics(input: {
 	readonly queryClient: QueryClient;
 	readonly scope: Pick<PersonLinkSnapshot, 'sessionGeneration' | 'organizationId'>;
 	readonly isActive: () => boolean;
 	readonly isVisible: () => boolean;
+	readonly isOpen?: () => boolean;
 }): {
 	readonly markChanged: (topics: readonly LiveTopic[]) => void;
 	readonly onVisible: () => void;
 	readonly close: () => void;
 } {
-	const { queryClient, scope, isActive, isVisible } = input;
+	const { queryClient, scope, isActive, isVisible, isOpen = () => true } = input;
 	const running = new Set<LiveTopic>();
 	const pending = new Set<LiveTopic>();
 	function matches(topic: LiveTopic): (query: Query) => boolean {
@@ -45,7 +53,7 @@ export function createLiveTopics(input: {
 					{ predicate, refetchType: 'active' },
 					{ cancelRefetch: false },
 				);
-			} while (isActive() && isVisible() && pending.has(topic));
+			} while (isActive() && isVisible() && isOpen() && pending.has(topic));
 		} finally {
 			running.delete(topic);
 		}
@@ -53,7 +61,7 @@ export function createLiveTopics(input: {
 	function markChanged(topics: readonly LiveTopic[]): void {
 		if (!isActive()) return;
 		for (const topic of new Set(topics)) {
-			if (!isVisible()) {
+			if (!isVisible() || !isOpen()) {
 				pending.add(topic);
 				void queryClient.invalidateQueries({ predicate: matches(topic), refetchType: 'none' });
 			} else if (running.has(topic)) pending.add(topic);
