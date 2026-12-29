@@ -6,6 +6,7 @@ import { page, userEvent } from 'vitest/browser';
 
 import {
 	allBoardsFilter,
+	boardMacsFromCentralMachines,
 	BoardsInboxPanel,
 	type BoardsInboxPanelProps,
 	type BoardInboxItemView,
@@ -15,6 +16,7 @@ import {
 	type BoardPostView,
 	type BoardReplyTarget,
 	type BoardSeatedAgentView,
+	type BoardOnlineMacView,
 	type BoardsInboxFilter,
 	type BoardThreadView,
 } from './boards-inbox-panel';
@@ -147,6 +149,7 @@ afterEach(async () => {
 function PanelHarness(props: {
 	readonly onReplyOnBoard: (target: BoardReplyTarget) => void;
 	readonly onNudge: (target: BoardNudgeTarget) => void;
+	readonly onlineMacs?: readonly BoardOnlineMacView[];
 	readonly threads?: readonly BoardThreadView[];
 	readonly inbox?: readonly BoardInboxItemView[];
 	readonly initialFilter?: BoardsInboxFilter;
@@ -161,10 +164,27 @@ function PanelHarness(props: {
 	const [selected, setSelected] = useState<string | null>(null);
 	const threadPosts: BoardLoadable<readonly BoardPostView[]> | null =
 		selected === null ? null : { kind: 'loaded', value: props.threadPosts ?? posts };
+	const threads = props.threads ?? [releaseThread, deployThread];
 	return createElement(BoardsInboxPanel, {
+		onlineMacs:
+			props.onlineMacs ??
+			boardMacsFromCentralMachines(threads, [
+				{
+					machineId: studioMac,
+					label: 'Machine …000000a1',
+					state: 'active',
+					presence: { kind: 'connected', connectedSinceMillis: 1 },
+				},
+				{
+					machineId: laptopMac,
+					label: 'Machine …000000a2',
+					state: 'active',
+					presence: { kind: 'offline', lastSeenAtMillis: null },
+				},
+			]),
 		workspaces: [{ id: 'ws-staging', name: 'staging' }],
 		inbox: { kind: 'loaded', value: props.inbox ?? [unreadItem, readItem] },
-		threads: { kind: 'loaded', value: props.threads ?? [releaseThread, deployThread] },
+		threads: { kind: 'loaded', value: threads },
 		filter,
 		onFilterChange: setFilter,
 		selectedThreadId: selected,
@@ -570,6 +590,22 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		expect(personItem.element().querySelector('[aria-label^="Nudge"]')).toBeNull();
 	});
 
+	it('nudges a mention author as offline when no Mac is connected', async () => {
+		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
+		mountInBrowser(
+			createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge, onlineMacs: [] }),
+		);
+		await userEvent.click(segment('@Mentions'));
+		await userEvent.click(
+			page
+				.getByRole('list', { name: 'Mentions' })
+				.getByRole('button', { name: 'Nudge builder-agent' }),
+		);
+		expect(onNudge).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ machineId: studioMac, liveness: 'offline' }),
+		);
+	});
+
 	it('selects a thread with a blue border and bar, and reads it with one-line seated agents and their Nudges', async () => {
 		// Arrange
 		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
@@ -767,6 +803,90 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		await expect.element(segment('Inbox')).toHaveAttribute('aria-selected', 'true');
 		expect(document.querySelector('[data-boards-agent-filter]')).toBeNull();
 		expect(document.querySelectorAll('[data-board-thread]')).toHaveLength(2);
+	});
+
+	it('updates a mounted card, post and Nudge from Central presence independently of turn changes', async () => {
+		await page.viewport(1280, 800);
+		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
+		const panel = (online: boolean, liveness: 'idle' | 'active'): ReactElement =>
+			createElement(PanelHarness, {
+				onNudge,
+				onReplyOnBoard: vi.fn(),
+				inbox: [],
+				threads: [
+					{
+						...releaseThread,
+						seatedActors: releaseThread.seatedActors.map((actor) =>
+							actor.kind === 'agentSession' ? { ...actor, liveness } : actor,
+						),
+					},
+				],
+				onlineMacs: [
+					{
+						id: studioMac,
+						label: 'Desk Mac',
+						online,
+						presence: online ? 'connected' : 'offline',
+						lastSeenAtMs: online ? null : 100,
+					},
+				],
+				threadPosts: [
+					...posts,
+					{
+						author: unreadItem.author,
+						markdown: 'Ready',
+						createdAtMs: 1_796_000_100_000,
+						postId: 'reply',
+					},
+				],
+			});
+		const rerender = mountInBrowser(panel(true, 'idle'));
+		const row = page.getByRole('button', { name: /^Release checklist/u });
+		await userEvent.click(row);
+		const card = row.element();
+		expect(card.getAttribute('data-thread-status')).toBe('waiting');
+		expect(requireElement('[data-seated-agent]').textContent).toContain('Desk Mac · Idle');
+		rerender(panel(true, 'active'));
+		expect(card.getAttribute('data-thread-status')).toBe('working');
+		expect(requireElement('[data-board-mac-status="online"]').textContent).toContain('Desk Mac');
+		expect(requireElement('[data-seated-agent]').textContent).toContain('Desk Mac · Active');
+		rerender(panel(false, 'active'));
+		expect(row.element()).toBe(card);
+		expect(card.getAttribute('data-thread-status')).toBe('waiting');
+		expect(requireElement('[data-board-mac-status="offline"]').textContent).toContain('Last seen');
+		expect(requireElement('[data-seated-agent]').textContent).toContain('Desk Mac · Offline');
+		expect(requireElement('[data-board-post="reply"]').textContent).toContain('Desk Mac');
+		expect(
+			requireElement('[data-board-post="reply"] [data-liveness-dot]').dataset['livenessDot'],
+		).toBe('offline');
+		expect(document.body.textContent).not.toContain('Machine …');
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+		await userEvent.click(details().getByRole('button', { name: 'Nudge builder-agent' }));
+		expect(onNudge).toHaveBeenCalledWith(expect.objectContaining({ liveness: 'offline' }));
+	});
+
+	it('names the enrolled Mac and effective seat status in the chip tooltip', async () => {
+		mountInBrowser(
+			createElement(SeatedActorChip, {
+				actor: {
+					kind: 'agentSession',
+					actorId: 'builder',
+					displayName: 'Builder',
+					machineId: studioMac,
+					sessionId: 's',
+					liveness: 'active',
+				},
+				machineLabels: new Map([[studioMac, 'Desk Mac']]),
+				connectedMachineIds: new Set<string>(),
+			}),
+		);
+		await userEvent.hover(requireElement('[data-seated-agent-chip]'));
+		await expect
+			.poll(() => document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? null)
+			.toBe('Builder on Desk Mac: Offline');
+		expect(requireElement('[data-seated-agent-chip]').getAttribute('aria-describedby')).toBe(
+			requireElement('[data-slot="tooltip-content"]').id,
+		);
 	});
 
 	it('lists linked approvals with Review and the Macs the threads run on, online or not', async () => {

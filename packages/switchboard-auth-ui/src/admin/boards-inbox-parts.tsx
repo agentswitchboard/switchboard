@@ -10,6 +10,9 @@ import type { ReactElement } from 'react';
 import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	boardMachineLabel,
+	effectiveSeatedAgentLiveness,
+	isBoardMacConnected,
+	type BoardOnlineMacView,
 	type BoardAuthorView,
 	type BoardNudgeTarget,
 	type BoardSeatedActorView,
@@ -68,6 +71,13 @@ export function machineLabel(
 	return machineLabels?.get(machineId) ?? boardMachineLabel(machineId);
 }
 
+export function formatMacPresenceLabel(mac: BoardOnlineMacView, nowMs?: number): string {
+	if (isBoardMacConnected(mac)) return 'online';
+	if (mac.presence === 'unknown') return 'Status unknown';
+	return mac.lastSeenAtMs === null || mac.lastSeenAtMs === undefined
+		? 'offline'
+		: `Last seen ${formatPostTime(mac.lastSeenAtMs, nowMs)}`;
+}
 export function LivenessDot(props: {
 	readonly liveness: BoardSessionLiveness | null;
 }): ReactElement | null {
@@ -163,17 +173,22 @@ export function ThreadStateBadge(props: {
  * A seated actor's pill: agents carry their liveness, and their Mac in a designed tooltip (Rule 4,
  * never a native `title`).
  */
-export function SeatedActorChip(props: { readonly actor: BoardSeatedActorView }): ReactElement {
+export function SeatedActorChip(props: {
+	readonly machineLabels?: ReadonlyMap<string, string>;
+	readonly connectedMachineIds?: ReadonlySet<string>;
+	readonly actor: BoardSeatedActorView;
+}): ReactElement {
 	const { actor } = props;
 	switch (actor.kind) {
 		case 'person':
 		case 'unknown':
 			return <Badge variant="neutral">{actor.displayName}</Badge>;
 		case 'agentSession': {
-			const liveness = LIVENESS_BADGES[actor.liveness];
+			const liveness =
+				LIVENESS_BADGES[effectiveSeatedAgentLiveness(actor, props.connectedMachineIds)];
 			return (
 				<IconTooltip
-					label={`${actor.displayName} on ${machineLabel(actor.machineId)}: ${liveness.label}`}
+					label={`${actor.displayName} on ${machineLabel(actor.machineId, props.machineLabels)}: ${liveness.label}`}
 					side="top"
 				>
 					<Badge variant={liveness.tone} dot={liveness.dot} data-seated-agent-chip={actor.actorId}>
