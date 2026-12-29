@@ -10,6 +10,7 @@ import {
 	emptyWorkspaceHarnessReply,
 	firstOperationId,
 	listed,
+	machineInventoryFixture,
 	noRecords,
 	organizationId,
 	overviewDefaultReply,
@@ -37,7 +38,7 @@ async function expectOverviewOnOneLink(central: ScriptedCentral): Promise<void> 
 		'workspace usage and extensions loaded',
 		() =>
 			document.body.textContent.includes('No harness accounts linked to this workspace yet.') &&
-			document.querySelector('[aria-label="Extension sync status"]') !== null,
+			document.body.textContent.includes('No workspace extensions synced yet.'),
 	);
 	expect(central.sent.map(({ link, call }) => [link, call])).toEqual([
 		[1, 'readOrganizationChangeRecords'],
@@ -51,6 +52,7 @@ async function expectOverviewOnOneLink(central: ScriptedCentral): Promise<void> 
 		'listProjections',
 	]);
 	expect(central.linksClosed).toEqual([]);
+	expect(document.querySelector('[aria-label="Extension sync status"]')).toBeNull();
 }
 
 it('lists each change record with its origin, and lists all workspaces with their IDs via listOrganizationWorkspaces', async () => {
@@ -875,3 +877,79 @@ it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-sessi
 	});
 	expect(rejected).toBeUndefined();
 });
+
+it.each(['syncRequested', 'refused'] as const)(
+	'holds the Mac sync action and refreshes only on success (%s)',
+	async (result) => {
+		const { machine, machineId, workspaceId, catalog } = machineInventoryFixture;
+		const pending = Promise.withResolvers<void>();
+		const central = scriptedCentral({
+			reply: (sent) => {
+				if (sent.call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
+				if (sent.call === 'listOrganizationMachines')
+					return { kind: 'answer', body: { machines: [machine], next: null } };
+				if (sent.body.operation === 'listProjections')
+					return {
+						kind: 'answer',
+						body: {
+							result: 'projections',
+							projections: [
+								{
+									workspaceId,
+									machineId,
+									harness: 'codex',
+									targetRevision: 3,
+									observedRevision: 2,
+									observedDigest: null,
+									state: 'drifted',
+									lastErrorCode: null,
+									updatedAt: 3,
+								},
+							],
+							next: null,
+						},
+					};
+				if (sent.body.operation === 'triggerSync')
+					return {
+						kind: 'answer',
+						body:
+							result === 'refused' ? { result, reason: { kind: 'notMachineOwner' } } : { result },
+					};
+				return overviewDefaultReply(sent);
+			},
+			holdReply: (sent) => (sent.body.operation === 'triggerSync' ? pending.promise : undefined),
+		});
+		await render(central, false, { machines: { href: '/machines' } });
+		const selector = 'table[aria-label="Extension sync status"] button';
+		await until('sync enabled', () => document.querySelector(selector + ':enabled') !== null);
+		const button = element(selector, HTMLButtonElement);
+		await React.act(async () => button.click());
+		await until('sync sent', () =>
+			central.sent.some((sent) => sent.body.operation === 'triggerSync'),
+		);
+		expect(button.disabled).toBe(true);
+		expect(button.textContent).toBe('Syncing…');
+		await React.act(async () => pending.resolve());
+		await until('sync settled', () => !button.disabled);
+		expect(status()).toContain(
+			result === 'refused'
+				? 'Only the Mac owner can sync workspace extensions.'
+				: 'Extension sync requested.',
+		);
+		const operations = central.sent
+			.filter((sent) => sent.call === 'workspaceExtensions')
+			.map((sent) => sent.body);
+		expect(operations[2]).toMatchObject({
+			operation: 'triggerSync',
+			workspaceId,
+			machineId,
+			harness: 'codex',
+		});
+		expect(operations.map((body) => body.operation)).toEqual([
+			'readBundle',
+			'listProjections',
+			'triggerSync',
+			...(result === 'refused' ? [] : ['readBundle', 'listProjections']),
+		]);
+	},
+);

@@ -308,7 +308,20 @@ function EnrolledOnboarding(
 			begin,
 			controller: { signal },
 		} = session;
-		if (signal.aborted) return;
+		if (signal.aborted) {
+			// Closing during begin leaves no ID to release until this reply arrives.
+			if (
+				!session.id &&
+				reply.result !== 'error' &&
+				(reply.state === 'pendingChallenge' ||
+					reply.state === 'challengeReady' ||
+					reply.state === 'envelopeRelayed')
+			) {
+				session.id = reply.ceremonyId;
+				releaseCeremony(session);
+			}
+			return;
+		}
 		if (reply.result === 'error') {
 			if (reply.state.kind === 'failed') releaseCeremony(session);
 			setState(reply.state);

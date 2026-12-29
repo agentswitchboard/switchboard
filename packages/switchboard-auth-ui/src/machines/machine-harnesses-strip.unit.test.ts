@@ -389,9 +389,9 @@ it('never equates an unavailable inventory with an empty inventory', (): void =>
 		}),
 	);
 	expect(screen.getByRole('alert').textContent).toBe('Disconnected');
-	expect(screen.queryByText(/No harnesses configured/u)).toBeNull();
+	expect(screen.queryByText(/No harness accounts of yours/u)).toBeNull();
 	rerender(createElement(MachineHarnessesStrip, { ...props, snapshots: [] }));
-	expect(screen.getByText('No harnesses configured on this Mac yet.')).toBeTruthy();
+	expect(screen.getByText('No harness accounts of yours on this Mac.')).toBeTruthy();
 	rerender(
 		createElement(MachineHarnessesStrip, {
 			...props,

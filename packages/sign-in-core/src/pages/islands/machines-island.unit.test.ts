@@ -500,7 +500,7 @@ it('starts both queries before the first reply, preserves socket order and toler
 		'listOrganizationWorkspaces',
 		'listMachineHarnessSnapshots',
 	]);
-	expect(document.body.textContent).toContain('No harnesses configured on this Mac yet.');
+	expect(document.body.textContent).toContain('No harness accounts of yours on this Mac.');
 	expect(document.body.textContent).toContain('Onboard harness');
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Enrollment gen 1');
 	expect(document.querySelector('[data-machine-badges]')?.textContent).not.toContain('gen 1');

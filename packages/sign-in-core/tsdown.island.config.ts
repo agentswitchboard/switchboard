@@ -129,10 +129,11 @@ export default defineConfig({
 					priority: 14,
 				},
 				{
+					// Boards also formats IDs. Keep that helper out of the heavier approval presentation group.
 					name: 'signed-in-page-helpers',
-					test: /src\/pages\/islands\/(?:agent-surface\/(?:agent-local-search|agent-surface-workbench-bridge|agent-working-glyph|agent-surface-slots|agent-surface-browser-storage)|compose-recipient-store|signed-in-route-search|approval-step-up-freshness|route-transition-skeleton)\.tsx?$/u,
+					test: /(?:src\/pages\/islands\/(?:agent-surface\/(?:agent-local-search|agent-surface-workbench-bridge|agent-working-glyph|agent-surface-slots|agent-surface-browser-storage)|compose-recipient-store|signed-in-route-search|approval-step-up-freshness|route-transition-skeleton)\.tsx?|packages\/switchboard-auth-ui\/dist\/format-short-id-[^/]+\.js)$/u,
 					minShareCount: 2,
-					priority: 14,
+					priority: 16,
 				},
 				{
 					name: 'query-observers',

@@ -50,7 +50,8 @@ function SkillsProjections({
 	ownedMachineIds,
 	onSyncMachine,
 	syncingMachineKey,
-}: ProjectionProps): ReactElement {
+}: ProjectionProps): ReactElement | null {
+	if (!projections.length) return null;
 	const rows = projections.map(
 		({
 			machineId,
@@ -190,9 +191,7 @@ export function WorkspaceExtensionsPanel({
 					<h2 className="font-semibold text-foreground">Workspace extensions</h2>
 				</div>
 				<p className="text-xs text-muted-foreground">
-					Read-only sync status for workspace extensions on allowed Macs. Inline browser editing is
-					disabled; repo-backed plugin declarations are wired once Central updates the workspace
-					extension contract.
+					Read-only sync status for workspace extensions on your Macs.
 				</p>
 				<div className="flex flex-wrap items-center gap-2">
 					<span className="font-medium">{bundle.workspaceName}</span>

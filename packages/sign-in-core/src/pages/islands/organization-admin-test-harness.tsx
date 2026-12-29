@@ -257,6 +257,7 @@ export async function render(
 	options: {
 		/** Ports added to central's own, for example migration 0028's workspace membership ports. */
 		readonly ports?: Partial<OrganizationAdminPorts>;
+		readonly machines?: OrganizationAdminProps['machines'];
 		readonly viewerPersonId?: string;
 		readonly canJoinWorkspacesAsOwner?: boolean;
 		readonly addMemberCandidates?: OrganizationAdminProps['addMemberCandidates'];
@@ -271,6 +272,7 @@ export async function render(
 				operationId: firstOperationId,
 				showPeopleLink,
 				ports: { ...central.ports, ...options.ports },
+				machines: options.machines,
 				...(options.viewerPersonId === undefined ? {} : { viewerPersonId: options.viewerPersonId }),
 				...(options.canJoinWorkspacesAsOwner === undefined
 					? {}

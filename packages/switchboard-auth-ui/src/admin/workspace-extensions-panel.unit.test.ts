@@ -88,6 +88,7 @@ it('keeps machine-owner sync available without editing inside the workspace pane
 		'Blocked 2',
 		'Credits turned off 1',
 		'Workspace extensions',
+		'Read-only sync status for workspace extensions on your Macs.',
 		'Version 4',
 		'Review',
 		'Read the changes',

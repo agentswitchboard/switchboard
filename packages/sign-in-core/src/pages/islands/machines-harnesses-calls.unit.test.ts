@@ -620,3 +620,28 @@ it.each([
 		}
 	},
 );
+
+it('explains the full reserve range when Central refuses a weekly floor', async () => {
+	const central = scriptedCentral({
+		reply: () => ({
+			kind: 'answer',
+			body: { result: 'refused', reason: { kind: 'invalidWeeklyQuotaFloor' } },
+		}),
+	});
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	try {
+		expect(
+			await setMachineProfilePolicyWithStepUp({
+				link,
+				nextId: central.ports.nextId,
+				confirmSecondFactor: vi.fn(async () => true),
+				machineId: organizationId,
+				harness: 'claude',
+				profileId: firstOperationId,
+				weeklyQuotaFloorBps: 10000,
+			}),
+		).toEqual({ kind: 'failed', message: 'Choose a weekly reserve from 0% to 100%.' });
+	} finally {
+		link.close();
+	}
+});

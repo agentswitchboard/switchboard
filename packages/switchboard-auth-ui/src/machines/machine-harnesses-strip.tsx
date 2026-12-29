@@ -427,7 +427,7 @@ export function MachineHarnessesStrip(props: MachineHarnessesStripProps): ReactE
 					<Skeleton size="sm" />
 				</div>
 			) : !active ? (
-				<p className="text-xs text-muted-foreground">No harnesses configured on this Mac yet.</p>
+				<p className="text-xs text-muted-foreground">No harness accounts of yours on this Mac.</p>
 			) : (
 				<>
 					<div className="flex flex-wrap gap-2">

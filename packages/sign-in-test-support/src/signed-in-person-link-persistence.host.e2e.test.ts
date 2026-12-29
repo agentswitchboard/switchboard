@@ -358,7 +358,7 @@ for (const host of selectedHosts) {
 					.first()
 					.waitFor();
 				await page.getByText('No harness accounts linked to this workspace yet.').waitFor();
-				await page.getByText('No skills attached to this workspace bundle yet.').waitFor();
+				await page.getByText('No workspace extensions synced yet.').waitFor();
 				await navigate(page, '/me');
 				await page.locator(security).waitFor();
 				const beforeBack = central.calls.length;

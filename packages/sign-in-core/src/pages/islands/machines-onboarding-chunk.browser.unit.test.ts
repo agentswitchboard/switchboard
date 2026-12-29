@@ -509,6 +509,7 @@ it.each([
 
 it.each([
 	'swap',
+	'close requesting',
 	'close',
 	'retry',
 	'declined cancel',
@@ -624,7 +625,10 @@ it.each([
 				};
 			},
 			holdReply: ({ body }) =>
-				body.operation === 'submitEnvelope' ? submitted.promise : undefined,
+				body.operation === 'submitEnvelope' ||
+				(action === 'close requesting' && body.operation === 'begin')
+					? submitted.promise
+					: undefined,
 		});
 		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
 		const container = document.body.appendChild(document.createElement('div'));
@@ -658,6 +662,20 @@ it.each([
 				exact: true,
 			});
 			const operations = (): unknown[] => central.sent.map(({ body }) => body.operation);
+			if (action === 'close requesting') {
+				await expect.poll(operations).toEqual(['begin']);
+				await closeDrawer();
+				expect(onClose).toHaveBeenCalledTimes(1);
+				expect(operations()).toEqual(['begin']);
+				submitted.resolve();
+				await expect.poll(operations).toEqual(['begin', 'cancel']);
+				expect(central.sent[1]?.body).toEqual({
+					operation: 'cancel',
+					operationId: expect.any(String),
+					ceremonyId,
+				});
+				return;
+			}
 			if (action === 'status loss') {
 				await expect.element(checkNow()).toBeVisible();
 				returnToPage();
