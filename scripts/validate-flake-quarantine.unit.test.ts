@@ -11,7 +11,7 @@ import {
 	validateFlakeQuarantine,
 } from './validate-flake-quarantine.js';
 
-const entry = {
+const entryWithoutCause = {
 	id: 'sample-test',
 	suite: 'unit',
 	testName: 'reports completion',
@@ -21,10 +21,98 @@ const entry = {
 	addedAt: '2026-02-01T00:00:00Z',
 	expiresAt: '2026-02-15T00:00:00.000Z',
 };
+const entry = { ...entryWithoutCause, cause: 'cause unknown, being looked at' };
 const nowMs = Date.parse(entry.addedAt);
 const registry = { version: 1, entries: [entry] };
 
 describe('flake quarantine', (): void => {
+	it('requires a cause even when the reason and tracking ticket are present', (): void => {
+		expect((): unknown =>
+			validateFlakeQuarantine({ version: 1, entries: [entryWithoutCause] }, nowMs),
+		).toThrow('cause');
+	});
+
+	it.each(['  too short  ', ' ', 'x'.repeat(301)])(
+		'rejects an invalid cause (%s)',
+		(cause: string): void => {
+			expect((): unknown =>
+				validateFlakeQuarantine({ version: 1, entries: [{ ...entry, cause }] }, nowMs),
+			).toThrow('cause');
+		},
+	);
+
+	it.each([
+		'packages/switchboard-ui/src/tokens/layout-grid.unit.test.ts > wraps narrow columns cleanly',
+		'layout::spinning icons in the unstoppable animation',
+	])('allows non-safety layout tests such as %s', (testName: string): void => {
+		const layout = { ...entry, testName, cause: '  Font metrics change during layout  ' };
+		expect(validateFlakeQuarantine({ version: 1, entries: [layout] }, nowMs).entries).toEqual([
+			{ ...layout, cause: 'Font metrics change during layout' },
+		]);
+	});
+
+	it.each([
+		'packages/sign-in-core/src/render.unit.test.ts',
+		'packages/oauth-broker/src/render.unit.test.ts',
+		'packages/tool-vault-core/src/render.unit.test.ts',
+		'packages/tool-access/src/render.unit.test.ts',
+		'packages/tool-engine/src/render.unit.test.ts',
+		'queue::lost_message',
+		'lost messages',
+		'message.loss',
+		'MESSAGE-Delivery',
+		'message::settlement',
+		'outbox',
+		'mail',
+		'receipt',
+		'durable',
+		'run::INTERRUPT',
+		'agent_stop',
+		'cancel',
+		'abort',
+		'revoke',
+		'revocation',
+		'approval',
+		'Approvals.unit.test.ts',
+		'auth',
+		'authorize',
+		'authorization',
+		'signin',
+		'sign-in',
+		'people-passkey',
+		'webauthn',
+		'dpop',
+		'keychain',
+		'secret',
+		'custody',
+		'mldsa',
+		'ML_DSA',
+		'pq2',
+		'tls',
+		'pin',
+		'refusal',
+		'security',
+		'permission',
+		'boundary',
+		'management-boundaries',
+		'step up',
+		'stepup',
+		'migration',
+		'store/migrations',
+		'upgrade',
+		'store upgrades',
+		'rollback',
+		'schema',
+		'corrupt',
+		'recovery',
+		'reopen',
+		'persist',
+	])('forbids quarantine of %s', (testName: string): void => {
+		expect((): unknown =>
+			validateFlakeQuarantine({ version: 1, entries: [{ ...entry, testName }] }, nowMs),
+		).toThrow('cannot quarantine core safety or invariant tests');
+	});
+
 	it('loads the checked-in registry', (): void => {
 		const file = 'scripts/flake-quarantine.json';
 		const raw: unknown = JSON.parse(readFileSync(file, 'utf8'));

@@ -5,6 +5,71 @@ import { z } from 'zod';
 
 export const MAX_QUARANTINE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
+const protectedTestTerms = [
+	'sign-in-core',
+	'oauth-broker',
+	'tool-vault-core',
+	'tool-access',
+	'tool-engine',
+	'lost-message',
+	'lost-messages',
+	'message-loss',
+	'message-delivery',
+	'message-settlement',
+	'outbox',
+	'mail',
+	'receipt',
+	'durable',
+	'interrupt',
+	'stop',
+	'cancel',
+	'abort',
+	'revoke',
+	'revocation',
+	'approval',
+	'approvals',
+	'auth',
+	'authorize',
+	'authorization',
+	'signin',
+	'sign-in',
+	'passkey',
+	'webauthn',
+	'dpop',
+	'keychain',
+	'secret',
+	'custody',
+	'mldsa',
+	'ml-dsa',
+	'pq2',
+	'tls',
+	'pin',
+	'refusal',
+	'security',
+	'permission',
+	'boundary',
+	'boundaries',
+	'step-up',
+	'stepup',
+	'migration',
+	'migrations',
+	'upgrade',
+	'upgrades',
+	'rollback',
+	'schema',
+	'corrupt',
+	'recovery',
+	'reopen',
+	'persist',
+];
+
+function isProtectedTest(testName: string): boolean {
+	// Pad both ends so only complete segments match (e.g. "pin" never matches "spinning").
+	const segments = testName.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
+	const paddedName = `-${segments}-`;
+	return protectedTestTerms.some((term: string): boolean => paddedName.includes(`-${term}-`));
+}
+
 const utcTimestamp = z
 	.string()
 	.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u)
@@ -28,6 +93,7 @@ const quarantineEntrySchema = z
 			.min(1)
 			.max(256),
 		reason: z.string().trim().min(10).max(300),
+		cause: z.string().trim().min(10).max(300),
 		issueUrl: z
 			.string()
 			.regex(
@@ -54,6 +120,8 @@ export function validateFlakeQuarantine(raw: unknown, nowMs: number): FlakeQuara
 	const ids = new Set<string>();
 	const tests = new Set<string>();
 	for (const entry of quarantine.entries) {
+		if (isProtectedTest(entry.testName))
+			throw new Error(`${entry.id}: cannot quarantine core safety or invariant tests`);
 		const addedAtMs = Date.parse(entry.addedAt);
 		const expiresAtMs = Date.parse(entry.expiresAt);
 		if (nowMs < addedAtMs) throw new Error(`${entry.id}: addedAt is in the future`);

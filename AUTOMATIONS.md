@@ -16,6 +16,16 @@ failure diagnosis. Local dual-host verification still applies where [REVIEW.md](
 | [Nightly Page Performance](.github/workflows/nightly-page-performance.yml) | Daily at 08:00 UTC and manual `workflow_dispatch` | Chromium measurements on Cloudflare and Node fixtures, including populated mobile WAN Approvals on Cloudflare. Job summary and `nightly-page-performance-report` JSON for 30 days. | Failed measurement or report step | Check the host step and its report against [page performance assertions](packages/sign-in-test-support/src/page-performance.host.e2e.test.ts) |
 
 Only the Lead may approve a quarantine. The registry records approvals and does not skip tests.
+Each entry must include a tracking ticket (`issueUrl`), a `reason` for quarantine and
+the suspected root `cause` (10–300 characters after trimming). If the cause is unknown,
+write `cause unknown, being looked at`.
+
+Core safety and invariant tests cannot be quarantined. The
+[validator](scripts/validate-flake-quarantine.ts) rejects names and paths covering
+lost messages and delivery, stop and interrupt, approvals, store upgrades and
+migrations, sign-in, authentication, security and custody. It also rejects tests in
+`sign-in-core`, `oauth-broker`, `tool-vault-core`, `tool-access` and `tool-engine`.
+
 [CODEOWNERS](.github/CODEOWNERS) covers workflows, actions, CI scripts, the registry,
 CODEOWNERS itself and governance documents. Owner review enforcement starts once
 the bot PR identity is active.
