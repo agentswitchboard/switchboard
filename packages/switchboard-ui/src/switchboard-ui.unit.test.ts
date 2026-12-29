@@ -360,12 +360,13 @@ describe('SwitchboardShell primitive', () => {
 			}),
 		);
 		expect(desktopBar().getByRole('button', { name: '2 approvals' })).toBeTruthy();
-		// The phone top bar carries the same approvals chip (B1).
+		// On the phone the count sits on the Approvals tab alone.
 		expect(
-			within(requireElementIn(container, '[data-sb-top-bar="phone"]')).getByRole('button', {
-				name: '2 approvals',
-			}),
-		).toBeTruthy();
+			requireElementIn(container, '[data-sb-top-bar="phone"]').querySelector(
+				'[data-sb-topbar-chip]',
+			),
+		).toBeNull();
+		expect(requireElementIn(container, '[data-sb-tab-badge]').textContent).toBe('2');
 		expect(screen.queryByRole('button', { name: /Draft ·/u })).toBeNull();
 		expect(
 			screen

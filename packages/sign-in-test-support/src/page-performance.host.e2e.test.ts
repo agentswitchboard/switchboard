@@ -17,6 +17,10 @@ import {
 } from '#sign-in-test-support/test-fixtures/page-performance-observation';
 import { runProofBrowserScenario } from '#sign-in-test-support/test-fixtures/playwright-browser';
 import {
+	personalPortalId,
+	portalScenario,
+} from '#sign-in-test-support/test-fixtures/portal-approval-scenarios';
+import {
 	bootstrapNavigationAdmin,
 	navigationOwnerEmail,
 	runNavigationSteps,
@@ -298,6 +302,11 @@ it.skipIf(selectedHost === 'node')(
 						expiresAt: deadline,
 					},
 				],
+				// A Portal row too: the queue it adds is part of this load, its card and arguments are not.
+				portalApprovals: (personId) =>
+					portalScenario(personId).filter(
+						({ approval }) => approval.approvalId === personalPortalId,
+					),
 				endedAt: raisedAt,
 			});
 			await withNativeBrowserCleanup(

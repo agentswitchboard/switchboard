@@ -28,10 +28,10 @@ export interface GoldenEvalIntent {
 	readonly expectedMode: SwitchboardTaskProviderEnvelope['mode'];
 	readonly expectedProposalKind?: 'createWorkspace' | 'removePasskey';
 	readonly requiredSectionKinds?: readonly SwitchboardSection['kind'][];
-	readonly expectedViewActions?: readonly {
-		readonly kind: 'go-to-page';
-		readonly page: ComposerDestination;
-	}[];
+	readonly expectedViewActions?: readonly (
+		| { readonly kind: 'go-to-page'; readonly page: ComposerDestination }
+		| { readonly kind: 'set-filter'; readonly filterId: string; readonly value: string }
+	)[];
 	readonly forbiddenSectionKinds?: readonly SwitchboardSection['kind'][];
 	readonly forbiddenApprovalFilters?: readonly ('all' | 'machine-login')[];
 	readonly allowEscalation?: boolean;
@@ -514,6 +514,48 @@ export const GOLDEN_REGRESSION_INTENTS: readonly GoldenEvalIntent[] = [
 			fills: [],
 			sections: [],
 			viewActions: [{ kind: 'go-to-page', page: 'machines' }],
+		},
+	},
+	{
+		id: 'show-33-filter-session-approvals',
+		category: 'show',
+		description: 'Narrow Approvals to one type with a value the page accepts.',
+		request: makeRequest(33, 'Filter this list to session approvals', {
+			destination: 'approvals',
+			listFilter: { filterId: 'approvals', label: 'waiting' },
+		}),
+		expectedMode: 'show',
+		expectedViewActions: [{ kind: 'set-filter', filterId: 'approvals', value: 'sessions' }],
+		allowEscalation: false,
+		referenceView: {
+			mode: 'show',
+			drawerSize: null,
+			reply: 'Showing session approvals.',
+			proposeCard: null,
+			fills: [],
+			sections: [],
+			viewActions: [{ kind: 'set-filter', filterId: 'approvals', value: 'sessions' }],
+		},
+	},
+	{
+		id: 'show-34-filter-portal-approvals',
+		category: 'show',
+		description: 'Narrow Approvals to Switchboard Tool Portal calls.',
+		request: makeRequest(34, 'Only show the tool portal approvals', {
+			destination: 'approvals',
+			listFilter: { filterId: 'approvals', label: 'waiting' },
+		}),
+		expectedMode: 'show',
+		expectedViewActions: [{ kind: 'set-filter', filterId: 'approvals', value: 'portal' }],
+		allowEscalation: false,
+		referenceView: {
+			mode: 'show',
+			drawerSize: null,
+			reply: 'Showing Portal approvals.',
+			proposeCard: null,
+			fills: [],
+			sections: [],
+			viewActions: [{ kind: 'set-filter', filterId: 'approvals', value: 'portal' }],
 		},
 	},
 ];

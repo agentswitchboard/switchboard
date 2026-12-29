@@ -34,6 +34,7 @@ function nextProviderStatus(request: M2DecideCallRequest): 'decided' | 'declined
 	const { answer } = request;
 	switch (answer.kind) {
 		case 'providerApproval':
+		case 'providerToolRequest':
 			return answer.effect === 'allow'
 				? 'decided'
 				: answer.effect === 'abort'

@@ -11,9 +11,9 @@ export interface AgentSurfaceFloatingOrigin {
 }
 
 /**
- * A phone keeps the pane in flow and shows both floating and docked locations as an
- * inset card (sheet) that folds to a pill. Wider windows restore the saved location:
- * the dock uses a column at 1100px and a drawer below it, and folds away like the pane.
+ * A phone opens every saved location as one bottom sheet and folds it away completely; the
+ * floating `⌘K` button reopens it. Wider windows restore the saved location: the dock uses a
+ * column at 1100px and a drawer below it, and folds away like the pane.
  */
 export type AgentSurfacePresentation =
 	| 'pane'
@@ -34,9 +34,7 @@ export function resolveAgentSurfacePresentation(
 	openness: AgentSurfaceOpenness,
 	tier: WorkbenchTier,
 ): AgentSurfacePresentation {
-	if (tier === 'phone' && location !== 'pane') {
-		return openness === 'folded' ? 'pill' : 'sheet';
-	}
+	if (tier === 'phone') return openness === 'folded' ? 'pane-line' : 'sheet';
 	if (openness === 'folded') return location === 'floating' ? 'pill' : 'pane-line';
 	switch (location) {
 		case 'pane':

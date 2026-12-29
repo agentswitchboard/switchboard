@@ -38,8 +38,8 @@ it('G8: preserves workspace arrays, audit rows, paging props and event callbacks
 				document.querySelector('[data-workspace-role]')?.textContent?.includes('Manager') === true,
 		);
 		await until(
-			'workspace skills loaded',
-			() => document.body.textContent?.includes('Workspace skills bundle') === true,
+			'workspace extensions loaded',
+			() => document.body.textContent?.includes('Workspace extensions') === true,
 		);
 		expect(central.sent.map((item) => item.call)).toEqual([
 			'readOrganizationChangeRecords',

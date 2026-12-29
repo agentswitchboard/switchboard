@@ -21,6 +21,7 @@ import {
 	semanticParams,
 	retainedWriteKey,
 	invalidationTargetsForMutation,
+	mcpPerson,
 	listMachineHarnessSnapshots,
 	setMachineProfilePolicy,
 	machineOnboarding,
@@ -202,6 +203,7 @@ const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
 	[listThreadPosts]: threadPostsQueryOptions,
 	[workspaceJoinRequest]: readFactory(workspaceJoinRequest),
 	[workspaceMembership]: readFactory(workspaceMembership),
+	[mcpPerson]: readFactory(mcpPerson),
 };
 const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
 	[setMachineProfilePolicy]: writeFactory(setMachineProfilePolicy),
@@ -217,6 +219,7 @@ const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
 	[sendPersonDirectNudge]: writeFactory(sendPersonDirectNudge),
 	[workspaceJoinRequest]: writeFactory(workspaceJoinRequest),
 	[workspaceMembership]: writeFactory(workspaceMembership),
+	[mcpPerson]: writeFactory(mcpPerson),
 };
 
 interface QueryLinkOptions extends Pick<

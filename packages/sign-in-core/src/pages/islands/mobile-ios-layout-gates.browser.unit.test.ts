@@ -12,7 +12,6 @@ import {
 } from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import { MachinesPanel } from '@agent-collaboration/switchboard-auth-ui/machines';
 import {
-	AgentSurfaceFrame,
 	CeremonyFrame,
 	FilterBar,
 	Input,
@@ -28,7 +27,7 @@ import {
 } from '@agent-collaboration/switchboard-ui/markdown';
 import { SwitchboardShell } from '@agent-collaboration/switchboard-ui/shell';
 import { SwitchboardGraphCanvas } from '@agent-collaboration/switchboard-ui/topology';
-import { createElement, Fragment, type ReactElement } from 'react';
+import { createElement, Fragment, useMemo, useState, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -42,6 +41,7 @@ import {
 	organizationId,
 	standInCentral,
 } from '#sign-in-core/pages/islands/live-approvals-test-harness';
+import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { OrganizationWorkspacesTabs } from '#sign-in-core/pages/islands/organization-workspaces-tabs';
 import { SignedInApprovals } from '#sign-in-core/pages/islands/signed-in-approvals';
 import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
@@ -198,7 +198,6 @@ it.each(controlsViewports)(
 			'#notes',
 			'#code',
 			'[data-agent-ask-row] > input',
-			'input[aria-label="Search machines"]',
 			'#membership-email',
 			'#invite-email',
 		]) {
@@ -629,73 +628,74 @@ it.each([360, 393])(
 		expect(refresh.closest('[data-sb-top-bar="phone"]')).not.toBeNull();
 		expect(page.getByRole('button', { name: 'Refresh', exact: true }).elements()).toHaveLength(1);
 		const refreshBox = checkPhoneTarget(refresh);
-		const askBox = checkPhoneTarget(
-			requiredElement('[data-sb-top-bar="phone"] [data-sb-agent-trigger]'),
+		expect(refreshBox.width).toBe(32);
+		expect(refreshBox.height).toBe(32);
+		expect(document.querySelector('[data-sb-top-bar="phone"] [data-sb-agent-trigger]')).toBeNull();
+		const fab = requiredElement('[data-sb-phone-agent-fab]').getBoundingClientRect();
+		expect(fab.bottom).toBeLessThan(
+			requiredElement('[data-sb-phone-tab-bar]').getBoundingClientRect().top,
 		);
-		const filterBox = checkPhoneTarget(requiredElement('[aria-label="Filter approvals"]'));
-		for (const box of [refreshBox, askBox, filterBox]) {
-			expect(box.width).toBe(32);
-			expect(box.height).toBe(32);
-		}
-		expect(askBox.left - refreshBox.right).toBe(12);
-		const list = requiredElement('[aria-label="Filter by status"]');
-		expect(list.getBoundingClientRect().height).toBe(32);
-		expect(filterBox.top - list.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(12);
-		const tabs = list.querySelectorAll('[role="tab"]');
-		expect(tabs).toHaveLength(3);
-		for (const tab of tabs) checkPhoneTarget(tab);
-		const search = page.getByRole('searchbox', { name: 'Search approvals' });
-		await userEvent.fill(search, 'pending');
-		const clear = page.getByRole('button', { name: 'Clear search', exact: true });
-		const clearBox = checkPhoneTarget(clear.element());
-		const filters = checkPhoneTarget(requiredElement('[aria-label="Filter approvals"]'));
-		expect(
-			filters.left + filters.width / 2 - (clearBox.left + clearBox.width / 2),
-		).toBeGreaterThanOrEqual(44);
-		await userEvent.click(clear);
-		await expect.element(search).toHaveValue('');
-		await expect.element(search).toHaveFocus();
+		// 32px chips over 28px pills, 14px apart, so their 44px tap areas meet and never overlap.
+		const bar = requiredElement('[data-approvals-filter-bar]');
+		const [filters, types] = bar.children;
+		if (!filters || !types) throw new Error('Missing filter rows');
+		expect(types.getBoundingClientRect().top - filters.getBoundingClientRect().bottom).toBe(14);
+		const controls = bar.querySelectorAll('button');
+		expect(controls).toHaveLength(8);
+		for (const control of controls) checkPhoneTarget(control);
+		for (const row of [filters, types]) expect(row.scrollWidth).toBe(row.clientWidth);
+		// Five pills with these counts fit one line from 390px. On 360px they take a second one, whose
+		// tap areas `checkPhoneTarget` has just found apart from the first.
+		expect(bar.getBoundingClientRect().height).toBe(width === 360 ? 119.5 : 74);
 		expectPageFits();
 	},
 );
 
+function WorkspacesPage(props: { readonly ports: PersonLinkCallPorts }): ReactElement {
+	const [viewSlot, setViewSlot] = useState<HTMLDivElement | null>(null);
+	return createElement(
+		SwitchboardShell,
+		{
+			...shellProps,
+			activeRoute: 'workspaces',
+			fullBleed: true,
+			phoneTopbarViewSlot: useMemo(() => createElement('div', { ref: setViewSlot }), []),
+		},
+		createElement(OrganizationWorkspacesTabs, {
+			organizationId,
+			initialTab: 'boards',
+			topbarSlot: null,
+			phoneTopbarSlot: viewSlot,
+			manage: createElement('p', null, 'Manage panel'),
+			workspaces: [],
+			ports: props.ports,
+		}),
+	);
+}
+
 it.each([360, 393])(
-	'aligns Workspaces tab rows with separate tap targets at %i px',
+	'puts the Workspaces switch in the phone top bar alone at %i px',
 	async (width): Promise<void> => {
 		await page.viewport(width, 800);
 		const central = scriptedBoardCentral({
 			organizationId,
 			script: () => ({ items: [], next: null }),
 		});
-		mount(
-			createElement(
-				SwitchboardShell,
-				{ ...shellProps, activeRoute: 'workspaces', fullBleed: true },
-				createElement(OrganizationWorkspacesTabs, {
-					organizationId,
-					initialTab: 'boards',
-					topbarSlot: null,
-					manage: null,
-					workspaces: [],
-					ports: central.ports,
-				}),
-			),
-		);
+		mount(createElement(WorkspacesPage, { ports: central.ports }));
 		await expect.element(page.getByRole('tab', { name: /Inbox 0/u })).toBeVisible();
-		const views = requiredElement('[aria-label="Workspaces view"]');
-		const segments = requiredElement('[aria-label="Board view"]');
-		const upper = views.getBoundingClientRect();
-		const lower = segments.getBoundingClientRect();
-		expect(upper.left).toBe(lower.left);
-		expect(lower.top - upper.bottom).toBe(14);
-		expect(lower.height).toBe(32);
-		const tabs = [
-			...views.querySelectorAll('[role="tab"]'),
-			...segments.querySelectorAll('[role="tab"]'),
-		];
-		expect(tabs).toHaveLength(5);
-		for (const tab of tabs) checkPhoneTarget(tab);
+		const views = page.getByRole('tablist', { name: 'Workspaces view' });
+		expect(document.querySelectorAll('[aria-label="Workspaces view"]')).toHaveLength(1);
+		expect(views.element().closest('[data-sb-top-bar="phone"]')).not.toBeNull();
+		const tabs = views.element().querySelectorAll('[role="tab"]');
+		expect(Array.from(tabs, (tab) => tab.textContent)).toEqual(['Boards', 'Manage']);
+		for (const tab of [
+			...tabs,
+			...requiredElement('[aria-label="Board view"]').querySelectorAll('[role="tab"]'),
+		])
+			checkPhoneTarget(tab);
 		expectPageFits();
+		await userEvent.click(views.getByRole('tab', { name: 'Manage' }));
+		await expect.element(page.getByText('Manage panel')).toBeVisible();
 	},
 );
 
@@ -732,20 +732,11 @@ function checkReaderHeader(): DOMRect {
 	return bounds;
 }
 
-it('keeps the approvals search compact on desktop', async (): Promise<void> => {
-	await page.viewport(1440, 900);
-	await mountApprovals();
-	checkTextEntry('input[aria-label="Search approvals"]', false);
-	const search = requiredElement('label:has(input[aria-label="Search approvals"])');
-	expect(search.getBoundingClientRect().height).toBe(30);
-});
-
 it.each(phones)(
 	'jumps below both sticky bars and restores the scrolled queue at $width px',
 	async ({ width, height }): Promise<void> => {
 		await page.viewport(width, height);
 		await mountApprovals();
-		checkTextEntry('input[aria-label="Search approvals"]', true);
 		checkPhoneFlow();
 		const saved = await openQueueItem(12);
 		const card = requiredElement(`[data-approvals-card-item="${requestId(12)}"]`);
@@ -809,75 +800,5 @@ it.each(phones)(
 			expect(Math.abs(overlay.left - (width - overlay.right))).toBeLessThanOrEqual(1);
 		}
 		expectPageFits();
-	},
-);
-
-it.each(['responsive', 'phone', 'full-bleed', 'workbench'] as const)(
-	'centres the %s phone connector on the command trigger and hides it under a banner',
-	async (mode) => {
-		await page.viewport(390, 844);
-		const pane = createElement(AgentSurfaceFrame, {
-			location: 'pane',
-			openness: 'open',
-			forcedTier: 'phone',
-			floatingOrigin: null,
-			foldedLine: 'Ask Switchboard',
-			input: createElement('input', { 'aria-label': 'Ask the agent' }),
-			exchange: null,
-			card: null,
-			announcement: null,
-			onOpen: vi.fn(),
-			onFold: vi.fn(),
-			onMove: vi.fn(),
-			onFloatingOriginChange: vi.fn(),
-			skipOpenAnimation: true,
-		});
-		const workbench = mode === 'workbench';
-		const shell = (banner: string): ReactElement =>
-			createElement(
-				SwitchboardShell,
-				{
-					...shellProps,
-					...(mode === 'responsive' ? {} : { isPhone: true }),
-					fullBleed: workbench || mode === 'full-bleed',
-					agentOpen: true,
-					onOpenCommandBar: vi.fn(),
-					banner: createElement(
-						'div',
-						{ 'data-sb-shell-banner': '', role: 'status', className: 'empty:hidden' },
-						banner || null,
-					),
-					...(workbench ? {} : { agentPaneSlot: pane }),
-				},
-				workbench
-					? createElement(
-							'div',
-							{ 'data-wb-pane-slot': '', className: 'mx-wb-gap mt-wb-gap' },
-							pane,
-						)
-					: null,
-			);
-		mount(shell(''));
-		const trigger = requiredElement(
-			'[data-sb-top-bar="phone"] [data-sb-agent-trigger]',
-		).getBoundingClientRect();
-		const surface = requiredElement('[data-agent-surface]');
-		const bounds = surface.getBoundingClientRect();
-		const stem = getComputedStyle(surface, '::before');
-		expect(stem.display).not.toBe('none');
-		expect(stem.width).toBe('10px');
-		expect(getComputedStyle(surface).borderTopRightRadius).toBe('6px');
-		expect(getComputedStyle(surface).animationName).toBe('none');
-		expect(stem.animationName).toBe('none');
-		const center =
-			bounds.right -
-			Number.parseFloat(getComputedStyle(surface).borderRightWidth) -
-			Number.parseFloat(stem.right) -
-			Number.parseFloat(stem.width) / 2;
-		expect(Math.abs(center - (trigger.left + trigger.width / 2))).toBeLessThanOrEqual(3);
-		const top = requiredElement('[data-sb-top-bar="phone"]').getBoundingClientRect().bottom;
-		expect(Math.abs(bounds.top - top - Number.parseFloat(stem.height))).toBeLessThanOrEqual(2);
-		flushSync(() => root?.render(shell('Offline')));
-		expect(getComputedStyle(surface, '::before').display).toBe('none');
 	},
 );

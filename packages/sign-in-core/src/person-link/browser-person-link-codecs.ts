@@ -84,6 +84,9 @@ export const browserCodecs: {
 	sendPersonDirectNudge: async () =>
 		(await import('#sign-in-core/person-link/workspace-boards-wire')).workspaceBoardsCalls
 			.sendPersonDirectNudge,
+	// Only the approval operations: any other is refused here, before a frame is sent.
+	mcpPerson: async () =>
+		(await import('#sign-in-core/person-link/mcp-tool-approval-wire')).mcpToolApprovalCodec,
 };
 export async function callBrowserPersonLink<Name extends PersonLinkCallName>(
 	props: Parameters<typeof sendCallFrame<Name>>[0],

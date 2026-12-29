@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
-import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint';
+import {
+	matchMcpPortalMintPath,
+	matchMcpSessionMintPath,
+} from '#sign-in-core/contracts/mcp-portal-mint';
 import { workspaceMemberCandidateLookupPath } from '#sign-in-core/contracts/organization-membership';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import {
@@ -33,10 +36,21 @@ export function isPublicSignInRoute(
 	contributedPage = false,
 ): boolean {
 	if (pathname === '/api/fleet/signed-in-route-context' || contributedPage) return method === 'GET';
+	if (pathname === '/device') return method === 'GET';
+	if (
+		[
+			'/api/auth/device/code',
+			'/api/auth/cli-device/lookup',
+			'/api/auth/cli-device/approve',
+			'/api/auth/cli-device/deny',
+		].includes(pathname)
+	)
+		return method === 'POST';
 	if (machineLoginEnabled && isMachineLoginRoute(pathname, method)) return true;
 	if (pathname === connectorOAuthCallbackPath) return method === 'GET';
 	if (pathname === switchboardSignOutPath) return method === 'POST';
 	if (pathname === switchboardEndSessionPath) return method === 'GET';
+	if (matchMcpSessionMintPath(pathname)?.kind === 'mint') return machineLoginEnabled;
 	// A person-link mint; the route itself answers 405 to anything but a POST.
 	if (matchMcpPortalMintPath(pathname)?.kind === 'mint') return true;
 	if (matchPersonLinkTokenPath(pathname)?.kind === 'mint') return true;

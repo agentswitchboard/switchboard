@@ -1,3 +1,4 @@
+import { DEVICE_CODE_GRANT_TYPE } from '@better-auth/oauth-provider';
 import { betterAuth } from 'better-auth';
 import {
 	createAuthEndpoint,
@@ -36,7 +37,11 @@ interface SystemClientProfile {
 	readonly clientId: string;
 	readonly clientName: string;
 	readonly redirectUri: string;
-	readonly grantTypes: readonly ('authorization_code' | 'refresh_token')[];
+	readonly grantTypes: readonly (
+		| 'authorization_code'
+		| 'refresh_token'
+		| typeof DEVICE_CODE_GRANT_TYPE
+	)[];
 	readonly scope: string;
 	readonly audience: string;
 	readonly tokenEndpointAuthMethod?: 'client_secret_basic';
@@ -151,13 +156,14 @@ function systemClientProfiles(
 			clientId: configuration.ownerFleetCliClientId,
 			clientName: 'Owner fleet CLI',
 			redirectUri: configuration.ownerCliRedirectUri,
-			grantTypes: ['authorization_code', 'refresh_token'],
+			grantTypes: ['authorization_code', 'refresh_token', DEVICE_CODE_GRANT_TYPE],
 			scope: 'fleet:admin offline_access',
 			audience: configuration.centralAdminAudience,
 			clientMatches: (client) =>
 				nativePkceClient(client, configuration.ownerCliRedirectUri, [
 					'authorization_code',
 					'refresh_token',
+					DEVICE_CODE_GRANT_TYPE,
 				]) &&
 				JSON.stringify(client.scopes) === JSON.stringify(['fleet:admin', 'offline_access']) &&
 				client.skipConsent === true,

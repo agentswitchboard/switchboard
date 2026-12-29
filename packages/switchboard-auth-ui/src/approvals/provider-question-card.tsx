@@ -6,7 +6,6 @@ import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { CheckIcon, HelpCircleIcon, LayersIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
-import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
@@ -23,7 +22,10 @@ import {
 	type QuestionField,
 } from './approval-schema';
 import { requestPresentation } from './approval-status-presentation';
+import { LiteralText } from './literal-text';
+import { encodeQuestionAnswer, questionAnswerExcessBytes } from './question-answer';
 import { useApprovalConfirmation } from './use-approval-confirmation';
+import { visibleLiteralText } from './visible-literal-text';
 
 type ProviderQuestionRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }>;
 type MultiChoiceField = Extract<QuestionField, { readonly kind: 'multiChoice' }>;
@@ -133,20 +135,28 @@ function QuestionFieldHeading(props: {
 		<div className="flex flex-col gap-0.5">
 			<div className="flex items-baseline justify-between gap-2">
 				{props.labelFor !== undefined ? (
-					<label htmlFor={props.labelFor} className="text-xs font-medium text-muted-foreground">
-						{props.label}
+					<label
+						htmlFor={props.labelFor}
+						data-sb-literal-text="question-field-label"
+						className="min-w-0 text-xs font-medium whitespace-pre-wrap wrap-anywhere text-muted-foreground"
+					>
+						{visibleLiteralText(props.label)}
 					</label>
 				) : (
-					<span id={props.labelId} className="text-xs font-medium text-muted-foreground">
-						{props.label}
+					<span
+						id={props.labelId}
+						data-sb-literal-text="question-field-label"
+						className="min-w-0 text-xs font-medium whitespace-pre-wrap wrap-anywhere text-muted-foreground"
+					>
+						{visibleLiteralText(props.label)}
 					</span>
 				)}
 				{props.hint !== undefined ? (
-					<span className="text-xs text-faint-foreground">{props.hint}</span>
+					<span className="shrink-0 text-xs text-faint-foreground">{props.hint}</span>
 				) : null}
 			</div>
 			{props.description !== undefined ? (
-				<LazyMarkdownText markdown={props.description} profile="approval" size="xs" tone="faint" />
+				<LiteralText place="question-field-description" text={props.description} look="hint" />
 			) : null}
 		</div>
 	);
@@ -194,7 +204,9 @@ function QuestionChoiceRow(props: {
 					)
 				) : null}
 			</span>
-			<span className="min-w-0 flex-1 break-words font-medium">{props.label}</span>
+			<span className="min-w-0 flex-1 break-words font-medium">
+				{visibleLiteralText(props.label)}
+			</span>
 		</button>
 	);
 }
@@ -226,10 +238,15 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 	const answerStates = request.offer.fields.map((field) =>
 		readQuestionFieldAnswerState(field, answers[field.fieldId]),
 	);
-	const cannotSubmit = request.offer.fields.some(
-		(field, index) =>
-			answerStates[index] === 'invalid' || (field.required && answerStates[index] !== 'valid'),
+	const excessBytes = questionAnswerExcessBytes(
+		encodeQuestionAnswer(request.offer.fields, answers).answer,
 	);
+	const cannotSubmit =
+		excessBytes > 0 ||
+		request.offer.fields.some(
+			(field, index) =>
+				answerStates[index] === 'invalid' || (field.required && answerStates[index] !== 'valid'),
+		);
 	const pane = props.surface === 'pane';
 	const settled = isTerminal && confirmation.confirmedAction === undefined;
 	const appearance = requestPresentation(request);
@@ -392,7 +409,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 										</Badge>
 									),
 								decidedAt: request.decidedAt,
-								summary: request.offer.prompt,
+								summary: visibleLiteralText(request.offer.prompt),
 							}
 						: undefined
 				}
@@ -419,9 +436,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 							machineId={request.machineId}
 						/>
 					) : null}
-					<p className="text-base font-semibold tracking-tight text-foreground">
-						{request.offer.prompt}
-					</p>
+					<LiteralText place="question-prompt" text={request.offer.prompt} look="title" />
 					{props.metaLine}
 
 					{request.offer.fields.length > 1 ? (
@@ -434,6 +449,16 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					) : (
 						<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
 					)}
+
+					{excessBytes > 0 && !isTerminal ? (
+						<p
+							role="alert"
+							data-sb-question-answer-too-long=""
+							className="text-xs wrap-anywhere text-destructive"
+						>
+							{`Your answer is ${excessBytes.toLocaleString('en-US')} ${excessBytes === 1 ? 'byte' : 'bytes'} too long to send. All answers together can be at most 128 KiB. Shorten them to submit.`}
+						</p>
+					) : null}
 
 					{settled && !pane && !props.keepDecidedExpanded ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">

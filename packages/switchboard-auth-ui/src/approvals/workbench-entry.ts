@@ -2,9 +2,11 @@ export {
 	ApprovalsWorkbenchPanel,
 	type ApprovalWorkbenchLocation,
 	type ApprovalsWorkbenchPanelProps,
+	type PortalArgumentsReader,
 } from './approvals-workbench-panel';
 export {
 	composerApprovalSummaryItems,
+	type ApprovalTypeFilter,
 	type ApprovalWorkbenchItem,
 	type ApprovalsViewMode,
 } from './approvals-workbench-model';
@@ -13,14 +15,25 @@ export {
 	LoadMoreSessionApprovals,
 	RefreshApprovals,
 } from './approvals-workbench-controls';
+export { buildDeviceCodeHref } from './device-code-href';
 export { isRawUuid } from './approval-identifier';
-export { isQuestionNumberSpelling } from './question-number';
 export {
-	readMultiChoiceAnswer,
+	encodeQuestionAnswer,
+	QUESTION_ANSWER_MAX_BYTES,
+	questionAnswerExcessBytes,
+	type AnsweredQuestion,
+} from './question-answer';
+export {
 	type M2DecideCallRequest,
 	type ApprovalRequestRecord,
 	type ApprovalRequestStatus,
 	type M2DecideAnswer,
+	type OfferedOption,
 	type QuestionField,
 } from './approval-schema';
+export type {
+	PortalApprovalCardRecord,
+	PortalApprovalDecision,
+	PortalArgumentsState,
+} from './portal-approval-schema';
 export type { PendingMachineLoginRow } from './device-approval-cards';

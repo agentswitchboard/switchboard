@@ -1,25 +1,28 @@
 import { formatShortId } from '../admin/format-short-id';
 import type { ComposerApprovalSummaryItem } from '../registry/switchboard-registry';
 import { HARNESS_DISPLAY_LABELS as harnessLabels } from '../shared/harness-labels';
-import { approvalOutcomeLabel } from './approval-card-details';
 import type { ApprovalRequestRecord } from './approval-schema';
+import { approvalOutcomeLabel, unknownApprovalWords } from './approval-status-presentation';
 import type { PendingMachineLoginRow } from './device-approval-cards';
 import { buildDeviceCodeHref } from './device-code-href';
 import type { ExternalApprovalCardRecord } from './m2-approvals-inbox-view';
-import { formatSessionMode } from './session-action-approval-card';
+import type { PortalApprovalCardRecord } from './portal-approval-schema';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
+import { formatSessionMode } from './session-mode-label';
+import { isBlankLiteralText, visibleLiteralText } from './visible-literal-text';
 
 export type ApprovalsViewMode = 'all' | 'focus';
+/** The one-tap type pills, named as the agent's `set-filter` action names them. */
+export type ApprovalTypeFilter = 'all-types' | 'portal' | 'agent' | 'sessions' | 'machines';
 export interface ApprovalsQueueFilters {
-	readonly query: string;
-	readonly kind: string;
+	readonly type: ApprovalTypeFilter;
+	/** A machine's ID, or its label where only the label is known; empty is any machine. */
 	readonly machine: string;
 	readonly workspace: string;
 }
 export const emptyApprovalsQueueFilters: ApprovalsQueueFilters = {
-	query: '',
-	kind: '',
+	type: 'all-types',
 	machine: '',
 	workspace: '',
 };
@@ -36,13 +39,22 @@ export interface ApprovalWorkbenchRelatedThread {
 type ApprovalSource =
 	| { readonly kind: 'sessionAction'; readonly request: SessionActionApprovalCardRecord }
 	| { readonly kind: 'sessionJoin'; readonly request: SessionJoinApprovalRecord }
+	| { readonly kind: 'portalToolApproval'; readonly request: PortalApprovalCardRecord }
 	| {
 			readonly kind: 'providerApproval';
 			readonly request: Extract<ApprovalRequestRecord, { kind: 'providerApproval' }>;
 	  }
 	| {
+			readonly kind: 'providerToolRequest';
+			readonly request: Extract<ApprovalRequestRecord, { kind: 'providerToolRequest' }>;
+	  }
+	| {
 			readonly kind: 'providerQuestion';
 			readonly request: Extract<ApprovalRequestRecord, { kind: 'providerQuestion' }>;
+	  }
+	| {
+			readonly kind: 'unknownApproval';
+			readonly request: Extract<ApprovalRequestRecord, { kind: 'unknownApproval' }>;
 	  }
 	| { readonly kind: 'external'; readonly request: ExternalApprovalCardRecord }
 	| {
@@ -79,6 +91,7 @@ export interface ApprovalWorkbenchSources {
 	readonly requests?: readonly ApprovalRequestRecord[];
 	readonly sessionActions?: readonly SessionActionApprovalCardRecord[];
 	readonly sessionJoins?: readonly SessionJoinApprovalRecord[];
+	readonly portalApprovals?: readonly PortalApprovalCardRecord[];
 	readonly externalRequests?: readonly ExternalApprovalCardRecord[];
 	readonly pendingLogins?: readonly PendingMachineLoginRow[];
 	readonly focusedRequestId?: string;
@@ -92,6 +105,58 @@ function workspaceList(
 ): readonly ApprovalWorkbenchWorkspace[] {
 	const key = id ?? name;
 	return key ? [{ id: key, name: name ?? key }] : [];
+}
+
+const maxQueueLineCharacters = 200;
+
+/** The first characters of a text for one queue row; its card shows all of it. */
+function queueLine(text: string): string {
+	const characters = Array.from(text.slice(0, 2 * maxQueueLineCharacters + 2));
+	return visibleLiteralText(
+		characters.length <= maxQueueLineCharacters
+			? text
+			: `${characters.slice(0, maxQueueLineCharacters - 1).join('')}…`,
+	);
+}
+
+/**
+ * What one agent request asks, in a line, and what `⌘K` may find it by. A tool request is found by
+ * its title, tool and kind only: its input, changes and texts stay on its card.
+ */
+function describeAgentRequest(
+	request: ApprovalRequestRecord,
+): Pick<ApprovalSummary, 'label' | 'question' | 'searchTerms'> {
+	switch (request.kind) {
+		case 'providerApproval':
+			return {
+				label: 'Tool approval',
+				question: visibleLiteralText(request.offer.title),
+				searchTerms: [request.offer.subject ?? '', request.offer.description ?? ''],
+			};
+		case 'providerToolRequest': {
+			const { kind, title, tool } = request.offer;
+			const line = [title, tool ?? ''].find((text) => !isBlankLiteralText(text));
+			return {
+				label: 'Tool request',
+				question: queueLine(line ?? 'Untitled tool request'),
+				searchTerms: [title, tool ?? '', kind],
+			};
+		}
+		case 'providerQuestion':
+			return {
+				label: 'Question',
+				question: visibleLiteralText(request.offer.prompt),
+				searchTerms: [],
+			};
+		case 'unknownApproval':
+			return {
+				label: 'Unsupported request',
+				question: unknownApprovalWords,
+				searchTerms: [request.rawKind],
+			};
+		default:
+			return request satisfies never;
+	}
 }
 
 function summarize(
@@ -167,13 +232,14 @@ function summarize(
 			};
 		}
 		case 'providerApproval':
-		case 'providerQuestion': {
+		case 'providerToolRequest':
+		case 'providerQuestion':
+		case 'unknownApproval': {
 			const request = source.request;
 			const bot = request.originKind === 'switchboard_bot';
 			return {
 				...unknown,
-				label: request.kind === 'providerApproval' ? 'Tool approval' : 'Question',
-				question: request.kind === 'providerApproval' ? request.offer.title : request.offer.prompt,
+				...describeAgentRequest(request),
 				sessionId: request.sessionId ?? null,
 				requester: bot
 					? 'Switchboard bot'
@@ -184,10 +250,28 @@ function summarize(
 				machineId: request.machineId ?? null,
 				machineLabel: resolveLabel(request.machineId, request.machineId ?? null),
 				workspaces: workspaceList(request.workspaceId, request.workspace),
-				searchTerms:
-					request.kind === 'providerApproval'
-						? [request.offer.subject ?? '', request.offer.description ?? '']
-						: [],
+			};
+		}
+		case 'portalToolApproval': {
+			const { request } = source;
+			// Who asks, for which account and tool. The arguments are not here, so nothing that reads
+			// these items can pass them on.
+			return {
+				...unknown,
+				label: 'Portal',
+				question: `${request.alias} / ${visibleLiteralText(request.toolName)}`,
+				requester: request.caller.label,
+				sessionId: request.sessionId,
+				machineId: request.machineId,
+				machineLabel: request.machineLabel,
+				workspaces: workspaceList(request.workspaceId, request.workspace),
+				searchTerms: [
+					request.alias,
+					request.toolName,
+					request.caller.detail ?? '',
+					'portal',
+					'switchboard tool portal',
+				],
 			};
 		}
 		case 'machineLogin':
@@ -285,6 +369,21 @@ function projectItem(
 	};
 }
 
+function agentRequestSource(request: ApprovalRequestRecord): ApprovalSource {
+	switch (request.kind) {
+		case 'providerApproval':
+			return { kind: 'providerApproval', request };
+		case 'providerToolRequest':
+			return { kind: 'providerToolRequest', request };
+		case 'providerQuestion':
+			return { kind: 'providerQuestion', request };
+		case 'unknownApproval':
+			return { kind: 'unknownApproval', request };
+		default:
+			return request satisfies never;
+	}
+}
+
 export function buildApprovalWorkbenchItems(
 	inputs: ApprovalWorkbenchSources,
 ): readonly ApprovalWorkbenchItem[] {
@@ -297,11 +396,11 @@ export function buildApprovalWorkbenchItems(
 			kind: 'sessionJoin',
 			request,
 		})),
-		...(inputs.requests ?? []).map((request): ApprovalSource =>
-			request.kind === 'providerApproval'
-				? { kind: 'providerApproval', request }
-				: { kind: 'providerQuestion', request },
-		),
+		...(inputs.portalApprovals ?? []).map((request): ApprovalSource => ({
+			kind: 'portalToolApproval',
+			request,
+		})),
+		...(inputs.requests ?? []).map(agentRequestSource),
 		...(inputs.pendingLogins ?? []).map((request): ApprovalSource => ({
 			kind: 'machineLogin',
 			request,
@@ -328,16 +427,85 @@ export function buildApprovalWorkbenchItems(
 		});
 }
 
+/** Every approval kind belongs to exactly one type pill, so none shows under All alone. */
+const typeByKind = {
+	providerApproval: 'agent',
+	providerToolRequest: 'agent',
+	unknownApproval: 'agent',
+	providerQuestion: 'agent',
+	external: 'agent',
+	sessionAction: 'sessions',
+	sessionJoin: 'sessions',
+	portalToolApproval: 'portal',
+	machineLogin: 'machines',
+} as const satisfies Record<
+	ApprovalWorkbenchItem['kind'],
+	Exclude<ApprovalTypeFilter, 'all-types'>
+>;
+
+export interface ApprovalMachineOption {
+	readonly value: string;
+	readonly label: string;
+}
+
+/** Each machine once. A machine login knows only a label, so it joins the machine of that label. */
+export function approvalMachineOptions(
+	items: readonly ApprovalWorkbenchItem[],
+): readonly ApprovalMachineOption[] {
+	const machines = new Map<string, ApprovalMachineOption>();
+	for (const { machineId, machineLabel } of items)
+		if (machineId !== null)
+			machines.set(machineId, { value: machineId, label: machineLabel ?? machineId });
+	const labels = new Set(Array.from(machines.values(), (machine) => machine.label));
+	for (const { machineId, machineLabel } of items) {
+		if (machineId !== null || machineLabel === null || labels.has(machineLabel)) continue;
+		labels.add(machineLabel);
+		machines.set(machineLabel, { value: machineLabel, label: machineLabel });
+	}
+	return [...machines.values()];
+}
+
+/** Tests an item against the filters; `machines` resolves a chosen machine ID to its label. */
 export function matchesApprovalWorkbenchFilters(
 	item: ApprovalWorkbenchItem,
 	filters: ApprovalsQueueFilters,
+	machines: readonly ApprovalMachineOption[] = [],
 ): boolean {
+	const machineLabel =
+		machines.find((machine) => machine.value === filters.machine)?.label ?? filters.machine;
 	return (
-		(!filters.kind || filters.kind === item.label) &&
-		(!filters.machine || filters.machine === (item.machineId ?? item.machineLabel)) &&
-		(!filters.workspace || item.workspaces.some(({ id }) => id === filters.workspace)) &&
-		item.searchText.includes(filters.query.trim().toLowerCase())
+		(filters.type === 'all-types' || typeByKind[item.kind] === filters.type) &&
+		(!filters.machine ||
+			(item.machineId === null
+				? item.machineLabel === machineLabel
+				: item.machineId === filters.machine)) &&
+		(!filters.workspace || item.workspaces.some(({ id }) => id === filters.workspace))
 	);
+}
+
+/**
+ * Items per type pill under the other filters, ignoring the chosen type so siblings stay visible.
+ * `machines` is the table the visible rows were matched with, built from every status.
+ */
+export function countApprovalTypes(
+	items: readonly ApprovalWorkbenchItem[],
+	filters: ApprovalsQueueFilters,
+	machines: readonly ApprovalMachineOption[],
+): Readonly<Record<ApprovalTypeFilter, number>> {
+	const counts = { 'all-types': 0, portal: 0, agent: 0, sessions: 0, machines: 0 };
+	for (const item of items) {
+		if (!matchesApprovalWorkbenchFilters(item, { ...filters, type: 'all-types' }, machines))
+			continue;
+		counts['all-types'] += 1;
+		counts[typeByKind[item.kind]] += 1;
+	}
+	return counts;
+}
+
+/** `3`, or `3+` when more may exist. Nothing counted in an unfinished list has no count to show. */
+export function approvalCountLabel(count: number, incomplete: boolean): string | undefined {
+	if (!incomplete) return String(count);
+	return count === 0 ? undefined : `${String(count)}+`;
 }
 
 const composerKinds = {
@@ -345,7 +513,10 @@ const composerKinds = {
 	sessionAction: 'session-action',
 	sessionJoin: 'session-join',
 	providerApproval: 'provider-approval',
+	providerToolRequest: 'provider-approval',
+	unknownApproval: 'external',
 	providerQuestion: 'provider-question',
+	portalToolApproval: 'portal-tool-approval',
 	external: 'external',
 } satisfies Record<ApprovalWorkbenchItem['kind'], ComposerApprovalSummaryItem['kind']>;
 
@@ -358,6 +529,7 @@ export function composerApprovalSummaryItems(
 	for (const item of items) {
 		if (item.status !== 'waiting') continue;
 		const subtitle = [
+			item.kind === 'portalToolApproval' ? item.requester : null,
 			item.harness,
 			item.machineLabel,
 			item.workspaces.map((workspace) => workspace.name).join(', '),

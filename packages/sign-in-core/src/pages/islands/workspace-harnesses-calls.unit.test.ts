@@ -11,7 +11,6 @@ import {
 	loadWorkspaceHarnessUsage,
 	loadWorkspaceExtensions,
 	triggerWorkspaceExtensionsSyncWithStepUp,
-	upsertWorkspaceExtensionsBundleWithStepUp,
 } from './workspace-harnesses-calls';
 
 const machineId = organizationId;
@@ -158,7 +157,7 @@ it('totals profile usage across pages in harness order and drops partial reads',
 	link.close();
 });
 
-it('displays the server bundle digest and preserves received file order', async (): Promise<void> => {
+it('displays the server bundle digest and exposes file counts without editable content', async (): Promise<void> => {
 	const sibling = {
 		name: 'guide',
 		relativeFiles: [
@@ -181,90 +180,16 @@ it('displays the server bundle digest and preserves received file order', async 
 		if (result.kind !== 'ready') throw new Error(result.message);
 		expect(result.bundle.sha512Digest).toBe(bundle.digest);
 		expect(result.bundle.skills).toEqual([
-			{ name: 'review', description: 'SKILL.md · 1 file' },
-			{ name: 'guide', description: 'SKILL.md · 2 files' },
+			{ name: 'review', description: '1 file' },
+			{ name: 'guide', description: '2 files' },
 		]);
-		expect(result.skills[1]).toEqual(sibling);
+		expect(result).not.toHaveProperty('skills');
 	} finally {
 		link.close();
 	}
 });
 
-it.each([
-	{ issue: 'oversized content', paths: ['large.txt'], content: 'x'.repeat(512 * 1024 + 1) },
-	{ issue: 'directory case conflict', paths: ['scripts/run.sh', 'Scripts/other.sh'], content: '#' },
-	{ issue: 'file shadowing a directory', paths: ['scripts', 'scripts/run.sh'], content: '#' },
-])('refuses $issue locally and saves a correction on the open link', async ({ paths, content }) => {
-	const central = scriptedCentral({
-		reply: () => ({ kind: 'answer', body: { result: 'bundle', bundle } }),
-	});
-	const opened = Promise.withResolvers<void>();
-	const link = createOrganizationAdminLink({
-		organizationId,
-		ports: central.ports,
-		onStateChange: (state) => {
-			if (state === 'open') opened.resolve();
-		},
-	});
-	const writer = {
-		link,
-		workspaceId,
-		nextId: central.ports.nextId,
-		confirmSecondFactor: async () => true,
-		expectedRevision: 2,
-	};
-	try {
-		link.preconnect();
-		await opened.promise;
-		const invalid = skills.map((skill) => ({
-			...skill,
-			relativeFiles: [...skill.relativeFiles, ...paths.map((path) => ({ path, content }))],
-		}));
-		expect(await upsertWorkspaceExtensionsBundleWithStepUp({ ...writer, skills: invalid })).toEqual(
-			{
-				kind: 'failed',
-				message: 'Check skill names, file paths, and bundle size (512 KiB max).',
-			},
-		);
-		expect(central.sent).toHaveLength(0);
-		expect(central.linksClosed).toEqual([]);
-
-		expect(await upsertWorkspaceExtensionsBundleWithStepUp({ ...writer, skills })).toEqual({
-			kind: 'succeeded',
-		});
-		expect(central.linksOpened()).toBe(1);
-		expect(central.sent).toHaveLength(1);
-		expect(central.sent[0]).toMatchObject({ link: 1, body: { operation: 'upsertBundle', skills } });
-	} finally {
-		link.close();
-	}
-});
-
-it('explains the manager requirement when Central refuses a skills update', async (): Promise<void> => {
-	const central = scriptedCentral({
-		reply: () => ({
-			kind: 'answer',
-			body: { result: 'refused', reason: { kind: 'notWorkspaceManager' } },
-		}),
-	});
-	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
-	try {
-		expect(
-			await upsertWorkspaceExtensionsBundleWithStepUp({
-				link,
-				nextId: central.ports.nextId,
-				confirmSecondFactor: async () => true,
-				workspaceId,
-				expectedRevision: 2,
-				skills,
-			}),
-		).toEqual({ kind: 'failed', message: 'Only a workspace manager can update skills.' });
-		expect(central.sent.map((item) => item.body.operation)).toEqual(['upsertBundle']);
-	} finally {
-		link.close();
-	}
-});
-it('treats a missing bundle as empty, preserves files and binds projections to individual harnesses', async (): Promise<void> => {
+it('treats a missing bundle as empty, binds projections to individual harnesses', async (): Promise<void> => {
 	let exists = false;
 	const central = scriptedCentral({
 		reply: ({ body }) => ({
@@ -285,25 +210,24 @@ it('treats a missing bundle as empty, preserves files and binds projections to i
 	exists = true;
 	expect(await loadWorkspaceExtensions({ ...workspace, link })).toMatchObject({
 		kind: 'ready',
-		skills,
 		bundle: {
 			revision: 3,
 			sha512Digest: bundle.digest,
-			skills: [{ name: 'review', description: 'SKILL.md · 1 file' }],
+			skills: [{ name: 'review', description: '1 file' }],
 			projections: [{ machineLabel: 'Studio', harness: 'grok', state: 'drifted', revision: 2 }],
 		},
 	});
 	link.close();
 });
-it('reuses the exact bundle write after step-up and surfaces a machine-owner refusal on sync', async (): Promise<void> => {
+it('reuses the exact sync request after step-up and surfaces a machine-owner refusal on sync', async (): Promise<void> => {
 	const central = scriptedCentral({
 		reply: ({ body, link }) => ({
 			kind: 'answer',
 			body:
 				link === 1
 					? secondFactorRequired
-					: body.operation === 'upsertBundle'
-						? { result: 'bundle', bundle }
+					: body.operation === 'triggerSync' && body.harness === 'codex'
+						? { result: 'syncRequested' }
 						: { result: 'refused', reason: { kind: 'notMachineOwner' } },
 		}),
 	});
@@ -311,14 +235,18 @@ it('reuses the exact bundle write after step-up and surfaces a machine-owner ref
 	const confirmSecondFactor = vi.fn(async () => true);
 	const writer = { link, workspaceId, confirmSecondFactor, nextId: central.ports.nextId };
 	expect(
-		await upsertWorkspaceExtensionsBundleWithStepUp({ ...writer, expectedRevision: 2, skills }),
+		await triggerWorkspaceExtensionsSyncWithStepUp({ ...writer, machineId, harness: 'codex' }),
 	).toEqual({ kind: 'succeeded' });
 	expect(central.sent[0]?.body).toEqual(central.sent[1]?.body);
-	expect(central.sent[0]?.body).toMatchObject({ expectedRevision: 2, skills });
+	expect(central.sent[0]?.body).toMatchObject({
+		operation: 'triggerSync',
+		machineId,
+		harness: 'codex',
+	});
 	expect(confirmSecondFactor).toHaveBeenCalledTimes(1);
 	expect(
 		await triggerWorkspaceExtensionsSyncWithStepUp({ ...writer, machineId, harness: 'grok' }),
-	).toEqual({ kind: 'failed', message: 'Only the Mac owner can sync skills.' });
+	).toEqual({ kind: 'failed', message: 'Only the Mac owner can sync workspace extensions.' });
 	expect(central.sent[2]?.body).toMatchObject({
 		operation: 'triggerSync',
 		machineId,

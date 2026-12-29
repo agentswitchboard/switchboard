@@ -7,7 +7,10 @@ import { Suspense, useMemo, useState, type ReactElement } from 'react';
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import type { SessionJoinApprovalPort } from '#sign-in-core/pages/islands/focused-approval-panel';
-import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
+import {
+	LiveApprovalsView,
+	type CentralWaitingApprovals,
+} from '#sign-in-core/pages/islands/live-approvals-view';
 import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-session-approvals';
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
@@ -26,7 +29,7 @@ export function SignedInApprovals(props: {
 	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
 }): ReactElement {
 	const { navigation } = props;
-	const [centralWaitingCount, setCentralWaitingCount] = useState(0);
+	const [centralWaiting, setCentralWaiting] = useState<CentralWaitingApprovals>();
 	const [viewMode, setViewMode] = useState<ApprovalsViewMode>('all');
 	const [refreshSlot, setRefreshSlot] = useState<HTMLDivElement | null>(null);
 	const [phoneRefreshSlot, setPhoneRefreshSlot] = useState<HTMLDivElement | null>(null);
@@ -35,6 +38,14 @@ export function SignedInApprovals(props: {
 		[],
 	);
 	const refreshSlotHost = useMemo(() => <div ref={setRefreshSlot} />, []);
+	const { accountEmail, personId } = navigation;
+	const viewer = useMemo(
+		() =>
+			personId === undefined || accountEmail === undefined
+				? undefined
+				: { personId, displayName: accountEmail.split('@')[0] || accountEmail },
+		[personId, accountEmail],
+	);
 	const switcher = useMemo(
 		() => (
 			<Tabs
@@ -60,7 +71,7 @@ export function SignedInApprovals(props: {
 	return (
 		<LiveSwitchboardShell
 			navigation={navigation}
-			centralWaitingCount={centralWaitingCount}
+			{...(centralWaiting === undefined ? {} : { centralWaiting })}
 			fullBleed={props.personLink !== undefined}
 			topbarTitleSlot={props.personLink ? switcher : null}
 			phoneTopbarRightSlot={props.personLink ? phoneRefreshSlotHost : null}
@@ -83,12 +94,13 @@ export function SignedInApprovals(props: {
 					organizationId={navigation.activeOrganization.organizationId}
 					organizationName={navigation.activeOrganization.organizationName}
 					personLink={props.personLink}
+					{...(viewer === undefined ? {} : { viewer })}
 					{...(props.sessionApprovalFactors === undefined
 						? {}
 						: { sessionApprovalFactors: props.sessionApprovalFactors })}
 					pendingLogins={navigation.pendingDevices ?? []}
 					{...(props.authOrigin === undefined ? {} : { deviceHref: props.authOrigin + '/device' })}
-					onWaitingCountChange={setCentralWaitingCount}
+					onWaitingChange={setCentralWaiting}
 					{...(navigation.focusedApprovalId === undefined
 						? {}
 						: { focusedApprovalId: navigation.focusedApprovalId })}

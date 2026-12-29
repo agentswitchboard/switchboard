@@ -189,7 +189,8 @@ describe('person-link mints, with a stand-in central that only provisions', () =
 		expect(Number(checked.claims.exp) - Number(checked.claims.iat)).toBe(60);
 		const permissions = z.array(z.string()).parse(checked.claims.permissions);
 		expect(permissions).toContain('approval:decide');
-		expect(permissions).toHaveLength(13);
+		expect(permissions).toContain('organization:repairWork');
+		expect(permissions).toHaveLength(14);
 		expect(permissions).toEqual([...new Set(permissions)].toSorted());
 	});
 

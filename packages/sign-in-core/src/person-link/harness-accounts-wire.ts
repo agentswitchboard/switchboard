@@ -165,7 +165,7 @@ const ineligible = z.enum([
 	'runtimeUnhealthy',
 ]);
 const creditPolicy = z.enum(['allow', 'disallow']);
-const weeklyQuotaFloorBps = count.max(1500).nullable();
+const weeklyQuotaFloorBps = count.max(10000).nullable();
 const profile = z
 	.strictObject({
 		profileId: id,
@@ -334,7 +334,6 @@ const status = z.strictObject({
 	lastErrorCode: text.nullable(),
 });
 
-const MAX_SKILL_BUNDLE_BYTES = 512 * 1024;
 const MAX_WORKSPACE_SKILLS = 8192;
 const MAX_WORKSPACE_SKILL_FILES = 21845;
 const file = z.strictObject({
@@ -380,8 +379,6 @@ const skills = z
 	.array(skill)
 	.max(MAX_WORKSPACE_SKILLS)
 	.refine((entries) => {
-		const encoder = new TextEncoder();
-		let bytes = 4;
 		let files = 0;
 		const names = new Set<string>();
 		for (const entry of entries) {
@@ -389,12 +386,6 @@ const skills = z
 			names.add(entry.name);
 			files += entry.relativeFiles.length;
 			if (files > MAX_WORKSPACE_SKILL_FILES) return false;
-			// Skill names and paths are ASCII. File contents are counted in UTF-8.
-			bytes += 8 + entry.name.length;
-			for (const { path, content } of entry.relativeFiles) {
-				bytes += 8 + path.length + encoder.encode(content).byteLength;
-				if (bytes > MAX_SKILL_BUNDLE_BYTES) return false;
-			}
 		}
 		return true;
 	});

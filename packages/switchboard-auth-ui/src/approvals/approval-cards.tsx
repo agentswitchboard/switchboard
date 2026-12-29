@@ -1,46 +1,24 @@
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
-import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from '@agent-collaboration/switchboard-ui/ui/deferred-dropdown-menu';
-import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
-import {
-	CheckIcon,
-	ChevronDownIcon,
-	ClockIcon,
-	LayersIcon,
-	ShieldAlertIcon,
-	SquareIcon,
-	TerminalIcon,
-	XIcon,
-} from 'lucide-react';
-import { useState, type ReactElement } from 'react';
+import { ShieldAlertIcon, TerminalIcon } from 'lucide-react';
+import { useMemo, type ReactElement } from 'react';
 
-import { LazyMarkdownText } from '../shared/lazy-markdown-text';
+import type { ApprovalDetailsInteraction } from './approval-card-details';
 import {
-	ApprovalCardDetails,
-	ApprovalCardSurface,
-	decidedWorkspaceLabelClass,
-	type ApprovalDetailsInteraction,
-} from './approval-card-details';
+	AllowLockedHint,
+	ApprovalOptionButtons,
+	ApprovalOptionScopes,
+	LastingAllowDialog,
+	RequestEnd,
+	useApprovalOptionChoice,
+} from './approval-option-actions';
 import {
-	ApprovalOriginBadges,
-	OptionLifetimeBadge,
-	OptionLifetimeWarningBadge,
-} from './approval-request-badges';
-import {
-	formatOptionLifetime,
 	isTerminalApprovalStatus,
 	type ApprovalRequestRecord,
 	type OptionEffect,
-	type OptionLifetime,
-	type RetainedOptionStorage,
 } from './approval-schema';
-import { requestPresentation } from './approval-status-presentation';
+import { LiteralText } from './literal-text';
+import { ProviderRequestCardFrame } from './provider-request-card-frame';
 import { useApprovalConfirmation } from './use-approval-confirmation';
+import { visibleLiteralText } from './visible-literal-text';
 
 type ProviderApprovalRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }>;
 
@@ -52,403 +30,103 @@ export interface ProviderApprovalCardProps extends ApprovalDetailsInteraction {
 	readonly onSelectWorkspace?: (workspaceId: string) => void;
 }
 
+/** Where a Mac before 0.1.259 cut each text, counted in Unicode characters. */
+const olderVersionLimits = { title: 200, subject: 500, description: 2000 } as const;
+
+/** True when a Mac before 0.1.259 cut the text: it is as long as was allowed and ends in `…`. */
+function isShortened(field: keyof typeof olderVersionLimits, text: string): boolean {
+	return text.endsWith('…') && Array.from(text).length === olderVersionLimits[field];
+}
+
+function ShortenedNote({
+	field,
+}: {
+	readonly field: keyof typeof olderVersionLimits;
+}): ReactElement {
+	return (
+		<p data-sb-shortened={field} className="text-xs text-faint-foreground">
+			Shortened by an older version
+		</p>
+	);
+}
+
+/** An approval in the form that Macs before 0.1.259 send: a title and up to two texts. */
 export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactElement {
 	const { request } = props;
-	const isTerminal = isTerminalApprovalStatus(request.status);
-	const isLocked = isTerminal || props.busy === true;
+	const { description, options, subject, title } = request.offer;
+	const pane = props.surface === 'pane';
+	const terminal = isTerminalApprovalStatus(request.status);
 	const confirmation = useApprovalConfirmation({
 		requestId: request.requestId,
-		isDecided: isTerminal,
+		isDecided: terminal,
 		decidedAction: request.chosenOptionId,
 		collapseDelayMs: props.collapseDelayMs,
 	});
-	const workspaceId = request.workspaceId;
-	const onSelectWorkspace =
-		workspaceId === undefined || props.onSelectWorkspace === undefined
-			? undefined
-			: (): void => props.onSelectWorkspace?.(workspaceId);
-
-	const pane = props.surface === 'pane';
-	const settled = isTerminal && confirmation.confirmedAction === undefined;
-	const appearance = requestPresentation(request);
-	const outcomeLabel = appearance.label;
-	const statusText = isTerminal ? outcomeLabel : 'Tool Approval';
-
-	const allowOptions = request.offer.options.filter((option) => option.effect === 'allow');
-	const primaryAllow =
-		allowOptions.find((option) => option.lasts.kind === 'thisRequest') ?? allowOptions[0];
-	const timedAllow = allowOptions.find(
-		(option) => option.id !== primaryAllow?.id && option.lasts.kind === 'forDuration',
+	const contentKey = useMemo(
+		() => JSON.stringify([request.requestId, request.offer]),
+		[request.requestId, request.offer],
 	);
-	const extraAllows = allowOptions.filter(
-		(option) => option.id !== primaryAllow?.id && option.id !== timedAllow?.id,
-	);
-	const declineOption = request.offer.options.find((option) => option.effect === 'decline');
-	const abortOption = request.offer.options.find((option) => option.effect === 'abort');
-	const confirmedExtraAllow = extraAllows.find(
-		(option) => option.id === confirmation.confirmedAction,
-	);
-
-	function lifetimeLabel(lasts: OptionLifetime): string {
-		if (pane && lasts.kind === 'notVerified') return 'Duration unknown';
-		return formatOptionLifetime(lasts).text;
-	}
-
-	const [pendingAllow, setPendingAllow] = useState<{
-		readonly requestId: string;
-		readonly optionId: number;
-		readonly subject: string;
-		readonly kept: RetainedOptionStorage;
-	} | null>(null);
-	const subject = request.offer.subject ?? request.offer.title;
-	const pendingOption = request.offer.options.find(
-		(option) => option.id === pendingAllow?.optionId,
-	);
-	if (
-		pendingAllow !== null &&
-		(isLocked ||
-			pendingAllow.requestId !== request.requestId ||
-			pendingAllow.subject !== subject ||
-			pendingOption?.effect !== 'allow' ||
-			pendingOption.lasts.kind !== 'keptUntilChanged' ||
-			pendingOption.lasts.kept !== pendingAllow.kept)
-	) {
-		setPendingAllow(null);
-	}
-	function submitOption(optionId: number, effect: OptionEffect): void {
-		if (isLocked) return;
-		confirmation.selectAction(optionId);
-		props.onSelectOption(request.requestId, optionId, effect);
-	}
-	function handleSelect(optionId: number, effect: OptionEffect): void {
-		if (isLocked) return;
-		const option = request.offer.options.find((candidate) => candidate.id === optionId);
-		if (effect === 'allow' && option?.lasts.kind === 'keptUntilChanged') {
-			setPendingAllow({ requestId: request.requestId, optionId, subject, kept: option.lasts.kept });
-			return;
-		}
-		submitOption(optionId, effect);
-	}
-
-	const statusVariant = appearance.variant;
-	const StatusIcon = isTerminal ? appearance.Icon : ShieldAlertIcon;
-	const statusBadge = (
-		<Badge variant={statusVariant}>
-			<StatusIcon className="size-3.5" aria-hidden="true" />
-			<span>{statusText}</span>
-		</Badge>
-	);
+	const choice = useApprovalOptionChoice({
+		requestId: request.requestId,
+		contentKey,
+		options,
+		locked: terminal || props.busy === true,
+		confirmation,
+		onSelectOption: props.onSelectOption,
+	});
+	const settled = terminal && confirmation.confirmedAction === undefined;
 	return (
-		<ApprovalCardSurface
-			surface={props.surface}
-			data-sb-approval-card={request.requestId}
-			data-sb-approval-kind="providerApproval"
-			data-sb-approval-status={request.status}
-		>
-			<ApprovalCardDetails
-				surface={props.surface}
-				keepDecidedExpanded={props.keepDecidedExpanded}
-				outcomeDetail={props.outcomeDetail}
-				key={request.requestId}
-				requestId={request.requestId}
-				detailsExpanded={props.detailsExpanded}
-				onDetailsExpandedChange={props.onDetailsExpandedChange}
+		<>
+			<ProviderRequestCardFrame
+				{...props}
+				waiting={{ heading: 'Tool Approval', Icon: ShieldAlertIcon }}
+				summary={visibleLiteralText(title)}
 				collapsePhase={confirmation.collapsePhase}
-				decided={
-					isTerminal
-						? {
-								appearance,
-								outcomeLabel,
-								status: statusBadge,
-								workspace:
-									request.workspace === undefined ? null : (
-										<Badge variant="info" mono>
-											<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
-											<span
-												className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}
-												title={request.workspace}
-											>
-												{request.workspace}
-											</span>
-										</Badge>
-									),
-								decidedAt: request.decidedAt,
-								summary: request.offer.title,
-							}
-						: undefined
-				}
-				waitingHeader={
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<div className="flex flex-wrap items-center gap-1.5">
-							{statusBadge}
-							<ApprovalOriginBadges
-								workspace={request.workspace}
-								onSelectWorkspace={onSelectWorkspace}
-								originKind={request.originKind}
-								machineId={request.machineId}
-							/>
-						</div>
-						<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
-					</div>
-				}
+				chosenOption={options.find((option) => option.id === request.chosenOptionId)}
+				onCardKeyDown={choice.onCardKeyDown}
+				actions={settled ? null : <ApprovalOptionButtons choice={choice} pane={pane} />}
 			>
-				<div className={pane ? 'flex flex-col gap-4' : 'flex flex-col gap-3.5 pt-3.5'}>
-					{!pane && isTerminal && confirmation.collapsePhase !== 'confirming' ? (
-						<ApprovalOriginBadges
-							workspace={undefined}
-							originKind={request.originKind}
-							machineId={request.machineId}
-						/>
-					) : null}
-					<div className="flex flex-col gap-1.5">
-						<div className="text-base font-semibold tracking-tight text-foreground">
-							{request.offer.title}
+				<div className="flex flex-col gap-1.5">
+					<LiteralText place="approval-title" text={title} look="title" />
+					{isShortened('title', title) ? <ShortenedNote field="title" /> : null}
+					{props.metaLine}
+					{terminal ? null : <AllowLockedHint choice={choice} />}
+					{description === undefined ? null : (
+						<>
+							<LiteralText place="approval-description" text={description} look="command" />
+							{isShortened('description', description) ? (
+								<ShortenedNote field="description" />
+							) : null}
+						</>
+					)}
+				</div>
+				{subject === undefined ? null : (
+					<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
+						<div className="flex items-center gap-2 px-3.5 py-2 text-faint-foreground">
+							<TerminalIcon className="size-3.5 shrink-0" aria-hidden="true" />
+							<span>Target</span>
 						</div>
-						{props.metaLine}
-						{request.offer.description !== undefined ? (
-							<LazyMarkdownText
-								markdown={request.offer.description}
-								profile="approval"
-								size="sm"
-								tone="muted"
-							/>
+						<pre
+							data-sb-approval-command=""
+							className="m-0 min-w-0 px-3.5 py-2.5 text-left font-mono text-xs whitespace-pre-wrap break-all text-foreground"
+						>
+							{visibleLiteralText(subject)}
+						</pre>
+						{isShortened('subject', subject) ? (
+							<div className="px-3.5 py-2">
+								<ShortenedNote field="subject" />
+							</div>
 						) : null}
 					</div>
-
-					{request.offer.subject !== undefined ? (
-						<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
-							<div className="flex items-center gap-2 px-3.5 py-2 text-faint-foreground">
-								<TerminalIcon className="size-3.5 shrink-0" aria-hidden="true" />
-								<span>Target</span>
-							</div>
-							<pre
-								data-sb-approval-command=""
-								className="m-0 max-h-60 overflow-y-auto px-3.5 py-2.5 text-left font-mono text-xs whitespace-pre-wrap break-all text-foreground"
-							>
-								{request.offer.subject}
-							</pre>
-						</div>
-					) : null}
-
-					{extraAllows.length > 0 ? (
-						<div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-input/60 px-3 py-2 text-xs">
-							<span className="font-medium text-faint-foreground">
-								{pane ? 'Other ways to allow' : 'Additional allow scopes'}
-							</span>
-							<div className="flex flex-col gap-1.5">
-								{extraAllows.map((option) => (
-									<div
-										key={option.id}
-										className="flex flex-wrap items-center justify-between gap-2 text-xs"
-									>
-										<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-											<span className="truncate">{lifetimeLabel(option.lasts)}</span>
-										</span>
-										<OptionLifetimeWarningBadge lasts={option.lasts} />
-									</div>
-								))}
-							</div>
-						</div>
-					) : primaryAllow !== undefined ? (
-						<div className="flex flex-wrap items-center gap-1.5">
-							<OptionLifetimeBadge lasts={primaryAllow.lasts} />
-						</div>
-					) : null}
-
-					{settled && !pane && !props.keepDecidedExpanded ? (
-						<p className="text-xs wrap-anywhere text-muted-foreground">
-							Decision receipt ·{' '}
-							{request.offer.options.find((option) => option.id === request.chosenOptionId)
-								?.label ?? statusText}{' '}
-							· <span className="font-mono">{request.requestId}</span>
-						</p>
-					) : null}
-					{!settled ? (
-						<div
-							className={
-								pane
-									? 'flex flex-nowrap items-center justify-between gap-1.5 overflow-x-auto border-t border-border-subtle pt-3'
-									: 'flex flex-wrap items-center justify-between gap-3 pt-0.5'
-							}
-						>
-							<div className="flex items-center gap-2">
-								{abortOption !== undefined ? (
-									<ConfirmActionButton
-										type="button"
-										size="sm"
-										variant="destructive"
-										tone="destructive"
-										state={confirmation.stateFor(abortOption.id)}
-										confirmedLabel="Aborted"
-										aria-keyshortcuts={String(abortOption.id)}
-										disabled={isLocked}
-										onClick={(): void => {
-											handleSelect(abortOption.id, abortOption.effect);
-										}}
-									>
-										<SquareIcon
-											className={
-												pane ? 'hidden size-3 fill-current @lg:block' : 'size-3 fill-current'
-											}
-											aria-hidden="true"
-										/>
-										<span>{abortOption.label}</span>
-									</ConfirmActionButton>
-								) : null}
-							</div>
-
-							<div
-								className={
-									pane
-										? 'flex flex-nowrap items-center justify-end gap-1.5'
-										: 'flex flex-wrap items-center justify-end gap-2'
-								}
-							>
-								{declineOption !== undefined ? (
-									<ConfirmActionButton
-										type="button"
-										size="sm"
-										variant="destructive-outline"
-										tone="destructive"
-										state={confirmation.stateFor(declineOption.id)}
-										confirmedLabel="Declined"
-										aria-keyshortcuts={String(declineOption.id)}
-										disabled={isLocked}
-										onClick={(): void => {
-											handleSelect(declineOption.id, declineOption.effect);
-										}}
-									>
-										<XIcon
-											className={pane ? 'hidden size-3.5 @lg:block' : 'size-3.5'}
-											aria-hidden="true"
-										/>
-										<span>{declineOption.label}</span>
-									</ConfirmActionButton>
-								) : null}
-
-								{timedAllow !== undefined ? (
-									<ConfirmActionButton
-										type="button"
-										size="sm"
-										variant="positive-outline"
-										tone="positive"
-										state={confirmation.stateFor(timedAllow.id)}
-										confirmedLabel="Allowed"
-										aria-keyshortcuts={String(timedAllow.id)}
-										disabled={isLocked}
-										onClick={(): void => {
-											handleSelect(timedAllow.id, timedAllow.effect);
-										}}
-									>
-										<ClockIcon
-											className={pane ? 'hidden size-3.5 @lg:block' : 'size-3.5'}
-											aria-hidden="true"
-										/>
-										<span>{timedAllow.label}</span>
-										<OptionLifetimeWarningBadge lasts={timedAllow.lasts} />
-									</ConfirmActionButton>
-								) : null}
-
-								{primaryAllow !== undefined ? (
-									<div className="inline-flex items-stretch">
-										<ConfirmActionButton
-											type="button"
-											size="sm"
-											variant="positive"
-											state={confirmation.stateFor(confirmedExtraAllow?.id ?? primaryAllow.id)}
-											confirmedLabel="Allowed"
-											aria-keyshortcuts={String(primaryAllow.id)}
-											disabled={isLocked}
-											onClick={(): void => {
-												handleSelect(primaryAllow.id, primaryAllow.effect);
-											}}
-											shape={
-												extraAllows.length > 0 && confirmation.confirmedAction === undefined
-													? 'split-left'
-													: 'default'
-											}
-										>
-											<CheckIcon
-												className={pane ? 'hidden size-3.5 @lg:block' : 'size-3.5'}
-												aria-hidden="true"
-											/>
-											<span>{primaryAllow.label}</span>
-											<OptionLifetimeWarningBadge lasts={primaryAllow.lasts} />
-										</ConfirmActionButton>
-										{extraAllows.length > 0 ? (
-											<DropdownMenu>
-												<DropdownMenuTrigger
-													variant="positive-split"
-													data-confirm-state={
-														confirmation.confirmedAction === undefined ? undefined : 'sibling'
-													}
-													aria-hidden={
-														confirmation.confirmedAction === undefined ? undefined : true
-													}
-													disabled={isLocked}
-													aria-label="More allow scopes"
-												>
-													<ChevronDownIcon className="size-3.5" aria-hidden="true" />
-												</DropdownMenuTrigger>
-												<DropdownMenuContent side="bottom" align="end" width="wide">
-													{extraAllows.map((option) => (
-														<DropdownMenuItem
-															key={option.id}
-															layout="stacked"
-															aria-keyshortcuts={String(option.id)}
-															onClick={(): void => {
-																handleSelect(option.id, option.effect);
-															}}
-														>
-															<div className="flex w-full items-center justify-between gap-2">
-																<span className="font-medium text-foreground">{option.label}</span>
-																<OptionLifetimeWarningBadge lasts={option.lasts} />
-															</div>
-															<span className="text-xs text-faint-foreground">
-																{lifetimeLabel(option.lasts)}
-															</span>
-														</DropdownMenuItem>
-													))}
-												</DropdownMenuContent>
-											</DropdownMenu>
-										) : null}
-									</div>
-								) : null}
-							</div>
-						</div>
-					) : null}
-				</div>
-			</ApprovalCardDetails>
-			{pendingAllow === null ? null : (
-				<DestructiveConfirmDialog
-					open
-					severity="warning"
-					title="Allow until changed?"
-					summary="This permission will outlast the current request."
-					target={{
-						label: request.offer.title,
-						metadata: [
-							{ label: 'Command', value: pendingAllow.subject, mono: true },
-							{
-								label: 'Saved in',
-								value: pendingAllow.kept === 'agentRulesFile' ? 'Rules file' : 'Settings file',
-							},
-						],
-					}}
-					consequences={[
-						'The agent saves this permission.',
-						'Matching requests can run without asking you again.',
-					]}
-					reversibility="Remove the permission from the agent’s file to require approval again."
-					confirmIcon={<ShieldAlertIcon className="size-3.5" aria-hidden="true" />}
-					confirmLabel="Allow persistently"
-					disabled={isLocked}
-					onOpenChange={(open: boolean): void => {
-						if (!open) setPendingAllow(null);
-					}}
-					onConfirm={(): void => submitOption(pendingAllow.optionId, 'allow')}
-				/>
-			)}
-		</ApprovalCardSurface>
+				)}
+				<ApprovalOptionScopes choice={choice} pane={pane} />
+				{terminal ? null : <RequestEnd requestId={request.requestId} choice={choice} />}
+			</ProviderRequestCardFrame>
+			<LastingAllowDialog
+				choice={choice}
+				title={title}
+				details={[{ label: 'Command', value: subject ?? title, mono: true }]}
+			/>
+		</>
 	);
 }

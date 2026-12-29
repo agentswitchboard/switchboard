@@ -14,6 +14,7 @@ import {
 	type OptionEffect,
 } from './approval-schema';
 import { ProviderQuestionCard, type ProviderQuestionAnswers } from './provider-question-card';
+import { ProviderToolRequestCard } from './provider-tool-request-card';
 import {
 	SessionActionApprovalCard,
 	type SessionActionStepUpMode,
@@ -22,6 +23,7 @@ import type {
 	SessionActionApprovalCardRecord,
 	SessionActionApprovalDecision,
 } from './session-action-approval-schema';
+import { UnknownApprovalCard } from './unknown-approval-card';
 import { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
 export type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
@@ -214,18 +216,15 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 		props.onDecide(parsed);
 	};
 
-	const handleProviderApproval = (
-		requestId: string,
-		optionId: number,
-		effect: OptionEffect,
-	): void => {
-		if (findWaitingRecord(requestId) === undefined) return;
+	const handleOptionSelect = (requestId: string, optionId: number, effect: OptionEffect): void => {
+		const kind = findWaitingRecord(requestId)?.kind;
+		if (kind !== 'providerApproval' && kind !== 'providerToolRequest') return;
 		dispatchDecide({
 			organizationId: props.organizationId,
 			requestId,
 			operationId: props.nextOperationId(),
 			answer: {
-				kind: 'providerApproval',
+				kind,
 				optionId,
 				effect,
 			},
@@ -371,7 +370,28 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 											{...onSelectWorkspace}
 											collapseDelayMs={props.collapseDelayMs}
 											busy={isBusy(record.requestId)}
-											onSelectOption={handleProviderApproval}
+											onSelectOption={handleOptionSelect}
+										/>
+									);
+								case 'providerToolRequest':
+									return (
+										<ProviderToolRequestCard
+											key={record.requestId}
+											request={record}
+											{...detailsInteraction}
+											{...onSelectWorkspace}
+											collapseDelayMs={props.collapseDelayMs}
+											busy={isBusy(record.requestId)}
+											onSelectOption={handleOptionSelect}
+										/>
+									);
+								case 'unknownApproval':
+									return (
+										<UnknownApprovalCard
+											key={record.requestId}
+											request={record}
+											{...detailsInteraction}
+											{...onSelectWorkspace}
 										/>
 									);
 								case 'providerQuestion':

@@ -34,7 +34,11 @@ export function createControlledPasskeyBinding(props: {
 function createControlledRequestClassBinding(props: {
 	readonly actualBinding: AuthWorkerEnv['AUTH_REQUESTS'];
 	readonly clock: SignInClock;
-	readonly requestClass: 'service-page' | 'callback-passkey' | 'person-link-token';
+	readonly requestClass:
+		| 'service-page'
+		| 'callback-passkey'
+		| 'person-link-token'
+		| 'mcp-session-token';
 }): AuthWorkerEnv['AUTH_REQUESTS'] {
 	const windows = new Map<string, { readonly expiresAt: number; count: number }>();
 	return {
@@ -81,8 +85,13 @@ export function handleAuthProofLimiterControl(
 	if (pathname === '/__auth-proof/limiter-controlled-person-link-token-window') {
 		limiterMode = {
 			kind: 'controlled-person-link-token-window',
+			// Both classes on this binding count on the injected clock, each under its own keys.
 			personLinkTokens: createControlledRequestClassBinding({
-				actualBinding: bindings.PERSON_LINK_TOKENS,
+				actualBinding: createControlledRequestClassBinding({
+					actualBinding: bindings.PERSON_LINK_TOKENS,
+					clock,
+					requestClass: 'mcp-session-token',
+				}),
 				clock,
 				requestClass: 'person-link-token',
 			}),

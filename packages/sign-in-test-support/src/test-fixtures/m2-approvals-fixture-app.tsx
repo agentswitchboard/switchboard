@@ -123,6 +123,7 @@ function nextStatusForDecision(request: M2DecideCallRequest): 'decided' | 'decli
 	const { answer } = request;
 	switch (answer.kind) {
 		case 'providerApproval':
+		case 'providerToolRequest':
 			return answer.effect === 'allow'
 				? 'decided'
 				: answer.effect === 'abort'

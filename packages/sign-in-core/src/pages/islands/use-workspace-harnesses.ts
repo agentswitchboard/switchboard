@@ -1,8 +1,6 @@
 import type {
 	WorkspacesPanelProps,
-	WorkspaceMembershipStatus,
 	WorkspaceExtensionsPanelProps,
-	SaveWorkspaceBundleInput,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
 import type {
 	OrganizationMachineSummary,
@@ -21,7 +19,6 @@ import { usePersonLinkStore } from './person-link-store';
 import {
 	loadWorkspaceHarnessUsage,
 	loadWorkspaceExtensions,
-	upsertWorkspaceExtensionsBundleWithStepUp,
 	triggerWorkspaceExtensionsSyncWithStepUp,
 } from './workspace-harnesses-calls';
 
@@ -32,7 +29,6 @@ interface WorkspaceHarnessInput {
 	readonly organizationId: OrganizationId;
 	readonly visibleWorkspaces: readonly OrganizationWorkspace[];
 	readonly machines: readonly OrganizationMachineSummary[];
-	readonly membershipStatus: Readonly<Record<string, WorkspaceMembershipStatus>> | undefined;
 	readonly machinesHref?: string | undefined;
 	readonly onOpenMachines?: (() => void) | undefined;
 	readonly onStatus: (message: string, tone: 'info' | 'destructive') => void;
@@ -64,7 +60,6 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 	const generation = store?.getSnapshot().sessionGeneration ?? 0;
 	const [selected, setSelectedWorkspaceId] = useState<string>();
 	const [busy, setBusy] = useState<{ workspaceId: string; key: string } | null>(null);
-	const [saveError, setSaveError] = useState<{ workspaceId: string; message: string } | null>(null);
 	const active = visibleWorkspaces.filter((ws) => ws.state === 'active');
 	const workspace = active.find((ws) => ws.workspaceId === selected) ?? active[0];
 	const workspaceId = workspace?.workspaceId ?? '';
@@ -111,8 +106,6 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 		client,
 	);
 	if (!workspace) return {};
-	const membership = input.membershipStatus?.[workspaceId];
-	const canManageBundle = membership?.kind === 'joined' && membership.role === 'workspace_manager';
 	const ownedMachineIds = machines
 		.filter((machine) => machine.state === 'active')
 		.map((machine) => machine.machineId);
@@ -120,20 +113,18 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 	const writer = { link, nextId, confirmSecondFactor, workspaceId, shouldContinue: current };
 	async function write(
 		key: string,
-		operation: () => ReturnType<typeof upsertWorkspaceExtensionsBundleWithStepUp>,
+		operation: () => ReturnType<typeof triggerWorkspaceExtensionsSyncWithStepUp>,
 	): Promise<void> {
 		if (busy || !current()) return;
 		setBusy({ workspaceId, key });
-		if (key === 'save') setSaveError(null);
 		try {
 			const result = await operation();
 			if (!current()) return;
 			if (result.kind === 'failed') {
-				if (key === 'save') setSaveError({ workspaceId, message: result.message });
 				onStatus(result.message, 'destructive');
 				return;
 			}
-			onStatus(key === 'save' ? 'Workspace skills updated.' : 'Skills sync requested.', 'info');
+			onStatus('Extension sync requested.', 'info');
 			await client.refetchQueries({
 				queryKey: centralQueryKey(generation, organizationId, 'workspaceExtensions', {
 					workspaceId,
@@ -155,19 +146,8 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 						machineLabel: machineLabelsById.get(row.machineId) ?? row.machineLabel,
 					})),
 				},
-				canManageBundle,
 				ownedMachineIds,
-				editableSkills: data.skills,
-				savingBundle: busy !== null,
-				saveError: saveError?.workspaceId === workspaceId ? saveError.message : null,
-				onDismissSaveError: (): void => setSaveError(null),
 				syncingMachineKey: busy?.key ?? null,
-				onSaveBundle: (change: SaveWorkspaceBundleInput): void => {
-					if (canManageBundle && change.workspaceId === workspaceId)
-						void write('save', () =>
-							upsertWorkspaceExtensionsBundleWithStepUp({ ...writer, ...change }),
-						);
-				},
 				onSyncMachine: (machineId: string, harness: AccountHarnessKind | null): void => {
 					if (ownedMachineIds.includes(machineId))
 						void write(machineId + ':' + (harness ?? 'all'), () =>
@@ -190,7 +170,7 @@ export function useWorkspaceHarnesses(input: WorkspaceHarnessInput): WorkspaceHa
 		extensionsBundle,
 		extensionsLoading: extensions.isPending,
 		extensionsUnavailableMessage: extensions.isError
-			? 'Workspace skills could not be loaded.'
+			? 'Workspace extensions could not be loaded.'
 			: undefined,
 	};
 }

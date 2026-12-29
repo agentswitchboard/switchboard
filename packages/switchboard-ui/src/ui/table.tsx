@@ -40,12 +40,20 @@ export function TableBody({ className, ...props }: ComponentProps<'tbody'>): Rea
 	);
 }
 
-export function TableRow({ className, ...props }: ComponentProps<'tr'>): ReactElement {
+/** `highlighted` marks the one row a person was brought to. */
+export function TableRow({
+	className,
+	highlighted = false,
+	...props
+}: ComponentProps<'tr'> & { readonly highlighted?: boolean }): ReactElement {
 	return (
 		<tr
 			data-slot="table-row"
+			data-highlighted={highlighted ? 'true' : undefined}
+			aria-current={highlighted ? 'true' : undefined}
 			className={cn(
 				'border-b border-border-subtle transition-colors hover:bg-accent/35',
+				highlighted && 'bg-primary-tint',
 				className,
 			)}
 			{...props}

@@ -1,7 +1,9 @@
+import { mcpPortalTokenAnswerSchema } from '@agent-collaboration/sign-in-core';
 import { expect, it } from 'vitest';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { setupFleetCli } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
+import { setupMachineSessionMint } from '#sign-in-test-support/test-fixtures/machine-session-mint';
 import {
 	mintPortalCaller,
 	mintConnectGrant,
@@ -146,5 +148,35 @@ it('uses live Sign-in keys, unlocks only armed calls and finishes approval over 
 	expect(upstream.requests.map((r) => r.authorization)).toEqual([
 		'Bearer synthetic-upstream-token',
 		'Bearer synthetic-upstream-token',
+	]);
+});
+
+it('admits a machine session token through the same Portal check and hands it to central', async ({
+	onTestFinished,
+}) => {
+	const machines = await setupMachineSessionMint();
+	onTestFinished(async () => machines.harness.close());
+	const machine = await machines.enroll();
+	const answer = await machines.mint(machine, { workspaceId });
+	expect(answer.status).toBe(200);
+	const { token, expiresAt } = mcpPortalTokenAnswerSchema.parse(answer.body);
+	const { central, call } = await startPortalFixture({
+		issuer: machines.harness.issuer,
+		orgId: machines.organizationId,
+		expiresAt,
+		nowMs: machines.now(),
+		cleanup: onTestFinished,
+	});
+	central.listResponder = () => ({ result: 'tools', tools: [] });
+	// The machine's own access token opens no connector, and the token no other workspace.
+	expect(await call(machine.accessToken, 'tools/list')).toContain('unauthenticated');
+	expect(await call(token, 'tools/list', syntheticUuidV7(42))).toContain('unauthenticated');
+	expect(central.requests).toHaveLength(0);
+	expect(await call(token, 'tools/list')).toContain('"tools":[]');
+	expect(central.requests.map(({ body }) => body)).toEqual([
+		{
+			organizationId: machines.organizationId,
+			call: { operation: 'listTools', callerToken: token, workspaceId },
+		},
 	]);
 });

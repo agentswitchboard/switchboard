@@ -505,6 +505,13 @@ it.each(['document', 'spa'])(
 					return { kind: 'answer', body: { items: [], next: null } };
 				if (sent.call === 'listOrganizationMachines')
 					return { kind: 'answer', body: { machines: [], next: null } };
+				// The shell's badge reads all three approval lists on every page (R18).
+				if (sent.call === 'listPersonApprovals')
+					return { kind: 'answer', body: { kind: 'page', items: [], next: null } };
+				if (sent.call === 'personSessionApproval')
+					return { kind: 'answer', body: { result: 'page', approvals: [], next: null } };
+				if (sent.call === 'mcpPerson')
+					return { kind: 'answer', body: { result: 'approvals', approvals: [], next: null } };
 				return overviewDefaultReply(sent);
 			},
 		});

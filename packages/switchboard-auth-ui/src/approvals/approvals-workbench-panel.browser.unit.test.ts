@@ -12,11 +12,14 @@ import {
 	ApprovalsWorkbenchPanel,
 	type ApprovalsWorkbenchPanelProps,
 } from './approvals-workbench-panel';
+import type { PortalArgumentsState } from './portal-approval-schema';
+import { personalPortalRecord, sharedPortalRecord } from './portal-approval-test-fixtures';
 
 let root: Root | undefined;
 function approval(
 	requestId: string,
 	title: string,
+	machineId = 'Lab Mac',
 ): Extract<ApprovalRequestRecord, { kind: 'providerApproval' }> {
 	return {
 		kind: 'providerApproval',
@@ -30,7 +33,7 @@ function approval(
 		originKind: 'machine_session',
 		workspaceId: 'workspace-1',
 		workspace: 'Research',
-		machineId: 'Lab Mac',
+		machineId,
 	};
 }
 function mount(
@@ -44,11 +47,13 @@ function mount(
 			| 'pendingLogins'
 			| 'machineLabels'
 			| 'sessionActions'
+			| 'portalApprovals'
 			| 'waitingCountIncomplete'
 			| 'historyCountIncomplete'
 			| 'deviceHref'
 			| 'phoneControls'
 			| 'phoneQueueControls'
+			| 'loading'
 		>
 	> = {},
 ): (mode: ApprovalsViewMode, historyUnavailable?: boolean) => void {
@@ -174,8 +179,7 @@ it('keeps the implicit single card through grace but removes its row immediately
 		if (!(approve instanceof HTMLButtonElement)) throw new Error('Missing approval action');
 		flushSync(() => approve.click());
 		expect(shown()).toEqual(['second']);
-		expect(element('[role="tab"][aria-selected="true"]').textContent).toBe('Waiting 1');
-		expect(document.body.textContent).toContain('Decided 1');
+		expect(shownStatus()).toBe('Status: Waiting 1');
 		flushSync(() => vi.advanceTimersByTime(29999));
 		expect(element('[data-sb-approval-card="first"]')).toBe(card);
 		expect(card.innerText).toContain('Approved');
@@ -197,12 +201,52 @@ it('leaves the approved receipt for an empty Waiting queue on phone back', async
 		.element(page.elementLocator(element('[data-sb-approval-card="first"]')))
 		.toHaveTextContent(/Approved/u);
 	await userEvent.click(page.getByRole('button', { name: 'Back to Queue' }));
-	await expect.element(page.getByRole('tab', { name: 'Waiting 0' })).toBeVisible();
-	await expect.element(page.getByRole('tab', { name: 'Decided 1' })).toBeVisible();
+	await expect.poll(shownStatus).toBe('Status: Waiting 0');
 	await expect.element(page.getByText('Nothing is waiting on you.')).toBeVisible();
 	expect(shown()).toEqual([]);
 	expect(document.querySelector('[data-sb-approval-status="approved"]')).toBeNull();
 });
+
+function shownStatus(): string | null {
+	return element('[data-filter="Status"] button').getAttribute('aria-label');
+}
+
+function typePills(): (string | null)[] {
+	return Array.from(document.querySelectorAll('[data-approval-type]'), (pill) =>
+		pill.getAttribute('aria-label'),
+	);
+}
+
+async function chooseStatus(label: string): Promise<void> {
+	await userEvent.click(page.elementLocator(element('[data-filter="Status"] button')));
+	await userEvent.click(
+		page.getByRole('menuitemradio', { name: new RegExp(`^${label}(?: |$)`, 'u') }),
+	);
+	await expect.poll(shownStatus).toMatch(new RegExp(`^Status: ${label}(?: |$)`, 'u'));
+}
+
+async function statusOptions(): Promise<(string | undefined)[]> {
+	await userEvent.click(page.elementLocator(element('[data-filter="Status"] button')));
+	await expect.poll(() => page.getByRole('menuitemradio').elements().length).toBe(3);
+	const labels = page
+		.getByRole('menuitemradio')
+		.elements()
+		.map((option) => option.textContent?.trim());
+	await userEvent.keyboard('{Escape}');
+	await expect.poll(() => page.getByRole('menuitemradio').elements().length).toBe(0);
+	return labels;
+}
+
+function checkFilterRowsFit(): void {
+	const bar = element('[data-approvals-filter-bar]');
+	for (const row of [bar, ...bar.children]) {
+		expect(row.scrollWidth).toBe(row.clientWidth);
+		for (const control of row.querySelectorAll('button'))
+			expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(
+				row.getBoundingClientRect().right + 0.5,
+			);
+	}
+}
 
 function checkWidth(): void {
 	expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
@@ -223,30 +267,30 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(context.textContent).toContain('Previous publish · Declined');
 	expect(context.textContent).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
 	checkWidth();
-	await userEvent.click(page.getByRole('tab', { name: 'Decided 1' }));
+	await chooseStatus('Decided');
 	await expect.poll(() => shown()).toEqual(['past']);
 	const past = element('[data-sb-approval-card="past"]');
 	expect(past.innerText.match(/Declined/gu)).toHaveLength(1);
 	expect(past.querySelector('[role="status"]')).toBeNull();
-	await userEvent.click(page.getByRole('tab', { name: 'All 10' }));
+	await chooseStatus('All');
 	await expect.poll(() => shown()).toHaveLength(10);
-	await userEvent.click(page.getByRole('tab', { name: 'Waiting 9' }));
+	await chooseStatus('Waiting');
 	await expect.poll(() => shown()).toHaveLength(9);
-	const search = page.getByRole('searchbox', { name: 'Search approvals' });
-	await userEvent.fill(search, 'Batch 3');
-	expect(shown()).toEqual(['row-3']);
-	await userEvent.fill(search, 'nothing here');
-	await userEvent.click(page.getByRole('button', { name: 'Clear search and filters' }));
+	expect(page.getByRole('searchbox').elements()).toHaveLength(0);
+	// Two filters that share nothing: the empty queue offers one way back to the start.
+	await userEvent.click(page.elementLocator(element('[data-approval-type="sessions"]')));
+	await expect.element(page.getByText('No approvals match.')).toBeVisible();
+	await userEvent.click(page.getByRole('button', { name: 'Reset filters' }));
+	await expect.poll(shown).toHaveLength(9);
 	async function checkFilter(label: string, option: string, count: number): Promise<void> {
 		await userEvent.click(page.getByRole('button', { name: label, exact: true }));
 		await userEvent.click(page.getByRole('menuitemradio', { name: option, exact: true }));
-		expect(shown()).toHaveLength(count);
+		await expect.poll(shown).toHaveLength(count);
 		await userEvent.click(page.getByRole('button', { name: `Clear ${label} filter` }));
-		expect(shown()).toHaveLength(9);
+		await expect.poll(shown).toHaveLength(9);
 	}
-	await checkFilter('Kind', 'Question', 1);
 	await checkFilter('Machine', 'Laptop', 1);
-	await checkFilter('Workspace', 'Research (8)', 7);
+	await checkFilter('Workspace', 'Research', 7);
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(9);
 	await userEvent.click(page.elementLocator(element('[data-approval-row="A+B"]')));
 	const stack = element('[data-approvals-stack]');
@@ -267,23 +311,35 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(9);
 });
 
-it('shows a lower bound for waiting and omits totals while more sessions are available', () => {
-	mount(undefined, true, undefined, { waitingCountIncomplete: true, historyCountIncomplete: true });
-	expect(Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent)).toEqual([
-		'Waiting 9+',
-		'Decided',
-		'All',
-	]);
+it('counts the waiting login it shows when only a decided request identifies its Mac', async () => {
+	mount(undefined, true, undefined, {
+		requests: [{ ...approval('past', 'Previous publish', 'mac-1'), status: 'declined' }],
+		machineLabels: new Map([['mac-1', 'Laptop']]),
+	});
+	await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
+	await userEvent.click(page.getByRole('menuitemradio', { name: 'Laptop', exact: true }));
+	await expect.poll(shown).toEqual(['A+B']);
+	expect(
+		Array.from(document.querySelectorAll('[data-approval-type]'), (pill) => pill.textContent),
+	).toEqual(['All1', 'Portal0', 'Agent0', 'Sessions0', 'Machines1']);
 });
 
-it('keeps the decided count when only the waiting count is incomplete', (): void => {
+it('shows N+ on Status and every type pill while more approvals are available', async () => {
+	mount(undefined, true, undefined, { waitingCountIncomplete: true, historyCountIncomplete: true });
+	await page.viewport(390, 844);
+	expect(shownStatus()).toBe('Status: Waiting 9+');
+	expect(typePills()).toEqual(['All 9+', 'Portal', 'Agent 8+', 'Sessions', 'Machines 1+']);
+	expect(await statusOptions()).toEqual(['Waiting (9+)', 'Decided (1+)', 'All (10+)']);
+	checkFilterRowsFit();
+});
+
+it('keeps the decided count when only the waiting count is incomplete', async (): Promise<void> => {
 	mount(undefined, true, undefined, { waitingCountIncomplete: true });
-	expect(
-		Array.from(
-			document.querySelectorAll('[role="tab"]'),
-			(tab: Element): string => tab.textContent,
-		),
-	).toEqual(['Waiting 9+', 'Decided 1', 'All']);
+	expect(await statusOptions()).toEqual(['Waiting (9+)', 'Decided (1)', 'All (10+)']);
+	await chooseStatus('Decided');
+	await expect
+		.poll(typePills)
+		.toEqual(['All 1', 'Portal 0', 'Agent 1', 'Sessions 0', 'Machines 0']);
 });
 
 it('routes machine review to the supplied device page with its query intact', (): void => {
@@ -298,10 +354,8 @@ it('keeps waiting rows and reports unavailable history on Decided', async (): Pr
 	const render = mount(undefined, false);
 	render('all', true);
 	expect(shown()).toHaveLength(9);
-	expect(
-		[...document.querySelectorAll('[role="tab"]')].map((tab: Element): string => tab.textContent),
-	).toEqual(['Waiting 9', 'Decided', 'All']);
-	await userEvent.click(page.getByRole('tab', { name: 'Decided', exact: true }));
+	expect(await statusOptions()).toEqual(['Waiting (9)', 'Decided', 'All (9+)']);
+	await chooseStatus('Decided');
 	await expect.poll(() => shown()).toEqual([]);
 	expect(document.querySelector('[data-approvals-reader-header]')).toBeNull();
 	await expect
@@ -310,8 +364,108 @@ it('keeps waiting rows and reports unavailable history on Decided', async (): Pr
 	render('all');
 	await expect.element(page.getByText('No decided approvals yet.')).toBeVisible();
 	render('all', true);
-	await userEvent.fill(page.getByRole('searchbox'), 'absent');
+	await userEvent.click(page.elementLocator(element('[data-approval-type="sessions"]')));
 	await expect.element(page.getByText('No approvals match.')).toBeVisible();
+});
+
+it.each([
+	['full', 1440],
+	['compact', 1024],
+] as const)(
+	'keeps the stack in place on a %s desktop when the first approval arrives',
+	async (_tier, width): Promise<void> => {
+		await page.viewport(width, 900);
+		const waiting = {
+			requests: [approval('first', 'Publish report')],
+			pendingLogins: [],
+			loading: false,
+		};
+		const stackTop = (): number => element('[data-approvals-stack]').getBoundingClientRect().top;
+		const readerHeader = (): Element | null =>
+			document.querySelector('[data-approvals-reader-header]');
+		const options = { requests: [], pendingLogins: [], loading: true };
+		const render = mount(undefined, true, undefined, options);
+		await document.fonts.ready;
+		const loadingTop = stackTop();
+		expect(readerHeader()).toBeNull();
+		expect(element('[data-wb-pane="reader"]').querySelectorAll('button, a')).toHaveLength(0);
+
+		Object.assign(options, waiting);
+		render('all');
+		expect(readerHeader()?.textContent).toContain('Publish report');
+		expect(Math.abs(stackTop() - loadingTop)).toBeLessThanOrEqual(1);
+
+		Object.assign(options, { requests: [] });
+		render('all');
+		expect(readerHeader()).toBeNull();
+		// Only the pane's own border stays above an empty stack.
+		expect(
+			stackTop() - element('[data-wb-pane="reader"]').getBoundingClientRect().top,
+		).toBeLessThanOrEqual(1);
+	},
+);
+
+it('shows the first cards together, never one placeholder per card', async (): Promise<void> => {
+	await page.viewport(1440, 900);
+	// No other test in this file shows this kind, so its card still has to load.
+	mount(undefined, true, undefined, {
+		requests: [
+			approval('first', 'Publish report'),
+			{
+				kind: 'providerToolRequest',
+				requestId: 'tool',
+				status: 'waiting',
+				expiresLabel: 'Expires in 9m',
+				offer: {
+					title: 'Run tests',
+					tool: null,
+					kind: 'execute',
+					input: { kind: 'reported', json: '{}' },
+					changes: [],
+					texts: [],
+					attachments: [],
+					locations: [],
+					options: [{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } }],
+				},
+			},
+		],
+		pendingLogins: [],
+	});
+	const stack = element('[data-approvals-stack]');
+	expect(shown()).toEqual(['first', 'tool']);
+	expect(stack.querySelectorAll('[role="status"]')).toHaveLength(1);
+	expect(stack.textContent).toContain('Loading approvals…');
+	expect(stack.querySelector('[data-sb-approval-card]')).toBeNull();
+	await vi.waitFor(() => element('[data-sb-approval-card="tool"]'));
+	expect(stack.querySelector('[data-sb-approval-card="first"]')).not.toBeNull();
+	expect(stack.textContent).not.toContain('Loading approvals…');
+});
+
+it('keeps the cards on screen while a new kind of request loads its card', async (): Promise<void> => {
+	await page.viewport(1440, 900);
+	const first = approval('first', 'Publish report');
+	const options: { requests: ApprovalRequestRecord[]; pendingLogins: [] } = {
+		requests: [first],
+		pendingLogins: [],
+	};
+	const render = mount(undefined, true, undefined, options);
+	const card = await vi.waitFor(() => element('[data-sb-approval-card="first"]'));
+	// No other test in this file shows this kind, so its card still has to load.
+	options.requests = [
+		first,
+		{
+			kind: 'unknownApproval',
+			requestId: 'new-kind',
+			status: 'waiting',
+			expiresLabel: 'Expires in 9m',
+			rawKind: 'futureKind',
+		},
+	];
+	render('all');
+	expect(document.querySelector('[data-sb-approval-card="new-kind"]')).toBeNull();
+	expect(card.checkVisibility()).toBe(true);
+	await vi.waitFor(() => element('[data-sb-approval-card="new-kind"]'));
+	expect(element('[data-sb-approval-card="first"]')).toBe(card);
 });
 
 it('keeps the selected approval header when a dock replaces Context on wide desktop', async (): Promise<void> => {
@@ -410,7 +564,6 @@ it('shows the selected kind and title at medium width and omits absent workspace
 	expect(element('[data-sb-approval-card="unattributed"]').textContent).not.toContain(
 		'Workspace session',
 	);
-	expect(element('input[type="search"]').getAttribute('placeholder')).toBe('Search requests…');
 	checkWidth();
 });
 
@@ -443,9 +596,9 @@ it('fills the phone queue and preserves banner state through reader navigation',
 	await page.viewport(390, 844);
 	mount(createElement(StatefulBanner));
 	await userEvent.click(page.getByRole('button', { name: 'Show waiting approvals' }));
-	await userEvent.click(page.getByRole('tab', { name: 'All 10' }));
-	await userEvent.fill(page.getByRole('searchbox', { name: 'Search approvals' }), 'publish');
-	await expect.poll(() => shown()).toEqual(['first', 'past']);
+	await chooseStatus('All');
+	await userEvent.click(page.elementLocator(element('[data-approval-type="agent"]')));
+	await expect.poll(() => shown()).toHaveLength(9);
 	const list = element('[data-wb-pane="list"]');
 	const grid = element('[data-sb-workbench-grid]');
 	expect(grid.contains(element('[data-wb-phone-banner]'))).toBe(true);
@@ -455,7 +608,7 @@ it('fills the phone queue and preserves banner state through reader navigation',
 	);
 	const banner = page.getByText('Waiting approvals are still shown.', { exact: true }).element();
 	expect(banner.getBoundingClientRect().bottom).toBeLessThan(
-		element('[role="tablist"]').getBoundingClientRect().top,
+		element('[data-approvals-filter-bar]').getBoundingClientRect().top,
 	);
 	checkWidth();
 	await userEvent.click(page.elementLocator(element('[data-approval-row="first"]')));
@@ -468,7 +621,7 @@ it('fills the phone queue and preserves banner state through reader navigation',
 	await userEvent.click(page.getByRole('button', { name: 'Back to Queue' }));
 	expect(element('[data-wb-phone-banner] button')).toBe(banner);
 	expect(banner.textContent).toBe('Waiting approvals are still shown.');
-	expect(shown()).toEqual(['first', 'past']);
+	expect(shown()).toHaveLength(9);
 	checkWidth();
 });
 
@@ -540,16 +693,9 @@ it.each([
 		expect(element('[data-approval-row="join"]').textContent).toContain(
 			'codex · …000000b2 · …000000a1',
 		);
-		if (width === 390) {
-			await expect.element(page.getByText('Machine', { exact: true })).not.toBeVisible();
-			const toggle = page.getByRole('button', { name: 'Filter approvals' });
-			await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
-			await userEvent.click(toggle);
-			await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
-		}
 		await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
 		await userEvent.click(page.getByRole('menuitemradio', { name: '…000000a1', exact: true }));
-		expect(shown()).toEqual(['admit', 'join']);
+		await expect.poll(shown).toEqual(['admit', 'join']);
 		checkWidth();
 		await userEvent.click(page.elementLocator(element('[data-approval-row="join"]')));
 		if (width === 390) {
@@ -564,7 +710,7 @@ it.each([
 			expect(context.querySelector(`[title="${machineLabel}"]`)?.textContent).toBe('…000000a1');
 		}
 		async function checkTechnicalDetails(id: string): Promise<void> {
-			const card = element(`[data-sb-approval-card="${id}"]`);
+			const card = await vi.waitFor(() => element(`[data-sb-approval-card="${id}"]`));
 			expect(card.innerText).not.toMatch(/…000000a1|…000000b2|019a3dce/u);
 			expect(card.querySelector('details')?.open).toBe(false);
 			await userEvent.click(page.elementLocator(card).getByText('Technical details'));
@@ -627,54 +773,53 @@ it('offers one named machine for a session admission and a provider approval on 
 	await expect.element(option).toBeVisible();
 	expect(page.getByRole('menuitemradio').elements()).toHaveLength(2);
 	await userEvent.click(option);
-	expect(shown()).toEqual(['admit', 'provider']);
+	await expect.poll(shown).toEqual(['admit', 'provider']);
 });
 
-it('fits three icon tabs with two-digit counts on a phone', async (): Promise<void> => {
-	await page.viewport(390, 844);
-	mount(undefined, true, undefined, {
-		pendingLogins: [],
-		requests: Array.from({ length: 60 }, (_, index: number): ApprovalRequestRecord => ({
-			...approval(String(index), 'Publish'),
-			status: index < 12 ? 'waiting' : 'declined',
-		})),
-	});
-	await expect.element(page.getByRole('tab', { name: 'Waiting 12' })).toBeVisible();
-	await document.fonts.ready;
-	const tabList = element('[aria-label="Filter by status"]');
-	const listRect = tabList.getBoundingClientRect();
-	const indicatorRect = element(
-		'[aria-label="Filter by status"] [data-slot="tabs-indicator"]',
-	).getBoundingClientRect();
-	expect(listRect.height).toBe(32);
-	expect(indicatorRect.top).toBeGreaterThanOrEqual(listRect.top + 1);
-	expect(indicatorRect.bottom).toBeLessThanOrEqual(listRect.bottom - 1);
-	const tabs = tabList.querySelectorAll('[role="tab"]');
-	expect(Array.from(tabs, (tab: Element): string | null => tab.textContent)).toEqual([
-		'Waiting 12',
-		'Decided 48',
-		'All 60',
-	]);
-	for (const tab of tabs) {
-		const tabRect = tab.getBoundingClientRect();
-		expect(tabRect.height).toBe(26.5);
-		for (const offset of [-21, 21]) {
-			expect(
-				tab.contains(
-					document.elementFromPoint(
-						tabRect.left + tabRect.width / 2,
-						tabRect.top + tabRect.height / 2 + offset,
+it.each([
+	{ width: 390, height: 844 },
+	{ width: 360, height: 800 },
+])(
+	'fits both filter rows with two-digit counts at $width px',
+	async ({ width, height }): Promise<void> => {
+		await page.viewport(width, height);
+		mount(undefined, true, undefined, {
+			waitingCountIncomplete: true,
+			requests: Array.from({ length: 60 }, (_, index: number): ApprovalRequestRecord => ({
+				...approval(String(index), 'Publish'),
+				status: index < 12 ? 'waiting' : 'declined',
+			})),
+		});
+		await document.fonts.ready;
+		expect(shownStatus()).toBe('Status: Waiting 13+');
+		expect(typePills()).toEqual(['All 13+', 'Portal', 'Agent 12+', 'Sessions', 'Machines 1+']);
+		checkFilterRowsFit();
+		for (const control of element('[data-approvals-filter-bar]').querySelectorAll('button')) {
+			const rect = control.getBoundingClientRect();
+			for (const offset of [-18, 18])
+				expect(
+					control.contains(
+						document.elementFromPoint(
+							rect.left + rect.width / 2,
+							rect.top + rect.height / 2 + offset,
+						),
 					),
-				),
-			).toBe(true);
+					`${control.getAttribute('aria-label') ?? ''} ${String(offset)}`,
+				).toBe(true);
 		}
-		expect(tabRect.top).toBeGreaterThanOrEqual(listRect.top + 1);
-		expect(tabRect.bottom).toBeLessThanOrEqual(listRect.bottom - 1);
-		expect(tab.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-		expect(tab.clientWidth).toBeGreaterThan(0);
-		expect(tab.scrollWidth).toBeLessThanOrEqual(tab.clientWidth);
-	}
-});
+
+		// Long names shorten inside their chips instead of pushing the row wider.
+		await userEvent.click(page.getByRole('button', { name: 'Workspace', exact: true }));
+		await userEvent.click(page.getByRole('menuitemradio', { name: 'Research', exact: true }));
+		await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
+		await userEvent.click(page.getByRole('menuitemradio', { name: 'Lab Mac', exact: true }));
+		checkFilterRowsFit();
+		expect(page.getByRole('button', { name: 'Clear Status filter' }).elements()).toHaveLength(0);
+		await userEvent.click(page.getByRole('button', { name: 'Clear Workspace filter' }));
+		await userEvent.click(page.getByRole('button', { name: 'Clear Machine filter' }));
+		await expect.poll(shown).toHaveLength(13);
+	},
+);
 
 it('preserves the short session ID beside a long workspace on a 360px phone', async () => {
 	await page.viewport(360, 800);
@@ -750,5 +895,66 @@ it.each(['desktop', 'phone'])(
 			await expect.element(control).toHaveAttribute('aria-busy', 'true');
 			expect(control.element().querySelector('svg.animate-spin')).not.toBeNull();
 		}
+	},
+);
+
+it.each([
+	['phone', 390, 844],
+	['desktop', 1440, 900],
+])(
+	'shows Portal calls apart in the queue on a %s, and opens their card',
+	async (_name, width, height) => {
+		await page.viewport(width, height);
+		const onDecide = vi.fn();
+		const complete: PortalArgumentsState = { kind: 'complete', rawJson: '{"a":1}', totalBytes: 7 };
+		const longCall = {
+			...sharedPortalRecord,
+			requestId: 'portal-long',
+			caller: { label: 'Agent …94c1', detail: 'Build host with a very long machine label' },
+			machineLabel: 'Build host with a very long machine label',
+			toolName: `create_${'very_long_'.repeat(11)}`,
+		};
+		mount(undefined, true, undefined, {
+			requests: [approval('first', 'Publish report')],
+			pendingLogins: [],
+			portalApprovals: {
+				requests: [personalPortalRecord, sharedPortalRecord, longCall],
+				busyRequestIds: new Set(),
+				ArgumentsReader: ({ children }) => children(complete, vi.fn()),
+				onDecide,
+			},
+		});
+		expect(typePills()).toEqual(['All 4', 'Portal 3', 'Agent 1', 'Sessions 0', 'Machines 0']);
+		checkFilterRowsFit();
+		const row = element('[data-approval-row="portal-personal"]');
+		expect(row.querySelector('[data-sb-portal-flow]')?.getAttribute('title')).toBe(
+			'Workspace bot → gmail_personal / send_draft',
+		);
+		expect(row.textContent).toContain('Portal');
+		expect(row.textContent).toContain('Only you');
+		expect(row.textContent).toContain('14m left');
+		expect(row.textContent).toContain('ops');
+		expect(getComputedStyle(row).borderLeftColor).toBe('rgb(45, 212, 191)');
+		const shared = element('[data-approval-row="portal-shared"]');
+		expect(shared.textContent).toContain('Studio Mac');
+		expect(shared.textContent).not.toContain('Only you');
+		expect(getComputedStyle(element('[data-approval-row="first"]')).borderLeftColor).not.toBe(
+			'rgb(45, 212, 191)',
+		);
+		for (const item of document.querySelectorAll('[data-approval-row]'))
+			expect(item.scrollWidth).toBeLessThanOrEqual(item.clientWidth);
+		// The line shortens the call, never the arrow between caller and call.
+		const flow = element('[data-approval-row="portal-long"] [data-sb-portal-flow]');
+		expect(flow.getBoundingClientRect().height).toBeLessThan(30);
+
+		await userEvent.click(page.elementLocator(element('[data-approval-type="portal"]')));
+		await expect.poll(shown).toHaveLength(3);
+		await userEvent.click(page.elementLocator(row));
+		const card = page.elementLocator(
+			await vi.waitFor(() => element('[data-sb-approval-card="portal-personal"]')),
+		);
+		await userEvent.click(card.getByRole('button', { name: 'Approve once' }));
+		expect(onDecide.mock.calls).toEqual([['portal-personal', 'approve']]);
+		checkWidth();
 	},
 );

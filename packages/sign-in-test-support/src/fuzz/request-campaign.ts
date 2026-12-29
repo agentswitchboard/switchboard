@@ -177,15 +177,40 @@ export async function runRequestGroup(props: {
 			caller,
 			request: generated,
 		});
-		assertGenericRefusalBody(answer, {
-			htmlRefusalDocumented: classification.htmlRefusals?.includes(answer.status) === true,
-			...(classification.signedInRouteContextRefusal === undefined
-				? {}
-				: { signedInRouteContextRefusal: classification.signedInRouteContextRefusal }),
-			...(classification.deviceDecisionRefusal === undefined
-				? {}
-				: { deviceDecisionRefusal: classification.deviceDecisionRefusal }),
-		});
+		// The campaign uses an unissued code. Only the typed expiry refusal may
+		// carry a nested reason, and only for a signed-in caller on these three routes.
+		const cliDeviceRequest = [
+			'/api/auth/cli-device/lookup',
+			'/api/auth/cli-device/approve',
+			'/api/auth/cli-device/deny',
+		].includes(family.route.path);
+		const expectedExpiry =
+			cliDeviceRequest &&
+			caller !== 'signed-out' &&
+			generated.variant.encoding === 'json' &&
+			generated.variant.mutation === 'valid';
+		if (
+			expectedExpiry ||
+			(cliDeviceRequest &&
+				caller !== 'signed-out' &&
+				answer.status === 400 &&
+				typeof answer.body === 'object' &&
+				answer.body !== null &&
+				'reason' in answer.body)
+		) {
+			expect(answer.status).toBe(400);
+			expect(answer.bodyKind).toBe('json');
+			expect(answer.body).toStrictEqual({ error: 'expired_token', reason: { kind: 'expired' } });
+		} else
+			assertGenericRefusalBody(answer, {
+				htmlRefusalDocumented: classification.htmlRefusals?.includes(answer.status) === true,
+				...(classification.signedInRouteContextRefusal === undefined
+					? {}
+					: { signedInRouteContextRefusal: classification.signedInRouteContextRefusal }),
+				...(classification.deviceDecisionRefusal === undefined
+					? {}
+					: { deviceDecisionRefusal: classification.deviceDecisionRefusal }),
+			});
 		assertRequestDisclosure({
 			fixture,
 			path: family.route.path,

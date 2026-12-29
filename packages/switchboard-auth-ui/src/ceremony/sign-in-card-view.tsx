@@ -33,7 +33,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 		(props.socialPending !== undefined && props.socialPending !== null);
 
 	return (
-		<CeremonyFrame isPhone={isPhone}>
+		<CeremonyFrame isPhone={isPhone} narrowCompactPadding>
 			<div data-sb-view="sign-in-card" data-sb-first-content="" className="flex flex-1 flex-col">
 				<CeremonyHeader
 					icon={<FingerprintIcon className="size-5" aria-hidden="true" />}
@@ -70,6 +70,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 					<Button
 						type="button"
 						size={actionButtonSize}
+						phoneHitbox
 						disabled={busy}
 						onClick={props.onPasskeySignIn}
 					>
@@ -100,6 +101,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 						type="button"
 						variant="secondary"
 						size={actionButtonSize}
+						phoneHitbox
 						disabled={busy}
 						onClick={props.onGitHubSignIn}
 					>
@@ -110,6 +112,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 						type="button"
 						variant="secondary"
 						size={actionButtonSize}
+						phoneHitbox
 						disabled={busy}
 						onClick={props.onGoogleSignIn}
 					>

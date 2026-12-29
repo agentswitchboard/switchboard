@@ -134,8 +134,9 @@ export type ApprovalContinuation =
 	| { readonly kind: 'refused' };
 
 /**
- * Exactly one canonical UUIDv7 `approval`, never beside a machine login's `device`, a native CLI
- * `authorize`, or a flat `client_id`, on the sign-in pages and the factor routes alike.
+ * Exactly one canonical UUIDv7 `approval`, never beside a `/device` continuation (`device` or
+ * `returnTo`), a native CLI `authorize`, or a flat `client_id`, on the sign-in pages and the factor
+ * routes alike.
  */
 export function readApprovalContinuation(url: URL): ApprovalContinuation {
 	const approvals = url.searchParams.getAll('approval');
@@ -146,6 +147,7 @@ export function readApprovalContinuation(url: URL): ApprovalContinuation {
 		requestId === null ||
 		approvals.length !== 1 ||
 		url.searchParams.has('device') ||
+		url.searchParams.has('returnTo') ||
 		url.searchParams.has('authorize') ||
 		url.searchParams.has('client_id')
 	)

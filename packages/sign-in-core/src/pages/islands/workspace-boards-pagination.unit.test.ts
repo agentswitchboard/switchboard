@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import * as boardsUi from '@agent-collaboration/switchboard-auth-ui/boards';
+import { notifyManager, defaultScheduler } from '@tanstack/react-query';
 import { act, createElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -48,6 +49,7 @@ function post(threadId: string, index: number): object {
 let root: Root;
 let panelSpy: ReturnType<typeof vi.spyOn<typeof boardsUi, 'BoardsInboxPanel'>>;
 beforeEach(() => {
+	notifyManager.setScheduler(queueMicrotask);
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	root = createRoot(document.body.appendChild(document.createElement('div')));
 	panelSpy = vi.spyOn(boardsUi, 'BoardsInboxPanel');
@@ -56,6 +58,7 @@ afterEach(async () => {
 	await act(async () => root.unmount());
 	document.body.replaceChildren();
 	vi.restoreAllMocks();
+	notifyManager.setScheduler(defaultScheduler);
 	vi.unstubAllGlobals();
 });
 

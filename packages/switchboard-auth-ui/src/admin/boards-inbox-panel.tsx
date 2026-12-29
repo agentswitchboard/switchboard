@@ -11,6 +11,7 @@ import { BoardsInboxListPane, type BoardsWorkspaceOption } from './boards-inbox-
 import { BoardsInboxReaderPane } from './boards-inbox-reader-pane';
 import {
 	boardMacsFromSeatedAgents,
+	connectedMachineIdSet,
 	filterBoardInbox,
 	filterBoardThreads,
 	type BoardInboxItemView,
@@ -70,8 +71,10 @@ export interface BoardsInboxPanelProps {
 	readonly forcedTier?: WorkbenchTier;
 	/** Approvals linked to the Boards, in the inspector; absent, it says none wait. */
 	readonly linkedApprovals?: readonly BoardLinkedApprovalView[];
+	readonly machineLabels?: ReadonlyMap<string, string>;
 	/** The inspector's Macs; absent, the Macs seating an agent on a listed thread. */
 	readonly onlineMacs?: readonly BoardOnlineMacView[];
+	readonly connectedMachineIds?: ReadonlySet<string>;
 	/**
 	 * What the agent set the list's filter to (for example `Needs you`), shown in place of the
 	 * segment bar with Reset; null or absent while the person chose the view.
@@ -111,9 +114,9 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 	);
 	const postIdsNamingPerson = new Set(inboxItems.map((item) => item.postId));
 	// The Macs the page names (`Mac Studio`), so posts and seated agents use those names.
-	const machineLabels: ReadonlyMap<string, string> = new Map(
-		(props.onlineMacs ?? []).map((mac) => [mac.id, mac.label]),
-	);
+	const connectedMachineIds = props.connectedMachineIds ?? connectedMachineIdSet(props.onlineMacs);
+	const machineLabels = new Map((props.onlineMacs ?? []).map((mac) => [mac.id, mac.label]));
+	for (const [id, label] of props.machineLabels ?? []) machineLabels.set(id, label);
 
 	return (
 		<div
@@ -124,6 +127,7 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 			<WorkbenchShell
 				list={
 					<BoardsInboxListPane
+						connectedMachineIds={connectedMachineIds}
 						onPrefetchComposer={props.onPrefetchComposer}
 						inbox={props.inbox}
 						inboxPagination={props.inboxPagination}
@@ -146,6 +150,7 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 				}
 				renderReader={({ inspectorToggle, backButton }): ReactNode => (
 					<BoardsInboxReaderPane
+						connectedMachineIds={connectedMachineIds}
 						onPrefetchComposer={props.onPrefetchComposer}
 						thread={selectedThread}
 						posts={props.threadPosts}
@@ -160,9 +165,11 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 				)}
 				inspector={
 					<BoardsInboxInspectorPane
+						connectedMachineIds={connectedMachineIds}
 						onPrefetchComposer={props.onPrefetchComposer}
 						thread={selectedThread}
 						linkedApprovals={props.linkedApprovals ?? []}
+						nowMs={props.nowMs}
 						macs={props.onlineMacs ?? boardMacsFromSeatedAgents(threads)}
 						machineLabels={machineLabels}
 						{...(onNudge === undefined ? {} : { onNudge })}

@@ -179,14 +179,14 @@ describe('LiveSwitchboardShell in real Chromium', () => {
 	});
 });
 
-it('anchors the open phone agent to the shell with an empty live banner', async () => {
+it('floats the open phone agent over the shell with an empty live banner', async () => {
 	await page.viewport(390, 844);
 	const rows = mountLongApprovalsPage();
 	await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
 	await expectOpenSurface(rows);
-	const surface = document.querySelector('[data-agent-presentation="pane"]');
-	if (!surface) throw new Error('Missing phone pane');
+	const surface = document.querySelector('[data-agent-presentation="sheet"]');
+	if (!surface) throw new Error('Missing phone sheet');
 	expect(document.querySelector('[data-sb-shell-banner] > #status:empty')).not.toBeNull();
-	expect(getComputedStyle(surface, '::before').display).not.toBe('none');
-	expect(getComputedStyle(surface, '::before').width).toBe('10px');
+	expect(getComputedStyle(surface).position).toBe('fixed');
+	expect(document.querySelector('main')?.contains(surface)).toBe(false);
 });

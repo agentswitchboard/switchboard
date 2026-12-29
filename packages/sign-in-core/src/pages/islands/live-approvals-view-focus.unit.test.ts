@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionJoinApprovalPort } from '#sign-in-core/pages/islands/focused-approval-panel';
 import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
 import {
+	noPortalApprovals,
 	organizationId,
 	scriptedCentral,
 	type ScriptedReply,
@@ -92,6 +93,7 @@ function inboxCentral(props: {
 		reply: (sent: SentCall): ScriptedReply => {
 			if (sent.call === 'listOrganizationMachines')
 				return { kind: 'answer', body: { machines: [], next: null } };
+			if (sent.call === 'mcpPerson') return noPortalApprovals(sent);
 			if (sent.call === 'personSessionApproval') {
 				if (sent.body['operation'] === 'readSessionApproval') return missing;
 				if (typeof props.sessionListing === 'function') return props.sessionListing();
@@ -185,6 +187,7 @@ function sessionCentral(
 			if (sent.call === 'listPersonApprovals') return { kind: 'answer', body: listedPage(false) };
 			if (sent.call === 'listOrganizationMachines')
 				return { kind: 'answer', body: { machines: [], next: null } };
+			if (sent.call === 'mcpPerson') return noPortalApprovals(sent);
 			return reply(sent);
 		},
 		...(holdReply === undefined ? {} : { holdReply }),
@@ -589,6 +592,7 @@ describe('LiveApprovalsView: the focused request follows its direct read (D118)'
 					return { kind: 'answer', body: listedPage(sent.body['filter'] === 'waiting') };
 				if (sent.call === 'decidePersonApproval')
 					return { kind: 'answer', body: { kind: 'notVisible' } };
+				if (sent.call === 'mcpPerson') return noPortalApprovals(sent);
 				if (sent.call !== 'readPersonApproval') throw new Error(`Unexpected ${sent.call}`);
 				reads += 1;
 				// Only the panel and the post-decision read request the individual view.
@@ -730,6 +734,7 @@ describe('LiveApprovalsView: the focused request follows its direct read (D118)'
 						const listed = !movedOn && sent.body['filter'] === 'waiting';
 						return { kind: 'answer', body: listedPage(listed) };
 					}
+					if (sent.call === 'mcpPerson') return noPortalApprovals(sent);
 					if (sent.call !== 'readPersonApproval') throw new Error(`Unexpected ${sent.call}`);
 					if (!movedOn)
 						return { kind: 'answer', body: { kind: 'request', view: providerApproval('waiting') } };

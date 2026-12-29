@@ -3,6 +3,7 @@ import { machineRouteGroups } from '#sign-in-test-support/fuzz/machine-route-cla
 import {
 	mcpPortalMintPath,
 	mcpGrantMintPath,
+	mcpSessionMintPath,
 } from '#sign-in-test-support/fuzz/request-families/mcp-portal-mint';
 import {
 	personLinkCliMintPath,
@@ -422,6 +423,17 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 		disclosure: 'A 60-second grant for the authenticated browser session only.',
 		permittedRefusalEffects: ['none', 'expired-session-cleanup'],
 		evidence: 'mcp-portal-mint.host.e2e.test.ts',
+	},
+	{
+		method: 'POST',
+		paths: [mcpSessionMintPath],
+		exposure: ['machine'],
+		requestParts: ['json'],
+		documentedAnswers: [200, 400, 401, 403, 405, 413, 415, 429],
+		disclosure:
+			'A workspace caller token of at most five minutes for one session of the enrolled machine, and its Portal URL. A refusal names no central reason.',
+		permittedRefusalEffects: ['none'],
+		evidence: 'mcp-session-mint-route.ts; mcp-portal-mint.host.e2e.test.ts',
 	},
 	{
 		method: 'POST',

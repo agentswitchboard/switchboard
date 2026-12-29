@@ -15,7 +15,10 @@ import {
 	useCurrentAgentLocation,
 	type PublishedAgentLocation,
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
-import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
+import {
+	LiveApprovalsView,
+	type CentralWaitingApprovals,
+} from '#sign-in-core/pages/islands/live-approvals-view';
 import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-session-approvals';
 import type {
 	PersonLinkCallPorts,
@@ -26,6 +29,8 @@ import type {
 	WireApprovalRequestView,
 } from '#sign-in-core/person-link/person-link-calls';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
+import type { ApprovalViewer } from './mcp-tool-approval-records';
 
 export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 export const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
@@ -84,6 +89,8 @@ export interface StandInCentral {
 	readonly ports: PersonLinkCallPorts;
 	readonly calls: readonly SentCall[];
 	readonly sessionCalls: readonly (SentCall & { readonly link: number })[];
+	/** Portal approval calls (`mcpPerson`), kept apart for the same reason. */
+	readonly portalCalls: readonly SentCall[];
 	/** `listOrganizationWorkspaces` calls, kept apart so approval call lists stay exact. */
 	readonly workspaceCalls: readonly SentCall[];
 	readonly views: Map<string, WireApprovalRequestView>;
@@ -113,6 +120,9 @@ export function standInCentral(props: {
 	readonly organizationId?: typeof organizationId;
 	readonly listMachines?: () => ScriptedReply;
 	readonly sessionApproval?: (sent: SentCall & { readonly link: number }) => ScriptedReply;
+	/** Central's answer to one Portal approval operation. By default there are none. */
+	readonly portal?: (body: Readonly<Record<string, unknown>>) => ScriptedReply | undefined;
+	readonly listWorkspaces?: () => ScriptedReply;
 	readonly list?: (body: Readonly<Record<string, unknown>>) => ScriptedReply | undefined;
 	readonly read?: (requestId: string) => ScriptedReply | undefined;
 	readonly decide?: (body: Readonly<Record<string, unknown>>) => ScriptedReply;
@@ -120,6 +130,7 @@ export function standInCentral(props: {
 	const calls: SentCall[] = [];
 	const sessionCalls: (SentCall & { readonly link: number })[] = [];
 	const workspaceCalls: SentCall[] = [];
+	const portalCalls: SentCall[] = [];
 	let linksOpened = 0;
 	const views = new Map(props.views.map((view) => [view.requestId, view]));
 	let ids = 0x100;
@@ -130,6 +141,16 @@ export function standInCentral(props: {
 					props.sessionApproval?.(sent) ?? {
 						kind: 'answer',
 						body: { result: 'refused', reason: { kind: 'notPermitted' } },
+					}
+				);
+			case 'mcpPerson':
+				return (
+					props.portal?.(sent.body) ?? {
+						kind: 'answer',
+						body:
+							sent.body['operation'] === 'listMcpToolApprovals'
+								? { result: 'approvals', approvals: [], next: null }
+								: { result: 'refused', reason: { kind: 'notFound' } },
 					}
 				);
 			case 'listPersonApprovals': {
@@ -154,7 +175,7 @@ export function standInCentral(props: {
 			case 'listOrganizationMachines':
 				return props.listMachines?.() ?? { kind: 'refuse', reason: { kind: 'notPermitted' } };
 			case 'listOrganizationWorkspaces':
-				return { kind: 'answer', body: { workspaces: [], next: null } };
+				return props.listWorkspaces?.() ?? { kind: 'answer', body: { workspaces: [], next: null } };
 			default:
 				throw new Error(`Unexpected call ${sent.call}`);
 		}
@@ -213,6 +234,7 @@ export function standInCentral(props: {
 						const sent = { call: frame.request.call, body: frame.request.envelope.body };
 						if (sent.call === 'personSessionApproval') sessionCalls.push({ ...sent, link });
 						else if (sent.call === 'listOrganizationWorkspaces') workspaceCalls.push(sent);
+						else if (sent.call === 'mcpPerson') portalCalls.push(sent);
 						else calls.push(sent);
 						deliver(frame.correlationId, sent.call, answerCall({ ...sent, link }));
 					},
@@ -226,6 +248,7 @@ export function standInCentral(props: {
 		calls,
 		sessionCalls,
 		workspaceCalls,
+		portalCalls,
 		views,
 		decisions: () =>
 			calls.filter((sent) => sent.call === 'decidePersonApproval').map((sent) => sent.body),
@@ -348,10 +371,33 @@ function LocationReader(props: {
 	return null;
 }
 
+function hasLoadingCardChunk(): boolean {
+	return Array.from(
+		document.querySelectorAll('[data-approvals-stack] [role="status"][aria-busy="true"]'),
+	).some(
+		({ textContent }) =>
+			textContent?.includes('Loading approvals…') === true ||
+			textContent?.includes('Loading request…') === true,
+	);
+}
+
+/**
+ * Waits for the cards' code, then for the cards. React may keep a skeleton up to 300 ms after the
+ * code is here. While a test holds a list, the queue still loads and there is no card to wait for.
+ */
+async function settleCards(): Promise<void> {
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	if (document.querySelector('[aria-label="Loading approvals"]') === null && hasLoadingCardChunk())
+		await vi.waitFor(() => expect(hasLoadingCardChunk()).toBe(false));
+}
+
 export async function renderLiveApprovals(props: {
 	readonly organizationId?: typeof organizationId;
 	readonly captureLocation?: (read: () => PublishedAgentLocation | null) => void;
 	readonly now?: () => number;
+	readonly viewer?: ApprovalViewer;
 	readonly ports: PersonLinkCallPorts;
 	readonly pendingLogins?: readonly PendingMachineLoginRow[];
 	readonly waitingCounts?: number[];
@@ -375,6 +421,7 @@ export async function renderLiveApprovals(props: {
 						{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
 					],
 					now: props.now ?? fixedNow,
+					...(props.viewer === undefined ? {} : { viewer: props.viewer }),
 					...(props.focusedApprovalId === undefined
 						? {}
 						: { focusedApprovalId: props.focusedApprovalId }),
@@ -384,17 +431,15 @@ export async function renderLiveApprovals(props: {
 					...(waitingCounts === undefined
 						? {}
 						: {
-								onWaitingCountChange: (count: number): void => {
-									waitingCounts.push(count);
+								onWaitingChange: (waiting: CentralWaitingApprovals | undefined): void => {
+									if (waiting !== undefined) waitingCounts.push(waiting.count);
 								},
 							}),
 				}),
 			),
 		);
 	});
-	await React.act(async () => {
-		await vi.dynamicImportSettled();
-	});
+	await settleCards();
 }
 
 export function card(requestId: string): HTMLElement | null {
@@ -426,4 +471,50 @@ export async function click(button: HTMLButtonElement | undefined): Promise<void
 	await React.act(async () => {
 		button?.click();
 	});
+	// A card the click shows for the first time loads its code first.
+	await settleCards();
+}
+
+/** The Status chip's text, for example `Waiting 3+`. It never has a clear button. */
+export function shownStatus(): string | undefined {
+	const chip = document.querySelector('[data-filter="Status"]');
+	expect(chip?.querySelectorAll('button')).toHaveLength(1);
+	return chip?.querySelector('button')?.getAttribute('aria-label')?.replace('Status: ', '');
+}
+
+export async function openFilter(
+	label: 'Status' | 'Workspace' | 'Machine',
+): Promise<HTMLElement[]> {
+	await click(
+		document.querySelector<HTMLButtonElement>(`[data-filter="${label}"] button`) ?? undefined,
+	);
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	return Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+}
+
+/** Every status with its count, in menu order: `Waiting (1)`, `Decided`, `All`. */
+export async function statusOptions(): Promise<(string | undefined)[]> {
+	const options = await openFilter('Status');
+	const labels = options.map((option) => option.textContent?.trim());
+	await chooseOption(options, labels.find((label) => label?.startsWith(currentStatus())) ?? '');
+	return labels;
+}
+
+function currentStatus(): string {
+	return shownStatus()?.split(' ')[0] ?? '';
+}
+
+async function chooseOption(options: readonly HTMLElement[], start: string): Promise<void> {
+	const option = options.find((item) => item.textContent?.trim().startsWith(start));
+	expect(option).toBeDefined();
+	await React.act(async () => option?.click());
+}
+
+export async function chooseFilter(
+	label: 'Status' | 'Workspace' | 'Machine',
+	option: string,
+): Promise<void> {
+	await chooseOption(await openFilter(label), option);
 }

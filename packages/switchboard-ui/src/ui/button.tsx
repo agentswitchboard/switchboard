@@ -28,6 +28,9 @@ const buttonVariants = cva(
 					'bg-transparent text-destructive hover:bg-destructive-tint hover:text-destructive active:bg-destructive/25',
 				/** Suggestion chip on the Request Bar: card-tinted surface with a subtle border. */
 				chip: 'bg-card/60 text-muted-foreground border-border-subtle hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
+				/** One choice in a row of filters, tinted while `aria-pressed`. */
+				'filter-pill':
+					'bg-elevated/60 text-muted-foreground border-border gap-1.5 hover:bg-accent hover:text-foreground active:bg-control-active aria-pressed:border-primary-border aria-pressed:bg-primary-tint aria-pressed:text-primary-text',
 				/** Tinted red stop (for example "Abort turn"), as heavy as `positive` and `warning`. */
 				destructive:
 					'bg-destructive-tint text-destructive border-destructive-border font-semibold hover:bg-destructive/20 active:bg-destructive/30',
@@ -58,6 +61,9 @@ const buttonVariants = cva(
 				'2xs': 'h-6 px-2 text-xs',
 				xs: 'h-7 px-2.5 text-xs',
 				sm: 'h-8 px-2.5 text-xs',
+				/** As tall as `sm` for a short label; a long one wraps inside its container, never cut. */
+				'sm-wrap':
+					'h-auto min-h-8 max-w-full min-w-0 shrink px-2.5 py-1 text-xs whitespace-normal wrap-anywhere',
 				/** Ceremony CTA height: 3rem = 42px at the 14px root font-size (>=40px). */
 				lg: 'h-12 px-4 text-sm',
 				/** Touch-target height used by ceremony actions on phone viewports (3.25rem = 45.5px at 14px root). */

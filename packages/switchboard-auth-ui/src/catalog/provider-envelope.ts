@@ -285,9 +285,14 @@ export const SwitchboardTaskProviderWireEnvelopeSchema =
 export type SwitchboardTaskProviderWireEnvelope = z.infer<
 	typeof SwitchboardTaskProviderWireEnvelopeSchema
 >;
-export const SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA = projectStrictProviderJsonSchema(
-	z.toJSONSchema(SwitchboardTaskProviderWireEnvelopeSchema, { target: 'draft-7' }),
-);
+// Only the composer proxy sends this, so a page's bundle must be free to leave it out: the pages carry
+// no JSON Schema generator (`tsdown.island.config.ts` in `sign-in-core`).
+export const SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA =
+	/* @__PURE__ */ projectStrictProviderJsonSchema(
+		/* @__PURE__ */ z.toJSONSchema(SwitchboardTaskProviderWireEnvelopeSchema, {
+			target: 'draft-7',
+		}),
+	);
 
 type WireSection = SwitchboardTaskProviderWireEnvelope['sections'][number];
 type WireViewAction = SwitchboardTaskProviderWireEnvelope['viewActions'][number];

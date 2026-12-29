@@ -9,12 +9,14 @@ import { Card } from '@agent-collaboration/switchboard-ui';
 import { useMemo, useSyncExternalStore, useRef, useState, type ReactElement } from 'react';
 
 import type { DeviceApprovalPageState } from '#sign-in-core/contracts/device-approval-state';
+import { deviceContinuationSignInLocation } from '#sign-in-core/contracts/device-continuation';
 import { formatDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import {
 	deviceDeniedCopy,
 	deviceRefusalCopy,
 	type DeviceOutcomeCopy,
 } from '#sign-in-core/pages/device-approval-copy';
+import { DeferredStepUpConfirmation as StepUpConfirmation } from '#sign-in-core/pages/islands/deferred-step-up';
 import {
 	listActiveOrganizationWorkspaces,
 	type ActiveWorkspaceListing,
@@ -27,9 +29,9 @@ import {
 	createOrganizationAdminLink,
 	type PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
-import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
 
 import { createIslandStore } from './island-subscriptions';
+import { ManualDeviceEntry } from './manual-device-entry';
 
 type Decision = 'approve' | 'deny';
 type ReviewPhase =
@@ -52,6 +54,7 @@ export type DeviceApprovalMode =
 			readonly kind: 'interactive';
 			/** The person's own link to central, which lists the workspaces to pick from. */
 			readonly personLink: PersonLinkCallPorts;
+			readonly onNavigateMachineCode?: (userCode: string) => void;
 			readonly onSessionEnded: (path: string) => void;
 			/** Sign-in's passkey confirmation, offered when the decision needs a recent factor. */
 			readonly confirmPasskey?: () => Promise<boolean>;
@@ -84,10 +87,18 @@ export function DeviceApproval(props: {
 	const { state } = props;
 	switch (state.kind) {
 		case 'enter':
+			if (props.mode.kind === 'interactive')
+				return (
+					<ManualDeviceEntry
+						state={state}
+						organizationName={props.organizationName ?? 'Switchboard'}
+						mode={props.mode}
+					/>
+				);
 			return (
 				<ApprovalsHomeView
 					organizationName={props.organizationName ?? 'Switchboard'}
-					canApproveMachines
+					canApproveMachines={state.canApproveMachines ?? true}
 					pendingLogins={state.pending}
 					viewMarker="device-approval"
 				/>
@@ -261,7 +272,7 @@ function ReviewDeviceApproval(props: {
 						message="Your session ended."
 						tone="destructive"
 						actionLabel="Sign in"
-						actionHref="/sign-in"
+						actionHref={deviceContinuationSignInLocation(state.userCode)}
 					/>
 				);
 			default:

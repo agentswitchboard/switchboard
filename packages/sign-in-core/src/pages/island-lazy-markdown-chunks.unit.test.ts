@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
 	signInTopologyStylesheetPath,
@@ -311,5 +312,16 @@ it('keeps the refusal view eager and the compose sender on demand', () => {
 	for (const marker of ['You can’t nudge agents in this workspace.']) {
 		expect(assetsContaining(reachable, marker).length).toBeGreaterThan(0);
 		expect(assetsContaining(initial, marker)).toEqual([]);
+	}
+});
+
+it('leaves Zod’s JSON Schema generator out of every embedded script', () => {
+	// The server still has it: only the island bundle replaces it (`tsdown.island.config.ts`).
+	const schemaDialect = 'https://json-schema.org/draft/2020-12/schema';
+	expect(JSON.stringify(z.toJSONSchema(z.string()))).toContain(schemaDialect);
+	for (const [path, source] of signInPageJsAssets) {
+		expect(source.includes(schemaDialect), path).toBe(false);
+		// A module that still made a schema when it loads would fail there: this is what it asks for.
+		expect(source.includes('draft-7'), path).toBe(false);
 	}
 });

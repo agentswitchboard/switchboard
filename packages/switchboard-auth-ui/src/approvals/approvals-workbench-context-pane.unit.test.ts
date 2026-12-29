@@ -10,6 +10,7 @@ import {
 	buildApprovalWorkbenchItems,
 	type ApprovalWorkbenchItem,
 } from './approvals-workbench-model';
+import { sharedPortalRecord } from './portal-approval-test-fixtures';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 
 afterEach(cleanup);
@@ -209,3 +210,31 @@ it.each([
 		expect(screen.queryByRole('button', { name: /^Show /u })).toBeNull();
 	},
 );
+
+it('orders decided Portal calls among the other decisions by their time', () => {
+	const items = buildApprovalWorkbenchItems({
+		portalApprovals: [
+			{ ...sharedPortalRecord, workspaceId: 'workspace-research' },
+			{
+				...sharedPortalRecord,
+				requestId: 'portal-ended',
+				workspaceId: 'workspace-research',
+				status: 'declined',
+				decidedAt: '2026-12-23T09:05:00Z',
+			},
+		],
+		sessionActions: [
+			sessionDecision('earlier', 'approved', '2026-12-23T09:01:00Z'),
+			sessionDecision('later', 'approved', '2026-12-23T09:09:00Z'),
+		],
+	});
+	const [item] = items;
+	if (item === undefined) throw new Error('Missing Portal item');
+	render(createElement(ApprovalsWorkbenchContextPane, { item, items, onSelectWorkspace: vi.fn() }));
+	expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+		'Admit local chat session to workspace? · Approved',
+		'linear_prod / create_issue · Declined',
+		'Admit local chat session to workspace? · Approved',
+	]);
+	expect(screen.getByText('Agent …94c1')).toBeDefined();
+});

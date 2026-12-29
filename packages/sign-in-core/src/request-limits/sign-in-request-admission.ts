@@ -2,12 +2,14 @@ import { z } from 'zod';
 
 import { trustedSignInClientAddressHeader } from '#sign-in-core/contracts/sign-in-client-address';
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
+import { mcpSessionMintRefusalResponse } from '#sign-in-core/mcp-portal-mint/mcp-session-mint-refusal';
 import {
 	classifySignInRequest,
 	requestLimitAddressKey,
 	signInRequestPolicies,
 	type SignInRequestClass,
 	type SignInRouteOffering,
+	type RequestLimitAddress,
 	type RequestLimitResult,
 } from '#sign-in-core/request-limits/request-limit-policy';
 import {
@@ -23,6 +25,26 @@ type RequestAdmission =
 	  }
 	| { readonly kind: 'refused'; readonly response: Response };
 
+/** Counts one request against a class. A counter that fails answers unavailable, never allowed. */
+export async function chargeRequestLimit(props: {
+	readonly platform: Pick<SignInPlatform, 'requestLimiter' | 'log'>;
+	readonly requestClass: SignInRequestClass;
+	readonly address: RequestLimitAddress;
+}): Promise<RequestLimitResult> {
+	const { platform, requestClass, address } = props;
+	let decision: RequestLimitResult;
+	try {
+		decision = await platform.requestLimiter.allow({ requestClass, address });
+	} catch {
+		decision = { kind: 'unavailable' };
+	}
+	if (decision.kind === 'limited')
+		platform.log({ kind: 'request-limited', requestClass, layer: 'outer' });
+	if (decision.kind === 'unavailable')
+		platform.log({ kind: 'request-limit-unavailable', requestClass });
+	return decision;
+}
+
 /** Runs before public route selection or any provider/store effect. The
  * normalized trusted header is also the native provider's only IP source. */
 export async function admitSignInRequest(props: {
@@ -34,12 +56,7 @@ export async function admitSignInRequest(props: {
 	const address = requestLimitAddressKey(
 		props.request.headers.get(trustedSignInClientAddressHeader),
 	);
-	let decision: RequestLimitResult;
-	try {
-		decision = await props.platform.requestLimiter.allow({ requestClass, address });
-	} catch {
-		decision = { kind: 'unavailable' };
-	}
+	const decision = await chargeRequestLimit({ platform: props.platform, requestClass, address });
 	switch (decision.kind) {
 		case 'allowed': {
 			const headers = new Headers(props.request.headers);
@@ -48,7 +65,6 @@ export async function admitSignInRequest(props: {
 			return { kind: 'allowed', requestClass, request: new Request(props.request, { headers }) };
 		}
 		case 'limited':
-			props.platform.log({ kind: 'request-limited', requestClass, layer: 'outer' });
 			return {
 				kind: 'refused',
 				response: Response.json(
@@ -63,8 +79,13 @@ export async function admitSignInRequest(props: {
 				),
 			};
 		case 'unavailable':
-			props.platform.log({ kind: 'request-limit-unavailable', requestClass });
-			return { kind: 'refused', response: signInUnavailableResponse() };
+			return {
+				kind: 'refused',
+				response:
+					requestClass === 'mcp-session-token-ingress'
+						? mcpSessionMintRefusalResponse({ kind: 'refuse', reason: 'sign-in-unavailable' })
+						: signInUnavailableResponse(),
+			};
 		default:
 			return decision satisfies never;
 	}

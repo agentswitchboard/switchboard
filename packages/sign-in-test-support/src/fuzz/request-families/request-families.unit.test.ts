@@ -16,7 +16,14 @@ const context: RequestFamilyContext = {
 
 it('generates the registered method and legal fetch transport for each family', () => {
 	const identities = requestFamilies.map(({ route }) => `${route.method} ${route.path}`);
-	expect(identities).toHaveLength(65);
+	expect(identities).toHaveLength(68);
+	expect(
+		identities.filter((key) => key.startsWith('POST /api/auth/cli-device/')).toSorted(),
+	).toEqual([
+		'POST /api/auth/cli-device/approve',
+		'POST /api/auth/cli-device/deny',
+		'POST /api/auth/cli-device/lookup',
+	]);
 	expect(new Set(identities).size).toBe(identities.length);
 	for (const family of requestFamilies) {
 		const encodings = new Set<string>();

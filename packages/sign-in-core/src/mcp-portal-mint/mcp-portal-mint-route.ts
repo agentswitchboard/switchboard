@@ -17,7 +17,7 @@ import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-con
 import {
 	mcpConnectGrantRequestSchema,
 	mcpPortalTokenRequestSchema,
-	type McpMintRoute,
+	type PersonMcpMintRoute,
 } from '#sign-in-core/contracts/mcp-portal-mint';
 import { decidePersonFleetIssuance } from '#sign-in-core/organizations/person-fleet-issuance';
 import type { PersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
@@ -37,7 +37,7 @@ export type McpMintDecision =
 export async function decideMcpPortalMint(props: {
 	readonly method: string;
 	readonly headers: Headers;
-	readonly route: McpMintRoute;
+	readonly route: PersonMcpMintRoute;
 	readonly readBody: () => Promise<PersonLinkMintBody>;
 	readonly configuration: Pick<SignInConfiguration, 'issuer' | 'accessTokenSeconds'>;
 	readonly ports: PersonLinkMintPorts;

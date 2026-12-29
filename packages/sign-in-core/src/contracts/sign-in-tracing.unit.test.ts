@@ -30,6 +30,18 @@ it.each([
 		'/api/fleet/organizations/:id/ws/tui-gateway-token',
 	],
 	[
+		`/api/fleet/organizations/${organizationId}/workspaces/${organizationId}/mcp-session-token?token=fixture`,
+		'/api/fleet/organizations/:id/workspaces/:workspaceId/mcp-session-token',
+	],
+	[
+		'/api/fleet/organizations/fixture%40example.invalid/workspaces/fixture/mcp-token',
+		'/api/fleet/organizations/:id/workspaces/:workspaceId/mcp-token',
+	],
+	[
+		`/api/fleet/organizations/${organizationId}/mcp-connect-grant`,
+		'/api/fleet/organizations/:id/mcp-connect-grant',
+	],
+	[
 		`/api/auth/organization/${organizationId}/people/fixture@example.invalid`,
 		'/api/auth/organization/:id/*',
 	],

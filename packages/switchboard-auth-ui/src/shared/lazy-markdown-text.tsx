@@ -1,5 +1,5 @@
 import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
-import type { MarkdownView, MarkdownViewProps } from '@agent-collaboration/switchboard-ui/markdown';
+import type { MarkdownView } from '@agent-collaboration/switchboard-ui/markdown';
 import { cn } from 'cn';
 import { Suspense, useState, type ReactElement } from 'react';
 
@@ -22,21 +22,16 @@ const textTones = {
 
 export function LazyMarkdownText({
 	markdown,
-	profile = 'full',
 	tone = 'default',
 	size = 'sm',
 }: {
 	readonly markdown: string;
-	readonly profile?: MarkdownViewProps['profile'];
 	readonly tone?: keyof typeof textTones;
 	readonly size?: 'sm' | 'xs';
 }): ReactElement {
 	const typography = cn(size === 'xs' ? 'text-xs' : 'text-sm', textTones[tone]);
 	const [View] = useState(() => loadedView);
-	if (View)
-		return (
-			<View markdown={markdown} profile={profile} className={cn('wrap-anywhere', typography)} />
-		);
+	if (View) return <View markdown={markdown} className={cn('wrap-anywhere', typography)} />;
 	return (
 		<ChunkErrorBoundary onRetry={LazyMarkdownView.retry}>
 			<Suspense
@@ -44,11 +39,7 @@ export function LazyMarkdownText({
 					<p className={cn('min-w-0 whitespace-pre-wrap wrap-anywhere', typography)}>{markdown}</p>
 				}
 			>
-				<LazyMarkdownView
-					markdown={markdown}
-					profile={profile}
-					className={cn('wrap-anywhere', typography)}
-				/>
+				<LazyMarkdownView markdown={markdown} className={cn('wrap-anywhere', typography)} />
 			</Suspense>
 		</ChunkErrorBoundary>
 	);

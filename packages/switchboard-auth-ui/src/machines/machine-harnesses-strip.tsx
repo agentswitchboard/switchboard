@@ -78,6 +78,11 @@ function ProfileControls({
 	const supported = supportsWeeklyQuotaFloor(harness);
 	const disabled = busy || !onChange;
 	const floor = weeklyQuotaFloorBps ?? 0;
+	const floorOptions: number[] = [...WEEKLY_QUOTA_FLOOR_OPTIONS];
+	if (Number.isInteger(floor) && floor > 0 && floor <= 10000 && !floorOptions.includes(floor)) {
+		floorOptions.push(floor);
+		floorOptions.sort((left, right) => left - right);
+	}
 	return (
 		<div className="flex flex-wrap items-center gap-3">
 			<ToggleChip
@@ -100,21 +105,13 @@ function ProfileControls({
 						disabled={disabled || !supported}
 						value={floor}
 						onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
+							if (event.currentTarget.value === '') return;
 							const value = Number(event.currentTarget.value);
-							if (
-								supported &&
-								!disabled &&
-								WEEKLY_QUOTA_FLOOR_OPTIONS.some((option: number): boolean => option === value)
-							)
+							if (supported && !disabled && floorOptions.includes(value))
 								onChange({ ...target, weeklyQuotaFloorBps: value });
 						}}
 					>
-						{!WEEKLY_QUOTA_FLOOR_OPTIONS.some((option: number): boolean => option === floor) ? (
-							<option disabled value={floor}>
-								{formatWeeklyQuotaFloor(floor)}
-							</option>
-						) : null}
-						{WEEKLY_QUOTA_FLOOR_OPTIONS.map((option: number): ReactElement => (
+						{floorOptions.map((option: number): ReactElement => (
 							<option key={option} value={option}>
 								{formatWeeklyQuotaFloor(option)}
 							</option>

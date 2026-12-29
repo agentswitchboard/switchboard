@@ -7,9 +7,9 @@ export {
 } from '#sign-in-core/pages/islands/agent-surface/agent-ask-transport';
 export {
 	matchAgentLocalHits,
-	type AgentLocalMatch,
 	type AgentLocalMatchContext,
 } from '#sign-in-core/pages/islands/agent-surface/agent-local-matches';
+export type { AgentLocalMatch } from './agent-local-search';
 export {
 	AgentSurfaceHost,
 	type AgentSurfaceHostProps,

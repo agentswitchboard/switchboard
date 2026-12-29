@@ -440,7 +440,8 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 			requireElement(topBar.querySelector('[data-sb-page-title]'), 'the phone page title')
 				.textContent,
 		).toBe('Approvals');
-		for (const name of ['Open menu', 'Ask Switchboard']) {
+		{
+			const name = 'Open menu';
 			const control = page.getByRole('button', { name }).element();
 			const rect = control.getBoundingClientRect();
 			expect(rect.width).toBe(32);
@@ -457,9 +458,14 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 			}
 		}
 		expect(topBar.querySelector('[data-sb-topbar-chip="approvals"]')).toBeNull();
-		expect(
-			requireElement(topBar.querySelector('[data-sb-agent-trigger]'), 'phone trigger').textContent,
-		).toBe('');
+		// `⌘K` floats at the bottom right, clear of the tabs and in thumb reach.
+		expect(topBar.querySelector('[data-sb-agent-trigger]')).toBeNull();
+		const fab = page.getByRole('button', { name: 'Ask Switchboard' }).element();
+		const fabBox = fab.getBoundingClientRect();
+		expect([fabBox.width, fabBox.height]).toEqual([46, 46]);
+		expect(window.innerWidth - fabBox.right).toBe(14);
+		expect(fabBox.bottom).toBeLessThan(requireTabBar().getBoundingClientRect().top);
+		expect(getComputedStyle(fab).zIndex).toBe('30');
 		expect(page.getByRole('button', { name: /Ask Switchboard…/u }).elements()).toEqual([]);
 		await expect
 			.element(
@@ -527,13 +533,7 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 			'the phone top bar',
 		);
 
-		const chip = requireElement(
-			topBar.querySelector('[data-sb-topbar-chip="approvals"]'),
-			'the phone approvals chip',
-		);
-		await expect.element(page.elementLocator(chip)).toBeVisible();
-		expect(chip.textContent).toBe('3 approvals');
-		expect(chip.classList.contains('sb-phone-hitbox')).toBe(true);
+		expect(topBar.querySelector('[data-sb-topbar-chip]')).toBeNull();
 		await userEvent.click(page.getByRole('button', { name: 'Open menu' }));
 
 		const drawer = page.getByRole('dialog', { name: 'Sidebar' });

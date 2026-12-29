@@ -339,7 +339,8 @@ for (const host of selectedHosts) {
 				await page.locator(security).waitFor();
 				await navigate(page, '/people');
 				await page.getByRole('table', { name: 'Members' }).waitFor();
-				expect(mints()).toBe(0);
+				// The shell's badge opened the one link on Security (R18); nothing opens another.
+				await expect.poll(mints).toBe(1);
 				await navigate(page, '/approvals');
 				await settledApprovals(page);
 				await navigate(page, '/organization-admin');
@@ -372,6 +373,7 @@ for (const host of selectedHosts) {
 					expect.arrayContaining([
 						'listPersonApprovals',
 						'personSessionApproval',
+						'mcpPerson',
 						'listOrganizationWorkspaces',
 						'listOrganizationMachines',
 						'listWorkspaceThreads',

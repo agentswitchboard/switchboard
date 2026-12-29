@@ -352,6 +352,38 @@ export const deviceCode = sqliteTable(
 	],
 );
 
+export const personCliDeviceCode = sqliteTable(
+	'personCliDeviceCode',
+	{
+		id: text('id').primaryKey().notNull(),
+		deviceCode: text('deviceCode').notNull(),
+		userCode: text('userCode').notNull(),
+		clientId: text('clientId').notNull(),
+		organizationId: text('organizationId').notNull(),
+		resource: text('resource').notNull(),
+		scope: text('scope').notNull(),
+		status: text('status', { enum: ['pending', 'approved', 'denied', 'redeemed'] }).notNull(),
+		userId: text('userId'),
+		approverSessionId: text('approverSessionId'),
+		requestIp: text('requestIp'),
+		requestUserAgent: text('requestUserAgent'),
+		expiresAt: integer('expiresAt', { mode: 'timestamp_ms' }).notNull(),
+		lastPolledAt: integer('lastPolledAt', { mode: 'timestamp_ms' }),
+		pollingInterval: integer('pollingInterval').notNull(),
+		createdAt: integer('createdAt', { mode: 'timestamp_ms' }).notNull(),
+		updatedAt: integer('updatedAt', { mode: 'timestamp_ms' }).notNull(),
+	},
+	(table) => [
+		uniqueIndex('personCliDeviceCode_deviceCode_uidx').on(table.deviceCode),
+		uniqueIndex('personCliDeviceCode_userCode_uidx').on(table.userCode),
+		index('personCliDeviceCode_org_status_expires_idx').on(
+			table.organizationId,
+			table.status,
+			table.expiresAt,
+		),
+	],
+);
+
 export const organization = sqliteTable(
 	'organization',
 	{
@@ -642,6 +674,7 @@ export const signInSchema = {
 	oauthClientAssertion,
 	passkey,
 	deviceCode,
+	personCliDeviceCode,
 	signInAudit,
 	organizationAuthorizationRevisions,
 	personOrganizationAuthorizationRevisions,

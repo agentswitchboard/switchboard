@@ -202,9 +202,12 @@ async function prepareFleetOwner(props: {
 	};
 }
 
-export async function setupFleetCli(): Promise<FleetFixture> {
+export async function setupFleetCli(
+	machineLogin?: NonNullable<Parameters<typeof startLocalAuthHarness>[0]>['machineLogin'],
+): Promise<FleetFixture> {
 	let now = initialTime;
 	const harness = await startLocalAuthHarness({
+		...(machineLogin ? { machineLogin } : {}),
 		turnstileSecret: 'published-test',
 		authenticatorClock: { now: () => epochMillisecondsSchema.parse(now) },
 	});

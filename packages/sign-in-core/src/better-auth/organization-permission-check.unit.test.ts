@@ -142,6 +142,7 @@ describe('fresh organization permission checks in a native endpoint context', ()
 		['machine:setTokenLifetime', { machine: ['setTokenLifetime'] }],
 		['organization:view', { organization: ['view'] }],
 		['organization:readAudit', { organization: ['readAudit'] }],
+		['organization:repairWork', { organization: ['repairWork'] }],
 		['approval:decide', { approval: ['decide'] }],
 	] as const)('grants the owner and refuses a member for %s', async (permission, permissions) => {
 		// Arrange

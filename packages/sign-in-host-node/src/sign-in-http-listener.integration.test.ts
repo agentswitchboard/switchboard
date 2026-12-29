@@ -200,6 +200,10 @@ const additionalMints = [
 		path: `${organizationPath}/workspaces/22222222-2222-7222-8222-222222222222/mcp-token`,
 	},
 	{ name: 'MCP connect grant', path: `${organizationPath}/mcp-connect-grant` },
+	{
+		name: 'MCP session token',
+		path: `${organizationPath}/workspaces/22222222-2222-7222-8222-222222222222/mcp-session-token`,
+	},
 ] as const;
 
 describe('Node sign-in HTTP transport bounds every body before the handler', () => {
@@ -333,6 +337,37 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 			expect(listener.handled).toEqual([{ method: 'POST', path: mintPath, bytes: 2 }]);
 		} finally {
 			await listener.close();
+		}
+	});
+
+	it('hands every Authorization line of a machine session mint on, comma-joined as a Worker sees them', async () => {
+		// Arrange
+		const authorizations: (string | null)[] = [];
+		const opened = await startNodeSignInListener({
+			hostname: '127.0.0.1',
+			port: 0,
+			issuer: 'https://sign-in.invalid',
+			clientAddress: { kind: 'socket-peer' },
+			logging,
+			handle: async (request) => {
+				authorizations.push(request.headers.get('authorization'));
+				return Response.json({ handled: true });
+			},
+		});
+		if (opened.kind !== 'started') throw new Error('Listener setup failed');
+		const send = (lines: string): Promise<string> =>
+			rawExchange(opened.listener.address, [
+				`POST ${organizationPath}/workspaces/22222222-2222-7222-8222-222222222222/mcp-session-token HTTP/1.1\r\nHost: sign-in.invalid\r\n${lines}Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
+			]);
+		try {
+			// Act: Node keeps only the first line in `headers`; the second must still count.
+			await send('Authorization: Bearer first\r\nAuthorization: Bearer second\r\n');
+			await send('Authorization: Bearer only\r\n');
+
+			// Assert
+			expect(authorizations).toEqual(['Bearer first, Bearer second', 'Bearer only']);
+		} finally {
+			await opened.listener.close();
 		}
 	});
 

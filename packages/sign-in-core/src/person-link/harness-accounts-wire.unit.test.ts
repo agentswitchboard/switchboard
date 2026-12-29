@@ -266,6 +266,9 @@ it('distinguishes clearing a floor from leaving it unchanged', (): void => {
 	for (const change of [
 		{ creditPolicy: 'allow' },
 		{ weeklyQuotaFloorBps: null },
+		{ weeklyQuotaFloorBps: 0 },
+		{ weeklyQuotaFloorBps: 5000 },
+		{ weeklyQuotaFloorBps: 10000 },
 		{ creditPolicy: null, weeklyQuotaFloorBps: 500 },
 		{ creditPolicy: 'disallow', weeklyQuotaFloorBps: null },
 	]) {
@@ -277,7 +280,7 @@ it('distinguishes clearing a floor from leaving it unchanged', (): void => {
 	for (const change of [
 		{},
 		{ creditPolicy: null },
-		{ weeklyQuotaFloorBps: 1501 },
+		{ weeklyQuotaFloorBps: 10001 },
 		{ weeklyQuotaFloorBps: 1, harness: 'cursor' },
 	])
 		expect(calls.setMachineProfilePolicy.body.safeParse({ ...policy, ...change }).success).toBe(
@@ -333,10 +336,10 @@ it('accepts executable helpers and example URLs but rejects unsafe paths and mal
 		expect(acceptsFiles([doc, ...paths.map((path) => ({ path, content: '' }))])).toBe(false);
 	}
 });
-it('counts UTF-8 content and all canonical length prefixes at exactly 512 KiB', () => {
+it('decodes valid extension files beyond the former 512 KiB cap', () => {
 	const content = 'é'.repeat((512 * 1024 - 4 - 8 - 6 - 8 - 8) / 2);
 	expect(acceptsFiles([{ path: 'SKILL.md', content }])).toBe(true);
-	expect(acceptsFiles([{ path: 'SKILL.md', content: content + 'x' }])).toBe(false);
+	expect(acceptsFiles([{ path: 'SKILL.md', content: content + 'x' }])).toBe(true);
 });
 const profile = {
 	profileId: id,
@@ -378,7 +381,7 @@ it('accepts multiple owners but requires each profile to match the snapshot harn
 		{ ownerPersonId: 'invalid' },
 		{ harness: 'codex' },
 		{ authMethod: 'other' },
-		{ weeklyQuotaFloorBps: 1501 },
+		{ weeklyQuotaFloorBps: 10001 },
 		{ unknown: true },
 	]) {
 		expect(acceptsProfiles([profile, { ...second, ...change }])).toBe(false);

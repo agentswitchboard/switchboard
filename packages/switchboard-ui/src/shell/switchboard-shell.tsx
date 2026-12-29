@@ -28,6 +28,7 @@ import {
 	SheetTitle,
 } from '../ui/sheet';
 import { IconTooltip } from '../ui/tooltip';
+import { PhoneAgentFab, type ShellComposeState } from './phone-agent-fab';
 import { PhoneBottomTabBar } from './phone-bottom-tab-bar';
 import {
 	isUnmodifiedPrimaryClick,
@@ -78,7 +79,10 @@ export interface SwitchboardShellProps {
 	readonly activeRoute?: SwitchboardDestination | undefined;
 	/** Defaults to a route with a handler, a document with a security URL, or hidden. */
 	readonly securityMenuItem?: SwitchboardSecurityMenuItem | undefined;
+	/** Approvals waiting on the person. Omit while nothing is known: no count shows, never 0. */
 	readonly pendingApprovalCount?: number;
+	/** More approvals may wait than were counted, so the count shows as `N+`. */
+	readonly pendingApprovalCountIncomplete?: boolean;
 	readonly account: SwitchboardShellAccount;
 	/**
 	 * Explicit viewport mode for demo simulation (`true` forces phone chrome, `false` forces desktop).
@@ -114,7 +118,7 @@ export interface SwitchboardShellProps {
 	readonly onPreloadRoute?: ((route: SwitchboardDestination) => void) | undefined;
 	/** Opens a custom drawer that must render `extraNavItems` beyond the first five phone tabs. */
 	readonly onOpenMobileNav?: () => void;
-	/** Opens (or folds) the agent surface from the top bar (`⌘` on phone, `⌘K` on desktop). */
+	/** Opens (or folds) the agent surface from the top bar (`⌘K` on desktop, the floating button on phone). */
 	readonly onOpenCommandBar?: () => void;
 	readonly onPrepareCommandBar?: (() => void) | undefined;
 	readonly onSignOut: () => void;
@@ -124,7 +128,9 @@ export interface SwitchboardShellProps {
 	readonly topbarTitleSlot?: ReactNode;
 	/** Page actions at the right end of the desktop top bar. */
 	readonly topbarRightSlot?: ReactNode;
-	/** Phone page action immediately before the command trigger. */
+	/** The page's compact view switch in the phone top bar, before the page action. */
+	readonly phoneTopbarViewSlot?: ReactNode;
+	/** Phone page action at the right end of the top bar. */
 	readonly phoneTopbarRightSlot?: ReactNode;
 	/**
 	 * The title of the agent's waiting draft. While the agent is folded, the desktop top bar shows a
@@ -145,6 +151,10 @@ export interface SwitchboardShellProps {
 	readonly agentFloatingSlot?: ReactNode;
 	/** Lights the `⌘K` trigger while the agent surface is open ("Agent open · Esc to fold"). */
 	readonly agentOpen?: boolean;
+	/** A thread, machine or other item is selected, so the phone `⌘K` button shows its dot. */
+	readonly agentHasSelection?: boolean;
+	/** The floating message composer, which the phone `⌘K` button makes room for. */
+	readonly composeState?: ShellComposeState;
 	/** The desktop `⌘K` trigger, where focus returns when the agent surface folds. */
 	readonly commandTriggerRef?: RefObject<HTMLButtonElement | null>;
 	readonly children?: ReactNode;
@@ -159,9 +169,18 @@ function isPresentSlot(node: ReactNode): boolean {
 
 const TOPBAR_CHIP_CLASS = 'topbar-chip';
 
+/** `3`, or `3+` when more may wait. Nothing counted shows nothing, never `0` or `0+`. */
+function pendingApprovalsLabel(
+	props: Pick<SwitchboardShellProps, 'pendingApprovalCount' | 'pendingApprovalCountIncomplete'>,
+): string | null {
+	const count = props.pendingApprovalCount ?? 0;
+	if (count <= 0) return null;
+	return `${String(count)}${props.pendingApprovalCountIncomplete === true ? '+' : ''}`;
+}
+
 /** Amber `N approvals` chip opens Approvals from other pages while approvals wait (Rule 2). */
 function PendingApprovalsChip(props: {
-	readonly pendingCount: number;
+	readonly pendingLabel: string;
 	readonly href?: string;
 	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
 	readonly onPreloadRoute?: SwitchboardShellProps['onPreloadRoute'];
@@ -175,8 +194,10 @@ function PendingApprovalsChip(props: {
 		<>
 			<CircleCheckIcon className="size-topbar-chip-icon shrink-0" aria-hidden="true" />
 			<span className="max-w-chip-label truncate">
-				{props.pendingCount}{' '}
-				<span data-sb-compact-label="">{props.pendingCount === 1 ? 'approval' : 'approvals'}</span>
+				{props.pendingLabel}{' '}
+				<span data-sb-compact-label="">
+					{props.pendingLabel === '1' ? 'approval' : 'approvals'}
+				</span>
 			</span>
 		</>
 	);
@@ -282,15 +303,15 @@ function AgentCommandTrigger(props: {
 function DesktopTopBar(props: {
 	readonly shell: SwitchboardShellProps;
 	readonly activeLabel: string;
-	readonly pendingCount: number;
+	readonly pendingLabel: string | null;
 	readonly agentOpen: boolean;
 	readonly responsive: boolean;
 }): ReactElement {
-	const { shell, agentOpen, pendingCount } = props;
+	const { shell, agentOpen, pendingLabel } = props;
 	const draftLabel = shell.agentDraftLabel ?? '';
 	const reopenDraft = shell.onReopenAgentDraft ?? shell.onOpenCommandBar;
 	const showsDraftChip = draftLabel.length > 0 && !agentOpen && reopenDraft !== undefined;
-	const showsApprovalsChip = pendingCount > 0 && shell.activeRoute !== 'approvals';
+	const approvalsChipLabel = shell.activeRoute === 'approvals' ? null : pendingLabel;
 	const approvalsHref = shell.routeHrefs?.approvals;
 	return (
 		<header
@@ -314,11 +335,11 @@ function DesktopTopBar(props: {
 						</div>
 					) : null}
 				</div>
-				{showsApprovalsChip || showsDraftChip ? (
+				{approvalsChipLabel !== null || showsDraftChip ? (
 					<div data-sb-topbar-signals="" className="ml-auto flex min-w-0 items-center gap-2 pr-3">
-						{showsApprovalsChip ? (
+						{approvalsChipLabel !== null ? (
 							<PendingApprovalsChip
-								pendingCount={pendingCount}
+								pendingLabel={approvalsChipLabel}
 								{...(approvalsHref === undefined ? {} : { href: approvalsHref })}
 								onSelectRoute={shell.onSelectRoute}
 								onPreloadRoute={shell.onPreloadRoute}
@@ -353,40 +374,23 @@ function DesktopTopBar(props: {
 }
 
 /**
- * Phone top bar: the menu toggle and page title on the left; the approvals chip and the icon-only
- * `⌘` trigger on the right. The trigger stays icon-only when open, lit with the tinted fill and
- * selected outline rather than solid blue.
+ * Phone top bar: the menu toggle and page title on the left; the page's view switch and its action
+ * on the right. Waiting approvals show on the bottom tab bar, and `⌘K` floats above it.
  */
 function PhoneTopBar(props: {
 	readonly activeLabel: string;
 	readonly overflowCount: number;
+	readonly phoneTopbarViewSlot?: ReactNode;
 	readonly phoneTopbarRightSlot?: ReactNode;
 	readonly responsive: boolean;
-	readonly pendingCount: number;
-	readonly approvalsHref?: string;
-	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
-	readonly onPreloadRoute?: SwitchboardShellProps['onPreloadRoute'];
 	readonly onOpenMenu: () => void;
-	readonly onOpenCommandBar?: () => void;
-	readonly onPrepareCommandBar?: (() => void) | undefined;
-	readonly agentOpen?: boolean;
 }): ReactElement {
-	const { activeLabel, agentOpen = false, onOpenCommandBar, onOpenMenu, responsive } = props;
-	const handleCommandClick = (): void => {
-		if (onOpenCommandBar === undefined) return;
-		if (agentOpen) {
-			onOpenCommandBar();
-			return;
-		}
-		// Keep the mounted frame's focus change inside the tap that opens the keyboard.
-		flushSync(onOpenCommandBar);
-	};
 	return (
 		<header
 			data-sb-top-bar="phone"
 			className={cn(
 				'sticky top-0 z-30 phone-top-bar-safe-area bg-rail',
-				responsive ? 'sm:hidden' : '',
+				props.responsive ? 'sm:hidden' : '',
 			)}
 		>
 			<div className="flex h-topbar items-center justify-between gap-2 border-b border-border-subtle px-3">
@@ -401,48 +405,22 @@ function PhoneTopBar(props: {
 							data-sb-phone-overflow-count={
 								props.overflowCount > 0 ? String(props.overflowCount) : undefined
 							}
-							onClick={onOpenMenu}
+							onClick={props.onOpenMenu}
 						>
 							<MenuIcon className="size-4" aria-hidden="true" />
 						</button>
 					</IconTooltip>
 					<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
-						{activeLabel}
+						{props.activeLabel}
 					</span>
 				</div>
 				<div className="flex shrink-0 items-center gap-phone-hitbox-gap">
-					{props.pendingCount > 0 ? (
-						<PendingApprovalsChip
-							pendingCount={props.pendingCount}
-							{...(props.approvalsHref === undefined ? {} : { href: props.approvalsHref })}
-							onSelectRoute={props.onSelectRoute}
-							onPreloadRoute={props.onPreloadRoute}
-						/>
+					{isPresentSlot(props.phoneTopbarViewSlot) ? (
+						<div data-sb-phone-topbar-view="" className="flex shrink-0 items-center">
+							{props.phoneTopbarViewSlot}
+						</div>
 					) : null}
 					{props.phoneTopbarRightSlot}
-					{onOpenCommandBar !== undefined ? (
-						<IconTooltip label={agentOpen ? 'Fold agent' : 'Ask Switchboard'} side="bottom">
-							<button
-								type="button"
-								data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
-								aria-expanded={agentOpen}
-								aria-label={agentOpen ? 'Fold agent' : 'Ask Switchboard'}
-								className={cn(
-									buttonVariants({
-										variant: 'topbar-control',
-										size: 'phone-control',
-										phoneHitbox: true,
-									}),
-									agentOpen && 'border-wb-border-selected bg-primary-tint text-primary-text',
-								)}
-								onPointerDown={props.onPrepareCommandBar}
-								onTouchStart={props.onPrepareCommandBar}
-								onClick={handleCommandClick}
-							>
-								<CommandIcon className="size-4" aria-hidden="true" />
-							</button>
-						</IconTooltip>
-					) : null}
 				</div>
 			</div>
 		</header>
@@ -513,7 +491,7 @@ function renderDrawerSecurityItem(
 function PhoneNavDrawer(props: {
 	readonly shell: SwitchboardShellProps;
 	readonly items: readonly ResolvedShellNavItem[];
-	readonly pendingCount: number;
+	readonly pendingLabel: string | null;
 	readonly open: boolean;
 	readonly onOpenChange: (open: boolean) => void;
 }): ReactElement {
@@ -542,7 +520,7 @@ function PhoneNavDrawer(props: {
 					<OrganizationHeader shell={shell} onAfterSelect={closeDrawer} />
 					<ShellNavList
 						items={props.items}
-						pendingCount={props.pendingCount}
+						pendingLabel={props.pendingLabel}
 						onSelectRoute={shell.onSelectRoute}
 						onPreloadRoute={shell.onPreloadRoute}
 						onAfterSelect={closeDrawer}
@@ -626,12 +604,13 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 			? 'desktop'
 			: 'responsive';
 	const isResponsive = chromeMode === 'responsive';
-	const pendingCount = props.pendingApprovalCount ?? 0;
+	const pendingLabel = pendingApprovalsLabel(props);
 	const { items: visibleNavItems, activeLabel } = resolveShellNavItems(props);
 	const { tabItems, overflowItems } = partitionPhoneTabItems(visibleNavItems);
 	const ownsPhoneDrawer = !isExplicitDesktop && props.onOpenMobileNav === undefined;
 	const agentOpen = props.agentOpen === true;
 	const fullBleed = props.fullBleed === true;
+	const composeState = props.composeState ?? 'closed';
 
 	const openMobileNav = (): void => {
 		if (props.onOpenMobileNav !== undefined) {
@@ -645,6 +624,8 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 		<div
 			data-sb-frame="switchboard-shell"
 			data-sb-shell-mode={chromeMode}
+			data-sb-compose-open={composeState === 'open' ? 'true' : undefined}
+			data-sb-compose-minimized={composeState === 'minimized' ? 'true' : undefined}
 			// Only the phone column stretches in its parent: a flex basis of 0 would shrink the
 			// desktop frame below its `100vh` height (theme.css) inside a `min-h-screen` parent.
 			className={cn('w-full bg-background', chromeMode === 'phone' ? 'flex-1' : '')}
@@ -653,27 +634,17 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				<PhoneTopBar
 					activeLabel={activeLabel}
 					overflowCount={overflowItems.length}
+					phoneTopbarViewSlot={props.phoneTopbarViewSlot}
 					phoneTopbarRightSlot={props.phoneTopbarRightSlot}
 					responsive={isResponsive}
-					pendingCount={props.activeRoute === 'approvals' ? 0 : pendingCount}
-					{...(props.routeHrefs?.approvals === undefined
-						? {}
-						: { approvalsHref: props.routeHrefs.approvals })}
-					onSelectRoute={props.onSelectRoute}
-					onPreloadRoute={props.onPreloadRoute}
 					onOpenMenu={openMobileNav}
-					onPrepareCommandBar={props.onPrepareCommandBar}
-					agentOpen={agentOpen}
-					{...(props.onOpenCommandBar === undefined
-						? {}
-						: { onOpenCommandBar: props.onOpenCommandBar })}
 				/>
 			) : null}
 			{!isExplicitPhone ? (
 				<DesktopTopBar
 					shell={props}
 					activeLabel={activeLabel}
-					pendingCount={pendingCount}
+					pendingLabel={pendingLabel}
 					agentOpen={agentOpen}
 					responsive={isResponsive}
 				/>
@@ -682,7 +653,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				<ShellIconRail
 					shell={props}
 					items={visibleNavItems}
-					pendingCount={pendingCount}
+					pendingLabel={pendingLabel}
 					responsive={isResponsive}
 				/>
 			) : null}
@@ -743,10 +714,21 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 			{!isExplicitDesktop ? (
 				<PhoneBottomTabBar
 					tabItems={tabItems}
-					pendingCount={pendingCount}
+					pendingLabel={pendingLabel}
 					responsive={isResponsive}
 					onSelectRoute={props.onSelectRoute}
 					onPreloadRoute={props.onPreloadRoute}
+				/>
+			) : null}
+
+			{!isExplicitDesktop && props.onOpenCommandBar !== undefined ? (
+				<PhoneAgentFab
+					agentOpen={agentOpen}
+					hasSelection={props.agentHasSelection === true}
+					composeState={composeState}
+					responsive={isResponsive}
+					onOpenCommandBar={props.onOpenCommandBar}
+					onPrepareCommandBar={props.onPrepareCommandBar}
 				/>
 			) : null}
 
@@ -754,7 +736,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				<PhoneNavDrawer
 					shell={props}
 					items={visibleNavItems}
-					pendingCount={pendingCount}
+					pendingLabel={pendingLabel}
 					open={internalMobileNavOpen}
 					onOpenChange={setInternalMobileNavOpen}
 				/>

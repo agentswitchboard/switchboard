@@ -3,6 +3,7 @@
  * person Board calls maps its answers here, so this package never depends on a wire.
  */
 
+import type { OrganizationMachineSummary } from '../machines/machine-list-schema';
 import { formatShortId } from './format-short-id';
 
 export type BoardSessionLiveness = 'active' | 'idle' | 'offline';
@@ -211,6 +212,31 @@ export function seatedAgentsOf(thread: BoardThreadView): readonly BoardSeatedAge
 
 const INLINE_CODE_PATTERN = /(`+)([\s\S]*?)\1/gu;
 
+/**
+ * Bold and italic markers left without a partner, because Central cut the preview inside them: an
+ * opener before a word or a closer after one. A lone `*` or `_` between spaces, an escaped marker
+ * and `snake_case` are text.
+ */
+const DANGLING_EMPHASIS_PATTERN =
+	/(?<![\\\w*_])(?:\*{1,3}|_{1,3})(?=[^\s*_])|(?<=[^\s*_\\])(?:\*{1,3}|_{1,3})(?![\w*_])|(?<![\\\w*_])(?:\*{2,3}|_{2,3})$/gu;
+
+const HTML_ENTITIES: Readonly<Record<string, string>> = {
+	'&nbsp;': ' ',
+	'&lt;': '<',
+	'&gt;': '>',
+	'&quot;': '"',
+	'&#39;': "'",
+	'&amp;': '&',
+};
+
+/** One pass, so an escaped entity such as `&amp;lt;` stays the text `&lt;`. */
+function decodeHtmlEntities(text: string): string {
+	return text.replace(
+		/&(?:nbsp|lt|gt|quot|#39|amp);/gu,
+		(entity) => HTML_ENTITIES[entity] ?? entity,
+	);
+}
+
 /** Links, images, emphasis, strikethrough and escapes reduced to their text (outside code). */
 function stripInlineFormatting(text: string): string {
 	return text
@@ -220,6 +246,7 @@ function stripInlineFormatting(text: string): string {
 		.replace(/\*(?=\S)([\s\S]+?)(?<=\S)\*/gu, '$1')
 		.replace(/(?<!\w)_(?=\S)([\s\S]+?)(?<=\S)_(?!\w)/gu, '$1')
 		.replace(/~~(?=\S)([\s\S]+?)(?<=\S)~~/gu, '$1')
+		.replace(DANGLING_EMPHASIS_PATTERN, '')
 		.replace(/\\([\\`*_{}[\]()#+\-.!>~|])/gu, '$1');
 }
 
@@ -228,10 +255,12 @@ function stripInlineMarkdown(text: string): string {
 	let plain = '';
 	let consumedUpTo = 0;
 	for (const match of text.matchAll(INLINE_CODE_PATTERN)) {
-		plain += stripInlineFormatting(text.slice(consumedUpTo, match.index)) + (match[2] ?? '');
+		plain +=
+			decodeHtmlEntities(stripInlineFormatting(text.slice(consumedUpTo, match.index))) +
+			(match[2] ?? '');
 		consumedUpTo = match.index + match[0].length;
 	}
-	return plain + stripInlineFormatting(text.slice(consumedUpTo));
+	return plain + decodeHtmlEntities(stripInlineFormatting(text.slice(consumedUpTo)));
 }
 
 /** Block syntax at the start of one line: fences, rules, headings, quotes, list and task markers. */
@@ -245,7 +274,8 @@ function stripBlockMarkdown(line: string): string {
 
 /**
  * A post's Markdown as one line of plain text for a collapsed preview: headings, emphasis, code
- * marks, links (their label kept), quotes and list markers removed, and whitespace collapsed.
+ * marks, links (their label kept), quotes and list markers removed, HTML entities decoded and
+ * whitespace collapsed.
  */
 export function stripMarkdownPreview(markdown: string): string {
 	const plainLines = markdown.split(/\r?\n/u).map(stripBlockMarkdown);
@@ -424,46 +454,112 @@ export interface BoardLinkedApprovalView {
 	readonly onReview?: () => void;
 }
 
-/** A Mac in the inspector's Macs list. */
+export type BoardCentralMachineState = Readonly<
+	Pick<OrganizationMachineSummary, 'machineId' | 'label' | 'state' | 'presence'>
+>;
+export type BoardMacPresence = BoardCentralMachineState['presence']['kind'];
+
 export interface BoardOnlineMacView {
 	readonly id: string;
 	readonly label: string;
 	readonly online: boolean;
+	readonly presence?: BoardMacPresence;
+	readonly lastSeenAtMs?: number | null;
 }
 
-/**
- * The Macs the listed threads seat agents on, once each in first-seen order: online while any
- * agent seated there is active or idle, offline when all of them are offline.
- */
+function preferredEnrollment(
+	candidate: BoardCentralMachineState,
+	current: BoardCentralMachineState,
+): boolean {
+	if (candidate.state !== current.state) return candidate.state === 'active';
+	const priority = { connected: 2, offline: 1, unknown: 0 };
+	if (candidate.presence.kind === 'offline' && current.presence.kind === 'offline')
+		return (candidate.presence.lastSeenAtMillis ?? -1) > (current.presence.lastSeenAtMillis ?? -1);
+	return priority[candidate.presence.kind] > priority[current.presence.kind];
+}
+
+export function boardMachinesById(
+	machines: readonly BoardCentralMachineState[] | undefined,
+): ReadonlyMap<string, BoardCentralMachineState> {
+	const byId = new Map<string, BoardCentralMachineState>();
+	for (const machine of machines ?? []) {
+		const current = byId.get(machine.machineId);
+		if (!current || preferredEnrollment(machine, current)) byId.set(machine.machineId, machine);
+	}
+	return byId;
+}
+
+export function connectedCentralMachineIds(
+	machines: readonly BoardCentralMachineState[] | undefined,
+): ReadonlySet<string> {
+	const connected = new Set<string>();
+	for (const [id, machine] of boardMachinesById(machines)) {
+		if (machine.state === 'active' && machine.presence.kind === 'connected') connected.add(id);
+	}
+	return connected;
+}
+
+export function boardMacsFromCentralMachines(
+	threads: readonly BoardThreadView[],
+	machines: readonly BoardCentralMachineState[] | undefined,
+): readonly BoardOnlineMacView[] {
+	const byId = boardMachinesById(machines);
+	return seatedMachineIds(threads).map((id) => {
+		const machine = byId.get(id);
+		const presence =
+			machine?.state === 'revoked' ? 'offline' : (machine?.presence.kind ?? 'unknown');
+		return {
+			id,
+			label: machine?.label.trim() || boardMachineLabel(id),
+			online: presence === 'connected',
+			presence,
+			lastSeenAtMs: machine?.presence.kind === 'offline' ? machine.presence.lastSeenAtMillis : null,
+		};
+	});
+}
+
+/** Seats identify Macs. Only Central link data supplied through onlineMacs establishes presence. */
 export function boardMacsFromSeatedAgents(
 	threads: readonly BoardThreadView[],
 ): readonly BoardOnlineMacView[] {
-	const online = new Set<string>();
-	for (const thread of threads) {
-		for (const agent of seatedAgentsOf(thread)) {
-			if (agent.liveness !== 'offline') online.add(agent.machineId);
-		}
-	}
-	return seatedMachineIds(threads).map((machineId) => ({
-		id: machineId,
-		label: boardMachineLabel(machineId),
-		online: online.has(machineId),
-	}));
+	return boardMacsFromCentralMachines(threads, undefined);
+}
+
+export function isBoardMacConnected(mac: BoardOnlineMacView): boolean {
+	return mac.online && (mac.presence === undefined || mac.presence === 'connected');
+}
+
+export function connectedMachineIdSet(
+	macs: readonly BoardOnlineMacView[] | undefined,
+): ReadonlySet<string> {
+	return new Set((macs ?? []).filter(isBoardMacConnected).map((mac) => mac.id));
+}
+
+export function effectiveSeatedAgentLiveness(
+	agent: Pick<BoardSeatedAgentView, 'machineId' | 'liveness'>,
+	connectedMachineIds?: ReadonlySet<string>,
+): BoardSessionLiveness {
+	return connectedMachineIds && !connectedMachineIds.has(agent.machineId)
+		? 'offline'
+		: agent.liveness;
 }
 
 /**
  * What a thread card's status pill says: `archived` once resolved; `for-you` while a post on it
- * names the person unread; `working` while a seated agent is active; otherwise `waiting`.
+ * names the person unread; `working` while a seated agent is active on a connected Mac; otherwise `waiting`.
  */
 export type BoardThreadStatus = 'for-you' | 'working' | 'waiting' | 'archived';
 
 export function boardThreadStatus(
 	thread: BoardThreadView,
 	needsAttention: boolean,
+	connectedMachineIds: ReadonlySet<string> = new Set(),
 ): BoardThreadStatus {
 	if (thread.state === 'archived') return 'archived';
 	if (needsAttention) return 'for-you';
-	return seatedAgentsOf(thread).some((agent) => agent.liveness === 'active')
+	return seatedAgentsOf(thread).some(
+		(agent) => effectiveSeatedAgentLiveness(agent, connectedMachineIds) === 'active',
+	)
 		? 'working'
 		: 'waiting';
 }

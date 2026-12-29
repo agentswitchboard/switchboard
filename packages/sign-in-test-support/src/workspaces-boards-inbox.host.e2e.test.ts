@@ -395,11 +395,11 @@ describe.runIf(jointSelected)(
 				const phone = await reopened.pageOverflowAt(390, 844);
 				const phoneNavigation = await reopened.navigationLabels('Tab navigation');
 				const phoneHeader = await reopened.workspacesHeader();
-				// Assert 5: Boards & Inbox opens by default, fits the phone, and the tab bar holds the
+				// Assert 5: Boards opens by default from the phone top bar, fits, and the tab bar holds the
 				// same four destinations.
 				expect(reopenedText).toContain('Nothing names you here.');
 				expect(phoneHeader.tabs).toEqual([
-					{ label: 'Boards & Inbox', selected: true },
+					{ label: 'Boards', selected: true },
 					{ label: 'Manage', selected: false },
 				]);
 				expect(phoneHeader.headings).toEqual(['Workspaces']);

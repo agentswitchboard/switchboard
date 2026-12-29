@@ -1,5 +1,4 @@
 import type {
-	SaveWorkspaceBundleInput,
 	WorkspaceHarnessUsageSummary,
 	WorkspaceExtensionBundleView,
 	WorkspaceUsageCreditsSummaryProps,
@@ -9,7 +8,6 @@ import {
 	type AccountHarnessKind,
 } from '@agent-collaboration/switchboard-auth-ui/machines';
 
-import { harnessAccountsCalls } from '#sign-in-core/person-link/harness-accounts-wire';
 import type {
 	MachineHarnessSnapshotWire,
 	WorkspaceExtensionProjectionCursor,
@@ -76,20 +74,20 @@ export async function loadWorkspaceHarnessUsage(
 }
 
 const refusalWords = {
-	notPermitted: 'You do not have access to these workspace skills.',
+	notPermitted: 'You do not have access to these workspace extensions.',
 	authorityLapsed: 'Your access changed. Sign in again.',
 	secondFactorRequired: 'Confirm your identity to continue.',
-	notWorkspaceManager: 'Only a workspace manager can update skills.',
-	notMachineOwner: 'Only the Mac owner can sync skills.',
+	notWorkspaceManager: 'Only a workspace manager can update workspace extensions.',
+	notMachineOwner: 'Only the Mac owner can sync workspace extensions.',
 	workspaceNotFound: 'Workspace not found. Refresh the list.',
 	workspaceArchived: 'This workspace is archived.',
 	machineNotAllowed: 'This Mac has no access to the workspace.',
-	machineOffline: 'Reconnect the Mac to sync skills.',
-	machineCapabilityUnsupported: 'This Mac does not support skills sync.',
-	revisionConflict: 'The skills changed. Reload the latest version before editing.',
-	bundleNotFound: 'No skills bundle exists for this workspace.',
-	invalidSkillBundle: 'Check skill names, file paths, and bundle size (512 KiB max).',
-	invalidCursor: 'The list of skill copies changed. Reload it.',
+	machineOffline: 'Reconnect the Mac to sync workspace extensions.',
+	machineCapabilityUnsupported: 'This Mac does not support extension sync.',
+	revisionConflict: 'Workspace extensions changed. Reload the latest version.',
+	bundleNotFound: 'No extension bundle exists for this workspace.',
+	invalidSkillBundle: 'The workspace extensions are invalid.',
+	invalidCursor: 'The list of extension copies changed. Reload it.',
 } satisfies Record<WorkspaceExtensionsRefusal['kind'], string>;
 type ExtensionResult = OrganizationAdminCallOutcome<'workspaceExtensions'>;
 type Unavailable = { kind: 'unavailable'; message: string };
@@ -101,13 +99,12 @@ function unavailable(response?: ExtensionResult): Unavailable {
 		message:
 			response?.kind === 'not-confirmed'
 				? 'Confirm your identity to continue.'
-				: 'Could not confirm the workspace skills request. Refresh and try again.',
+				: 'Could not confirm the workspace extensions request. Refresh and try again.',
 	};
 }
 type LoadedExtensions = {
 	kind: 'ready';
 	bundle: WorkspaceExtensionBundleView;
-	skills: readonly WorkspaceSkillEntryWire[];
 };
 export async function loadWorkspaceExtensions(
 	input: HarnessReader & {
@@ -152,7 +149,6 @@ export async function loadWorkspaceExtensions(
 	if (after) return unavailable();
 	return {
 		kind: 'ready',
-		skills,
 		bundle: {
 			workspaceId,
 			workspaceName,
@@ -161,9 +157,7 @@ export async function loadWorkspaceExtensions(
 			skills: skills.map((skill: WorkspaceSkillEntryWire) => ({
 				name: skill.name,
 				description:
-					'SKILL.md · ' +
-					skill.relativeFiles.length +
-					(skill.relativeFiles.length === 1 ? ' file' : ' files'),
+					skill.relativeFiles.length + (skill.relativeFiles.length === 1 ? ' file' : ' files'),
 			})),
 			projections: projections.map((row) => ({
 				machineId: row.machineId,
@@ -184,7 +178,7 @@ interface Writer extends HarnessReader {
 type WriteOutcome = { kind: 'succeeded' } | { kind: 'failed'; message: string };
 async function writeExtension(
 	input: Writer,
-	body: Extract<PersonLinkCallBody<'workspaceExtensions'>, { operationId: string }>,
+	body: Extract<PersonLinkCallBody<'workspaceExtensions'>, { operation: 'triggerSync' }>,
 ): Promise<WriteOutcome> {
 	let response: ExtensionResult;
 	try {
@@ -198,31 +192,9 @@ async function writeExtension(
 	}
 	if (response.kind === 'answered') {
 		const answer: PersonLinkCallAnswer<'workspaceExtensions'> = response.answer;
-		if (
-			body.operation === 'upsertBundle'
-				? answer.result === 'bundle' && answer.bundle.workspaceId === body.workspaceId
-				: answer.result === 'syncRequested'
-		)
-			return { kind: 'succeeded' };
+		if (answer.result === 'syncRequested') return { kind: 'succeeded' };
 	}
 	return { kind: 'failed', message: unavailable(response).message };
-}
-export function upsertWorkspaceExtensionsBundleWithStepUp(
-	input: Writer & SaveWorkspaceBundleInput,
-): Promise<WriteOutcome> {
-	const body: PersonLinkCallBody<'workspaceExtensions'> = {
-		operation: 'upsertBundle',
-		operationId: input.nextId(),
-		workspaceId: input.workspaceId,
-		expectedRevision: input.expectedRevision,
-		skills: input.skills.map(({ name, relativeFiles }) => ({
-			name,
-			relativeFiles: [...relativeFiles],
-		})),
-	};
-	if (!harnessAccountsCalls.workspaceExtensions.body.safeParse(body).success)
-		return Promise.resolve({ kind: 'failed', message: refusalWords.invalidSkillBundle });
-	return writeExtension(input, body);
 }
 export function triggerWorkspaceExtensionsSyncWithStepUp(
 	input: Writer & {

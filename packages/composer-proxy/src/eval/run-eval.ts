@@ -182,12 +182,29 @@ function checkIntentSemantics(
 	}
 
 	for (const expected of intent.expectedViewActions ?? []) {
-		if (
-			!view.viewActions.some(
-				(action) => action.kind === expected.kind && action.page === expected.page,
-			)
-		)
-			reasons.push(`Missing go-to-page ${expected.page}`);
+		switch (expected.kind) {
+			case 'go-to-page':
+				if (
+					!view.viewActions.some(
+						(action) => action.kind === 'go-to-page' && action.page === expected.page,
+					)
+				)
+					reasons.push(`Missing go-to-page ${expected.page}`);
+				break;
+			case 'set-filter':
+				if (
+					!view.viewActions.some(
+						(action) =>
+							action.kind === 'set-filter' &&
+							action.filterId === expected.filterId &&
+							action.value === expected.value,
+					)
+				)
+					reasons.push(`Missing set-filter ${expected.filterId}=${expected.value}`);
+				break;
+			default:
+				expected satisfies never;
+		}
 	}
 	for (const section of view.sections) {
 		if (intent.forbiddenSectionKinds?.includes(section.kind))

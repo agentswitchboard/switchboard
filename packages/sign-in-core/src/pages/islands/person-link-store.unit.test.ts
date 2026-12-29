@@ -431,6 +431,8 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 					return { kind: 'answer', body: { kind: 'page', items: [], next: null } };
 				case 'personSessionApproval':
 					return { kind: 'answer', body: { result: 'page', approvals: [], next: null } };
+				case 'mcpPerson':
+					return { kind: 'answer', body: { result: 'approvals', approvals: [], next: null } };
 				case 'listOrganizationWorkspaces':
 					return {
 						kind: 'answer',

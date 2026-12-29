@@ -1,11 +1,24 @@
 export { isRawUuid } from './approval-identifier';
+export { PortalApprovalCard, type PortalApprovalCardProps } from './portal-approval-card';
+export {
+	portalApprovalCardRecordSchema,
+	type PortalApprovalCardRecord,
+	type PortalApprovalDecision,
+	type PortalArgumentsState,
+} from './portal-approval-schema';
 export { ProviderApprovalCard, type ProviderApprovalCardProps } from './approval-cards';
+export {
+	ProviderToolRequestCard,
+	type ProviderToolRequestCardProps,
+} from './provider-tool-request-card';
+export { UnknownApprovalCard } from './unknown-approval-card';
+export { visibleLiteralText } from './visible-literal-text';
 export {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
-	approvalOutcomeLabel,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
+export { approvalOutcomeLabel } from './approval-status-presentation';
 export { useApprovalConfirmation, type ApprovalCollapsePhase } from './use-approval-confirmation';
 export {
 	ApprovalOriginBadges,
@@ -16,6 +29,10 @@ export {
 } from './approval-request-badges';
 export {
 	ApprovalsHomeView,
+	CliDeviceLoginApprovalCard,
+	CliDeviceStepUpView,
+	CliDeviceWrongOrganizationCard,
+	CliDeviceApprovedCard,
 	DeviceApprovedCard,
 	DeviceDecisionMessageCard,
 	MachineLoginApprovalCard,
@@ -49,6 +66,7 @@ export {
 	questionFieldSchema,
 	questionOfferSchema,
 	retainedOptionStorageSchema,
+	toolRequestOfferSchema,
 	transientOptionStorageSchema,
 	type ApprovalOffer,
 	type ApprovalRequestRecord,
@@ -64,6 +82,7 @@ export {
 	type QuestionField,
 	type QuestionOffer,
 	type RetainedOptionStorage,
+	type ToolRequestOffer,
 	type TransientOptionStorage,
 } from './approval-schema';
 export {
@@ -96,8 +115,8 @@ export {
 export { ApprovalInboxFilters } from './approval-inbox-filters';
 export { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
+export { formatSessionMode } from './session-mode-label';
 export {
-	formatSessionMode,
 	SessionActionApprovalCard,
 	type SessionActionApprovalCardProps,
 	type SessionActionStepUpMode,
@@ -112,6 +131,7 @@ export {
 	ApprovalsWorkbenchPanel,
 	type ApprovalWorkbenchLocation,
 	type ApprovalsWorkbenchPanelProps,
+	type PortalArgumentsReader,
 } from './approvals-workbench-panel';
 export { type ApprovalWorkbenchContext } from './approvals-workbench-context-pane';
 export {
@@ -119,6 +139,7 @@ export {
 	composerApprovalSummaryItems,
 	emptyApprovalsQueueFilters,
 	matchesApprovalWorkbenchFilters,
+	type ApprovalTypeFilter,
 	remainingApprovalMinutes,
 	type ApprovalWorkbenchItem,
 	type ApprovalWorkbenchWorkspace,
@@ -135,3 +156,11 @@ export {
 } from './approvals-workbench-controls';
 
 export { isQuestionNumberSpelling } from './question-number';
+export {
+	encodeQuestionAnswer,
+	QUESTION_ANSWER_MAX_BYTES,
+	questionAnswerExcessBytes,
+	type AnsweredQuestion,
+	type EncodedQuestionAnswer,
+	type QuestionAnswerValue,
+} from './question-answer';

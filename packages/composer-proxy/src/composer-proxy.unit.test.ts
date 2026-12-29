@@ -165,6 +165,13 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		expect(first).not.toContain('RFC 6902');
 	});
 
+	it('teaches the Approvals filter values the page accepts, with Portal among the types', () => {
+		const prompt = buildComposerTaskSystemPrompt();
+		expect(prompt).toContain('status waiting/decided/all;');
+		expect(prompt).toContain('type all-types/portal/agent/sessions/machines;');
+		expect(prompt).toContain('machine-login');
+	});
+
 	it('sends Anthropic-compatible SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA strict: true, provider.require_parameters: true, omits temperature for Anthropic, and enables ephemeral prompt caching (P1-6)', () => {
 		expect(DEFAULT_COMPOSER_MODEL).toBe('anthropic/claude-haiku-5.5');
 		expect(resolveComposerModel({})).toBe('anthropic/claude-haiku-5.5');
@@ -708,9 +715,9 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		]);
 	});
 
-	it('passes all 32 Lane D golden intents offline (including detail-drawer) and enforces split <2000ms first-frame / <3000ms full-stream p95 budgets', async () => {
+	it('passes all 34 Lane D golden intents offline (including detail-drawer) and enforces split <2000ms first-frame / <3000ms full-stream p95 budgets', async () => {
 		expect(GOLDEN_30_INTENTS).toHaveLength(30);
-		expect(GOLDEN_REGRESSION_INTENTS).toHaveLength(2);
+		expect(GOLDEN_REGRESSION_INTENTS).toHaveLength(4);
 		const byPrompt = new Map(
 			GOLDEN_EVAL_INTENTS.map((intent) => [intent.request.prompt, intent.referenceView]),
 		);
@@ -749,8 +756,8 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		});
 
 		expect(fastReport.model).toBe('anthropic/claude-haiku-5.5');
-		expect(fastReport.totalIntents).toBe(32);
-		expect(fastReport.passedIntents).toBe(32);
+		expect(fastReport.totalIntents).toBe(34);
+		expect(fastReport.passedIntents).toBe(34);
 		expect(fastReport.zodValidityRate).toBe(1);
 		expect(fastReport.zeroProseLeakageRate).toBe(1);
 		expect(fastReport.p50FirstFrameMs).toBeGreaterThanOrEqual(0);

@@ -732,7 +732,6 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		confirmSecondFactor,
 		visibleWorkspaces,
 		machines: machinesState.kind === 'loaded' ? machinesState.machines : [],
-		membershipStatus: membership.panelProps.membershipStatus,
 		machinesHref: props.machines?.href,
 		onOpenMachines: props.machines?.onOpenMachines,
 		onStatus: showMembershipStatus,

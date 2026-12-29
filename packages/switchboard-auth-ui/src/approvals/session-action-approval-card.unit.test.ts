@@ -8,12 +8,12 @@ import { buildApprovalWorkbenchItems } from './approvals-workbench-model';
 import {
 	SessionActionApprovalCard,
 	type SessionActionApprovalCardProps,
-	formatSessionMode,
 } from './session-action-approval-card';
 import {
 	sessionActionApprovalCardRecordSchema,
 	type SessionActionApprovalCardRecord,
 } from './session-action-approval-schema';
+import { formatSessionMode } from './session-mode-label';
 
 afterEach((): void => {
 	cleanup();

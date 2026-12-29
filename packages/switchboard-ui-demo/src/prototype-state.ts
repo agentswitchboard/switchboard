@@ -123,6 +123,12 @@ export interface PendingConfirmDialog {
 	readonly onConfirm: () => void;
 }
 
+/** The two agent request kinds this prototype has fixtures for. */
+export type PrototypeApprovalRequest = Extract<
+	ApprovalRequestRecord,
+	{ kind: 'providerApproval' | 'providerQuestion' }
+>;
+
 export interface PrototypeState {
 	readonly flow: PrototypeFlow;
 	readonly viewport: ViewportMode;
@@ -132,7 +138,7 @@ export interface PrototypeState {
 	readonly factorTab: 'passkey' | 'totp';
 	readonly organizationName: string;
 	readonly appRoute: SwitchboardDestination;
-	readonly approvalRequests: readonly ApprovalRequestRecord[];
+	readonly approvalRequests: readonly PrototypeApprovalRequest[];
 	readonly deviceApproval: DeviceApprovalFixture;
 	readonly sessionActionApprovals: readonly (SessionActionApprovalCardRecord & {
 		readonly confirmedMethod?: string;

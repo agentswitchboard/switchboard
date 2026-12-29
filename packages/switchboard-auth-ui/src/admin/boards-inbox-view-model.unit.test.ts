@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	allBoardsFilter,
 	boardMacsFromSeatedAgents,
+	boardMacsFromCentralMachines,
+	connectedMachineIdSet,
+	type BoardCentralMachineState,
 	boardMachineLabel,
 	boardThreadsInScope,
 	boardThreadStatus,
@@ -237,18 +240,67 @@ describe('Boards list and inspector derivations', () => {
 			state,
 		};
 
-		expect(boardThreadStatus(item, attention)).toBe(status);
+		expect(boardThreadStatus(item, attention, new Set([studioMac]))).toBe(status);
 	});
 
-	it('lists each seating Mac once, online while any agent there is not offline', () => {
+	it('never infers Working without a connected Mac', () => {
+		const item = thread('t', 'ws-a', [agentWithLiveness(studioMac, 'agent', 'active')]);
+		expect(boardThreadStatus(item, false)).toBe('waiting');
+		expect(boardThreadStatus(item, false, new Set())).toBe('waiting');
+		expect(boardThreadStatus(item, false, new Set([laptopMac]))).toBe('waiting');
+		expect(boardMacsFromSeatedAgents([item])[0]).toMatchObject({
+			online: false,
+			presence: 'unknown',
+		});
+	});
+	it('prefers connected active enrollments and preserves last seen only for offline Macs', () => {
+		const ids = [studioMac, laptopMac, 'revoked', 'unknown', 'missing'];
+		const items = ids.map((id) => thread(id, 'ws-a', [agentWithLiveness(id, id, 'active')]));
+		const studio: BoardCentralMachineState = {
+			machineId: studioMac,
+			label: ' Studio ',
+			state: 'active',
+			presence: { kind: 'connected', connectedSinceMillis: 10 },
+		};
+		const laptop: BoardCentralMachineState = {
+			...studio,
+			machineId: laptopMac,
+			label: 'Laptop',
+			presence: { kind: 'offline', lastSeenAtMillis: 8 },
+		};
+		const macs = boardMacsFromCentralMachines(items, [
+			laptop,
+			{ ...laptop, machineId: studioMac },
+			studio,
+			{ ...studio, state: 'revoked', label: 'Retired' },
+			{ ...studio, machineId: 'revoked', state: 'revoked' },
+			{ ...studio, machineId: 'unknown', label: ' ', presence: { kind: 'unknown' } },
+		]);
+		expect(macs.map((m) => [m.id, m.label, m.online, m.presence, m.lastSeenAtMs])).toEqual([
+			[studioMac, 'Studio', true, 'connected', null],
+			[laptopMac, 'Laptop', false, 'offline', 8],
+			['revoked', 'Studio', false, 'offline', null],
+			['unknown', 'Machine unknown', false, 'unknown', null],
+			['missing', 'Machine missing', false, 'unknown', null],
+		]);
+		const connected = connectedMachineIdSet(macs);
+		expect(items.map((item) => boardThreadStatus(item, false, connected))).toEqual([
+			'working',
+			'waiting',
+			'waiting',
+			'waiting',
+			'waiting',
+		]);
+	});
+	it('lists each seating Mac once with unknown presence', () => {
 		const macs = boardMacsFromSeatedAgents([
 			thread('one', 'ws-a', [agentWithLiveness(studioMac, 'idle-agent', 'idle'), person]),
 			thread('two', 'ws-a', [agentWithLiveness(laptopMac, 'offline-agent', 'offline')]),
 		]);
 
-		expect(macs.map((mac) => [mac.id, mac.online])).toEqual([
-			[studioMac, true],
-			[laptopMac, false],
+		expect(macs.map((mac) => [mac.id, mac.online, mac.presence])).toEqual([
+			[studioMac, false, 'unknown'],
+			[laptopMac, false, 'unknown'],
 		]);
 		expect(macs[0]?.label).toBe('Machine mac-studio');
 		expect(boardMachineLabel('019a3dce-5000-7000-8000-0000000000a1')).toBe('Machine …000000a1');
@@ -281,6 +333,25 @@ describe('stripMarkdownPreview', () => {
 			markdown: '```ts\nconst a = 1;\n```\n---\nDone',
 			plain: 'const a = 1; Done',
 		},
+		{
+			label: 'an entity-spaced line cut inside bold',
+			markdown: '**STEP 2 LIVE GREEN&nbsp;&nbsp;on staging &amp; prod',
+			plain: 'STEP 2 LIVE GREEN on staging & prod',
+		},
+		{
+			label: 'a closing marker whose opener was cut',
+			markdown: 'all done** next',
+			plain: 'all done next',
+		},
+		{ label: 'an opener at the very cut', markdown: 'Next step: **', plain: 'Next step:' },
+		{ label: 'a cut italic', markdown: 'Looks _almost', plain: 'Looks almost' },
+		{ label: 'a cut bold inside a list', markdown: '- **First point', plain: 'First point' },
+		{
+			label: 'entities',
+			markdown: '&lt;main&gt; says &quot;it&#39;s up&quot;',
+			plain: `<main> says "it's up"`,
+		},
+		{ label: 'an escaped entity once', markdown: 'Type &amp;lt; here', plain: 'Type &lt; here' },
 		{ label: 'collapsed whitespace', markdown: '  one\n\n\ttwo   three  ', plain: 'one two three' },
 	])('strips $label', ({ markdown, plain }) => {
 		expect(stripMarkdownPreview(markdown)).toBe(plain);
@@ -289,6 +360,10 @@ describe('stripMarkdownPreview', () => {
 	it('keeps code span text verbatim and leaves snake_case names intact', () => {
 		expect(stripMarkdownPreview('Set `**raw**` in snake_case_name')).toBe(
 			'Set **raw** in snake_case_name',
+		);
+		expect(stripMarkdownPreview('Use `&nbsp;` and `**` in code')).toBe('Use &nbsp; and ** in code');
+		expect(stripMarkdownPreview('Compute 2 * 3 and a_b, not \\*bold')).toBe(
+			'Compute 2 * 3 and a_b, not *bold',
 		);
 	});
 });

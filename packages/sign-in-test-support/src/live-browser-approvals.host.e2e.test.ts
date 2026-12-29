@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { WireApprovalRequestView } from '@agent-collaboration/sign-in-core';
+import type { Page } from 'playwright';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -20,6 +21,16 @@ import {
 	runProofBrowserScenario,
 	type PlaywrightBrowserPage,
 } from '#sign-in-test-support/test-fixtures/playwright-browser';
+import {
+	checkPortalApprovals,
+	checkPortalDeeplink,
+	portalFaults,
+} from '#sign-in-test-support/test-fixtures/portal-approval-browser-checks';
+import { portalScenario } from '#sign-in-test-support/test-fixtures/portal-approval-scenarios';
+import {
+	awaitApprovalReadsAfter,
+	countedApprovalReads,
+} from '#sign-in-test-support/test-fixtures/sign-in-navigation-browser';
 import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
 
 useControlledSignInClock();
@@ -33,15 +44,31 @@ const agentSessionId = '019a3dce-2000-7000-8000-0000000000c1';
 const approvalWindow = { raisedAt: '2026-11-23T12:00:00Z', deadline: '2099-01-01T00:00:00Z' };
 const endedAt = '2026-11-23T12:05:00.007Z';
 
+/** What each request says. The proofs below compare the page with these texts. */
+const migrationTexts = {
+	title: 'Run the database migration',
+	description: 'The new column has to exist before the workers restart; the old one stays.',
+	subject: 'pnpm db:migrate',
+};
+const reviewTexts = {
+	title: 'Start a review session',
+	description:
+		'Review these before the release:\n  1. *.ts under packages/_shared_\n  2. the "live" page  (two spaces)\n\n[x]: https://example.invalid/checklist\nThen stop & report <b>every</b> finding.',
+	subject: "review --scope 'packages/*' --out ./notes_v2.txt",
+};
+const questionTexts = {
+	prompt: 'Deploy the release?',
+	label: 'Proceed',
+	description: 'Yes starts the rollout at once; *nothing* else asks again.',
+};
+
 const waitingViews: readonly WireApprovalRequestView[] = [
 	{
 		kind: 'providerApproval',
 		requestId: approvalId,
 		sessionId: agentSessionId,
 		offer: {
-			title: 'Run the database migration',
-			description: null,
-			subject: 'pnpm db:migrate',
+			...migrationTexts,
 			options: [
 				{ id: 1, label: 'Allow once', effect: 'allow', lasts: { kind: 'thisRequest' } },
 				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
@@ -55,9 +82,7 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 		requestId: allowDeclineId,
 		sessionId: agentSessionId,
 		offer: {
-			title: 'Start a review session',
-			description: null,
-			subject: null,
+			...reviewTexts,
 			options: [
 				{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
 				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
@@ -71,13 +96,13 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 		requestId: questionId,
 		sessionId: agentSessionId,
 		offer: {
-			prompt: 'Deploy the release?',
+			prompt: questionTexts.prompt,
 			fields: [
 				{
 					kind: 'boolean',
 					fieldId: 1,
-					label: 'Proceed',
-					description: null,
+					label: questionTexts.label,
+					description: questionTexts.description,
 					required: true,
 				},
 			],
@@ -86,6 +111,82 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 		window: approvalWindow,
 	},
 ];
+
+const toolRequestId = '019a3dce-2000-7000-8000-0000000000e1';
+const timedOutToolRequestId = '019a3dce-2000-7000-8000-0000000000e2';
+const cancelledToolRequestId = '019a3dce-2000-7000-8000-0000000000e3';
+const futureRequestId = '019a3dce-2000-7000-8000-0000000000e4';
+
+type ToolRequestView = Extract<WireApprovalRequestView, { readonly kind: 'providerToolRequest' }>;
+/** A tool request that is longer than any window here. */
+function longToolRequest(requestId: string, state: ToolRequestView['state']): ToolRequestView {
+	return {
+		kind: 'providerToolRequest',
+		requestId,
+		sessionId: agentSessionId,
+		offer: {
+			title: 'Change the hosts file',
+			tool: 'edit_file',
+			kind: 'edit',
+			input: {
+				kind: 'reported',
+				json: '{"account":9007199254740993,"ratio":1.0,"command":"sudo \u202etee /etc/hosts"}',
+			},
+			changes: [
+				{ path: '/etc/hosts.new', oldText: null, newText: '# added by the agent\n10.0.0.7 build' },
+				{
+					path: '/etc/hosts',
+					oldText: '127.0.0.1 localhost\n\n  # keep *this* line',
+					newText: Array.from(
+						{ length: 200 },
+						(_, index) => `10.0.0.7 build-${String(index)}`,
+					).join('\n'),
+				},
+			],
+			texts: [
+				'The build host moved, so its name has to point at the new address.',
+				'{"type":"diff","path":"/etc/hosts"}',
+			],
+			locations: [{ path: '/etc/hosts', line: 7 }],
+			attachments: [{ kind: 'image', name: 'shot.png', size: 1_500_000 }],
+			options: [
+				{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+			],
+		},
+		state,
+		window: approvalWindow,
+	};
+}
+function endedWithout(
+	ending: Extract<ToolRequestView['state'], { kind: 'ended' }>['ending'],
+): ToolRequestView['state'] {
+	return { kind: 'ended', ending, endedAt, delivery: { kind: 'owed' } };
+}
+const waitingToolRequest = longToolRequest(toolRequestId, { kind: 'waiting', status: 'pending' });
+const toolRequestViews: readonly WireApprovalRequestView[] = [
+	waitingToolRequest,
+	...waitingViews.filter((view) => view.requestId === allowDeclineId),
+	longToolRequest(
+		timedOutToolRequestId,
+		endedWithout({ kind: 'standing', ending: { kind: 'timedOut' } }),
+	),
+	longToolRequest(
+		cancelledToolRequestId,
+		endedWithout({
+			kind: 'standing',
+			ending: { kind: 'cancelled', reason: { kind: 'requesterGone' } },
+		}),
+	),
+];
+const futureRequest = {
+	kind: 'futureRequest',
+	requestId: futureRequestId,
+	sessionId: agentSessionId,
+	offer: { note: 'a shape this page does not know' },
+	state: { kind: 'waiting', status: 'pending' },
+	window: approvalWindow,
+};
 
 const connectSource = (csp: string | undefined): string | undefined =>
 	csp
@@ -190,6 +291,84 @@ async function checkWidth(proof: PlaywrightBrowserPage, width: number): Promise<
 	expect(dimensions.scrollWidth).toBeLessThanOrEqual(width);
 }
 
+async function chooseStatus(page: Page, label: 'Waiting' | 'Decided' | 'All'): Promise<void> {
+	await page.locator('[data-filter="Status"] button').click();
+	await page.getByRole('menuitemradio', { name: new RegExp(`^${label}(?: |$)`, 'u') }).click();
+}
+
+/** Each card's code loads when it is first shown, so cards of different kinds appear in turn. */
+async function waitForCards(page: Page, requestIds: readonly string[]): Promise<void> {
+	await Promise.all(
+		requestIds.map((requestId) => page.locator(`[data-sb-approval-card="${requestId}"]`).waitFor()),
+	);
+}
+
+/** What a person reads on one card, in page order, with its spaces and line breaks. */
+function shownOn(page: Page, requestId: string, selector: string): Promise<readonly string[]> {
+	return page.locator(`[data-sb-approval-card="${requestId}"] ${selector}`).allInnerTexts();
+}
+function literalTexts(page: Page, requestId: string, place: string): Promise<readonly string[]> {
+	return shownOn(page, requestId, `[data-sb-literal-text="${place}"]`);
+}
+
+async function expectApprovalTexts(
+	page: Page,
+	requestId: string,
+	sent: typeof migrationTexts,
+): Promise<void> {
+	expect({
+		title: await literalTexts(page, requestId, 'approval-title'),
+		description: await literalTexts(page, requestId, 'approval-description'),
+		subject: await shownOn(page, requestId, '[data-sb-approval-command]'),
+	}).toStrictEqual({
+		title: [sent.title],
+		description: [sent.description],
+		subject: [sent.subject],
+	});
+}
+
+/** Compares every field of a tool request with what was sent. */
+async function expectWholeToolRequest(page: Page, view: ToolRequestView): Promise<void> {
+	const { requestId, offer } = view;
+	const shown = (place: string): Promise<readonly string[]> => literalTexts(page, requestId, place);
+	expect({
+		title: await shown('approval-title'),
+		tool: await shown('tool-name'),
+		inputNames: await shown('tool-input-name'),
+		inputValues: await shown('tool-input-value'),
+		changePaths: await shown('tool-change-path'),
+		oldTexts: await shown('tool-change-old'),
+		newTexts: await shown('tool-change-new'),
+		texts: await shown('tool-text'),
+		// The path and its line stand side by side, where `innerText` would report a line break.
+		locations: await page
+			.locator(
+				`[data-sb-approval-card="${requestId}"] [data-sb-tool-request-part="locations"] > div`,
+			)
+			.allTextContents(),
+		attachments: await shownOn(page, requestId, '[data-sb-tool-attachment] > span'),
+		attachmentNames: await shown('tool-attachment-name'),
+	}).toStrictEqual({
+		title: [offer.title],
+		tool: [offer.tool],
+		// Written out, not read from the JSON: parsing it here would lose what this has to show.
+		inputNames: ['command', 'account', 'ratio'],
+		inputValues: ['sudo <U+202E>tee /etc/hosts', '9007199254740993', '1.0'],
+		changePaths: offer.changes.map(({ path: changed }) => changed),
+		oldTexts: offer.changes.flatMap(({ oldText }) => (oldText === null ? [] : [oldText])),
+		newTexts: offer.changes.map(({ newText }) => newText),
+		texts: offer.texts,
+		locations: ['/etc/hosts:7'],
+		attachments: ['Image · 1.5 MB (1,500,000 bytes)'],
+		attachmentNames: ['shot.png'],
+	});
+}
+
+/** Allow opens once the end of the request was in view. */
+async function scrollToRequestEnd(page: Page, requestId: string): Promise<void> {
+	await page.locator(`[data-sb-approval-request-end="${requestId}"]`).scrollIntoViewIfNeeded();
+}
+
 async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	const { page } = proof;
 	await checkLayout(proof, 1280, 840);
@@ -204,18 +383,32 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	);
 	expect(await context.innerText()).toContain('No related decisions found.');
 	expect(await context.innerText()).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
-	expect(await page.locator('[data-filter="Workspace"],[data-filter="Machine"]').count()).toBe(0);
-	const search = page.getByRole('searchbox', { name: 'Search approvals' });
-	await search.fill('database');
-	expect(await rows.count()).toBe(1);
-	expect(await rows.first().getAttribute('data-approval-row')).toBe(approvalId);
-	await search.clear();
-	await page.getByRole('button', { name: 'Kind', exact: true }).click();
-	await page.getByRole('menuitemradio', { name: 'Question' }).click();
-	expect(await rows.count()).toBe(1);
-	expect(await rows.first().getAttribute('data-approval-row')).toBe(questionId);
-	await page.getByRole('button', { name: 'Clear Kind filter' }).click();
+	expect(await page.getByRole('searchbox').count()).toBe(0);
+	expect(await page.locator('[data-approval-type]').allTextContents()).toEqual([
+		'All3',
+		'Portal0',
+		'Agent3',
+		'Sessions0',
+		'Machines0',
+	]);
+	await page.locator('[data-approval-type="sessions"]').click();
+	expect(await rows.count()).toBe(0);
+	await page.getByRole('button', { name: 'Reset filters' }).click();
 	expect(await rows.count()).toBe(3);
+	// `⌘K` finds an approval among the loaded ones, and Enter opens it without asking the agent.
+	const asks: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().endsWith('/api/ui/compose')) asks.push(request.url());
+	});
+	await page.keyboard.press('Control+k');
+	const ask = page.getByRole('combobox', { name: 'Ask Switchboard' });
+	await ask.fill('database');
+	await page.locator('[data-agent-instant-match][aria-selected="true"]').waitFor();
+	await ask.press('Enter');
+	await page.locator(`[data-approval-row="${approvalId}"][aria-pressed="true"]`).waitFor();
+	expect(asks).toEqual([]);
+	if ((await page.locator('[data-agent-openness="open"]').count()) > 0)
+		await page.keyboard.press('Escape');
 	await page.locator(`[data-approval-row="${allowDeclineId}"]`).click();
 	expect(await page.locator('[data-approvals-reader-header]').innerText()).toContain(
 		'Start a review session',
@@ -228,6 +421,12 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	expect(await cards.first().getAttribute('data-sb-approval-card')).toBe(allowDeclineId);
 	await view.getByRole('tab', { name: 'View all' }).click();
 	expect(await cards.count()).toBe(3);
+	// The list scrolls to the selected card on the next frame. Let it, so that this scroll does not
+	// move the phone page instead.
+	await proof.evaluate(
+		'new Promise((resolve) => requestAnimationFrame(() => resolve(true)))',
+		z.literal(true),
+	);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await checkLayout(proof, 390, 844);
 	const back = page.getByRole('button', { name: 'Back to Queue' });
@@ -238,7 +437,7 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 		.getByRole('button', { name: 'Refresh', exact: true });
 	await phoneRefresh.waitFor();
 	expect(await queue.getByRole('button', { name: 'Refresh', exact: true }).count()).toBe(0);
-	await queue.getByRole('tab', { name: 'Waiting 3', selected: true }).waitFor();
+	await queue.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
 	expect(await page.getByRole('tablist', { name: 'Approvals view' }).count()).toBe(0);
 	await page.locator(`[data-approval-row="${questionId}"]`).click();
 	const reader = page.locator('[data-approvals-reader-header]');
@@ -267,15 +466,20 @@ type ApprovalBrowserScenario = (input: {
 
 async function withApprovalsBrowser(
 	host: SignInHost,
-	route: 'deeplink' | 'inbox' | 'history-failure',
+	route: 'deeplink' | 'inbox' | 'history-failure' | 'tool-request' | 'portal' | 'portal-deeplink',
 	run: ApprovalBrowserScenario,
 ): Promise<void> {
 	await runProofBrowserScenario(async (signal) => {
 		const evidence = await mkdtemp(path.join(tmpdir(), '2026-12-live-browser-approvals-'));
+		const portal = route === 'portal' || route === 'portal-deeplink';
+		const portalFault = portalFaults();
 		const central = await startStandInCentralApprovals({
-			views: waitingViews,
+			views: route === 'tool-request' ? toolRequestViews : portal ? [] : waitingViews,
+			...(portal ? { portalApprovals: portalScenario } : {}),
+			...(route === 'tool-request' ? { futureRequests: [futureRequest] } : {}),
 			endedAt,
 			onCall: ({ call, body, dropConnection }) => {
+				if (route === 'portal') return portalFault({ call, body, dropConnection });
 				if (
 					route === 'history-failure' &&
 					call === 'listPersonApprovals' &&
@@ -373,7 +577,7 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 				body: { requestId: approvalId },
 			});
 			await checkLayout(proof, 1440, 900);
-			await proof.page.getByRole('tab', { name: 'All 3', selected: true }).waitFor();
+			await proof.page.getByRole('button', { name: 'Status: All 3' }).waitFor();
 			expect(
 				await proof.page.locator('[data-approval-row]').first().getAttribute('aria-pressed'),
 			).toBe('true');
@@ -382,9 +586,11 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 					.locator('[data-approvals-card-selected="true"]')
 					.getAttribute('data-approvals-card-item'),
 			).toBe(approvalId);
+			await expectApprovalTexts(proof.page, approvalId, migrationTexts);
 			await checkWidth(proof, 1440);
 			await proof.page.setViewportSize({ width: 390, height: 844 });
 			await checkWidth(proof, 390);
+			await expectApprovalTexts(proof.page, approvalId, migrationTexts);
 			expect(await focusedCard.isVisible()).toBe(true);
 			await checkLayout(proof, 390, 844);
 			await proof.page.reload();
@@ -403,6 +609,7 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 					.getAttribute('data-sb-approval-card'),
 			).toBe(approvalId);
 
+			await scrollToRequestEnd(proof.page, approvalId);
 			await proof.page
 				.locator(`[data-sb-approval-card="${approvalId}"] button[aria-keyshortcuts="1"]`)
 				.click();
@@ -463,7 +670,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			const navigation = await proof.page.goto(`${harness.issuer}/approvals`);
 			const mint = await minted;
 			const cards = proof.page.locator('[data-sb-approval-card]');
-			await proof.page.locator(`[data-sb-approval-card="${questionId}"]`).waitFor();
+			await waitForCards(proof.page, [approvalId, allowDeclineId, questionId]);
 
 			expect(navigation?.status()).toBe(200);
 			expect(connectSource(navigation?.headers()['content-security-policy'])).toBe(
@@ -504,12 +711,23 @@ async function proveInbox(host: SignInHost): Promise<void> {
 						limit: 100,
 					},
 				},
+				{
+					call: 'mcpPerson',
+					target: organizationId,
+					body: {
+						operation: 'listMcpToolApprovals',
+						workspaceId: null,
+						filter: 'waiting',
+						cursor: null,
+						limit: 100,
+					},
+				},
 			];
 			expect(central.calls.map(({ call, target, body }) => ({ call, target, body }))).toEqual(
 				loadCalls,
 			);
 			const inbox = proof.page.locator('[data-sb-view="m2-approvals-inbox"]');
-			await inbox.getByRole('tab', { name: 'Waiting 3', selected: true }).waitFor();
+			await inbox.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
 			const allowDeclineCard = proof.page.locator(`[data-sb-approval-card="${allowDeclineId}"]`);
 			const questionCard = proof.page.locator(`[data-sb-approval-card="${questionId}"]`);
 			// Central's person decisions have no abort, so the live inbox offers none.
@@ -517,12 +735,26 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				0,
 			);
 
+			await expectApprovalTexts(proof.page, approvalId, migrationTexts);
+			await expectApprovalTexts(proof.page, allowDeclineId, reviewTexts);
+			expect({
+				prompt: await literalTexts(proof.page, questionId, 'question-prompt'),
+				label: await literalTexts(proof.page, questionId, 'question-field-label'),
+				description: await literalTexts(proof.page, questionId, 'question-field-description'),
+			}).toStrictEqual({
+				prompt: [questionTexts.prompt],
+				label: [questionTexts.label],
+				description: [questionTexts.description],
+			});
+
 			await exerciseQueue(proof);
 
+			await scrollToRequestEnd(proof.page, allowDeclineId);
 			await allowDeclineCard.getByRole('button', { name: 'Allow', exact: true }).click();
 			await proof.page
 				.locator(`[data-sb-approval-card="${allowDeclineId}"][data-sb-approval-status="decided"]`)
 				.waitFor();
+			await scrollToRequestEnd(proof.page, approvalId);
 			await proof.page
 				.locator(`[data-sb-approval-card="${approvalId}"] button[aria-keyshortcuts="1"]`)
 				.click();
@@ -534,8 +766,8 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			await proof.page
 				.locator(`[data-sb-approval-card="${questionId}"][data-sb-approval-status="decided"]`)
 				.waitFor();
-			await inbox.getByRole('tab', { name: 'All', exact: true }).click();
-			await inbox.getByRole('tab', { name: 'All 3', selected: true }).waitFor();
+			await chooseStatus(proof.page, 'All');
+			await inbox.getByRole('button', { name: 'Status: All 3' }).waitFor();
 			expect(await inbox.locator('[data-sb-approval-status="waiting"]').count()).toBe(0);
 			expect(await inbox.locator('[data-sb-approval-status="decided"]').count()).toBe(3);
 
@@ -567,11 +799,10 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			const afterLoad = central.calls
 				.slice(loadCalls.length)
 				.map(({ call, body }) => ({ call, body }));
-			expect(central.calls.at(-1)).toMatchObject({
-				call: 'listPersonApprovals',
-				target: organizationId,
-				body: { filter: 'all', limit: 100 },
-			});
+			expect(central.calls.slice(-2)).toMatchObject([
+				{ call: 'listPersonApprovals', body: { filter: 'all', limit: 100 } },
+				{ call: 'mcpPerson', body: { operation: 'listMcpToolApprovals', filter: 'all' } },
+			]);
 			expect(afterLoad.map(({ call }) => call)).toEqual([
 				'decidePersonApproval',
 				'readPersonApproval',
@@ -580,6 +811,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				'decidePersonApproval',
 				'readPersonApproval',
 				'listPersonApprovals',
+				'mcpPerson',
 			]);
 			for (const requestId of [allowDeclineId, approvalId, questionId])
 				expect(central.view(requestId)?.state.kind).toBe('ended');
@@ -589,16 +821,20 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			expect(trackers.pageErrors).toEqual([]);
 			expect(trackers.consoleErrors).toEqual([]);
 
+			const readsBeforeSecurity = countedApprovalReads({ central });
 			const security = await proof.page.goto(`${harness.issuer}/me`);
 			expect(security?.status()).toBe(200);
 			expect(connectSource(security?.headers()['content-security-policy'])).toBe(
 				`connect-src 'self' ${central.webSocketOrigin}`,
 			);
+			await awaitApprovalReadsAfter({ central }, readsBeforeSecurity);
+			const readsBeforePeople = countedApprovalReads({ central });
 			const people = await proof.page.goto(`${harness.issuer}/people`);
 			expect(people?.status()).toBe(200);
 			expect(connectSource(people?.headers()['content-security-policy'])).toBe(
 				`connect-src 'self' ${central.webSocketOrigin}`,
 			);
+			await awaitApprovalReadsAfter({ central }, readsBeforePeople);
 			const setup = await proof.page.goto(`${harness.issuer}/owner-ready`);
 			expect(setup?.status()).toBe(200);
 			expect(connectSource(setup?.headers()['content-security-policy'])).toBe("connect-src 'self'");
@@ -615,12 +851,128 @@ it.each(hosts)(
 	proveApprovalsDeeplink,
 );
 
+it.each(hosts)(
+	'shows a new, an old and an unknown request on %s, and allows the new one only after its end was in view',
+	async (host) => {
+		await withApprovalsBrowser(
+			host,
+			'tool-request',
+			async ({ proof, central, harness, trackers }) => {
+				const { page } = proof;
+				const cardOf = (requestId: string): ReturnType<Page['locator']> =>
+					page.locator(`[data-sb-approval-card="${requestId}"]`);
+				// On the request's own page, wide and on a phone, and then in the list.
+				await page.goto(`${harness.issuer}/approvals/${toolRequestId}`);
+				await page.locator('[data-sb-focused-approval="live"]').waitFor();
+				await waitForCards(page, [toolRequestId]);
+				await expectWholeToolRequest(page, waitingToolRequest);
+				expect(
+					await cardOf(toolRequestId)
+						.getByRole('button', { name: 'Allow', exact: true })
+						.isDisabled(),
+				).toBe(true);
+				await page.setViewportSize({ width: 390, height: 844 });
+				await expectWholeToolRequest(page, waitingToolRequest);
+				await checkWidth(proof, 390);
+				await page.setViewportSize({ width: 1280, height: 840 });
+
+				await page.goto(`${harness.issuer}/approvals`);
+				await page.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
+				await waitForCards(page, [toolRequestId, allowDeclineId, futureRequestId]);
+				expect(await page.locator('[data-sb-approval-card]').count()).toBe(3);
+				expect(await cardOf(futureRequestId).innerText()).toContain(
+					'This page is too old to show this request',
+				);
+				expect(await cardOf(futureRequestId).getByRole('button').count()).toBe(0);
+
+				const request = cardOf(toolRequestId);
+				await expectWholeToolRequest(page, waitingToolRequest);
+
+				for (const viewport of [
+					{ width: 390, height: 844 },
+					{ width: 1280, height: 840 },
+				]) {
+					await page.setViewportSize(viewport);
+					await checkWidth(proof, viewport.width);
+				}
+				const allow = request.getByRole('button', { name: 'Allow', exact: true });
+				expect(await allow.isDisabled()).toBe(true);
+				expect(
+					await request.getByRole('button', { name: 'Decline', exact: true }).isEnabled(),
+				).toBe(true);
+				await request.focus();
+				await page.keyboard.press('1');
+				expect(central.calls.some(({ call }) => call === 'decidePersonApproval')).toBe(false);
+				await scrollToRequestEnd(page, toolRequestId);
+				await allow.click();
+				await page
+					.locator(`[data-sb-approval-card="${toolRequestId}"][data-sb-approval-status="decided"]`)
+					.waitFor();
+				expect(
+					central.calls.flatMap(({ call, body }) =>
+						call === 'decidePersonApproval' ? [body] : [],
+					),
+				).toMatchObject([{ requestId: toolRequestId, answer: { kind: 'approval', optionId: 1 } }]);
+
+				await chooseStatus(page, 'All');
+				await cardOf(cancelledToolRequestId).waitFor();
+				const statusOf = async (requestId: string): Promise<string | null> =>
+					cardOf(requestId).getAttribute('data-sb-approval-status');
+				expect([
+					await statusOf(toolRequestId),
+					await statusOf(timedOutToolRequestId),
+					await statusOf(cancelledToolRequestId),
+				]).toEqual(['decided', 'timedOut', 'cancelled']);
+				expect(await cardOf(timedOutToolRequestId).innerText()).toContain('/etc/hosts');
+				expect(await cardOf(timedOutToolRequestId).innerText()).toContain('Timed out');
+				expect(central.violations).toEqual([]);
+				expect(await trackers.cspViolations()).toBe(0);
+				expect(trackers.pageErrors).toEqual([]);
+				expect(trackers.consoleErrors).toEqual([]);
+			},
+		);
+	},
+);
+
+it.each(hosts)(
+	'decides Switchboard Tool Portal approvals on %s: whole arguments by byte position, a lost answer, a broken read, an ended request and the history',
+	async (host) => {
+		await withApprovalsBrowser(host, 'portal', async ({ proof, central, harness, trackers }) => {
+			await checkPortalApprovals({
+				page: proof.page,
+				issuer: harness.issuer,
+				central,
+				chooseStatus: (label) => chooseStatus(proof.page, label),
+			});
+			expect(central.violations).toEqual([]);
+			expect(await trackers.cspViolations()).toBe(0);
+			expect(trackers.pageErrors).toEqual([]);
+			expect(trackers.consoleErrors).toEqual([]);
+		});
+	},
+);
+
+it.each(hosts)('opens a linked Portal approval on %s', async (host) => {
+	await withApprovalsBrowser(
+		host,
+		'portal-deeplink',
+		async ({ proof, central, harness, trackers }) => {
+			await checkPortalDeeplink({ page: proof.page, issuer: harness.issuer, central });
+			expect(central.violations).toEqual([]);
+			expect(trackers.pageErrors).toEqual([]);
+			expect(trackers.consoleErrors).toEqual([]);
+		},
+	);
+});
+
 it.each(hosts)('keeps waiting requests when history fails on %s', async (host) => {
-	await withApprovalsBrowser(host, 'history-failure', async ({ proof, harness }) => {
+	await withApprovalsBrowser(host, 'history-failure', async ({ proof, central, harness }) => {
 		const { page } = proof;
 		await page.goto(`${harness.issuer}/approvals`);
-		await page.getByRole('tab', { name: 'Waiting 3', selected: true }).waitFor();
-		await page.getByRole('tab', { name: 'All', exact: true }).click();
+		await page.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
+		await awaitApprovalReadsAfter({ central }, 0);
+		const readsBeforeAll = countedApprovalReads({ central });
+		await chooseStatus(page, 'All');
 		await page
 			.locator('[data-sb-live-approvals-status]')
 			.getByText(/Older approval history could not be loaded/u)
@@ -636,5 +988,9 @@ it.each(hosts)('keeps waiting requests when history fails on %s', async (host) =
 		expect(await context.innerText()).not.toContain('No related decisions found.');
 		expect(await context.getByRole('heading', { name: 'Workspace', exact: true }).count()).toBe(0);
 		expect(await page.locator('[data-approval-row]').count()).toBe(3);
+		// The dropped link leaves the Portal history read queued, and that read opens a second link with
+		// a new token. Closing before it arrives would leave the token request open in the proof server.
+		await awaitApprovalReadsAfter({ central }, readsBeforeAll);
+		expect(central.passages).toHaveLength(2);
 	});
 });

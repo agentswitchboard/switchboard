@@ -85,9 +85,16 @@ const websocketUpgrade = {
 	'sec-websocket-version': '13',
 } as const;
 
+const machineLogin = {
+	routerClientId: '33333333-3333-7333-8333-333333333333',
+	machineAudience: 'https://central.example.invalid/machine',
+	linkUrlTemplate: 'https://central.example.invalid/v1/organizations/{organization_id}/link',
+} as const;
+
 /** The real Node host in front of a central socket that counts every request reaching it. */
 async function withHost(
 	act: (host: NodeSignInHost, centralRequests: readonly string[]) => Promise<void>,
+	machineLoginOffering: 'offered' | 'not-offered' = 'not-offered',
 ): Promise<void> {
 	// Keep the absolute socket path short enough for a worktree-local TMPDIR on macOS.
 	const stateDirectory = await mkdtemp(`${tmpdir()}${path.sep}`);
@@ -130,6 +137,7 @@ async function withHost(
 				organizationIds: [organizationId],
 				ownerCliClientId: 'owner-cli-local',
 				ownerCliRedirectUri: 'http://127.0.0.1/callback',
+				...(machineLoginOffering === 'offered' ? { machineLogin } : {}),
 			},
 			secret: 'test-only-secret-'.repeat(3),
 			google: { clientId: 'google-test', clientSecret: 'google-secret' },
@@ -184,6 +192,63 @@ describe('the real Node host serves no WebSocket and mints only through the guar
 			expect(wrongMethod).toContain('{"error":"method-not-allowed"}');
 			expect(upgrade).toMatch(/^HTTP\/1\.1 403 /u);
 			expect(upgrade).toContain('{"error":"upgrade-refused"}');
+			expect(centralRequests).toEqual([]);
+		});
+	});
+
+	it('refuses a machine session mint at the listener and the route, before central', async () => {
+		await withHost(async (host, centralRequests) => {
+			const mintPath = `/api/fleet/organizations/${organizationId}/workspaces/22222222-2222-7222-8222-222222222222/mcp-session-token`;
+			const body = JSON.stringify({
+				centralSessionId: '44444444-4444-7444-8444-444444444444',
+				routerRunId: '55555555-5555-7555-8555-555555555555',
+			});
+			const send = (method: string, headers: string): Promise<string> =>
+				rawExchange(host.address, [
+					`${method} ${mintPath} HTTP/1.1\r\nHost: localhost:9000\r\n${headers}Content-Length: ${String(body.length)}\r\nConnection: close\r\n\r\n${body}`,
+				]);
+			const json = 'Content-Type: application/json\r\n';
+			const bearer = 'Authorization: Bearer not-a-machine-token\r\n';
+			const refusals = [
+				{ status: 401, error: 'machine-token-invalid', head: `${bearer}${bearer}${json}` },
+				{ status: 401, error: 'machine-token-invalid', head: json },
+				{ status: 415, error: 'content-type-refused', head: `${bearer}${json}${json}` },
+				{ status: 403, error: 'upgrade-refused', head: `${bearer}${json}Upgrade: websocket\r\n` },
+			];
+			const replies = await Promise.all(
+				refusals.map(async (refusal) => ({ ...refusal, reply: await send('POST', refusal.head) })),
+			);
+			for (const { status, error, head, reply } of replies) {
+				expect(reply.split(' ')[1], head).toBe(String(status));
+				expect(reply).toContain(JSON.stringify({ error }));
+				expect(reply.toLowerCase()).toContain('cache-control: no-store');
+				expect(reply.toLowerCase()).toContain('x-content-type-options: nosniff');
+			}
+			const wrongMethod = await send('PUT', `${bearer}${json}`);
+			expect(wrongMethod).toMatch(/^HTTP\/1\.1 405 /u);
+			expect(wrongMethod).toMatch(/^allow: POST\r?$/imu);
+			const chunked = await rawExchange(host.address, [
+				`POST ${mintPath} HTTP/1.1\r\nHost: localhost:9000\r\n${bearer}${json}Transfer-Encoding: chunked\r\n\r\n`,
+				`800\r\n${' '.repeat(2048)}\r\n`,
+			]);
+			expect(chunked).toMatch(/^HTTP\/1\.1 413 /u);
+			expect(chunked).toContain('{"error":"request-too-large"}');
+			expect(centralRequests).toEqual([]);
+		}, 'offered');
+	});
+
+	it('does not offer the machine session mint without machine login', async () => {
+		await withHost(async (host, centralRequests) => {
+			const answer = await sendThroughHost({
+				address: host.address,
+				method: 'POST',
+				path: `/api/fleet/organizations/${organizationId}/workspaces/22222222-2222-7222-8222-222222222222/mcp-session-token`,
+				headers: { 'content-type': 'application/json', authorization: 'Bearer any' },
+				body: '{}',
+			});
+			expect(answer).toMatchObject({ status: 404, body: '{"error":"not-found"}' });
+			expect(answer.headers['cache-control']).toBe('no-store');
+			expect(answer.headers['x-content-type-options']).toBe('nosniff');
 			expect(centralRequests).toEqual([]);
 		});
 	});

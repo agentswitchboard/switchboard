@@ -82,6 +82,17 @@ export type ScriptedReply =
 	| { readonly kind: 'refuse'; readonly reason: unknown }
 	| { readonly kind: 'close'; readonly code: number };
 
+/** Central's answer to a person without Portal approvals. */
+export function noPortalApprovals(sent: SentCall): ScriptedReply {
+	return {
+		kind: 'answer',
+		body:
+			sent.body['operation'] === 'listMcpToolApprovals'
+				? { result: 'approvals', approvals: [], next: null }
+				: { result: 'refused', reason: { kind: 'notFound' } },
+	};
+}
+
 export interface ScriptedCentral {
 	readonly ports: OrganizationAdminPorts;
 	readonly sent: readonly SentCall[];

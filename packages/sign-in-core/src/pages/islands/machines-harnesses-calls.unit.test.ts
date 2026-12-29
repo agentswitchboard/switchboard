@@ -223,7 +223,7 @@ it('loads all pages and retries only the requested policy field with the same op
 				creditPolicy: 'allow',
 				creditsSummary: { kind: 'none' },
 				creditsBlockedByPolicy: false,
-				weeklyQuotaFloorBps: null,
+				weeklyQuotaFloorBps: 10000,
 				windows: [
 					{
 						kind: 'weekly',
@@ -277,6 +277,7 @@ it('loads all pages and retries only the requested policy field with the same op
 		exhaustionEpisodeState: 'available',
 		earliestResetAtMs: 60001,
 	});
+	expect(snapshot?.profiles[0]?.weeklyQuotaFloorBps).toBe(10000);
 	expect(snapshot?.exhaustion).not.toHaveProperty('timeUntilEarliestResetMs');
 	const window = snapshot?.profiles[0]?.windows[0];
 	expect(window?.resetsAtMs).toBe(60001);

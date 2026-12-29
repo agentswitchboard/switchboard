@@ -17,6 +17,7 @@ import {
 	KeyRoundIcon,
 	LaptopIcon,
 	MessageSquareIcon,
+	PlugIcon,
 	TerminalIcon,
 	LayersIcon,
 	ShieldAlertIcon,
@@ -46,6 +47,7 @@ const approvalPresentation = {
 	'session-join': { icon: TerminalIcon, label: 'CLI session' },
 	'provider-approval': { icon: ShieldCheckIcon, label: 'Tool approval' },
 	'provider-question': { icon: MessageSquareIcon, label: 'Question' },
+	'portal-tool-approval': { icon: PlugIcon, label: 'Portal' },
 	external: { icon: ShieldCheckIcon, label: 'External' },
 };
 export type ComposerApprovalSummaryKind = keyof typeof approvalPresentation;
@@ -82,6 +84,8 @@ export interface ComposerLiveAgentItem {
 export interface SwitchboardComposerCallbacks {
 	readonly boardThreads?: readonly BoardThreadView[];
 	readonly unreadThreadIds?: ReadonlySet<string>;
+	readonly knownMachineLabels?: ReadonlyMap<string, string>;
+	readonly connectedMachineIds?: ReadonlySet<string>;
 	readonly liveAgents?: readonly ComposerLiveAgentItem[];
 	readonly onSelectBoardThread?: (threadId: string) => void;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;

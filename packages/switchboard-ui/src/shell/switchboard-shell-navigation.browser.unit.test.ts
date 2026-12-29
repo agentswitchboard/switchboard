@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +29,7 @@ afterEach(async (): Promise<void> => {
 
 type SelectRoute = NonNullable<SwitchboardShellProps['onSelectRoute']>;
 
-function mountShell(overrides: Partial<SwitchboardShellProps>): SelectRoute {
+function mountShell(overrides: Partial<SwitchboardShellProps>, children?: ReactNode): SelectRoute {
 	const container = document.createElement('div');
 	document.body.append(container);
 	const root = createRoot(container);
@@ -37,16 +37,20 @@ function mountShell(overrides: Partial<SwitchboardShellProps>): SelectRoute {
 	const onSelectRoute = vi.fn<SelectRoute>();
 	flushSync((): void => {
 		root.render(
-			createElement(SwitchboardShell, {
-				organizationName: 'Example Org',
-				activeRoute: 'people',
-				pendingApprovalCount: 2,
-				account: { name: 'Ada Example', email: 'ada@example.test', roleLabel: 'Member' },
-				routeHrefs,
-				onSelectRoute,
-				onSignOut: vi.fn(),
-				...overrides,
-			}),
+			createElement(
+				SwitchboardShell,
+				{
+					organizationName: 'Example Org',
+					activeRoute: 'people',
+					pendingApprovalCount: 2,
+					account: { name: 'Ada Example', email: 'ada@example.test', roleLabel: 'Member' },
+					routeHrefs,
+					onSelectRoute,
+					onSignOut: vi.fn(),
+					...overrides,
+				},
+				children,
+			),
 		);
 	});
 	return onSelectRoute;
@@ -235,13 +239,6 @@ describe('SwitchboardShell route links', (): void => {
 			phone: false,
 			drawer: false,
 			selector: '[data-sb-top-bar="desktop"] a',
-			route: 'approvals',
-		},
-		{
-			label: 'phone approvals',
-			phone: true,
-			drawer: false,
-			selector: '[data-sb-top-bar="phone"] a',
 			route: 'approvals',
 		},
 		{
@@ -489,3 +486,114 @@ it.each([640, 768, 844, 1024, 1280, 1360, 1440, 1680, 1760])(
 		expect(previous).toBeLessThanOrEqual(width);
 	},
 );
+
+describe('SwitchboardShell phone bars', (): void => {
+	const phones = [
+		{ width: 390, height: 844 },
+		{ width: 360, height: 800 },
+	];
+
+	it.each(phones)(
+		'fits a view switch and Refresh in the top bar at $width px',
+		async ({ width, height }): Promise<void> => {
+			await page.viewport(width, height);
+			mountShell({
+				activeRoute: 'workspaces',
+				phoneTopbarViewSlot: createElement(
+					Tabs,
+					{ value: 'boards' },
+					createElement(
+						TabsList,
+						{ layout: 'inline', 'aria-label': 'Workspaces view' },
+						createElement(TabsTrigger, { size: 'sm', value: 'boards' }, 'Boards'),
+						createElement(TabsTrigger, { size: 'sm', value: 'manage' }, 'Manage'),
+					),
+				),
+				phoneTopbarRightSlot: createElement('button', { type: 'button', id: 'refresh' }, 'R'),
+			});
+			const bar = requireElement('[data-sb-top-bar="phone"]');
+			const view = requireElement('[data-sb-phone-topbar-view]').getBoundingClientRect();
+			expect(view.right).toBeLessThanOrEqual(
+				requireElement('#refresh').getBoundingClientRect().left,
+			);
+			const title = requireElement('[data-sb-top-bar="phone"] [data-sb-page-title]');
+			expect(title.getBoundingClientRect().right).toBeLessThanOrEqual(view.left);
+			expect(bar.scrollWidth).toBe(bar.clientWidth);
+			expect(document.documentElement.scrollWidth).toBe(width);
+		},
+	);
+
+	it.each([
+		{ count: 0, incomplete: false, badge: undefined },
+		{ count: 0, incomplete: true, badge: undefined },
+		{ count: 4, incomplete: false, badge: '4' },
+		{ count: 4, incomplete: true, badge: '4+' },
+	])(
+		'shows $badge for $count waiting (incomplete $incomplete) on the tab only',
+		async ({ count, incomplete, badge }): Promise<void> => {
+			await page.viewport(390, 844);
+			mountShell({
+				activeRoute: 'machines',
+				pendingApprovalCount: count,
+				pendingApprovalCountIncomplete: incomplete,
+			});
+			expect(document.querySelector('[data-sb-tab-badge]')?.textContent).toBe(badge);
+			expect(document.querySelector('[data-sb-top-bar="phone"] [data-sb-topbar-chip]')).toBeNull();
+			await page.viewport(1440, 900);
+			const chip = document.querySelector('[data-sb-top-bar="desktop"] [data-sb-topbar-chip]');
+			expect(chip?.textContent).toBe(badge === undefined ? undefined : `${badge} approvals`);
+		},
+	);
+
+	it.each(
+		phones.flatMap((viewport) =>
+			(['closed', 'minimized'] as const).map((composeState) => ({ ...viewport, composeState })),
+		),
+	)(
+		'lets the last control scroll clear of the ⌘K button at $width px with the composer $composeState',
+		async ({ width, height, composeState }): Promise<void> => {
+			await page.viewport(width, height);
+			mountShell(
+				{ activeRoute: 'people', onOpenCommandBar: vi.fn(), composeState },
+				createElement(
+					'div',
+					null,
+					createElement('div', { className: 'min-h-screen' }),
+					createElement('button', { type: 'button', id: 'last', className: 'w-full' }, 'Last'),
+				),
+			);
+			const fab = requireElement('[data-sb-phone-agent-fab]');
+			const last = requireElement('#last');
+			last.scrollIntoView({ block: 'nearest' });
+			expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+				fab.getBoundingClientRect().top,
+			);
+			expect(fab.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+		},
+	);
+
+	it('makes the ⌘K button transparent and inert, never unmounted, while a composer is open', async (): Promise<void> => {
+		await page.viewport(390, 844);
+		mountShell({ activeRoute: 'people', onOpenCommandBar: vi.fn(), composeState: 'open' });
+		const fab = requireElement('[data-sb-phone-agent-fab]');
+		const style = getComputedStyle(fab);
+		expect(style.opacity).toBe('0');
+		expect(style.pointerEvents).toBe('none');
+		expect([style.display, style.visibility]).toEqual(['grid', 'visible']);
+		expect(fab.getAttribute('aria-hidden')).toBe('true');
+		expect(fab.tabIndex).toBe(-1);
+		fab.focus();
+		expect(document.activeElement).toBe(fab);
+	});
+
+	it('marks a selected item with the dot and leaves the button off the desktop', async (): Promise<void> => {
+		await page.viewport(390, 844);
+		mountShell({ activeRoute: 'people', onOpenCommandBar: vi.fn(), agentHasSelection: true });
+		const fab = requireElement('[data-sb-phone-agent-fab]');
+		await expect
+			.element(page.elementLocator(requireElement('[data-sb-agent-context-dot]')))
+			.toBeVisible();
+		await page.viewport(1440, 900);
+		expect(fab.getClientRects()).toHaveLength(0);
+	});
+});

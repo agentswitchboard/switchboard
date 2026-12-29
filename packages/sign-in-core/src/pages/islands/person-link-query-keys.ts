@@ -2,6 +2,7 @@ import type { PersonLinkCallName } from '#sign-in-core/person-link/person-link-c
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import type { OrganizationAdminCall } from './organization-admin-calls';
+export const mcpPerson = 'mcpPerson';
 export const listMachineHarnessSnapshots = 'listMachineHarnessSnapshots';
 export const setMachineProfilePolicy = 'setMachineProfilePolicy';
 export const machineOnboarding = 'machineOnboarding';
@@ -52,6 +53,8 @@ export function invalidationTargetsForMutation(
 	call: PersonLinkCallName,
 ): 'organization-namespace' | readonly PersonLinkCallName[] {
 	switch (call) {
+		case mcpPerson:
+			return [mcpPerson];
 		case setMachineProfilePolicy:
 		case machineOnboarding:
 			return [listMachineHarnessSnapshots, readWorkspaceHarnessUsage];
@@ -121,6 +124,10 @@ export function retainedWriteKey(
 						'machineId' in body ? body.machineId : null,
 						'harness' in body ? body.harness : null,
 					])
+				: undefined;
+		case mcpPerson:
+			return 'operation' in body && body.operation === 'decideMcpToolApproval'
+				? call + ':' + body.operation + ':' + body.approvalId
 				: undefined;
 		case decidePersonApproval:
 			return 'requestId' in body ? call + body.requestId : undefined;

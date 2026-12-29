@@ -14,18 +14,17 @@ import type {
 import { formatApprovalDeadline } from '#sign-in-core/pages/islands/person-approvals-calls';
 import {
 	decideSessionApproval,
-	listMyMachineSessionApprovals,
 	readSessionApproval,
 	type SessionApprovalRead,
 	type SessionApprovalDecisionOutcome,
 	type SessionApprovalsListing,
 } from '#sign-in-core/person-link/session-approvals-client';
-import type { SessionApprovalCursor } from '#sign-in-core/person-link/session-approvals-wire';
 import type {
 	PersonSessionApprovalRefusal,
 	SessionActionApprovalRecord,
 } from '#sign-in-core/person-link/session-approvals-wire';
 
+import { sessionApprovalsListQuery } from './approval-list-queries';
 import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
 import type { PersonLinkStore } from './person-link-store';
 import { passkeyNotCompletedWords } from './step-up-notices';
@@ -178,10 +177,6 @@ function mergeFocusedApproval(
 	);
 }
 
-function firstSessionCursor(): SessionApprovalCursor | null {
-	return null;
-}
-
 const subjectWords: Readonly<Record<SessionActionApprovalCardRecord['subject']['kind'], string>> = {
 	sessionAdmission: 'session admission',
 	sessionFullAccess: 'full access',
@@ -244,12 +239,8 @@ export function useLiveSessionApprovals(props: {
 		approvalId: focusedApprovalId,
 		shape: 'focus',
 	});
-	const listKey = sessionKey({
-		operation: 'listMyMachineSessionApprovals',
-		shape: 'infinite',
-		workspaceId: null,
-		kind: null,
-	});
+	const listOptions = sessionApprovalsListQuery(store);
+	const listKey = listOptions.queryKey;
 	// Register the direct read before the paginated listing on the ordered link.
 	const focus = useQuery(
 		{
@@ -268,22 +259,7 @@ export function useLiveSessionApprovals(props: {
 		},
 		store.queryClient,
 	);
-	const sessions = useInfiniteQuery(
-		{
-			queryKey: listKey,
-			staleTime: 15_000,
-			initialPageParam: firstSessionCursor(),
-			queryFn: async ({ pageParam }) => {
-				const page = await listMyMachineSessionApprovals(store.checked, undefined, {
-					after: pageParam,
-				});
-				if (page.kind !== 'loaded') throw new Error('Session approvals unavailable');
-				return page;
-			},
-			getNextPageParam: (page) => page.nextCursor,
-		},
-		store.queryClient,
-	);
+	const sessions = useInfiniteQuery(listOptions, store.queryClient);
 	const listing = useMemo((): SessionApprovalsState => {
 		// A failed continuation leaves the earlier pages valid and offers Load more again.
 		if (sessions.isError && (!sessions.isFetchNextPageError || !sessions.data)) {

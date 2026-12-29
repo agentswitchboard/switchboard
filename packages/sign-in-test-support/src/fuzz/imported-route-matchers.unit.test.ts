@@ -21,6 +21,25 @@ it('each listed path-family matcher admits exactly its classified templates as m
 		expect(matcher.run(path)?.kind, path).not.toBe('mint');
 });
 
+it('the machine session matcher admits only its own template, which the MCP matcher admits too', () => {
+	const session = importedRouteMatchers['matchMcpSessionMintPath'];
+	const every = importedRouteMatchers['matchMcpPortalMintPath'];
+	if (session === undefined || every === undefined) throw new Error('An MCP matcher is not listed');
+	expect(every.templates.map((template) => every.run(template)?.kind)).toEqual([
+		'mint',
+		'mint',
+		'mint',
+	]);
+	expect(every.templates.filter((template) => session.run(template)?.kind === 'mint')).toEqual(
+		session.templates,
+	);
+	for (const path of [
+		'/api/fleet/organizations/{organization_id}/mcp-session-token',
+		'/api/fleet/organizations/{organization_id}/workspaces/{workspace_id}/mcp-session-token/extra',
+	])
+		expect(every.run(path), path).toBeNull();
+});
+
 it('the approval deeplink matcher admits only one canonical UUIDv7 segment under /approvals/', () => {
 	const matcher = importedRouteMatchers['parseApprovalsDeeplinkPath'];
 	if (matcher === undefined) throw new Error('The approval deeplink matcher is not listed');

@@ -45,6 +45,46 @@ export const approvalOfferSchema = z.object({
 });
 export type ApprovalOffer = z.infer<typeof approvalOfferSchema>;
 
+/**
+ * An agent's tool request, whole: no text may be changed, dropped or cut here, blank or not. The
+ * `kind` is for an icon and a heading. `input.json` stays text, because parsing it would change it.
+ */
+export const toolRequestOfferSchema = z.object({
+	title: z.string(),
+	tool: z.string().nullable(),
+	kind: z.enum([
+		'read',
+		'edit',
+		'delete',
+		'move',
+		'search',
+		'execute',
+		'think',
+		'fetch',
+		'switchMode',
+		'other',
+	]),
+	input: z.discriminatedUnion('kind', [
+		z.object({ kind: z.literal('reported'), json: z.string() }),
+		z.object({ kind: z.literal('notReported') }),
+	]),
+	/** `oldText: null` is a new file; an empty `newText` is an emptied one. */
+	changes: z.array(
+		z.object({ path: z.string(), oldText: z.string().nullable(), newText: z.string() }),
+	),
+	texts: z.array(z.string()),
+	locations: z.array(z.object({ path: z.string(), line: z.number().nonnegative().nullable() })),
+	attachments: z.array(
+		z.object({
+			kind: z.enum(['image', 'audio', 'resource', 'terminal']),
+			name: z.string().nullable(),
+			size: z.number().nonnegative().nullable(),
+		}),
+	),
+	options: z.array(offeredOptionSchema).min(1),
+});
+export type ToolRequestOffer = z.infer<typeof toolRequestOfferSchema>;
+
 export const questionChoiceOptionSchema = z.object({
 	optionId: z.number().int().positive(),
 	label: z.string().min(1),
@@ -193,6 +233,11 @@ export const m2DecideAnswerSchema = z.union([
 		effect: optionEffectSchema,
 	}),
 	z.strictObject({
+		kind: z.literal('providerToolRequest'),
+		optionId: z.number().int().positive(),
+		effect: optionEffectSchema,
+	}),
+	z.strictObject({
 		kind: z.literal('providerQuestion'),
 		decision: z.literal('submit'),
 		values: z.record(z.string().min(1), z.string()),
@@ -217,6 +262,16 @@ const approvalRequestKindSchema = z.discriminatedUnion('kind', [
 		kind: z.literal('providerApproval'),
 		chosenOptionId: z.number().int().positive().optional(),
 		offer: approvalOfferSchema,
+	}),
+	approvalRequestBaseSchema.extend({
+		kind: z.literal('providerToolRequest'),
+		chosenOptionId: z.number().int().positive().optional(),
+		offer: toolRequestOfferSchema,
+	}),
+	/** A kind this page does not know. It carries no offer, so nothing can be allowed from it. */
+	approvalRequestBaseSchema.extend({
+		kind: z.literal('unknownApproval'),
+		rawKind: z.string().min(1),
 	}),
 	approvalRequestBaseSchema.extend({
 		kind: z.literal('providerQuestion'),

@@ -222,7 +222,7 @@ export type OnboardingCeremonyState =
 	| { kind: 'cancelled' }
 	| { kind: 'failed'; message: string };
 export const WEEKLY_QUOTA_FLOOR_OPTIONS = [
-	0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500,
+	0, 100, 200, 300, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
 ] as const;
 
 export function supportsWeeklyQuotaFloor(harness: AccountHarnessKind): boolean {
@@ -245,9 +245,7 @@ export function formatCreditsSummary(summary: CreditsSummaryView): string {
 }
 
 export function formatWeeklyQuotaFloor(bps: number | null): string {
-	return bps === null || bps === 0
-		? 'Off (0%)'
-		: `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 1)}%`;
+	return bps === null || bps === 0 ? 'Off (0%)' : `${bps / 100}%`;
 }
 
 const ineligibilityLabels = {

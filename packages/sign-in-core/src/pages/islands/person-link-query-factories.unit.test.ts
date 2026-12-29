@@ -4,6 +4,15 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, expectTypeOf, it, vi } from 'vitest';
 
+import {
+	endedPortalApproval,
+	personalPortalApproval,
+	sharedPortalApproval,
+} from '#sign-in-core/person-link/mcp-tool-approval-test-fixtures';
+import {
+	decideMcpToolApproval,
+	listMcpToolApprovals,
+} from '#sign-in-core/person-link/mcp-tool-approvals-client';
 import type {
 	PersonLinkCallAnswer,
 	LinkCallRefusal,
@@ -985,4 +994,109 @@ it('evicts the aggregate workspace read and the matching ceremony on a refused w
 	);
 	expect(client.getQueryData(status)).toBeUndefined();
 	client.clear();
+});
+
+it('caches Portal lists per filter, and one decision ID per approval until Central answers', async () => {
+	const sent: Readonly<Record<string, unknown>>[] = [];
+	let answers = false;
+	const central = scriptedCentral({
+		reply: ({ body }) => {
+			sent.push(body);
+			if (body['operation'] === 'listMcpToolApprovals')
+				return {
+					kind: 'answer',
+					body: { result: 'approvals', approvals: [sharedPortalApproval], next: null },
+				};
+			return answers
+				? {
+						kind: 'answer',
+						body: {
+							result: 'approval',
+							approval: endedPortalApproval(sharedPortalApproval, 'approved'),
+						},
+					}
+				: { kind: 'refuse', reason: { kind: 'centralFault' } };
+		},
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const { approvalId } = sharedPortalApproval;
+	const decide = (
+		decision: 'approve' | 'decline',
+		target = approvalId,
+	): ReturnType<typeof decideMcpToolApproval> =>
+		decideMcpToolApproval(store.link, {
+			operationId: central.ports.nextId(),
+			approvalId: target,
+			decision,
+		});
+	try {
+		await listMcpToolApprovals(store.link, { filter: 'waiting' });
+		await listMcpToolApprovals(store.link, { filter: 'waiting' });
+		await listMcpToolApprovals(store.link, { filter: 'all' });
+		expect(sent.map((body) => body['filter'])).toEqual(['waiting', 'all']);
+
+		expect(await decide('approve')).toEqual({ kind: 'unavailable' });
+		expect(await decide('approve')).toEqual({ kind: 'unavailable' });
+		await decide('approve', personalPortalApproval.approvalId);
+		answers = true;
+		expect(await decide('approve')).toMatchObject({ kind: 'decided' });
+		await decide('approve');
+		const ids = sent
+			.filter((body) => body['operation'] === 'decideMcpToolApproval')
+			.map((body) => body['operationId']);
+		expect(ids).toHaveLength(5);
+		expect(ids[1]).toBe(ids[0]);
+		expect(ids[2]).not.toBe(ids[0]);
+		expect(ids[3]).toBe(ids[0]);
+		// Central answered, so a further decision is a new one.
+		expect(ids[4]).not.toBe(ids[0]);
+
+		// The decision made every cached list stale.
+		await listMcpToolApprovals(store.link, { filter: 'waiting' });
+		expect(sent.at(-1)).toMatchObject({ operation: 'listMcpToolApprovals', filter: 'waiting' });
+	} finally {
+		store.close();
+	}
+});
+
+it('retains an ID for a Portal decision only, and a new one for the opposite decision', async () => {
+	const { approvalId } = sharedPortalApproval;
+	expect(
+		retainedWriteKey({
+			call: 'mcpPerson',
+			body: {
+				operation: 'decideMcpToolApproval',
+				operationId: firstOperationId,
+				approvalId,
+				decision: 'approve',
+			},
+		}),
+	).toBe(`mcpPerson:decideMcpToolApproval:${approvalId}`);
+	for (const body of [
+		{ operation: 'readMcpToolApproval', approvalId },
+		{ operation: 'readMcpToolArguments', approvalId, fromByte: 0 },
+		{ operation: 'listMcpToolApprovals', filter: 'waiting', limit: 1 },
+		{ operation: 'disconnectAccount', operationId: firstOperationId, accountId: approvalId },
+	] as const)
+		expect(retainedWriteKey({ call: 'mcpPerson', body })).toBeUndefined();
+
+	const ids: unknown[] = [];
+	const central = scriptedCentral({
+		reply: ({ body }) => {
+			ids.push(body['operationId']);
+			return { kind: 'refuse', reason: { kind: 'centralFault' } };
+		},
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	try {
+		for (const decision of ['approve', 'decline'] as const)
+			await decideMcpToolApproval(store.link, {
+				operationId: central.ports.nextId(),
+				approvalId,
+				decision,
+			});
+		expect(ids[1]).not.toBe(ids[0]);
+	} finally {
+		store.close();
+	}
 });

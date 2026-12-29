@@ -23,6 +23,7 @@ import {
 	launchProofBrowser,
 	type PlaywrightBrowserPage,
 } from '#sign-in-test-support/test-fixtures/playwright-browser';
+import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
 
 export const navigationOwnerEmail = 'owner@example.invalid';
 export const navigationMemberEmail = 'shell-member@example.invalid';
@@ -34,6 +35,8 @@ export type NavigationHost = 'node' | 'cloudflare';
 export interface FreshNavigationBrowser {
 	readonly harness: Awaited<ReturnType<typeof startLocalAuthHarness>>;
 	readonly proof: PlaywrightBrowserPage;
+	/** The Central each signed-in document opens its one link to. */
+	readonly central: Awaited<ReturnType<typeof startStandInCentralApprovals>>;
 	readonly signal: AbortSignal;
 	/** Closes the harness once; later callers, including this fixture's cleanup, get the same outcome. */
 	readonly closeHarness: () => Promise<void>;
@@ -108,10 +111,27 @@ export async function withFreshNavigationBrowser(
 	props: NavigationBrowserRun<FreshNavigationBrowser>,
 ): Promise<void> {
 	const evidence = await mkdtemp(path.join(tmpdir(), `2026-11-sign-in-navigation-${props.host}-`));
+	// Every signed-in page opens a link for its waiting approvals, so these pages need a Central.
+	const central = await startStandInCentralApprovals({
+		views: [],
+		endedAt: '2030-01-01T00:00:00Z',
+	});
+	await withNativeBrowserCleanup(
+		() => exerciseFreshNavigationBrowser(props, evidence, central),
+		central.close,
+	);
+}
+
+async function exerciseFreshNavigationBrowser(
+	props: NavigationBrowserRun<FreshNavigationBrowser>,
+	evidence: string,
+	central: FreshNavigationBrowser['central'],
+): Promise<void> {
 	const harness = await startLocalAuthHarness({
 		host: props.host,
 		turnstileSecret: 'published-test',
 		issuerHostname: 'localhost',
+		centralWebSocketOrigin: central.webSocketOrigin,
 	});
 	let proof: PlaywrightBrowserPage | undefined;
 	let closing: Promise<void> | undefined;
@@ -126,10 +146,15 @@ export async function withFreshNavigationBrowser(
 				colorScheme: 'dark',
 				scenarioSignal: props.signal,
 			});
+			// Chromium gives a document replayed by a held route no network address, and would then
+			// refuse its socket to the loopback stand-in central.
+			await proof.page
+				.context()
+				.grantPermissions(['local-network-access'], { origin: harness.issuer });
 			process.stdout.write(
 				`${JSON.stringify({ event: 'sign-in-navigation-browser', requestedHost: props.host, actualHarnessHost: harness.signInHost, evidence })}\n`,
 			);
-			await props.exercise({ harness, proof, signal: props.signal, closeHarness });
+			await props.exercise({ harness, proof, central, signal: props.signal, closeHarness });
 		},
 		() =>
 			withNativeBrowserCleanup(async (): Promise<void> => {
@@ -155,6 +180,24 @@ export async function withNavigationBrowser(
 			await props.exercise({ ...browser, ...ownerSession });
 		},
 	});
+}
+
+/** How many signed-in documents have finished counting waiting approvals: each reads this list last. */
+export function countedApprovalReads(browser: Pick<FreshNavigationBrowser, 'central'>): number {
+	return browser.central.calls.filter(({ call }) => call === 'mcpPerson').length;
+}
+
+/**
+ * Waits for one more document to finish its count. A page closed while it still dials central asks
+ * sign-in for one recovery token, which would then be open when the harness closes.
+ */
+export async function awaitApprovalReadsAfter(
+	browser: Pick<FreshNavigationBrowser, 'central'>,
+	before: number,
+): Promise<void> {
+	await expect
+		.poll(() => countedApprovalReads(browser), { timeout: 10_000 })
+		.toBeGreaterThan(before);
 }
 
 export async function visitNavigation(

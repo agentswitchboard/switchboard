@@ -7,18 +7,17 @@ import { matchAuthFastSearchHit } from '@agent-collaboration/switchboard-auth-ui
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 
-/** One instant match the surface offers while the person types; choosing it navigates. */
-export interface AgentLocalMatch {
-	readonly matchId: string;
-	readonly label: string;
-	readonly href: string;
-}
+import {
+	containsEmailText,
+	type AgentLocalMatch,
+	type AgentLocalSearch,
+} from './agent-local-search';
 
 export interface AgentLocalMatchContext {
 	readonly navigation: SignedInNavigationState;
-	readonly centralWaitingCount?: number;
 	readonly knownWorkspaces: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys: readonly KnownPasskeySummary[];
+	readonly localSearch?: AgentLocalSearch | undefined;
 }
 
 interface DestinationEntry {
@@ -96,8 +95,9 @@ function destinationMatchesQuery(entry: Pick<DestinationEntry, 'terms'>, query: 
 }
 
 /**
- * The surface's first tier (R2, M4): destinations and known workspaces matching what the person
- * typed, worked out in the browser with no network call. The exact destination matcher
+ * The surface's first tier (R2, M4): the page's loaded items, destinations and known workspaces
+ * matching what the person typed, worked out in the browser with no network call. A page named
+ * exactly comes first, then every matching item (the list scrolls). The exact destination matcher
  * (`matchAuthFastSearchHit`) still applies; prefixes such as "appro" match as well. Only
  * destinations this person can open are offered.
  */
@@ -117,9 +117,21 @@ export function matchAgentLocalHits(
 			: undefined;
 	if (exactDestination !== undefined) {
 		matches.push({
+			kind: 'navigate',
 			matchId: `destination-${exactDestination.destination}`,
 			label: exactDestination.label,
 			href: exactDestination.href,
+		});
+	}
+
+	for (const { label, detail, searchText, target } of context.localSearch?.items ?? []) {
+		if (!searchText.toLowerCase().includes(query)) continue;
+		matches.push({
+			...target,
+			matchId:
+				target.kind === 'navigate' ? `link-${target.href}` : `${target.itemKind}-${target.itemId}`,
+			label,
+			...(detail === undefined ? {} : { detail }),
 		});
 	}
 
@@ -127,6 +139,7 @@ export function matchAgentLocalHits(
 		for (const entry of destinations) {
 			if (entry === exactDestination || !destinationMatchesQuery(entry, query)) continue;
 			matches.push({
+				kind: 'navigate',
 				matchId: `destination-${entry.destination}`,
 				label: entry.label,
 				href: entry.href,
@@ -138,12 +151,18 @@ export function matchAgentLocalHits(
 		if (context.navigation.destinations.includes('/me')) {
 			for (const entry of SECURITY_SUB_DESTINATIONS) {
 				if (destinationMatchesQuery(entry, query))
-					matches.push({ matchId: entry.matchId, label: entry.label, href: entry.href });
+					matches.push({
+						kind: 'navigate',
+						matchId: entry.matchId,
+						label: entry.label,
+						href: entry.href,
+					});
 			}
 		}
 		for (const workspace of context.knownWorkspaces) {
 			if (!workspace.name.toLowerCase().includes(query)) continue;
 			matches.push({
+				kind: 'navigate',
 				matchId: `workspace-${workspace.id}`,
 				label: `Workspace ${workspace.name}`,
 				href: '/organization-admin',
@@ -151,5 +170,23 @@ export function matchAgentLocalHits(
 		}
 	}
 
-	return matches.slice(0, 6);
+	return matches;
+}
+
+/** What Enter does with the typed text when the person has not moved the highlight. */
+export type AgentEnterDefault = 'reply' | 'open-first-match' | 'ask' | 'nothing';
+
+/**
+ * A reply in a running task always sends. Otherwise Enter opens the first match, or asks when
+ * nothing matches; text holding an email address is asked only by choosing the Ask row.
+ */
+export function resolveAgentEnterDefault(input: {
+	readonly text: string;
+	readonly matchCount: number;
+	readonly replying: boolean;
+}): AgentEnterDefault {
+	if (input.replying) return 'reply';
+	if (input.text.trim().length === 0) return 'nothing';
+	if (input.matchCount > 0) return 'open-first-match';
+	return containsEmailText(input.text) ? 'nothing' : 'ask';
 }

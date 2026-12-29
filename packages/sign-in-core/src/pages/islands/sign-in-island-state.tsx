@@ -2,6 +2,7 @@ import '#sign-in-core/pages/islands/zod-without-jit';
 import { z } from 'zod';
 
 import { deviceApprovalPageStateSchema } from '#sign-in-core/contracts/device-approval-state';
+import { deviceReturnToPath } from '#sign-in-core/contracts/device-continuation';
 import { organizationChoiceSchema } from '#sign-in-core/contracts/organization-membership';
 import { signedInNavigationStateSchema } from '#sign-in-core/contracts/sign-in-navigation';
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
@@ -91,6 +92,7 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		resume: z.string().nullable(),
 		resumeProfile: resumeProfileSchema.optional(),
 		deviceUserCode: z.string().optional(),
+		deviceReturnTo: z.literal(deviceReturnToPath).optional(),
 		/** D118 `approval=` continuation, kept across setup steps like `deviceUserCode`. */
 		approvalRequestId: uuid7Schema.optional(),
 		createOrganization: z.boolean(),
@@ -118,6 +120,7 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		resume: z.string().nullable(),
 		resumeProfile: resumeProfileSchema.optional(),
 		deviceUserCode: z.string().optional(),
+		deviceReturnTo: z.literal(deviceReturnToPath).optional(),
 		approvalRequestId: uuid7Schema.optional(),
 	}),
 	z.strictObject({
@@ -145,6 +148,7 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 	}),
 	z.strictObject({
 		kind: z.literal('device-sign-in'),
+		purpose: z.enum(['machine-login', 'enter-code']),
 		signInLocation: sameOriginPathSchema,
 	}),
 	z.strictObject({

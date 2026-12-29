@@ -71,7 +71,7 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 									creditPolicy: 'allow',
 									creditsSummary: { kind: 'none' },
 									creditsBlockedByPolicy: false,
-									weeklyQuotaFloorBps: null,
+									weeklyQuotaFloorBps: 1250,
 									windows: [],
 									ineligibilityReason: null,
 									load: {
@@ -96,6 +96,9 @@ it('carries the selected Mac into the drawer, copies a device code and cancels t
 				}),
 			),
 		);
+		await expect
+			.element(page.getByLabelText('Keep in reserve each week for Work'))
+			.toHaveValue('1250');
 		await expect.element(page.getByText('Copied to Mac')).toBeVisible();
 		await expect.element(page.getByText('Harness found 1 of 2')).toBeVisible();
 		await expect.element(page.getByText('Research'.repeat(15))).toBeVisible();

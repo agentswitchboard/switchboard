@@ -55,6 +55,30 @@ export default defineConfig({
 				return code.replace(binding, binding + '\nconfig({ jitless: true });');
 			},
 		},
+		// Every classic Zod schema refers to the JSON Schema generator, so no bundler can drop it. No
+		// page describes a schema: the composer proxy does that on the server. Each export keeps its
+		// name and refuses to run.
+		{
+			name: 'sign-in-islands-without-json-schema',
+			transform(code: string, id: string): string | null {
+				const path = id.replaceAll('\\', '/');
+				if (!/\/zod\/v4\/core\/(?:json-schema-processors|to-json-schema)\.c?js$/u.test(path))
+					return null;
+				const names = [...code.matchAll(/^export (?:const|function) (\w+)/gmu)].map(
+					(match) => match[1] ?? '',
+				);
+				if (names.length === 0 || names.length !== [...code.matchAll(/^export\b/gmu)].length)
+					throw new Error('Check the Zod JSON Schema exports before bundling sign-in islands');
+				return [
+					"const refuse = () => { throw new Error('This page cannot describe a schema'); };",
+					// Zod calls the method factories while it builds each schema.
+					...names.map(
+						(name) =>
+							`export const ${name} = ${/^create\w+Method$/u.test(name) ? '() => refuse' : 'refuse'};`,
+					),
+				].join('\n');
+			},
+		},
 	],
 	format: 'esm',
 	outputOptions: {
@@ -68,7 +92,7 @@ export default defineConfig({
 				},
 				{
 					name: 'island-runtime',
-					test: /src\/(?:contracts\/sign-in-platform|pages\/islands\/island-subscriptions)\.ts$/u,
+					test: /src\/(?:contracts\/sign-in-platform|pages\/islands\/island-subscriptions|person-link\/zod-without-jit)\.ts$/u,
 					priority: 18,
 					minShareCount: 2,
 				},
@@ -76,6 +100,19 @@ export default defineConfig({
 					name: 'chunk-boundary',
 					test: /packages\/switchboard-ui\/dist\/chunk-error-boundary-[^/]+\.js$/u,
 					priority: 17,
+				},
+				// Approvals and the shell's badge always need all of these codecs, so they are one request.
+				{
+					name: 'approval-wires',
+					test: /src\/person-link\/(?:person-approval|session-approvals|mcp-tool-approval|request-resolution)-wire\.ts$/u,
+					priority: 15,
+				},
+				// What the queue and every lazy card say about a request.
+				{
+					name: 'approval-presentation',
+					test: /packages\/switchboard-auth-ui\/dist\/(?:approval-status-presentation|portal-badge|question-answer|session-mode-label|tool-kind-presentation|visible-literal-text)-[^/]+\.js$/u,
+					priority: 15,
+					minShareCount: 2,
 				},
 				{
 					name: 'person-link-transport',
@@ -93,9 +130,15 @@ export default defineConfig({
 				},
 				{
 					name: 'signed-in-page-helpers',
-					test: /src\/pages\/islands\/(?:agent-surface\/(?:agent-surface-workbench-bridge|agent-working-glyph|agent-surface-slots|agent-surface-browser-storage)|compose-recipient-store|signed-in-route-search|approval-step-up-freshness|route-transition-skeleton)\.tsx?$/u,
+					test: /src\/pages\/islands\/(?:agent-surface\/(?:agent-local-search|agent-surface-workbench-bridge|agent-working-glyph|agent-surface-slots|agent-surface-browser-storage)|compose-recipient-store|signed-in-route-search|approval-step-up-freshness|route-transition-skeleton)\.tsx?$/u,
 					minShareCount: 2,
 					priority: 14,
+				},
+				{
+					name: 'query-observers',
+					test: /node_modules\/@tanstack\/(?:query-core|react-query)\/build\/modern\/(?:queryObserver|infiniteQueryObserver|useBaseQuery|useQuery|useInfiniteQuery|QueryErrorResetBoundary|IsRestoringProvider|errorBoundaryUtils|suspense)\.js$/u,
+					minShareCount: 2,
+					priority: 13,
 				},
 				{
 					name: 'lucide-icons',
@@ -111,7 +154,7 @@ export default defineConfig({
 				},
 				{
 					name: 'switchboard-ui-signed-in',
-					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:armed-action-button|confirm-action-button|destructive-confirm-dialog|search-input|skeleton|icon-tooltip|use-armed-trigger)|workbench-tier)\.js$/u,
+					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:agent-surface-chrome|armed-action-button|confirm-action-button|destructive-confirm-dialog|skeleton|icon-tooltip|use-armed-trigger)|(?:agent-surface-chrome|phone-keyboard-viewport|workbench-tier)(?:-[^/]+)?)\.js$/u,
 					minShareCount: 2,
 					priority: 16,
 				},

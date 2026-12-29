@@ -75,6 +75,8 @@ export interface PeoplePanelProps {
 	readonly organizationName?: string;
 	readonly memberTotal?: number | null;
 	readonly members: readonly PersonMemberRow[];
+	/** The member a person was brought to from `⌘K`: highlighted and scrolled into view. */
+	readonly highlightedMemberId?: string | null;
 	readonly membersLoading?: boolean;
 	readonly membersErrorMessage?: string | null;
 	readonly onRetryMembers?: () => void;
@@ -127,6 +129,10 @@ function renderSemanticEmail(email: string): ReactNode {
 			{index < segments.length - 1 ? <wbr /> : null}
 		</Fragment>
 	));
+}
+
+function scrollRowIntoView(row: HTMLTableRowElement | null): void {
+	row?.scrollIntoView?.({ block: 'center' });
 }
 
 export function PeoplePanel(props: PeoplePanelProps): ReactElement {
@@ -207,6 +213,11 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 								</TableRow>
 							) : (
 								props.members.map((member) => {
+									const highlighted = member.id === props.highlightedMemberId;
+									const highlight = {
+										highlighted,
+										...(highlighted ? { ref: scrollRowIntoView } : {}),
+									};
 									const removal = props.removal ?? { kind: 'idle' };
 									const removing = removal.kind === 'removing' && removal.email === member.email;
 									const removeControl =
@@ -269,6 +280,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 										return (
 											<TableRow
 												key={member.id}
+												{...highlight}
 												onClick={(): void => {
 													props.onLookupEmail?.(member.email);
 												}}
@@ -298,6 +310,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 									return (
 										<TableRow
 											key={member.id}
+											{...highlight}
 											onClick={(): void => {
 												props.onLookupEmail?.(member.email);
 											}}

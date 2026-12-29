@@ -46,11 +46,14 @@ it('shows complete projection errors, revisions and sync actions without sideway
 					],
 				},
 				ownedMachineIds: ['studio'],
-				canManageBundle: false,
 				onSyncMachine,
 			}),
 		);
-		const list = page.getByRole('list', { name: 'Skill copies' });
+		expect(document.querySelector('textarea')).toBeNull();
+		expect(
+			page.getByRole('button', { name: /(?:Update|Save) skills bundle/u }).elements(),
+		).toHaveLength(0);
+		const list = page.getByRole('list', { name: 'Extension sync status' });
 		await expect.element(list).toBeVisible();
 		await document.fonts.ready;
 		expect(window.innerWidth).toBe(390);
@@ -111,61 +114,6 @@ it('shows a visible border on the link to Machines', async (): Promise<void> => 
 		const link = page.getByRole('link', { name: 'Manage on Machines' });
 		await expect.element(link).toBeVisible();
 		expect(getComputedStyle(link.element()).borderTopColor).not.toBe('rgba(0, 0, 0, 0)');
-	} finally {
-		root.unmount();
-		container.remove();
-	}
-});
-
-const button = (name: string): ReturnType<typeof page.getByRole> =>
-	page.getByRole('button', { name, exact: true });
-it('adds, edits and removes helper files while keeping the required document', async (): Promise<void> => {
-	const container = document.body.appendChild(document.createElement('div'));
-	const root = createRoot(container);
-	const onSaveBundle = vi.fn();
-	try {
-		root.render(
-			createElement(WorkspaceExtensionsPanel, {
-				bundle: {
-					workspaceId: 'lab',
-					workspaceName: 'Lab',
-					revision: 0,
-					sha512Digest: null,
-					skills: [],
-					projections: [],
-				},
-				ownedMachineIds: [],
-				canManageBundle: true,
-				onSaveBundle,
-			}),
-		);
-
-		await button('Update skills bundle').click();
-		await button('Add skill').click();
-		await page.getByLabelText('Skill name').fill('tools');
-		await page.getByLabelText('SKILL.md').fill('Instructions');
-		await button('Add file').click();
-		await page.getByLabelText('File path').fill('discard');
-		await button('Remove file').click();
-		await expect.element(button('Remove file')).not.toBeInTheDocument();
-		await button('Add file').click();
-		const content = '#!/bin/sh\nexit 0';
-		await page.getByLabelText('File path').fill('scripts/run.sh');
-		await page.getByLabelText('File content').fill(content);
-		await button('Save skills bundle').click();
-		expect(onSaveBundle).toHaveBeenCalledExactlyOnceWith({
-			workspaceId: 'lab',
-			expectedRevision: null,
-			skills: [
-				{
-					name: 'tools',
-					relativeFiles: [
-						{ path: 'SKILL.md', content: 'Instructions' },
-						{ path: 'scripts/run.sh', content },
-					],
-				},
-			],
-		});
 	} finally {
 		root.unmount();
 		container.remove();

@@ -6,7 +6,7 @@ import {
 import {
 	mcpConnectGrantAnswerSchema,
 	mcpPortalTokenAnswerSchema,
-	type McpMintRoute,
+	type PersonMcpMintRoute,
 } from '#sign-in-core/contracts/mcp-portal-mint';
 import {
 	decideMcpPortalMint,
@@ -65,7 +65,7 @@ export async function sendGuardedMcpMint(props: {
 }
 
 export async function respondToMcpPortalMint(
-	props: PersonMintEdge & { readonly route: McpMintRoute },
+	props: PersonMintEdge & { readonly route: PersonMcpMintRoute },
 ): Promise<Response> {
 	const { request, configuration, provider } = props;
 	const decision = await decideMcpPortalMint({

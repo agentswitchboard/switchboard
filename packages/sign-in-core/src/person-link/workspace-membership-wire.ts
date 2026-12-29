@@ -32,6 +32,9 @@ import {
 	joinRequestStateSchema,
 	resolutionMismatch,
 } from '#sign-in-core/person-link/request-resolution-wire';
+
+// A type alone: importing this module for it must not load the workspace list's codec, or the reverse.
+export type { CallerWorkspaceMembership } from '#sign-in-core/person-link/organization-admin-wire';
 export * from '#sign-in-core/person-link/request-resolution-wire';
 /**
  * `WorkspaceRole` as central's Specta export spells it (camelCase). D123 settles three roles;
@@ -151,19 +154,6 @@ export const workspaceMembershipReplySchema = z.discriminatedUnion('result', [
 	z.strictObject({ result: z.literal('refused'), reason: workspaceMembershipRefusalSchema }),
 ]);
 export type WorkspaceMembershipReply = z.infer<typeof workspaceMembershipReplySchema>;
-
-/**
- * `CallerWorkspaceMembership` on each `ListOrganizationWorkspaces` entry (0028): the caller's own
- * active role, a pending join request of the caller's, or no membership.
- */
-export const callerWorkspaceMembershipSchema = z.enum([
-	'activeManager',
-	'activeOperator',
-	'activeMember',
-	'joinPending',
-	'notMember',
-]);
-export type CallerWorkspaceMembership = z.infer<typeof callerWorkspaceMembershipSchema>;
 
 /** The requester's own projection: never names the manager who decided. */
 export const myJoinRequestRecordSchema = z

@@ -86,7 +86,5 @@ export {
 } from './workspace-usage-credits-summary';
 export {
 	WorkspaceExtensionsPanel,
-	type SaveWorkspaceBundleInput,
-	type WorkspaceSkillDraft,
 	type WorkspaceExtensionsPanelProps,
 } from './workspace-extensions-panel';

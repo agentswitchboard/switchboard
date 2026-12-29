@@ -108,7 +108,8 @@ it.each([false, true])(
 		let attempts = 0;
 		let enrolled = false;
 		const verifySecondFactor = vi.fn(async () => true);
-		const keys = page.getByRole('tab', { name: 'Organization keys' });
+		// The phone top bar holds the only switch, with the short label.
+		const keys = page.getByRole('tab', { name: 'Keys', exact: true });
 		const create = page.getByRole('button', { name: 'Create first key' });
 		try {
 			root.render(

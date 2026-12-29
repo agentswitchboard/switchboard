@@ -58,16 +58,13 @@ const summary: WorkspaceHarnessUsageSummary = {
 		{ harness: 'claude', totalCount: 2, usableCount: 0, creditsBlockedCount: 1 },
 	],
 };
-it('keeps machine-owner sync separate from manager edits inside the workspace panel', (): void => {
-	const onSyncMachine = vi.fn(),
-		onUpdateBundle = vi.fn();
+it('keeps machine-owner sync available without editing inside the workspace panel', (): void => {
+	const onSyncMachine = vi.fn();
 	const onOpenMachines = vi.fn();
 	const extensionsBundle = {
-		bundle,
-		canManageBundle: false,
 		ownedMachineIds: ['first', 'busy'],
+		bundle,
 		onSyncMachine,
-		onUpdateBundle,
 	};
 	render(
 		createElement(WorkspacesPanel, {
@@ -90,9 +87,7 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 		'With a weekly reserve · 2',
 		'Blocked 2',
 		'Credits turned off 1',
-		'Workspace skills bundle',
-		'Workspace Manager role with passkey step-up required to edit skills.',
-		'Syncs workspace skills (including executable helper scripts) to your Macs. Workspace MCP servers remain managed under Workspace MCP attachments.',
+		'Workspace extensions',
 		'Version 4',
 		'Review',
 		'Read the changes',
@@ -100,8 +95,8 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 		expect(screen.getByText(label)).toBeTruthy();
 	fireEvent.click(screen.getByRole('link', { name: 'Manage on Machines' }));
 	expect(onOpenMachines).toHaveBeenCalledTimes(1);
-	const cards = screen.getByRole('list', { name: 'Skill copies' });
-	const table = screen.getByRole('table', { name: 'Skill copies' });
+	const cards = screen.getByRole('list', { name: 'Extension sync status' });
+	const table = screen.getByRole('table', { name: 'Extension sync status' });
 	expect(within(table).getByRole('columnheader', { name: 'Status' })).toBeTruthy();
 	expect(within(table).getByRole('columnheader', { name: 'Version' })).toBeTruthy();
 	expect(within(cards).getAllByText('Version 3')).toHaveLength(3);
@@ -128,6 +123,9 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 	}
 	expect(screen.getByTitle('a'.repeat(128)).textContent?.length).toBeLessThan(128);
 	expect(screen.queryByRole('button', { name: 'Update skills bundle' })).toBeNull();
+	expect(document.querySelector('textarea')).toBeNull();
+	expect(screen.queryByText('SKILL.md')).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Save skills bundle' })).toBeNull();
 	for (const name of ['Shared', 'Laptop', 'Studio']) {
 		const row = screen.getByRole('row', { name: new RegExp(name, 'u') });
 		const action = within(row).getByRole('button', { name: 'Sync to Mac' });
@@ -135,25 +133,18 @@ it('keeps machine-owner sync separate from manager edits inside the workspace pa
 		fireEvent.click(action);
 	}
 	expect(onSyncMachine).toHaveBeenCalledExactlyOnceWith('first', null);
-	expect(onUpdateBundle).not.toHaveBeenCalled();
 });
-it('permits manager editing without machine ownership and requires callbacks', (): void => {
-	const onUpdateBundle = vi.fn();
+it('shows an empty list and disables sync without a callback', (): void => {
 	const { rerender } = render(
 		createElement(WorkspaceExtensionsPanel, {
 			bundle: { ...bundle, skills: [] },
-			canManageBundle: true,
 			ownedMachineIds: [],
-			onUpdateBundle,
 		}),
 	);
-	expect(screen.getByText('No skills attached to this workspace bundle yet.')).toBeTruthy();
-	fireEvent.click(screen.getByRole('button', { name: 'Update skills bundle' }));
-	expect(onUpdateBundle).toHaveBeenCalledExactlyOnceWith('lab');
+	expect(screen.getByText('No workspace extensions synced yet.')).toBeTruthy();
 	rerender(
 		createElement(WorkspaceExtensionsPanel, {
 			bundle,
-			canManageBundle: true,
 			ownedMachineIds: ['first'],
 		}),
 	);
@@ -168,12 +159,11 @@ it('explains unknown copy errors and keeps the code in closed details', (): void
 				...bundle,
 				projections: [{ ...projection, state: 'failed', lastErrorCode: 'future_failure' }],
 			},
-			canManageBundle: false,
 			ownedMachineIds: [],
 		}),
 	);
 	for (const role of ['table', 'list']) {
-		const region = within(screen.getByRole(role, { name: 'Skill copies' }));
+		const region = within(screen.getByRole(role, { name: 'Extension sync status' }));
 		expect(
 			region.getByText('Something went wrong with this copy. Try syncing again.'),
 		).toBeTruthy();
@@ -265,10 +255,8 @@ it('clears local copy feedback on blur and keeps the full workspace ID in the ca
 	expect(button.querySelector('.lucide-copy')).not.toBeNull();
 });
 
-it('targets one harness and preserves the other files when saving a skill', (): void => {
-	const onSaveBundle = vi.fn(),
-		onSyncMachine = vi.fn();
-	const extra = { path: 'guide.txt', content: 'Keep' };
+it('targets one harness for sync', (): void => {
+	const onSyncMachine = vi.fn();
 	render(
 		createElement(WorkspaceExtensionsPanel, {
 			bundle: {
@@ -278,13 +266,8 @@ it('targets one harness and preserves the other files when saving a skill', (): 
 					{ ...projection, harness: 'grok' },
 				],
 			},
-			editableSkills: [
-				{ name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'Before' }, extra] },
-			],
-			onSaveBundle,
 			onSyncMachine,
 			ownedMachineIds: ['first'],
-			canManageBundle: true,
 		}),
 	);
 	fireEvent.click(
@@ -293,164 +276,4 @@ it('targets one harness and preserves the other files when saving a skill', (): 
 		}),
 	);
 	expect(onSyncMachine).toHaveBeenCalledExactlyOnceWith('first', 'grok');
-	fireEvent.click(screen.getByRole('button', { name: 'Update skills bundle' }));
-	expect(screen.getByLabelText('SKILL.md').getAttribute('rows')).toBe('5');
-	expect(screen.getByLabelText('File content').getAttribute('rows')).toBe('5');
-	for (const label of ['File path', 'File content'])
-		expect(screen.getByLabelText(label).closest('.font-mono')).not.toBeNull();
-	fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: 'After' } });
-	fireEvent.click(screen.getByText('Add skill'));
-	fireEvent.click(screen.getAllByText('Remove skill')[1] ?? screen.getByText('missing'));
-	fireEvent.click(screen.getByText('Save skills bundle'));
-	expect(onSaveBundle).toHaveBeenCalledExactlyOnceWith({
-		workspaceId: 'lab',
-		expectedRevision: 4,
-		skills: [{ name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'After' }, extra] }],
-	});
-});
-
-it.each([
-	['bad name', 'Guide', 'Skill names'],
-	['bad..name', 'Guide', 'Skill names'],
-	['bad.', 'Guide', 'Skill names'],
-	['review', '', 'Enter the SKILL.md content'],
-	['review', 'bad\0content', 'null character'],
-	['review', 'bad\ud800content', 'valid text'],
-] as const)('keeps invalid skill drafts off the link %#', (name, content, message): void => {
-	const onSaveBundle = vi.fn();
-	render(
-		createElement(WorkspaceExtensionsPanel, {
-			bundle: { ...bundle, skills: [] },
-			canManageBundle: true,
-			ownedMachineIds: [],
-			onSaveBundle,
-		}),
-	);
-	fireEvent.click(screen.getByText('Update skills bundle'));
-	fireEvent.click(screen.getByText('Add skill'));
-	fireEvent.change(screen.getByLabelText('Skill name'), { target: { value: name } });
-	fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: content } });
-	fireEvent.click(screen.getByText('Save skills bundle'));
-	expect(onSaveBundle).not.toHaveBeenCalled();
-	expect(screen.getByRole('alert').textContent).toContain(message);
-});
-
-it('shows a save refusal beside Save, keeps the draft and dismisses on edit or cancel', () => {
-	const saveError = 'Check skill names, file paths, and bundle size (512 KiB max).';
-	const onDismissSaveError = vi.fn();
-	const props = {
-		bundle,
-		ownedMachineIds: [],
-		canManageBundle: true,
-		onSaveBundle: vi.fn(),
-		onDismissSaveError,
-		editableSkills: [{ name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'Before' }] }],
-	};
-	const { rerender } = render(createElement(WorkspaceExtensionsPanel, props));
-	fireEvent.click(screen.getByText('Update skills bundle'));
-	fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: 'Draft' } });
-	const save = screen.getByRole('button', { name: 'Save skills bundle' });
-	fireEvent.click(save);
-	expect(props.onSaveBundle).toHaveBeenCalledTimes(1);
-	rerender(createElement(WorkspaceExtensionsPanel, { ...props, saveError }));
-
-	const alert = screen.getByRole('alert');
-	expect(alert.textContent).toBe(saveError);
-	expect(save.closest('form')?.contains(alert)).toBe(true);
-	expect(alert.nextElementSibling?.contains(save)).toBe(true);
-	expect(screen.getByDisplayValue('Draft')).toBeTruthy();
-
-	onDismissSaveError.mockClear();
-	fireEvent.change(screen.getByLabelText('Skill name'), { target: { value: 'revision' } });
-	expect(onDismissSaveError).toHaveBeenCalledTimes(1);
-	rerender(createElement(WorkspaceExtensionsPanel, props));
-	expect(screen.queryByRole('alert')).toBeNull();
-	fireEvent.click(save);
-	rerender(createElement(WorkspaceExtensionsPanel, { ...props, saveError }));
-	fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-	expect(onDismissSaveError).toHaveBeenCalledTimes(2);
-	expect(screen.queryByRole('alert')).toBeNull();
-	expect(screen.getByText('Update skills bundle')).toBeTruthy();
-});
-
-it('rejects duplicate skill names before saving', () => {
-	const onSaveBundle = vi.fn();
-	const draft = { name: 'review', relativeFiles: [{ path: 'SKILL.md', content: 'Review' }] };
-	render(
-		createElement(WorkspaceExtensionsPanel, {
-			bundle,
-			ownedMachineIds: [],
-			canManageBundle: true,
-			onSaveBundle,
-			editableSkills: [draft],
-		}),
-	);
-	fireEvent.click(screen.getByText('Update skills bundle'));
-	fireEvent.click(screen.getByText('Add skill'));
-	const newName = screen.getAllByLabelText('Skill name').at(-1);
-	if (!newName) throw new Error('Missing new skill name');
-	fireEvent.change(newName, { target: { value: 'review' } });
-	fireEvent.click(screen.getByText('Save skills bundle'));
-	expect(onSaveBundle).not.toHaveBeenCalled();
-	expect(screen.getByRole('alert').textContent).toBe('Each skill needs a unique name.');
-});
-const invalidPath = 'Use a safe relative file path of up to 512 characters.';
-it.each([
-	{ paths: ['../run.sh'], message: invalidPath },
-
-	{ paths: ['guide', 'GUIDE'], message: 'Each file needs a unique path, ignoring case.' },
-
-	{ paths: ['bad.'], message: invalidPath },
-])('blocks unsafe helper paths $paths', ({ paths, message }): void => {
-	const onSaveBundle = vi.fn();
-	render(
-		createElement(WorkspaceExtensionsPanel, {
-			bundle,
-			ownedMachineIds: [],
-			canManageBundle: true,
-			onSaveBundle,
-			editableSkills: [
-				{
-					name: 'review',
-					relativeFiles: [
-						{ path: 'SKILL.md', content: 'Doc' },
-						...paths.map((path) => ({ path, content: '#!' })),
-					],
-				},
-			],
-		}),
-	);
-	fireEvent.click(screen.getByText('Update skills bundle'));
-	fireEvent.click(screen.getByText('Save skills bundle'));
-	expect(onSaveBundle).not.toHaveBeenCalled();
-	expect(screen.getByRole('alert').textContent).toBe(message);
-});
-it('saves executable helpers and example URLs while protecting SKILL.md', () => {
-	const onSaveBundle = vi.fn();
-	const path = 'scripts/run.sh';
-	const content = '#!/bin/sh\n# https://example.invalid/?code=x&key=y';
-	const doc = {
-		path: 'SKILL.md',
-		content: 'Run the helper script.',
-	};
-	render(
-		createElement(WorkspaceExtensionsPanel, {
-			bundle,
-			ownedMachineIds: [],
-			canManageBundle: true,
-			onSaveBundle,
-			editableSkills: [{ name: 'review', relativeFiles: [doc] }],
-		}),
-	);
-	fireEvent.click(screen.getByText('Update skills bundle'));
-	expect(screen.queryByText('Remove file')).toBeNull();
-	fireEvent.click(screen.getByText('Add file'));
-	fireEvent.change(screen.getByLabelText('File path'), { target: { value: path } });
-	fireEvent.change(screen.getByLabelText('File content'), { target: { value: content } });
-	fireEvent.click(screen.getByText('Save skills bundle'));
-	expect(onSaveBundle).toHaveBeenCalledExactlyOnceWith({
-		workspaceId: 'lab',
-		expectedRevision: 4,
-		skills: [{ name: 'review', relativeFiles: [doc, { path, content }] }],
-	});
 });

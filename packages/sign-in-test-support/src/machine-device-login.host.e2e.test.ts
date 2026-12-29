@@ -347,3 +347,80 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 		await harness.close();
 	}
 });
+
+it('returns a signed-out visitor to the machine review after sign-in in Chromium', async (): Promise<void> => {
+	const harness = await startLocalAuthHarness({
+		turnstile: { kind: 'disabled-for-staging' },
+		turnstileSecret: 'missing',
+		machineLogin: {
+			routerClientId,
+			machineAudience: 'https://central.example.invalid/machine',
+		},
+	});
+	try {
+		harness.centralProvisioning.replyWith('provisioned');
+		harness.centralProvisioning.replyToPushesWith('acknowledge');
+		const { organization_id } = z
+			.object({ organization_id: z.uuidv7() })
+			.parse(decodeJwt(await harness.ownerToken()));
+		await harness.settleDeferredWork();
+		const started = await harness.auth(
+			'/api/auth/device/code',
+			publicForm({
+				client_id: routerClientId,
+				machine_id: machineId,
+				machine_label: 'Proof Mac',
+				organization_id,
+			}),
+		);
+		expect(started.status).toBe(200);
+		const { user_code } = deviceStartSchema.parse(await started.json());
+		const returnPath = `/device?user_code=${user_code.replaceAll('-', '')}`;
+		await runProofBrowserScenario(async (scenarioSignal) => {
+			const browser = await launchProofBrowser({
+				evidence: await mkdtemp(join(tmpdir(), 'machine-device-sign-in-')),
+				origin: harness.issuer,
+				scenarioSignal,
+			});
+			try {
+				const { page } = browser;
+				page.setDefaultTimeout(8000);
+				await page.route('https://accounts.google.com/**', (route) =>
+					route.fulfill({
+						status: 302,
+						headers: {
+							location: harness
+								.providerCallback(
+									'google',
+									new URL(route.request().url()),
+									'owner@example.invalid',
+									true,
+								)
+								.toString(),
+						},
+					}),
+				);
+				await page.goto(harness.issuer + returnPath);
+				const signIn = page.getByRole('link', {
+					name: 'Sign in to approve this machine',
+					exact: true,
+				});
+				expect(await signIn.getAttribute('href')).toBe(
+					`/sign-in?device=${user_code.replaceAll('-', '')}`,
+				);
+				await signIn.click();
+				await page.getByRole('button', { name: 'Continue with Google' }).click();
+				const review = page.locator('[data-device-page-state="review"]');
+				await review.waitFor();
+				expect(page.url()).toBe(harness.issuer + returnPath);
+				expect(await review.innerText()).toContain('Proof Mac');
+				// The card's workspace request ends before the browser and host close.
+				await page.getByText('Loading workspaces…').waitFor({ state: 'detached' });
+			} finally {
+				await browser.close();
+			}
+		});
+	} finally {
+		await harness.close();
+	}
+});

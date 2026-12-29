@@ -82,7 +82,7 @@ const refusalWords = {
 	machineNotFound: 'Mac not found. Refresh the list.',
 	machineOffline: 'This Mac is offline. Reconnect it to change account settings.',
 	machineCapabilityUnsupported: 'This Mac does not support changing account settings.',
-	invalidWeeklyQuotaFloor: 'Choose a weekly reserve from 0% to 15%.',
+	invalidWeeklyQuotaFloor: 'Choose a weekly reserve from 0% to 100%.',
 	cursorFloorUnsupported: 'Cursor does not support a weekly reserve.',
 	profileNotFound: 'Account not found. Refresh the list.',
 } satisfies Record<SetMachineProfilePolicyRefusal['kind'], string>;

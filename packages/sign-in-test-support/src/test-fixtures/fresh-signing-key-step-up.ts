@@ -48,6 +48,8 @@ export async function confirmFreshSigningKeyStepUp(
 
 	// /auth/step-up above checks the passkey-only fresh=1 OAuth callback.
 	// Start the in-place auth./me?tab=signing-keys journey on a fresh document.
+	// Leaving People first ends its link, so the counters see only Security's.
+	await page.goto('about:blank');
 	let mints = 0;
 	let sockets = 0;
 	let stepUps = 0;
@@ -66,19 +68,21 @@ export async function confirmFreshSigningKeyStepUp(
 	await page.waitForURL(runtime.authOrigin + '/me');
 	await page.getByRole('button', { name: 'Add passkey', exact: true }).waitFor();
 	expect(await page.getByRole('tab', { name: 'Organization keys' }).count()).toBe(0);
-	expect({ mints, sockets }).toEqual({ mints: 0, sockets: 0 });
+	// Each document opens one link, for its count of waiting approvals.
+	await expect.poll(() => ({ mints, sockets })).toEqual({ mints: 1, sockets: 1 });
 	await runtime.demote('owner');
 	await page.goto(runtime.authOrigin + '/me');
 	await page.getByRole('tab', { name: 'Personal', selected: true }).waitFor();
 	await page.getByRole('button', { name: 'Add passkey', exact: true }).waitFor();
-	expect({ mints, sockets }).toEqual({ mints: 0, sockets: 0 });
+	await expect.poll(() => ({ mints, sockets })).toEqual({ mints: 2, sockets: 2 });
 	documents = 0;
 	const sameWindow = await page.evaluateHandle(() => window);
 	await page.getByRole('tab', { name: 'Organization keys' }).click();
 	await page.waitForURL(runtime.authOrigin + '/me?tab=signing-keys');
 	const create = page.getByRole('button', { name: 'Create first key' });
 	await create.waitFor();
-	expect({ mints, sockets }).toEqual({ mints: 1, sockets: 1 });
+	// Organization keys reads over the link already open.
+	expect({ mints, sockets }).toEqual({ mints: 2, sockets: 2 });
 	const getCount = await page.evaluateHandle(() => {
 		let count = 0;
 		const original = navigator.credentials.get.bind(navigator.credentials);

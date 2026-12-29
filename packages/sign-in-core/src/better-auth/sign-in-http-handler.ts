@@ -4,6 +4,7 @@ import { respondToDeviceApprovalPage } from '#sign-in-core/better-auth/device-ap
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
 import { readFirstPartyWebAuthorization } from '#sign-in-core/better-auth/first-party-web-authorization';
 import { respondToMcpPortalMint } from '#sign-in-core/better-auth/mcp-portal-mint-edge';
+import { respondToMcpSessionMint } from '#sign-in-core/better-auth/mcp-session-mint-edge';
 import { ownerAuthorizationContinuation } from '#sign-in-core/better-auth/minimal-owner-pages';
 import { respondToOrganizationAdminPage } from '#sign-in-core/better-auth/organization-admin-http-route';
 import { organizationAdminPagePath } from '#sign-in-core/better-auth/organization-admin-page';
@@ -15,6 +16,12 @@ import { organizationChoiceAllows } from '#sign-in-core/better-auth/organization
 import { readNativeOrganizationSessionView } from '#sign-in-core/better-auth/organization-read-session';
 import { bootstrapOwnerClient } from '#sign-in-core/better-auth/owner-client-bootstrap';
 import { completePasskeySignIn } from '#sign-in-core/better-auth/passkey-sign-in-completion';
+import {
+	deviceRequestError,
+	handlePersonCliDeviceCodeStart,
+	parseDeviceForm,
+	projectDevicePollError,
+} from '#sign-in-core/better-auth/person-cli-device-start';
 import { respondToPersonLinkMint } from '#sign-in-core/better-auth/person-link-mint-edge';
 import {
 	createSignInProvider,
@@ -64,20 +71,31 @@ import {
 	type ComposerProxyTarget,
 } from '#sign-in-core/composer-edge/sign-in-compose-route';
 import { deriveOriginTopology } from '#sign-in-core/contracts/deployment-configuration';
-import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint';
+import {
+	deviceContinuationPageProps,
+	readDeviceContinuation,
+	type DeviceContinuation,
+} from '#sign-in-core/contracts/device-continuation';
+import {
+	matchMcpPortalMintPath,
+	matchMcpSessionMintPath,
+} from '#sign-in-core/contracts/mcp-portal-mint';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import { organizationPeoplePermission } from '#sign-in-core/contracts/sign-in-navigation';
 import { signedInRouteContextPath } from '#sign-in-core/contracts/sign-in-route-bundles';
 import { noopSignInTracer, type SignInTracer } from '#sign-in-core/contracts/sign-in-tracing';
 import type { StagingVerificationSecret } from '#sign-in-core/contracts/staging-verification-secret';
-import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
 import { machineDeviceRequestIsValid } from '#sign-in-core/machine-login/machine-device-requests';
-import { fleetLoginDiscoveryResponseSchema } from '#sign-in-core/machine-login/machine-login-contracts';
+import {
+	fleetLoginDiscoveryResponseSchema,
+	unavailableMachineLoginDecisions,
+} from '#sign-in-core/machine-login/machine-login-contracts';
 import * as connectorCallback from '#sign-in-core/mcp-portal-callback/connector-callback-contracts';
 import { connectorOAuthCallbackPath } from '#sign-in-core/mcp-portal-callback/connector-callback-path';
 import { respondToConnectorOAuthCallback } from '#sign-in-core/mcp-portal-callback/connector-oauth-callback-route';
+import { mcpSessionMintRefusalResponse } from '#sign-in-core/mcp-portal-mint/mcp-session-mint-refusal';
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
 import { renderAuthErrorPage, renderConsentPage } from '#sign-in-core/pages/auth-error-page';
 import { pageAssetResponse } from '#sign-in-core/pages/page-document';
@@ -87,7 +105,10 @@ import {
 } from '#sign-in-core/request-limits/sign-in-request-admission';
 import { temporarilyUnavailableMachineTokenResponse } from '#sign-in-core/response-release/machine-device-response';
 import { organizationReadResponse } from '#sign-in-core/response-release/organization-request-errors';
-import { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
+import {
+	privateResponseHeaders,
+	signInUnavailableResponse,
+} from '#sign-in-core/response-release/private-response';
 import { isPublicSignInRoute } from '#sign-in-core/response-release/sign-in-request-handler';
 import {
 	isStagingVerificationRequest,
@@ -267,7 +288,13 @@ export function createSignInHttpHandler(
 					contribution !== undefined,
 				)
 			)
-				return Response.json({ error: 'not-found' }, { status: 404 });
+				return Response.json(
+					{ error: 'not-found' },
+					// The session mint promises a private answer even where it is not offered.
+					matchMcpSessionMintPath(url.pathname) === null
+						? { status: 404 }
+						: { status: 404, headers: privateResponseHeaders },
+				);
 			if (topology.kind === 'split-origin') {
 				const target = resolveSignedInNavigationTarget(url.pathname);
 				if (
@@ -319,8 +346,29 @@ export function createSignInHttpHandler(
 					{ headers: { 'cache-control': 'no-store' } },
 				);
 			}
-			if (machineLogin !== undefined && url.pathname === '/device') {
-				if (!(await machineDeviceRequestIsValid(request, false))) return invalidRequestResponse();
+			if (url.pathname === '/api/auth/device/code') {
+				const started = await handlePersonCliDeviceCodeStart(request, configuration);
+				if (started !== null) return started;
+			}
+			if (url.pathname.startsWith('/api/auth/cli-device/')) {
+				if (
+					request.headers.has('authorization') ||
+					request.headers.get('origin') !== new URL(configuration.configuration.issuer).origin
+				)
+					return Response.json(
+						{ error: 'access_denied' },
+						{ status: 403, headers: { 'cache-control': 'no-store' } },
+					);
+				if (
+					url.search !== '' ||
+					request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !==
+						'application/json'
+				)
+					return deviceRequestError('invalid_request');
+			}
+			if (url.pathname === '/device') {
+				if (machineLogin !== undefined && !(await machineDeviceRequestIsValid(request, false)))
+					return invalidRequestResponse();
 				return await respondToDeviceApprovalPage({
 					request,
 					configuration,
@@ -358,8 +406,21 @@ export function createSignInHttpHandler(
 					runFleetCall,
 					tracer,
 				};
-				if (mcpMint?.kind === 'mint')
-					return await respondToMcpPortalMint({ ...edge, route: mcpMint.route });
+				if (mcpMint?.kind === 'mint') {
+					const { route } = mcpMint;
+					if (route.kind !== 'machine-session')
+						return await respondToMcpPortalMint({ ...edge, route });
+					// Route admission already refused this mint where machine login is not configured.
+					if (machineLogin !== undefined)
+						return await respondToMcpSessionMint({
+							...edge,
+							route,
+							platform: configuration.platform,
+							openDatabase: configuration.openDatabase,
+							machineAudience: machineLogin.machineAudience,
+							decisions: configuration.machineLoginDecisions ?? unavailableMachineLoginDecisions,
+						});
+				}
 				if (personLinkMint?.kind === 'mint')
 					return await respondToPersonLinkMint({
 						...edge,
@@ -423,20 +484,13 @@ export function createSignInHttpHandler(
 			const factorRoute = url.pathname.startsWith('/api/auth/two-factor/');
 			const ownerPage =
 				request.method === 'GET' && ['/sign-in', '/owner-ready'].includes(url.pathname);
-			const deviceRequest =
-				machineLogin !== undefined && (factorRoute || ownerPage)
-					? url.searchParams.get('device')
-					: null;
-			const deviceUserCode = parseDeviceUserCode(deviceRequest);
-			if (
-				deviceRequest !== null &&
-				(deviceUserCode === null ||
-					url.searchParams.has('authorize') ||
-					(ownerPage && url.searchParams.has('client_id')) ||
-					url.searchParams.getAll('device').length !== 1)
-			)
-				return invalidRequestResponse();
-			// D118's `approval=` continuation follows `device=`: one canonical request ID, never
+			// The way back to `/device`, refused before any session read or factor effect.
+			const deviceContinuation: DeviceContinuation =
+				factorRoute || ownerPage
+					? readDeviceContinuation(url, { machineLoginEnabled: machineLogin !== undefined })
+					: { kind: 'absent' };
+			if (deviceContinuation.kind === 'refused') return invalidRequestResponse();
+			// D118's `approval=` continuation follows `/device`'s: one canonical request ID, never
 			// beside another continuation, refused before any session read or factor effect.
 			const approvalContinuation: ApprovalContinuation =
 				factorRoute || ownerPage ? readApprovalContinuation(url) : { kind: 'absent' };
@@ -473,7 +527,7 @@ export function createSignInHttpHandler(
 					state,
 					request,
 					readCurrentAccount,
-					deviceUserCode,
+					deviceContinuation,
 					approvalRequestId,
 				});
 			const body =
@@ -483,8 +537,30 @@ export function createSignInHttpHandler(
 			const tokenClientId =
 				body?.get('client_id') ?? basicClientId(request.headers.get('authorization'));
 			const grant = body?.get('grant_type');
+			const personDevice =
+				grant === DEVICE_CODE_GRANT_TYPE &&
+				tokenClientId === configuration.configuration.ownerFleetCliClientId;
+			// The provider trims the grant. Apply the same dispatch boundary but require the exact wire literal.
+			if (body?.getAll('grant_type').some((value) => value.trim() === DEVICE_CODE_GRANT_TYPE)) {
+				if (grant !== DEVICE_CODE_GRANT_TYPE) return deviceRequestError('invalid_request');
+				if (body.getAll('grant_type').length !== 1 || body.getAll('client_id').length !== 1)
+					return deviceRequestError('invalid_request');
+				if (personDevice) {
+					if (
+						parseDeviceForm({
+							request,
+							body,
+							configuration: configuration.configuration,
+							phase: 'poll',
+						}) === null
+					)
+						return deviceRequestError('invalid_request');
+				} else if (machineLogin === undefined || tokenClientId !== machineLogin.routerClientId)
+					return deviceRequestError('invalid_client');
+			}
 			if (machineLogin !== undefined && body !== undefined) {
-				machineToken = grant === DEVICE_CODE_GRANT_TYPE;
+				machineToken =
+					grant === DEVICE_CODE_GRANT_TYPE && tokenClientId === machineLogin.routerClientId;
 				if (grant === 'refresh_token' && tokenClientId !== undefined && tokenClientId !== null) {
 					// A lookup failure for a machine candidate must still get the machine retry response.
 					machineToken = tokenClientId !== configuration.configuration.ownerFleetCliClientId;
@@ -527,13 +603,16 @@ export function createSignInHttpHandler(
 				webAuthorization,
 				provider,
 			});
+			if (personDevice && response.status === 400) return await projectDevicePollError(response);
+			if (url.pathname.startsWith('/api/auth/cli-device/'))
+				response.headers.set('cache-control', 'no-store');
 			if (response.status === 429)
 				return await renderFactorFormResponse({
 					request,
 					crypto: configuration.platform.crypto,
 					resume: factorResume,
 					resumeProfile: factorResumeProfile,
-					deviceUserCode: factorRoute ? (deviceUserCode ?? undefined) : undefined,
+					...deviceContinuationPageProps(deviceContinuation),
 					approvalRequestId: factorRoute ? (approvalRequestId ?? undefined) : undefined,
 					response: providerLimitedResponse({
 						response,
@@ -558,7 +637,7 @@ export function createSignInHttpHandler(
 				crypto: configuration.platform.crypto,
 				resume: factorResume,
 				resumeProfile: factorResumeProfile,
-				deviceUserCode: factorRoute ? (deviceUserCode ?? undefined) : undefined,
+				...deviceContinuationPageProps(deviceContinuation),
 				approvalRequestId: factorRoute ? (approvalRequestId ?? undefined) : undefined,
 			});
 		} catch {
@@ -581,6 +660,8 @@ export function createSignInHttpHandler(
 						method: 'passkey',
 					}),
 				]);
+			if (matchMcpSessionMintPath(new URL(incomingRequest.url).pathname) !== null)
+				return mcpSessionMintRefusalResponse({ kind: 'refuse', reason: 'sign-in-unavailable' });
 			return machineToken
 				? temporarilyUnavailableMachineTokenResponse()
 				: organizationReadResponse(incomingRequest, signInUnavailableResponse());

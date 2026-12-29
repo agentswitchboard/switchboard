@@ -98,6 +98,7 @@ describe('person-link compose sender', () => {
 		{ request: boardReply, kind: 'threadArchived', words: /archived/u },
 		{ request: boardReply, kind: 'requestIdReused', words: /Edit it to send again/u },
 		{ request: boardReply, kind: 'invalidAddressee', words: /can’t be addressed/u },
+		{ request: directNudge, kind: 'sessionClosed', words: /session is closed/u },
 		{ request: directNudge, kind: 'notPermitted', words: /can’t nudge/u },
 		{ request: directNudge, kind: 'unknownSession', words: /session is not known/u },
 		{ request: directNudge, kind: 'machineNotAllowed', words: /Mac is not allowed/u },

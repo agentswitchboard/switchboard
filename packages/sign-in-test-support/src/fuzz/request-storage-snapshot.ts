@@ -35,6 +35,7 @@ export const signInSchemaRestoreOrder = [
 	'signInSigningKeyOperations',
 	'oauthClientAssertion',
 	'deviceCode',
+	'personCliDeviceCode',
 	'signInAudit',
 	'organizationAuthorizationRevisions',
 	'personOrganizationAuthorizationRevisions',

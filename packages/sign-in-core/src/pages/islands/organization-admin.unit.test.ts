@@ -34,10 +34,10 @@ useAdminRoot();
 
 async function expectOverviewOnOneLink(central: ScriptedCentral): Promise<void> {
 	await until(
-		'workspace usage and skills loaded',
+		'workspace usage and extensions loaded',
 		() =>
 			document.body.textContent.includes('No harness accounts linked to this workspace yet.') &&
-			document.querySelector('[aria-label="Skill copies"]') !== null,
+			document.querySelector('[aria-label="Extension sync status"]') !== null,
 	);
 	expect(central.sent.map(({ link, call }) => [link, call])).toEqual([
 		[1, 'readOrganizationChangeRecords'],

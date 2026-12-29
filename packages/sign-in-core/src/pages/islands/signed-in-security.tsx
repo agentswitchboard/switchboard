@@ -32,6 +32,33 @@ import { RouteTransitionSkeleton } from './route-transition-skeleton';
 const SecuritySigningKeys = lazyChunk(() => import('./security-signing-keys'));
 export type SecurityTab = 'personal' | 'signing-keys';
 
+/** `Personal | Organization keys` in the desktop top bar; the phone's narrower bar says `Keys`. */
+function SecurityViewSwitch(props: {
+	readonly value: SecurityTab;
+	readonly keysLabel: string;
+	readonly onChange: (tab: SecurityTab) => void;
+}): ReactElement {
+	return (
+		<Tabs
+			value={props.value}
+			onValueChange={(value) => {
+				if (value === 'personal' || value === 'signing-keys') props.onChange(value);
+			}}
+		>
+			<TabsList layout="fit" aria-label="Security view">
+				<TabsTrigger phoneHitbox size="sm" value="personal">
+					<ShieldCheckIcon className="size-3.5" aria-hidden="true" />
+					Personal
+				</TabsTrigger>
+				<TabsTrigger phoneHitbox size="sm" value="signing-keys">
+					<KeyRoundIcon className="size-3.5" aria-hidden="true" />
+					{props.keysLabel}
+				</TabsTrigger>
+			</TabsList>
+		</Tabs>
+	);
+}
+
 export function SignedInSecurity(props: {
 	readonly tab?: string | null;
 	readonly onSelectTab?: (tab: SecurityTab) => void;
@@ -78,23 +105,14 @@ export function SignedInSecurity(props: {
 	const switcher = useMemo(
 		() =>
 			canShowOrganizationKeys ? (
-				<Tabs
-					value={activeTab}
-					onValueChange={(value) => {
-						if (value === 'personal' || value === 'signing-keys') selectTab(value);
-					}}
-				>
-					<TabsList layout="fit" aria-label="Security view">
-						<TabsTrigger phoneHitbox size="sm" value="personal">
-							<ShieldCheckIcon className="size-3.5" aria-hidden="true" />
-							Personal
-						</TabsTrigger>
-						<TabsTrigger phoneHitbox size="sm" value="signing-keys">
-							<KeyRoundIcon className="size-3.5" aria-hidden="true" />
-							Organization keys
-						</TabsTrigger>
-					</TabsList>
-				</Tabs>
+				<SecurityViewSwitch value={activeTab} keysLabel="Organization keys" onChange={selectTab} />
+			) : null,
+		[activeTab, canShowOrganizationKeys, selectTab],
+	);
+	const phoneSwitcher = useMemo(
+		() =>
+			canShowOrganizationKeys ? (
+				<SecurityViewSwitch value={activeTab} keysLabel="Keys" onChange={selectTab} />
 			) : null,
 		[activeTab, canShowOrganizationKeys, selectTab],
 	);
@@ -136,6 +154,7 @@ export function SignedInSecurity(props: {
 	return (
 		<LiveSwitchboardShell
 			topbarTitleSlot={switcher}
+			phoneTopbarViewSlot={phoneSwitcher}
 			topbarRightSlot={
 				activeTab === 'signing-keys' ? (
 					refreshHost
@@ -174,7 +193,6 @@ export function SignedInSecurity(props: {
 						: ['removePasskey']
 				}
 			/>
-			{switcher ? <div className="sm:hidden">{switcher}</div> : null}
 			{activeTab === 'signing-keys' && store ? (
 				<>
 					<h1 className="sr-only">Security</h1>

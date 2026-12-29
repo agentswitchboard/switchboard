@@ -43,7 +43,7 @@ export const redemptionRaceScheduleSchema = z
 	});
 type RedemptionRaceSchedule = z.infer<typeof redemptionRaceScheduleSchema>;
 
-function redemptionBarrier(expected: number): {
+export function redemptionBarrier(expected: number): {
 	readonly entered: () => Promise<void>;
 	readonly reached: Promise<void>;
 	readonly release: (position: number) => void;

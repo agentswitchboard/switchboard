@@ -38,6 +38,7 @@ const boardRefusalMessages: Readonly<Record<PersonBoardRefusalReason['kind'], st
 };
 
 const nudgeRefusalMessages: Readonly<Record<PersonDirectNudgeRefusalReason['kind'], string>> = {
+	sessionClosed: 'That agent session is closed and takes no new messages.',
 	notPermitted: 'You can’t nudge agents in this workspace.',
 	unknownSession: 'That agent session is not known in this workspace.',
 	machineNotAllowed: 'That Mac is not allowed in this workspace.',

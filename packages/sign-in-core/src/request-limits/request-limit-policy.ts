@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
-import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint';
+import {
+	matchMcpPortalMintPath,
+	matchMcpSessionMintPath,
+} from '#sign-in-core/contracts/mcp-portal-mint';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import { connectorOAuthCallbackPath } from '#sign-in-core/mcp-portal-callback/connector-callback-path';
 import { stagingVerificationOwnerSessionPath } from '#sign-in-core/staging-verification/staging-verification-request';
@@ -14,6 +17,8 @@ export const signInRequestClassSchema = z.enum([
 	'device-code-request',
 	'oauth-token',
 	'person-link-token',
+	'mcp-session-token-ingress',
+	'mcp-session-token',
 	'staging-verification-entry',
 	'service-page',
 	'other',
@@ -79,6 +84,25 @@ export const signInRequestPolicies = {
 		provider: personLinkTokensLimit,
 	},
 	/**
+	 * Every machine session mint of one address, counted before its credential is known. Several
+	 * Macs share an office address, so this only bounds a flood.
+	 */
+	'mcp-session-token-ingress': {
+		binding: 'AUTH_REQUESTS',
+		outer: authRequestsLimit,
+		provider: authRequestsLimit,
+	},
+	/**
+	 * The mint's own limit, which its route counts itself: by enrollment once the machine token is
+	 * verified, and by address only for a request that brought no valid one. No path classifies
+	 * here, and the class prefix keeps its keys apart from the person mints on the same binding.
+	 */
+	'mcp-session-token': {
+		binding: 'PERSON_LINK_TOKENS',
+		outer: personLinkTokensLimit,
+		provider: personLinkTokensLimit,
+	},
+	/**
 	 * Tier-1 staging only: an offered staging verification entry spends the sign-in attempts budget
 	 * in its own bucket. It never reaches the provider handler, so the outer count is its limit.
 	 */
@@ -132,12 +156,15 @@ export function classifySignInRequest(
 	)
 		return 'second-factor-code';
 	if (
+		pathname === '/api/auth/cli-device/lookup' ||
 		pathname === '/device' ||
 		pathname === '/api/auth/device' ||
 		pathname === '/api/auth/device/verify'
 	)
 		return 'device-code-entry';
 	if (
+		pathname === '/api/auth/cli-device/approve' ||
+		pathname === '/api/auth/cli-device/deny' ||
 		pathname === '/api/auth/device/approve' ||
 		pathname === '/api/auth/device/deny' ||
 		pathname === '/api/auth/machine-login/approve' ||
@@ -146,6 +173,7 @@ export function classifySignInRequest(
 		return 'device-decision';
 	if (pathname === '/api/auth/device/code') return 'device-code-request';
 	if (pathname === '/api/auth/oauth2/token') return 'oauth-token';
+	if (matchMcpSessionMintPath(pathname) !== null) return 'mcp-session-token-ingress';
 	if (matchMcpPortalMintPath(pathname) !== null) return 'person-link-token';
 	if (matchPersonLinkTokenPath(pathname) !== null) return 'person-link-token';
 	if (

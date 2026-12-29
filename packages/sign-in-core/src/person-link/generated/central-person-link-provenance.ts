@@ -1,5 +1,5 @@
 export const centralPersonLinkWireProvenance = {
-	commit: 'e5e6160eb1f6bcd5d04dec094ffc47ea0c7464f1',
+	commit: '092021e2e82d20cdbc74d8a83831a31057b88758',
 	source: 'crates/central-link-protocol/contracts/central-person-link.ts',
-	sha256: '938e92bc9be8f51092b33ccc1bc6ef1cd0ccd8fdb611669d3998f45471667399',
+	sha256: 'f95de3094c6d636474a40d57f0f4a05decd1dc5899b097e4ba8260d024bab7e0',
 } as const;

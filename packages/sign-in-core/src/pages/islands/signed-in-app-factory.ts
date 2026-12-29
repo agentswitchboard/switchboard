@@ -266,6 +266,19 @@ export async function loadSignedInRoute({
 	return answer;
 }
 
+/** Only `/approvals` carries the pending machine logins, so other pages read its route context. */
+async function readPendingLoginCount(signal: AbortSignal): Promise<number> {
+	const response = await fetch(
+		signedInRouteContextPath + '?route=' + encodeURIComponent('/approvals'),
+		{ credentials: 'same-origin', cache: 'no-store', redirect: 'manual', signal },
+	);
+	// Leaving a signed-out session belongs to route admission above, never to a badge.
+	if (response.status !== 200) throw new Error('Pending machine logins unavailable');
+	const answer = signedInRouteAnswerSchema.parse(await response.json());
+	if (answer.kind !== 'signed-in-app') throw new Error('Pending machine logins unavailable');
+	return answer.navigation.pendingDevices?.length ?? 0;
+}
+
 function isPrimaryClick(event: MouseEvent): boolean {
 	return (
 		!event.defaultPrevented &&
@@ -483,6 +496,11 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				return;
 			}
 			const destination = new URL(href, location.origin);
+			// `/device` is its own document, on whichever origin signs people in.
+			if (destination.origin !== location.origin || destination.pathname === '/device') {
+				assignDocument(href);
+				return;
+			}
 			void router.navigate({
 				to: destination.pathname,
 				search: Object.fromEntries(destination.searchParams),
@@ -521,6 +539,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				...(authOrigin === undefined ? {} : { authOrigin }),
 				...(appOrigin === undefined ? {} : { appOrigin }),
 				personLink: signedInPersonLink,
+				// The document's CSP admits Central only when it was served with Central's origin.
+				...(initialState?.centralWebSocketOrigin === null ? {} : { readPendingLoginCount }),
 				onPreloadRoute: preloadRouteChunks,
 				onNavigate,
 				...(extraNavItems.length > 0 ? { extraNavItems } : {}),

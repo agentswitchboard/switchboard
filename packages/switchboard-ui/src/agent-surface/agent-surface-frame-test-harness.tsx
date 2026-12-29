@@ -135,7 +135,11 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 							}}
 							onMove={setLocation}
 							onFloatingOriginChange={setOrigin}
-							returnFocusTarget={(): HTMLElement | null => triggerRef.current}
+							returnFocusTarget={(): HTMLElement | null =>
+								[...document.querySelectorAll<HTMLElement>('[data-sb-agent-trigger]')].find(
+									(trigger) => trigger.getClientRects().length > 0,
+								) ?? null
+							}
 						/>,
 						portalNode,
 					)}

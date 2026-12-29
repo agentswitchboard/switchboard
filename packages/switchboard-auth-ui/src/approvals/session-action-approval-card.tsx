@@ -9,7 +9,6 @@ import { useCallback, useState, type ReactElement, type ReactNode } from 'react'
 
 import { formatShortId } from '../admin/format-short-id';
 import { HARNESS_DISPLAY_LABELS as harnessLabels } from '../shared/harness-labels';
-import { LazyMarkdownText } from '../shared/lazy-markdown-text';
 import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
@@ -24,10 +23,12 @@ import {
 	SESSION_ACTION_ARMED_STEP_UP_PRESENTATION,
 	type SessionActionStepUpMode,
 } from './approval-status-presentation';
+import { LiteralText } from './literal-text';
 import type {
 	SessionActionApprovalCardRecord,
 	SessionActionApprovalDecision,
 } from './session-action-approval-schema';
+import { formatSessionMode } from './session-mode-label';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 export type { SessionActionStepUpMode } from './approval-status-presentation';
 
@@ -51,13 +52,6 @@ interface ActionDetails {
 	readonly grantSummary: string;
 	readonly rows: readonly Detail[];
 	readonly technicalRows: readonly Detail[];
-}
-
-export function formatSessionMode(mode: string): string {
-	if (mode === 'bypassPermissions') return 'Full access (bypass permissions)';
-	if (mode === 'yolo' || mode === 'fullAccess' || mode === 'dangerouslySkipPermissions')
-		return 'Full access (YOLO — no per-command prompts)';
-	return mode === 'auto' ? 'Auto' : mode;
 }
 
 function identifierDetail(label: string, value: string): Detail {
@@ -285,12 +279,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 							className="rounded-lg border border-border-subtle bg-input/60 px-3.5 py-2.5 text-sm text-foreground"
 						>
 							<div className="mb-1 text-xs font-medium text-faint-foreground">Note</div>
-							<LazyMarkdownText
-								markdown={request.subject.note}
-								profile="approval"
-								size="sm"
-								tone="default"
-							/>
+							<LiteralText place="full-access-note" text={request.subject.note} look="prose" />
 						</div>
 					) : null}
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">

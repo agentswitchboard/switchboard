@@ -162,14 +162,31 @@ async function render(state: DeviceApprovalPageState, mode: DeviceApprovalMode):
 	});
 }
 
-/** Lets the island's chained replies run, one act-wrapped microtask turn at a time. */
-async function until(description: string, condition: () => boolean, turns = 200): Promise<void> {
-	if (condition()) return;
-	if (turns === 0) throw new Error(`Never happened: ${description}`);
+/** Lets the modules the island loads on demand finish loading. */
+async function settleDynamicImports(): Promise<void> {
+	await React.act(async (): Promise<void> => {
+		await vi.dynamicImportSettled();
+	});
+}
+
+/** Runs one act-wrapped microtask turn at a time; true once the condition holds. */
+async function holdsWithinTurns(condition: () => boolean, turns = 200): Promise<boolean> {
+	if (condition()) return true;
+	if (turns === 0) return false;
 	await React.act(async (): Promise<void> => {
 		await Promise.resolve();
 	});
-	await until(description, condition, turns - 1);
+	return holdsWithinTurns(condition, turns - 1);
+}
+
+/** Lets the island's imports settle and its chained replies run; settles a later import once more. */
+async function until(description: string, condition: () => boolean): Promise<void> {
+	if (condition()) return;
+	await settleDynamicImports();
+	if (await holdsWithinTurns(condition)) return;
+	await settleDynamicImports();
+	if (await holdsWithinTurns(condition)) return;
+	throw new Error(`Never happened: ${description}`);
 }
 
 function button(id: string): HTMLButtonElement {
@@ -435,26 +452,7 @@ it('lists nothing in the server fallback, which shows the workspaces loading', a
 
 it('when the decision needs a recent factor, a confirmed passkey resubmits the same decision', async () => {
 	// Arrange: the factor prompt is Better Auth UI's, so it renders under the page's provider.
-	vi.stubGlobal('matchMedia', (query: string): MediaQueryList => ({
-		matches: false,
-		media: query,
-		onchange: null,
-		addListener: (): void => {},
-		removeListener: (): void => {},
-		addEventListener: (): void => {},
-		removeEventListener: (): void => {},
-		dispatchEvent: (): boolean => true,
-	}));
-	vi.stubGlobal(
-		'ResizeObserver',
-		class {
-			observe(): void {}
-			unobserve(): void {}
-			disconnect(): void {}
-		},
-	);
-	// input-otp probes the caret position after focus; jsdom has no layout to answer with.
-	document.elementFromPoint = (): Element | null => null;
+	installStepUpBrowserPrimitives();
 	const central = scriptedCentral({
 		reply: () => ({ kind: 'answer', body: { workspaces: [], next: null } }),
 	});
@@ -499,6 +497,9 @@ it('when the decision needs a recent factor, a confirmed passkey resubmits the s
 	await React.act(async (): Promise<void> => {
 		button('device-approve').click();
 	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
 	await until('the factor is asked for', () =>
 		Array.from(document.querySelectorAll('button')).some(
 			(candidate) => candidate.textContent === 'Confirm with passkey',
@@ -517,4 +518,280 @@ it('when the decision needs a recent factor, a confirmed passkey resubmits the s
 		{ userCode: 'ABCDEFGH', allowedWorkspaces: [] },
 		{ userCode: 'ABCDEFGH', allowedWorkspaces: [] },
 	]);
+});
+
+function installStepUpBrowserPrimitives(): void {
+	vi.stubGlobal('matchMedia', (query: string): MediaQueryList => ({
+		matches: false,
+		media: query,
+		onchange: null,
+		addListener: (): void => {},
+		removeListener: (): void => {},
+		addEventListener: (): void => {},
+		removeEventListener: (): void => {},
+		dispatchEvent: (): boolean => true,
+	}));
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe(): void {}
+			unobserve(): void {}
+			disconnect(): void {}
+		},
+	);
+	// input-otp probes the caret position after focus; jsdom has no layout to answer with.
+	document.elementFromPoint = (): Element | null => null;
+}
+
+const cliReview = {
+	kind: 'review',
+	organizationId,
+	organizationName: 'Research',
+	userCode: 'ABCDEFGH',
+	startedAtMs: 1893456000000,
+	requestIp: '192.0.2.1',
+	requestUserAgent: 'Test CLI',
+	enrollment: 'enrolled',
+	recentSecondFactor: false,
+};
+
+async function enterCliCode(replies: Response[]): Promise<string[]> {
+	const calls: string[] = [];
+	vi.stubGlobal('fetch', async (url: string, init: RequestInit): Promise<Response> => {
+		if (typeof init.body !== 'string') throw new Error('Expected JSON request body');
+		calls.push([init.method, url, init.body].join(' '));
+		const reply = replies.shift();
+		if (!reply) throw new Error('Unexpected device request');
+		return reply;
+	});
+	const central = scriptedCentral({ reply: () => ({ kind: 'answer', body: null }) });
+	await render(
+		{ kind: 'enter', pending: [], canApproveMachines: false },
+		{
+			kind: 'interactive',
+			personLink: central.ports,
+			onSessionEnded: vi.fn(),
+			confirmPasskey: async () => true,
+		},
+	);
+	expect(calls).toEqual([]);
+	expect(pageText()).not.toContain('Machine login requests');
+	const input = document.getElementById('device-code-entry');
+	if (!(input instanceof HTMLInputElement) || !input.form) throw new Error('Missing manual entry');
+	input.value = 'ABCD-EFGH';
+	await React.act(async () => {
+		input.form?.requestSubmit();
+	});
+	expect(calls).toEqual(['POST /api/auth/cli-device/lookup {"userCode":"ABCD-EFGH"}']);
+	return calls;
+}
+
+it('switches organization, repeats manual lookup, and retries approval only after confirmation', async () => {
+	installStepUpBrowserPrimitives();
+	const calls = await enterCliCode([
+		Response.json({
+			kind: 'wrong-organization',
+			targetOrganizationId: organizationId,
+			targetOrganizationName: 'Research',
+			canSwitch: true,
+			userCode: cliReview.userCode,
+		}),
+		Response.json({ id: organizationId }),
+		Response.json(cliReview),
+		Response.json(
+			{ error: 'access_denied', reason: { kind: 'secondFactorRequired', withinSeconds: 900 } },
+			{ status: 403 },
+		),
+		Response.json({ kind: 'approved', organizationName: 'Research', userCode: cliReview.userCode }),
+	]);
+	await React.act(async () => {
+		button('cli-device-switch-org').click();
+	});
+	expect(pageText()).toContain('Test CLI');
+	expect(pageText()).toContain('ABCD-EFGH');
+	await React.act(async () => {
+		button('cli-device-approve').click();
+	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	expect(calls).toHaveLength(4);
+	expect(pageText()).toContain('Confirm to approve CLI sign-in for Research (ABCD-EFGH).');
+	const confirmation = document.querySelector<HTMLElement>(
+		'[data-device-page-state="confirm-again"]',
+	);
+	expect(confirmation?.dataset.sbView).toBe('device-approval');
+	expect(confirmation?.firstElementChild?.id).toBe('step-up');
+	await React.act(async () => {
+		button('step-up-passkey').click();
+	});
+	await until('CLI approved', () => pageText().includes('CLI sign-in approved'));
+	expect(document.querySelector('[data-device-page-state="cli-approved"] a')).toBeNull();
+	expect(calls.slice(1)).toEqual([
+		'POST /api/auth/organization/set-active ' + JSON.stringify({ organizationId }),
+		'POST /api/auth/cli-device/lookup {"userCode":"ABCDEFGH"}',
+		'POST /api/auth/cli-device/approve {"userCode":"ABCDEFGH"}',
+		'POST /api/auth/cli-device/approve {"userCode":"ABCDEFGH"}',
+	]);
+});
+
+it('shows enrolled-factor guidance and keeps denial available without enrollment', async () => {
+	const calls = await enterCliCode([
+		Response.json({ ...cliReview, enrollment: 'never-enrolled' }),
+		Response.json({ kind: 'denied' }),
+	]);
+	expect(button('cli-device-approve').disabled).toBe(true);
+	expect(document.querySelector('a')?.getAttribute('href')).toBe('/me');
+	await React.act(async () => {
+		button('cli-device-deny').click();
+	});
+	expect(pageText()).toContain('CLI sign-in denied');
+	expect(calls[1]).toBe('POST /api/auth/cli-device/deny {"userCode":"ABCDEFGH"}');
+});
+
+function approvalRefusal(reason: Record<string, unknown>): Response {
+	return Response.json({ error: 'access_denied', reason }, { status: 403 });
+}
+
+async function clickCliApproval(): Promise<void> {
+	await React.act(async () => {
+		button('cli-device-approve').click();
+	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+}
+
+async function confirmCliPasskey(): Promise<void> {
+	await React.act(async () => {
+		button('step-up-passkey').click();
+	});
+}
+
+const factorRequired = { kind: 'secondFactorRequired', withinSeconds: 900 };
+
+it('returns to a disabled approval and Security link if enrollment is lost during step-up', async () => {
+	installStepUpBrowserPrimitives();
+	const calls = await enterCliCode([
+		Response.json(cliReview),
+		approvalRefusal(factorRequired),
+		approvalRefusal({ kind: 'secondFactorNotEnrolled' }),
+	]);
+	await clickCliApproval();
+	await confirmCliPasskey();
+	expect(calls).toHaveLength(3);
+	expect(button('cli-device-approve').disabled).toBe(true);
+	expect(button('cli-device-deny').disabled).toBe(false);
+	expect(document.querySelector('a')?.getAttribute('href')).toBe('/me');
+});
+
+it('keeps a repeated step-up challenge actionable on retry', async () => {
+	installStepUpBrowserPrimitives();
+	const calls = await enterCliCode([
+		Response.json(cliReview),
+		approvalRefusal(factorRequired),
+		approvalRefusal(factorRequired),
+		Response.json({
+			kind: 'approved',
+			organizationName: cliReview.organizationName,
+			userCode: cliReview.userCode,
+		}),
+	]);
+	await clickCliApproval();
+	await confirmCliPasskey();
+	expect(button('step-up-passkey').disabled).toBe(false);
+	await confirmCliPasskey();
+	expect(calls).toHaveLength(4);
+	expect(pageText()).toContain('CLI sign-in approved');
+});
+
+it.each([
+	{
+		reason: { kind: 'wrongOrganization', targetOrganizationId: organizationId },
+		afterStepUp: false,
+		message: 'Your active organization changed. Enter the code again to switch and review.',
+	},
+	{
+		reason: { kind: 'notMember' },
+		afterStepUp: true,
+		message: 'This account cannot approve CLI sign-in for that organization.',
+	},
+])(
+	'explains $reason.kind on approval and offers clean code entry',
+	async ({ reason, afterStepUp, message }) => {
+		installStepUpBrowserPrimitives();
+		const calls = await enterCliCode([
+			Response.json(cliReview),
+			...(afterStepUp ? [approvalRefusal(factorRequired)] : []),
+			approvalRefusal(reason),
+		]);
+		await clickCliApproval();
+		if (afterStepUp) await confirmCliPasskey();
+		expect(pageText()).toContain(message);
+		const retry = Array.from(document.querySelectorAll('button')).find(
+			(candidate) => candidate.textContent === 'Enter a different code',
+		);
+		if (!retry) throw new Error('Missing code entry action');
+		await React.act(async () => {
+			retry.click();
+		});
+		expect(document.querySelector<HTMLInputElement>('#device-code-entry')?.value).toBe('');
+		expect(calls).toHaveLength(afterStepUp ? 3 : 2);
+	},
+);
+
+function alreadyDecided(status: 403 | 409): Response {
+	return Response.json(
+		{ error: 'already_decided', reason: { kind: 'alreadyDecided' } },
+		{ status },
+	);
+}
+
+it.each([
+	{ name: 'a 409 on lookup', action: null, replies: [alreadyDecided(409)] },
+	{
+		name: 'a 409 on approve',
+		action: 'cli-device-approve',
+		replies: [Response.json(cliReview), alreadyDecided(409)],
+	},
+	{
+		name: 'a 409 on deny',
+		action: 'cli-device-deny',
+		replies: [Response.json(cliReview), alreadyDecided(409)],
+	},
+	{
+		name: 'a refused approval',
+		action: 'cli-device-approve',
+		replies: [Response.json(cliReview), alreadyDecided(403)],
+	},
+])('says the code was already used after $name', async ({ action, replies }) => {
+	const calls = await enterCliCode(replies);
+	if (action !== null) {
+		await React.act(async () => {
+			button(action).click();
+		});
+	}
+	expect(calls).toHaveLength(action === null ? 1 : 2);
+	expect(pageText()).toContain('This code was already used');
+	expect(pageText()).toContain(
+		'It was approved or denied before. If your terminal is still waiting, run the command again for a new code.',
+	);
+	expect(pageText()).not.toContain("This code can't be used");
+	const retry = Array.from(document.querySelectorAll('button')).find(
+		(candidate) => candidate.textContent === 'Enter a different code',
+	);
+	if (!retry) throw new Error('Missing code entry action');
+	await React.act(async () => {
+		retry.click();
+	});
+	expect(document.querySelector<HTMLInputElement>('#device-code-entry')?.value).toBe('');
+});
+
+it('keeps the unusable-code words for an expired or unknown code', async () => {
+	await enterCliCode([
+		Response.json({ error: 'expired_token', reason: { kind: 'expired' } }, { status: 400 }),
+	]);
+	expect(pageText()).toContain("This code can't be used");
+	expect(pageText()).toContain('Check the code or start sign-in again.');
+	expect(pageText()).not.toContain('This code was already used');
 });

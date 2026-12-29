@@ -29,6 +29,7 @@ import {
 	type ReactElement,
 } from 'react';
 
+import { loadedScopeLabel, type AgentLocalSearchItem } from './agent-surface/agent-local-search';
 import { AgentPageLocation } from './agent-surface/use-agent-location';
 import { verifySecondFactor } from './browser-second-factor';
 import { DeferredStepUpConfirmation } from './deferred-step-up';
@@ -69,6 +70,39 @@ function distinctEnrollments(
 		seen.add(enrollmentId);
 		return true;
 	});
+}
+
+/** Published to the agent under the enrollment ID, the one key rows, map and focus share. */
+function machineItem(machine: OrganizationMachineSummary): {
+	readonly itemKind: 'machine';
+	readonly itemId: string;
+	readonly title: string;
+} {
+	return { itemKind: 'machine', itemId: machine.enrollmentId, title: machine.label };
+}
+
+function machineSearchItem(machine: OrganizationMachineSummary): AgentLocalSearchItem {
+	const workspaces = [
+		...new Set(
+			machine.allowedWorkspaces
+				.filter((allowance) => allowance.state === 'active')
+				.map(({ workspaceId, workspaceName }) => workspaceName ?? workspaceId),
+		),
+	];
+	return {
+		label: machine.label,
+		detail: machine.state === 'revoked' ? 'Revoked' : workspaces.join(', ') || 'No workspaces',
+		searchText: [
+			machine.label,
+			machine.machineId,
+			machine.enrollmentId,
+			...machine.allowedWorkspaces.flatMap(({ workspaceId, workspaceName }) => [
+				workspaceId,
+				workspaceName ?? '',
+			]),
+		].join('\n'),
+		target: { kind: 'select-item', itemKind: 'machine', itemId: machine.enrollmentId },
+	};
 }
 
 function initialCursor(): string | null {
@@ -379,7 +413,8 @@ function MachinesRoute({
 	});
 	const { view, operation, refreshing } = inventory;
 	const routeSearch = useContext(RouteSearch);
-	const [searchQuery, setSearchQuery] = useState('');
+	const [focusedEnrollmentId, setFocusedEnrollmentId] = useState<string | null>(null);
+	const [mapEnrollmentId, setMapEnrollmentId] = useState<string | null>(null);
 	const [stateFilter, setStateFilter] = useState<MachineStateFilter>('active');
 	const [localMode, setViewMode] = useState<MachinesViewMode>(
 		() =>
@@ -408,6 +443,27 @@ function MachinesRoute({
 		),
 		[organizationName],
 	);
+	const machines = view.kind === 'ready' ? view.machines : [];
+	const selectedMachine = machines.find(
+		({ enrollmentId }) =>
+			enrollmentId === (focusedEnrollmentId ?? (viewMode === 'map' ? mapEnrollmentId : null)),
+	);
+	function focusMachine(enrollmentId: string): void {
+		const machine = machines.find((candidate) => candidate.enrollmentId === enrollmentId);
+		if (machine === undefined) return;
+		if (viewMode !== 'list') changeView('list');
+		setStateFilter((current) =>
+			current === 'all' || current === machine.state ? current : machine.state,
+		);
+		setFocusedEnrollmentId(enrollmentId);
+	}
+	const viewSwitch = (
+		<MachinesViewSwitch
+			value={viewMode}
+			onChange={changeView}
+			disabled={view.kind !== 'ready' || view.machines.length === 0}
+		/>
+	);
 	const refreshProps = {
 		refreshing,
 		disabled: refreshing || isMachinesOperationBusy(operation),
@@ -417,13 +473,8 @@ function MachinesRoute({
 		<LiveSwitchboardShell
 			navigation={state.navigation}
 			personLink={signedInPersonLink}
-			topbarTitleSlot={
-				<MachinesViewSwitch
-					value={viewMode}
-					onChange={changeView}
-					disabled={view.kind !== 'ready' || view.machines.length === 0}
-				/>
-			}
+			topbarTitleSlot={viewSwitch}
+			phoneTopbarViewSlot={viewSwitch}
 			topbarRightSlot={<TopbarRefreshButton {...refreshProps} />}
 			phoneTopbarRightSlot={<TopbarRefreshButton {...refreshProps} iconOnly />}
 		>
@@ -436,20 +487,30 @@ function MachinesRoute({
 				{isViewTransitionPending ? <RouteTransitionSkeleton label="Loading map…" /> : null}
 				<AgentPageLocation
 					page="machines"
-					selection={null}
+					selection={selectedMachine === undefined ? null : machineItem(selectedMachine)}
 					listFilter={{ filterId: 'machines-view', label: viewMode }}
-					visibleItems={
-						view.kind === 'ready'
-							? view.machines
-									.filter((machine) => machine.state === 'active')
-									.slice(0, 50)
-									.map((machine) => ({
-										itemKind: 'machine',
-										itemId: machine.machineId,
-										title: machine.label,
-									}))
-							: []
-					}
+					visibleItems={machines
+						.filter((machine) => machine.state === 'active')
+						.slice(0, 50)
+						.map(machineItem)}
+					{...(view.kind === 'ready'
+						? {
+								localSearch: {
+									items: machines.map(machineSearchItem),
+									scopeLabel: loadedScopeLabel(machines.length, 'machine', 'machines'),
+									...(view.hasMore === true
+										? {
+												loadMore: {
+													label: 'Load more',
+													pending: view.loadingMore === true,
+													onLoad: inventory.onLoadMore,
+												},
+											}
+										: {}),
+									onSelectItem: (_itemKind: string, itemId: string): void => focusMachine(itemId),
+								},
+							}
+						: {})}
 					availableCardKinds={state.navigation.showOrganizationAdmin ? ['createWorkspace'] : []}
 					onViewAction={(action) => {
 						if (
@@ -458,11 +519,7 @@ function MachinesRoute({
 							(action.value === 'list' || action.value === 'map')
 						)
 							changeView(action.value);
-						if ('itemId' in action && action.itemKind === 'machine') {
-							if (viewMode !== 'list') changeView('list');
-							setStateFilter('active');
-							setSearchQuery(action.itemId);
-						}
+						if ('itemId' in action && action.itemKind === 'machine') focusMachine(action.itemId);
 					}}
 				/>
 				<ChunkErrorBoundary onRetry={Topology.retry}>
@@ -470,8 +527,10 @@ function MachinesRoute({
 						<MachinesPanel
 							{...inventory.harnesses}
 							canManageHarnesses
-							searchQuery={searchQuery}
-							onSearchQueryChange={setSearchQuery}
+							focusedEnrollmentId={focusedEnrollmentId}
+							onClearFocus={() => setFocusedEnrollmentId(null)}
+							selectedEnrollmentId={mapEnrollmentId}
+							onSelectMachine={setMapEnrollmentId}
 							stateFilter={stateFilter}
 							onStateFilterChange={setStateFilter}
 							pageTitleFromHost

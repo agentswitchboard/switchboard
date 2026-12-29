@@ -72,7 +72,7 @@ const snapshot: MachineHarnessSnapshotView = {
 			creditPolicy: 'disallow',
 			creditsSummary: { kind: 'limited', balance: '32' },
 			creditsBlockedByPolicy: true,
-			weeklyQuotaFloorBps: 500,
+			weeklyQuotaFloorBps: 1251,
 			windows: [
 				{
 					kind: 'weekly',
@@ -307,8 +307,14 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 	);
 	expect(screen.getByTitle('Account health').textContent).toContain('Healthy');
 	expect(screen.getByTitle('Harness program on this Mac').textContent).toBe('Harness · Ready');
+	expect(screen.getByRole('option', { name: '12.51%', selected: true }).matches(':disabled')).toBe(
+		false,
+	);
 	expect(screen.getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual(
-		Array.from({ length: 16 }, (_, index) => String(index * 100)),
+		[
+			0, 100, 200, 300, 500, 1000, 1251, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 9000,
+			10000,
+		].map(String),
 	);
 	for (const text of [
 		'No Claude Code accounts can be used right now',
@@ -329,7 +335,7 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 	});
 	fireEvent.click(screen.getByRole('button', { name: 'Allow credits' }));
 	fireEvent.change(screen.getByLabelText('Keep in reserve each week for Team'), {
-		target: { value: '1500' },
+		target: { value: '10000' },
 	});
 	fireEvent.click(screen.getByRole('button', { name: /Cursor/u }));
 	expect(screen.queryByText('No Claude Code accounts can be used right now')).toBeNull();
@@ -340,7 +346,7 @@ it('selects exhaustion first, scopes policy callbacks to the selected profile, a
 	fireEvent.click(screen.getByRole('button', { name: 'Credits allowed' }));
 	expect(onSetProfilePolicy.mock.calls).toEqual([
 		[{ ...identity, harness: 'claude', profileId: 'work', creditPolicy: 'allow' }],
-		[{ ...identity, harness: 'claude', profileId: 'work', weeklyQuotaFloorBps: 1500 }],
+		[{ ...identity, harness: 'claude', profileId: 'work', weeklyQuotaFloorBps: 10000 }],
 		[{ ...identity, harness: 'cursor', profileId: 'work', creditPolicy: 'disallow' }],
 	]);
 });
@@ -782,7 +788,8 @@ it('allows harness changes independently of organization administration only on 
 	expect(screen.getByText('Confirm harness change')).toBeTruthy();
 	expect(onboard().matches(':disabled')).toBe(false);
 	fireEvent.click(onboard());
-	fireEvent.change(floor(), { target: { value: '700' } });
+	fireEvent.change(floor(), { target: { value: '10001' } });
+	fireEvent.change(floor(), { target: { value: '5000' } });
 	expect(onOpenOnboardHarness).toHaveBeenCalledExactlyOnceWith({
 		...identity,
 		machineLabel: 'Studio',
@@ -792,7 +799,7 @@ it('allows harness changes independently of organization administration only on 
 		...identity,
 		harness: 'claude',
 		profileId: 'work',
-		weeklyQuotaFloorBps: 700,
+		weeklyQuotaFloorBps: 5000,
 	});
 	rerender(
 		createElement(MachinesPanel, {

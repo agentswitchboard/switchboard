@@ -20,6 +20,8 @@ import {
 import {
 	ArrowUpIcon,
 	ArrowRightIcon,
+	ChevronDownIcon,
+	SparklesIcon,
 	SquareIcon,
 	RefreshCwIcon,
 	XIcon,
@@ -31,6 +33,7 @@ import {
 	type RefObject,
 	type ReactElement,
 	type KeyboardEvent,
+	type MouseEvent,
 	type ChangeEvent,
 } from 'react';
 
@@ -38,9 +41,10 @@ import {
 	approvalsDeeplinkPath,
 	parseApprovalRequestId,
 } from '#sign-in-core/contracts/sign-in-navigation';
-import type { AgentLocalMatch } from '#sign-in-core/pages/islands/agent-surface/agent-local-matches';
+import { resolveAgentEnterDefault } from '#sign-in-core/pages/islands/agent-surface/agent-local-matches';
 
 import type { AgentPreview } from './agent-ask-transport';
+import { type AgentLocalMatch, type AgentLocalSearch } from './agent-local-search';
 import { MAX_AGENT_ASK_LENGTH } from './agent-surface-lifecycle';
 import { AgentWorkingGlyph } from './agent-working-glyph';
 import type { PublishedAgentLocation } from './use-agent-location';
@@ -74,18 +78,35 @@ function matchOptionId(index: number): string {
 	return `${MATCH_LIST_ID}-${String(index)}`;
 }
 
+/** Keeps the highlighted row in the scrolling list's view. */
+function scrollRowIntoView(row: HTMLLIElement | null): void {
+	row?.scrollIntoView?.({ block: 'nearest' });
+}
+
+function matchRowClassName(highlighted: boolean): string {
+	return highlighted
+		? 'flex cursor-pointer items-baseline gap-2 rounded-md bg-accent px-2.5 py-1.5 text-sm text-foreground'
+		: 'flex cursor-pointer items-baseline gap-2 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-accent';
+}
+
 /**
- * The surface input and its instant matches (R2): a combobox whose listbox shows destinations as
- * the person types. Arrow keys select a match; Enter goes to the selected match, or, with nothing
- * selected, sends the text to the agent. With a draft open, it invites a reply or a direct edit of
- * the card instead (Rule 9).
+ * The surface input and its instant matches (R2): a combobox whose listbox shows the page's items
+ * and destinations as the person types, then a last row that asks the agent. Enter does what the
+ * highlighted row says, and the first match is highlighted, so finding something never sends the
+ * typed text (`resolveAgentEnterDefault`). While replying in a task nothing is highlighted and Enter
+ * sends the reply; with a draft open the input invites a reply or a direct edit of the card (Rule 9).
  */
 export function AgentSurfaceAskInput(props: {
 	readonly value: string;
 	/** A draft card is open; the placeholder then invites a reply or a direct edit. */
 	readonly hasDraft: boolean;
+	/** A task is open, so the text is a reply to it. */
+	readonly replying?: boolean;
 	readonly phase: AgentTask['state']['kind'];
 	readonly matches: readonly AgentLocalMatch[];
+	/** What was searched, shown when nothing matches; absent on a page without its own items. */
+	readonly search?: Pick<AgentLocalSearch, 'scopeLabel' | 'loadMore'> | undefined;
+	/** The row the person moved to; null keeps the default highlight. */
 	readonly selectedMatchIndex: number | null;
 	readonly onValueChange: (value: string) => void;
 	readonly onSelectMatchIndex: (index: number | null) => void;
@@ -93,17 +114,36 @@ export function AgentSurfaceAskInput(props: {
 	readonly onSubmitAsk: () => void;
 	readonly onStop: () => void;
 }): ReactElement {
-	const { phase, selectedMatchIndex } = props;
+	const { phase } = props;
 	const presentation = AGENT_TASK_PHASE_PRESENTATION[phase];
 	const working = phase === 'working';
+	const replying = props.replying === true || props.hasDraft;
 	const matches = presentation.inputDisabled ? [] : props.matches;
-	const selected = selectedMatchIndex === null ? undefined : matches[selectedMatchIndex];
+	const empty = props.value.trim().length === 0;
+	const showsAskRow = !presentation.inputDisabled && !empty && !replying;
+	const askIndex = matches.length;
+	const rowCount = matches.length + (showsAskRow ? 1 : 0);
+	const enterDefault = resolveAgentEnterDefault({
+		text: props.value,
+		matchCount: matches.length,
+		replying,
+	});
+	const defaultIndex =
+		enterDefault === 'open-first-match' ? 0 : enterDefault === 'ask' ? askIndex : null;
+	const highlighted =
+		props.selectedMatchIndex !== null && props.selectedMatchIndex < rowCount
+			? props.selectedMatchIndex
+			: showsAskRow
+				? defaultIndex
+				: null;
+	const selected = highlighted === null ? undefined : matches[highlighted];
+	const asks = replying || (showsAskRow && highlighted === askIndex);
 	const label = selected === undefined ? presentation.submitAriaLabel : `Open ${selected.label}`;
 	const composing = useRef(false);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const restoreFocus = useRef(false);
-	const empty = props.value.trim().length === 0;
-	const disabled = !working && (presentation.inputDisabled || empty);
+	const disabled =
+		!working && (presentation.inputDisabled || empty || (selected === undefined && !asks));
 	// React detaches the previous ref before the disabled button loses native focus.
 	const actionRef = useCallback(
 		(node: HTMLButtonElement | null) => {
@@ -120,32 +160,31 @@ export function AgentSurfaceAskInput(props: {
 		!presentation.inputDisabled && props.hasDraft
 			? 'Reply, or edit the card directly…'
 			: presentation.placeholder;
-	const hasMatches = matches.length > 0;
+	const emptySearch = showsAskRow && matches.length === 0 ? props.search : undefined;
 
 	function submit(): void {
 		if (presentation.inputDisabled || empty || composing.current) return;
 		if (selected !== undefined) props.onChooseMatch(selected);
-		else props.onSubmitAsk();
+		else if (asks) props.onSubmitAsk();
 	}
 	function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
 		if (presentation.inputDisabled || event.nativeEvent.isComposing || composing.current) return;
-		if (event.key === 'ArrowDown' && hasMatches) {
+		if (event.key === 'ArrowDown' && rowCount > 0) {
 			event.preventDefault();
-			props.onSelectMatchIndex(
-				selectedMatchIndex === null ? 0 : Math.min(matches.length - 1, selectedMatchIndex + 1),
-			);
+			props.onSelectMatchIndex(highlighted === null ? 0 : Math.min(rowCount - 1, highlighted + 1));
 			return;
 		}
-		if (event.key === 'ArrowUp' && hasMatches) {
+		if (event.key === 'ArrowUp' && rowCount > 0) {
 			event.preventDefault();
-			props.onSelectMatchIndex(
-				selectedMatchIndex === null || selectedMatchIndex === 0 ? null : selectedMatchIndex - 1,
-			);
+			props.onSelectMatchIndex(highlighted === null || highlighted === 0 ? null : highlighted - 1);
 			return;
 		}
 		if (event.key !== 'Enter') return;
 		event.preventDefault();
 		submit();
+	}
+	function keepInputFocus(event: MouseEvent<HTMLElement>): void {
+		event.preventDefault();
 	}
 
 	return (
@@ -168,13 +207,11 @@ export function AgentSurfaceAskInput(props: {
 					role="combobox"
 					aria-label="Ask Switchboard"
 					aria-autocomplete="list"
-					aria-expanded={hasMatches}
+					aria-expanded={rowCount > 0}
 					aria-controls={MATCH_LIST_ID}
-					{...(selectedMatchIndex === null
-						? {}
-						: { 'aria-activedescendant': matchOptionId(selectedMatchIndex) })}
+					{...(highlighted === null ? {} : { 'aria-activedescendant': matchOptionId(highlighted) })}
 					data-agent-surface-autofocus=""
-					enterKeyHint="send"
+					enterKeyHint={selected === undefined ? 'send' : 'go'}
 					placeholder={placeholder}
 					value={props.value}
 					onChange={(event: ChangeEvent<HTMLInputElement>): void => {
@@ -192,7 +229,7 @@ export function AgentSurfaceAskInput(props: {
 						phoneHitbox
 						variant={working ? 'secondary' : 'default'}
 						disabled={disabled}
-						onMouseDown={(event) => event.preventDefault()}
+						onMouseDown={keepInputFocus}
 						onClick={
 							working
 								? (): void => {
@@ -215,35 +252,72 @@ export function AgentSurfaceAskInput(props: {
 					{props.value.length} / {MAX_AGENT_ASK_LENGTH}
 				</span>
 			) : null}
+			{emptySearch === undefined ? null : (
+				<div
+					data-agent-search-empty=""
+					className="flex flex-wrap items-center justify-between gap-2 px-2.5 text-xs text-muted-foreground"
+				>
+					<span role="status">No match in the {emptySearch.scopeLabel}</span>
+					{emptySearch.loadMore === undefined ? null : (
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							phoneHitbox
+							disabled={emptySearch.loadMore.pending}
+							onMouseDown={keepInputFocus}
+							onClick={emptySearch.loadMore.onLoad}
+						>
+							<ChevronDownIcon className="size-3.5" aria-hidden="true" />
+							{emptySearch.loadMore.pending ? 'Loading…' : emptySearch.loadMore.label}
+						</Button>
+					)}
+				</div>
+			)}
 			<ul
 				id={MATCH_LIST_ID}
 				role="listbox"
 				aria-label="Instant matches"
-				className="flex flex-col gap-0.5 empty:hidden"
+				className="flex max-h-60 flex-col gap-0.5 overflow-y-auto empty:hidden"
 			>
 				{matches.map((match, index) => (
 					<li
 						key={match.matchId}
 						id={matchOptionId(index)}
 						role="option"
-						aria-selected={index === selectedMatchIndex}
+						aria-selected={index === highlighted}
 						data-agent-instant-match=""
-						className={
-							index === selectedMatchIndex
-								? 'cursor-pointer rounded-md bg-accent px-2.5 py-1.5 text-sm text-foreground'
-								: 'cursor-pointer rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-accent'
-						}
-						onMouseDown={(event): void => {
-							// Keep focus in the input while choosing with a pointer.
-							event.preventDefault();
-						}}
+						{...(index === highlighted ? { ref: scrollRowIntoView } : {})}
+						className={matchRowClassName(index === highlighted)}
+						// Keep focus in the input while choosing with a pointer.
+						onMouseDown={keepInputFocus}
 						onClick={(): void => {
 							props.onChooseMatch(match);
 						}}
 					>
-						{match.label}
+						<span className="min-w-0 truncate">{match.label}</span>
+						{match.detail === undefined ? null : (
+							<span className="ml-auto max-w-1/2 shrink-0 truncate text-xs text-faint-foreground">
+								{match.detail}
+							</span>
+						)}
 					</li>
 				))}
+				{showsAskRow ? (
+					<li
+						id={matchOptionId(askIndex)}
+						role="option"
+						aria-selected={askIndex === highlighted}
+						data-agent-ask-option=""
+						{...(askIndex === highlighted ? { ref: scrollRowIntoView } : {})}
+						className={matchRowClassName(askIndex === highlighted)}
+						onMouseDown={keepInputFocus}
+						onClick={(): void => props.onSubmitAsk()}
+					>
+						<SparklesIcon className="size-3.5 shrink-0 self-center" aria-hidden="true" />
+						<span className="min-w-0 truncate">Ask Switchboard</span>
+					</li>
+				) : null}
 			</ul>
 		</div>
 	);
@@ -265,6 +339,8 @@ export function agentSectionCallbacks(props: AgentSectionContext): SwitchboardCo
 		onOpenApproval,
 		unreadThreadIds,
 		liveAgents,
+		knownMachineLabels,
+		connectedMachineIds,
 		onSelectBoardThread,
 		onReplyOnBoard,
 		onNudgeAgent,
@@ -285,6 +361,8 @@ export function agentSectionCallbacks(props: AgentSectionContext): SwitchboardCo
 			: {}),
 		...(boardThreads ? { boardThreads } : {}),
 		...(unreadThreadIds ? { unreadThreadIds } : {}),
+		...(knownMachineLabels ? { knownMachineLabels } : {}),
+		...(connectedMachineIds ? { connectedMachineIds } : {}),
 		...(liveAgents ? { liveAgents } : {}),
 		...(onSelectBoardThread
 			? {
