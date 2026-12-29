@@ -47,7 +47,9 @@ jobs:
       - name: Install Chromium for Playwright
         id: chromium
         background: true
-        run: pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium
+        env:
+          PLAYWRIGHT_CACHE_HIT: ${{ steps.restore-chromium.outputs.cache-hit }}
+        run: node scripts/ensure-playwright-chromium.ts
 
       - name: Restore workspace build
         id: restore-build
