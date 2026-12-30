@@ -183,7 +183,10 @@ export default defineConfig({
 					name: 'browser',
 					include: ['packages/**/*.browser.unit.test.ts'],
 					// The production sign-in stylesheet (switchboard-ui theme plus every auth-ui utility).
-					setupFiles: [repoPath('packages/sign-in-core/__generated__/sign-in.css')],
+					setupFiles: [
+						repoPath('packages/sign-in-core/__generated__/sign-in.css'),
+						repoPath('scripts/vitest/browser-fonts.css'),
+					],
 					testTimeout: 30_000,
 					browser: {
 						enabled: true,
