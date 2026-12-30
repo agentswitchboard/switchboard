@@ -13,6 +13,7 @@ import type { SessionApprovalCursor } from '#sign-in-core/person-link/session-ap
 import { loadPersonApprovals, type PersonApprovalsLoad } from './person-approval-lists';
 import {
 	centralQueryKey,
+	pendingMachineLoginsEndpoint,
 	PersonLinkQueryFailure,
 	signInQueryKey,
 } from './person-link-query-factories';
@@ -145,7 +146,7 @@ export function mcpToolApprovalsListQuery(
 	};
 }
 
-export const pendingMachineLoginsEndpoint = 'pending-machine-logins';
+export { pendingMachineLoginsEndpoint };
 export type PendingMachineLoginReader = (
 	signal: AbortSignal,
 ) => Promise<readonly PendingApprovalDevice[]>;
@@ -175,9 +176,7 @@ export function pendingMachineLoginsQuery(
 		),
 		staleTime: 15_000,
 		queryFn: ({ signal }) => readPendingLogins(signal),
-		...(initial === undefined
-			? {}
-			: { initialData: initial.data, initialDataUpdatedAt: initial.updatedAt }),
+		...(initial ? { initialData: initial.data, initialDataUpdatedAt: initial.updatedAt } : {}),
 	};
 }
 

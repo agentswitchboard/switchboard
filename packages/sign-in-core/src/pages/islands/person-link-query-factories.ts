@@ -64,6 +64,7 @@ const decidePersonApproval = 'decidePersonApproval';
 const postToThread = 'postToThread';
 const sendPersonDirectNudge = 'sendPersonDirectNudge';
 const mcpPerson = 'mcpPerson';
+export const pendingMachineLoginsEndpoint = 'pending-machine-logins';
 
 const centralReadOptions = { staleTime: 15_000, gcTime: 300_000 } as const;
 const options = {

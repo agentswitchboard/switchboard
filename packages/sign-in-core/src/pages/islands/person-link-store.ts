@@ -28,6 +28,7 @@ import {
 	createQueryLink,
 	evictProtectedReads,
 	createSignedInQueryClient,
+	pendingMachineLoginsEndpoint,
 } from './person-link-query-factories';
 
 export type PersonLinkStatus = LinkState | 'step-up-pending';
@@ -188,15 +189,6 @@ export function createPersonLinkStore(props: {
 		visibleAgain?.resolve();
 		visibleAgain = undefined;
 	}
-	function refetchPendingLogins(): void {
-		void queryClient.refetchQueries(
-			{
-				queryKey: ['sign-in', snapshot.sessionGeneration, 'pending-machine-logins'],
-				type: 'active',
-			},
-			{ cancelRefetch: false },
-		);
-	}
 	function onPong(): void {
 		if (!pendingVisibilityCatchUp || state !== 'open' || !isVisible()) return;
 		pendingVisibilityCatchUp = false;
@@ -205,13 +197,20 @@ export function createPersonLinkStore(props: {
 		// A failed refresh may still have recent data. Join reads started by a notice during the ping.
 		void queryClient.refetchQueries(
 			{
-				queryKey: ['central', snapshot.sessionGeneration, snapshot.organizationId],
 				type: 'active',
-				predicate: (query) => query.isStale() || query.state.status === 'error',
+				predicate: (query) => {
+					const [root, generation, scope] = query.queryKey;
+					return (
+						generation === snapshot.sessionGeneration &&
+						((root === 'central' &&
+							scope === snapshot.organizationId &&
+							(query.isStale() || query.state.status === 'error')) ||
+							(root === 'sign-in' && scope === pendingMachineLoginsEndpoint))
+					);
+				},
 			},
 			{ cancelRefetch: false },
 		);
-		refetchPendingLogins();
 	}
 	function wake(): void {
 		cancelTimer?.();
@@ -257,7 +256,7 @@ export function createPersonLinkStore(props: {
 			needsRecoveryCatchUp = false;
 			if (recover) {
 				topics.markChanged(liveTopicsRequested);
-				if (isVisible()) {
+				if (isVisible())
 					void queryClient.refetchQueries(
 						{
 							...activeReads,
@@ -266,8 +265,6 @@ export function createPersonLinkStore(props: {
 						},
 						{ cancelRefetch: false },
 					);
-					refetchPendingLogins();
-				}
 			}
 		} else if (lifecycle && isVisible() && (next === 'idle' || next === 'reconnecting')) {
 			const minimumMs = retryCeilingMs === firstRetryCeilingMs ? 0 : retryCeilingMs / 2;

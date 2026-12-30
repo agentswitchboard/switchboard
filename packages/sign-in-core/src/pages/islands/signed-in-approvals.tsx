@@ -2,7 +2,7 @@ import { type ApprovalsViewMode } from '@agent-collaboration/switchboard-auth-ui
 import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { ListIcon, SquareIcon } from 'lucide-react';
-import { Suspense, useMemo, useState, type ReactElement } from 'react';
+import { Suspense, useContext, useMemo, useState, type ReactElement } from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
@@ -14,6 +14,7 @@ import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 
 import type { PendingMachineLoginReader } from './approval-list-queries';
 import { RouteTransitionSkeleton } from './route-transition-skeleton';
+import { SessionContext } from './signed-in-session';
 
 const ApprovalsHomeView = lazyChunk(async () => ({
 	default: (await import('@agent-collaboration/switchboard-auth-ui/approvals')).ApprovalsHomeView,
@@ -28,6 +29,10 @@ export function SignedInApprovals(props: {
 	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
 }): ReactElement {
 	const { navigation } = props;
+	const session = useContext(SessionContext);
+	const readPendingLogins =
+		props.readPendingLogins ??
+		(navigation.showMachines === true ? session?.readPendingLogins : undefined);
 	const [viewMode, setViewMode] = useState<ApprovalsViewMode>('all');
 	const [refreshSlot, setRefreshSlot] = useState<HTMLDivElement | null>(null);
 	const [phoneRefreshSlot, setPhoneRefreshSlot] = useState<HTMLDivElement | null>(null);
@@ -96,9 +101,7 @@ export function SignedInApprovals(props: {
 						? {}
 						: { sessionApprovalFactors: props.sessionApprovalFactors })}
 					pendingLogins={navigation.pendingDevices ?? []}
-					{...(props.readPendingLogins === undefined
-						? {}
-						: { readPendingLogins: props.readPendingLogins })}
+					{...(readPendingLogins === undefined ? {} : { readPendingLogins })}
 					{...(props.authOrigin === undefined ? {} : { deviceHref: props.authOrigin + '/device' })}
 					{...(navigation.focusedApprovalId === undefined
 						? {}
@@ -126,9 +129,6 @@ export function SignedInApprovals(props: {
 								organizationName={navigation.activeOrganization.organizationName}
 								canApproveMachines={navigation.showMachines === true}
 								pendingLogins={navigation.pendingDevices ?? []}
-								{...(props.readPendingLogins === undefined
-									? {}
-									: { readPendingLogins: props.readPendingLogins })}
 								{...(props.authOrigin === undefined
 									? {}
 									: { deviceHref: props.authOrigin + '/device' })}

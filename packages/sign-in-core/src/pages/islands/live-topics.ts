@@ -3,6 +3,7 @@ import type { QueryClient, Query } from '@tanstack/react-query';
 import type { PersonLinkCallName } from '#sign-in-core/person-link/person-link-calls';
 import type { LiveTopic } from '#sign-in-core/person-link/person-link-core-frame';
 
+import { pendingMachineLoginsEndpoint } from './person-link-query-factories';
 import type { PersonLinkSnapshot } from './person-link-store';
 
 const callsOfTopic = {
@@ -40,7 +41,7 @@ export function createLiveTopics(input: {
 			(topic === 'machines' &&
 				key[0] === 'sign-in' &&
 				key[1] === scope.sessionGeneration &&
-				key[2] === 'pending-machine-logins');
+				key[2] === pendingMachineLoginsEndpoint);
 	}
 	async function refresh(topic: LiveTopic): Promise<void> {
 		const predicate = matches(topic);

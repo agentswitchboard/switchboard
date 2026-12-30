@@ -89,19 +89,16 @@ export function observeWaitingApprovals(input: {
 		store.queryClient,
 		mcpToolApprovalsListQuery(store, 'waiting'),
 	);
-	const logins =
-		readPendingLogins === undefined
-			? null
-			: new QueryObserver(
-					store.queryClient,
-					pendingMachineLoginsQuery(
-						store,
-						readPendingLogins,
-						initialPendingLogins === undefined
-							? undefined
-							: { data: initialPendingLogins, updatedAt: now() },
-					),
-				);
+	const logins = readPendingLogins
+		? new QueryObserver(
+				store.queryClient,
+				pendingMachineLoginsQuery(
+					store,
+					readPendingLogins,
+					initialPendingLogins ? { data: initialPendingLogins, updatedAt: now() } : undefined,
+				),
+			)
+		: null;
 	function readPerson(): WaitingListRead {
 		const { data, error, isError } = person.getCurrentResult();
 		if (isRefusedToPerson(error)) return NOTHING_TO_DECIDE;

@@ -43,7 +43,6 @@ import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-import type { PendingMachineLoginReader } from './approval-list-queries';
 import { personLinkCallPorts } from './browser-person-link-ports';
 import {
 	createPagePublication,
@@ -126,8 +125,6 @@ interface ShellProps {
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
-	/** Present when this document's CSP allows the Central link. */
-	readonly readPendingLogins?: PendingMachineLoginReader;
 	/**
 	 * The banner's element ID (default `status`). A page whose own content owns `id="status"`
 	 * (`/organization-admin`'s `WorkspacesPanel`) names another, so the document has one `#status`.
@@ -149,7 +146,7 @@ interface ShellProps {
 
 // Route views publish their toolbar and agent bindings to the persistent frame.
 // Standalone consumers still own their frame.
-type RouteShellSlots = Omit<ShellProps, 'children' | 'defaultFullBleed' | 'readPendingLogins'>;
+type RouteShellSlots = Omit<ShellProps, 'children' | 'defaultFullBleed'>;
 type RouteShellStore = PagePublication<RouteShellSlots>;
 
 const slotFields: readonly (keyof RouteShellSlots)[] = [
@@ -225,7 +222,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const [status] = useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
 	);
-	const { readPendingLogins } = frame;
+	const readPendingLogins = session?.readPendingLogins;
 	const sharedStore = usePersonLinkStore();
 	const [observedApprovals, setObservedApprovals] = useState<WaitingApprovalCount>({
 		kind: 'unknown',
@@ -253,9 +250,9 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 					...(canApproveMachines
 						? {
 								readPendingLogins,
-								...(navigation.pendingDevices === undefined
-									? {}
-									: { initialPendingLogins: navigation.pendingDevices }),
+								...(navigation.pendingDevices
+									? { initialPendingLogins: navigation.pendingDevices }
+									: {}),
 							}
 						: {}),
 					onCount: (next): void =>

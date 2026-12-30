@@ -43,13 +43,13 @@ import {
 	signedInRouteContextPath,
 } from '#sign-in-core/contracts/sign-in-route-bundles';
 
-import type { PendingMachineLoginReader } from './approval-list-queries';
 import { documentBootstrapAnchorMs } from './approval-step-up-freshness';
 import { markStartup } from './browser-person-link';
 import { hasPrebootTokenForOrganization } from './browser-person-link-ports';
 import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
 import {
 	createSignedInQueryClient,
+	pendingMachineLoginsEndpoint,
 	signInQueryOptions,
 	signInQueryKey,
 } from './person-link-query-factories';
@@ -83,7 +83,6 @@ interface RouteProps {
 	readonly state: SignedInAppState;
 	readonly documentEntry?: boolean;
 	readonly initialStepUpAnchorMs?: number;
-	readonly readPendingLogins?: PendingMachineLoginReader;
 }
 type RouteView = ComponentType<RouteProps>;
 interface ExtraNavDescriptor {
@@ -123,7 +122,6 @@ type RenderRoute = (
 	state: SignedInAppState,
 	documentEntry?: boolean,
 	initialStepUpAnchorMs?: number,
-	readPendingLogins?: PendingMachineLoginReader,
 ) => ReactElement | null;
 
 function lazyRoute(load: () => Promise<RenderRoute>): {
@@ -135,15 +133,11 @@ function lazyRoute(load: () => Promise<RenderRoute>): {
 	function preload(): Promise<{ default: RouteView }> {
 		pending ??= load()
 			.then((render) => {
-				const View = (props: RouteProps): ReactElement | null =>
-					props.readPendingLogins === undefined
-						? render(props.state, props.documentEntry, props.initialStepUpAnchorMs)
-						: render(
-								props.state,
-								props.documentEntry,
-								props.initialStepUpAnchorMs,
-								props.readPendingLogins,
-							);
+				const View = ({
+					state,
+					documentEntry,
+					initialStepUpAnchorMs,
+				}: RouteProps): ReactElement | null => render(state, documentEntry, initialStepUpAnchorMs);
 				resolved = View;
 				return { default: View };
 			})
@@ -277,14 +271,16 @@ export async function loadSignedInRoute({
 
 /** Only `/approvals` carries the pending machine logins, so other pages read its route context. */
 async function readPendingLogins(signal: AbortSignal): Promise<readonly PendingApprovalDevice[]> {
-	const response = await fetch(
-		signedInRouteContextPath + '?route=' + encodeURIComponent('/approvals'),
-		{ credentials: 'same-origin', cache: 'no-store', redirect: 'manual', signal },
-	);
+	const response = await fetch(signedInRouteContextPath + '?route=%2Fapprovals', {
+		credentials: 'same-origin',
+		cache: 'no-store',
+		redirect: 'manual',
+		signal,
+	});
 	// Leaving a signed-out session belongs to route admission above, never to a badge.
-	if (response.status !== 200) throw new Error('Pending machine logins unavailable');
-	const answer = signedInRouteAnswerSchema.parse(await response.json());
-	if (answer.kind !== 'signed-in-app') throw new Error('Pending machine logins unavailable');
+	const answer =
+		response.status === 200 ? signedInRouteAnswerSchema.parse(await response.json()) : null;
+	if (answer?.kind !== 'signed-in-app') throw new Error('Pending machine logins unavailable');
 	return answer.navigation.pendingDevices ?? [];
 }
 
@@ -384,6 +380,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			navigation,
 			ports: signedInPersonLink,
 			queryClient,
+			// The document's CSP admits Central only when it was served with Central's origin.
+			...(initialState?.centralWebSocketOrigin === null ? {} : { readPendingLogins }),
 			assignDocument,
 			replaceDocument,
 			pathname: () => router.state.location.pathname,
@@ -394,7 +392,11 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	function seedPendingLogins(navigation: SignedInNavigationState): void {
 		if (session === undefined || navigation.pendingDevices === undefined) return;
 		queryClient.setQueryData(
-			signInQueryKey(session.store.getSnapshot().sessionGeneration, 'pending-machine-logins', {}),
+			signInQueryKey(
+				session.store.getSnapshot().sessionGeneration,
+				pendingMachineLoginsEndpoint,
+				{},
+			),
 			navigation.pendingDevices,
 		);
 	}
@@ -555,8 +557,6 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				...(authOrigin === undefined ? {} : { authOrigin }),
 				...(appOrigin === undefined ? {} : { appOrigin }),
 				personLink: signedInPersonLink,
-				// The document's CSP admits Central only when it was served with Central's origin.
-				...(initialState?.centralWebSocketOrigin === null ? {} : { readPendingLogins }),
 				onPreloadRoute: preloadRouteChunks,
 				onNavigate,
 				...(extraNavItems.length > 0 ? { extraNavItems } : {}),
@@ -580,11 +580,6 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 										: {}),
 									...(route.path.startsWith('/approvals') && initialStepUpAnchorMs !== undefined
 										? { initialStepUpAnchorMs }
-										: {}),
-									...(route.path.startsWith('/approvals') &&
-									initialState?.centralWebSocketOrigin !== null &&
-									admitted.navigation.showMachines === true
-										? { readPendingLogins }
 										: {}),
 								}),
 							),

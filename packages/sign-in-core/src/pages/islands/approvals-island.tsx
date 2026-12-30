@@ -13,8 +13,6 @@ import {
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { SignedInApprovals } from '#sign-in-core/pages/islands/signed-in-approvals';
 
-import type { PendingMachineLoginReader } from './approval-list-queries';
-
 // Module-level constants, so the factors the island hands down keep their identity.
 const passkeyAndCodeFactors: SessionApprovalFactors = {
 	verifySecondFactor,
@@ -40,7 +38,6 @@ export function renderApprovalsIsland(
 	state: SignInIslandState,
 	_documentEntry?: boolean,
 	initialStepUpAnchorMs?: number,
-	readPendingLogins?: PendingMachineLoginReader,
 ): ReactElement | null {
 	if (state.kind !== 'signed-in-app' || state.navigation.page !== '/approvals') return null;
 	return (
@@ -50,7 +47,6 @@ export function renderApprovalsIsland(
 			{...(state.authOrigin === undefined ? {} : { authOrigin: state.authOrigin })}
 			personLink={signedInPersonLink}
 			sessionApprovalFactors={approvalsSessionFactors(state.navigation)}
-			{...(readPendingLogins === undefined ? {} : { readPendingLogins })}
 		/>
 	);
 }

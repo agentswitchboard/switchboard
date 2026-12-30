@@ -11,6 +11,7 @@ import {
 } from '#sign-in-core/contracts/sign-in-navigation';
 
 import type { DeferredTaskMemory } from './agent-surface/deferred-agent-surface';
+import type { PendingMachineLoginReader } from './approval-list-queries';
 import { browserLocalStorage } from './live-compose-nudge';
 import type { PersonLinkCallPorts } from './organization-admin-calls';
 import { digestStepUpPayload } from './pending-step-up-handoff';
@@ -18,6 +19,7 @@ import { createPersonLinkStore, type PersonLinkStore } from './person-link-store
 
 export interface SignedInSession {
 	readonly store: PersonLinkStore;
+	readonly readPendingLogins?: PendingMachineLoginReader;
 	readonly signOut: () => Promise<void>;
 	readonly switchOrganization: () => void;
 	readonly rememberTasks: (tasks: DeferredTaskMemory) => void;
@@ -37,6 +39,7 @@ export function createSignedInSession(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly ports: PersonLinkCallPorts;
 	readonly queryClient: QueryClient;
+	readonly readPendingLogins?: PendingMachineLoginReader;
 	readonly assignDocument?: (href: string) => void;
 	readonly replaceDocument: (href: string) => void;
 	readonly pathname: () => string;
@@ -156,6 +159,7 @@ export function createSignedInSession(props: {
 	}
 	return {
 		store,
+		...(props.readPendingLogins ? { readPendingLogins: props.readPendingLogins } : {}),
 		signOut,
 		leave,
 		switchOrganization: () =>
