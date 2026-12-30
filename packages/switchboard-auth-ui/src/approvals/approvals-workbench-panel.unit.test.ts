@@ -4,9 +4,37 @@ import { createElement, type ReactElement } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import type { ApprovalRequestRecord } from './approval-schema';
+import { ApprovalsWorkbenchStatus } from './approvals-workbench-controls';
 import { ApprovalsWorkbenchPanel } from './approvals-workbench-panel';
 import { formatQueueExpiryLabel } from './approvals-workbench-queue-pane';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
+
+it('offers Retry only on the main warning and disables it while retrying', (): void => {
+	const onRetry = vi.fn();
+	const warnings = { message: 'Unavailable', historyWarning: 'History failed', moreWaiting: null };
+	try {
+		const { rerender } = render(createElement(ApprovalsWorkbenchStatus, warnings));
+		expect(screen.queryByRole('button')).toBeNull();
+		rerender(createElement(ApprovalsWorkbenchStatus, { ...warnings, onRetry }));
+		const retry = screen.getByRole('button', { name: 'Retry' });
+		expect(retry.closest('[role="alert"]')).toBe(
+			screen.getByText('Unavailable').closest('[role="alert"]'),
+		);
+		retry.click();
+		expect(onRetry).toHaveBeenCalledOnce();
+
+		rerender(createElement(ApprovalsWorkbenchStatus, { ...warnings, onRetry, retrying: true }));
+		const retrying = screen.getByRole('button', { name: 'Retrying…' });
+		expect(retrying.hasAttribute('disabled')).toBe(true);
+		retrying.click();
+		expect(onRetry).toHaveBeenCalledOnce();
+		rerender(createElement(ApprovalsWorkbenchStatus, { ...warnings, onRetry, message: null }));
+		expect(screen.getByText('History failed')).toBeDefined();
+		expect(screen.queryByRole('button')).toBeNull();
+	} finally {
+		cleanup();
+	}
+});
 
 it('keeps the implicit first receipt in the reader when the next refresh reorders the queue', async () => {
 	const first: SessionJoinApprovalRecord = {
