@@ -37,10 +37,15 @@ import {
 } from '#sign-in-core/pages/islands/live-approvals-test-harness';
 import { decisionOutcomeWords } from '#sign-in-core/pages/islands/live-approvals-view';
 import { maxPersonApprovalPages } from '#sign-in-core/pages/islands/person-approvals-calls';
-import { sharedPortalApproval } from '#sign-in-core/person-link/mcp-tool-approval-test-fixtures';
+import {
+	sharedPortalApproval,
+	personalPortalApproval,
+	endedPortalApproval,
+} from '#sign-in-core/person-link/mcp-tool-approval-test-fixtures';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
 import { LiveApprovalsView } from './live-approvals-view';
+import { createLiveTopics } from './live-topics';
 import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
 
 useLiveApprovalsRoot();
@@ -1202,5 +1207,201 @@ it.each(['Refresh', 'permission loss'])(
 			store.close();
 			container.remove();
 		}
+	},
+);
+
+async function withApprovalNotices(
+	central: ReturnType<typeof standInCentral>,
+	focusedApprovalId: string | undefined,
+	exercise: (notify: () => Promise<void>) => Promise<void>,
+): Promise<void> {
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const topics = createLiveTopics({
+		queryClient: store.queryClient,
+		scope: store.getSnapshot(),
+		isActive: store.isActive,
+		isVisible: () => true,
+	});
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(LiveApprovalsView, {
+						organizationId,
+						organizationName: 'Research',
+						personLink: central.ports,
+						pendingLogins: [],
+						...(focusedApprovalId ? { focusedApprovalId } : {}),
+						now: () => Date.parse('2026-11-23T12:00:30Z'),
+					}),
+				),
+			),
+		);
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		await exercise(async () =>
+			React.act(async () => {
+				topics.markChanged(['approvals']);
+				await vi.dynamicImportSettled();
+			}),
+		);
+	} finally {
+		await React.act(async () => root.unmount());
+		topics.close();
+		store.close();
+		container.remove();
+	}
+}
+
+it.each(['person', 'portal'])(
+	'keeps a focused %s approval through a failed notice until permission loss',
+	async (source) => {
+		const id = source === 'person' ? approvalId : sharedPortalApproval.approvalId;
+		let failure: ScriptedReply | undefined;
+		let reads = 0;
+		function direct(answer: object): ScriptedReply {
+			reads++;
+			return failure ?? { kind: 'answer', body: answer };
+		}
+		const central = standInCentral({
+			views: [],
+			read: () =>
+				source === 'person' ? direct({ kind: 'request', view: providerApprovalView }) : undefined,
+			portal: (body) =>
+				source === 'portal' && body['operation'] === 'readMcpToolApproval'
+					? direct({ result: 'approval', approval: sharedPortalApproval })
+					: undefined,
+		});
+		await withApprovalNotices(central, id, async (notify) => {
+			expect(card(id)).not.toBeNull();
+			failure = { kind: 'refuse', reason: { kind: 'centralFault' } };
+			await notify();
+			expect(reads).toBe(2);
+			expect.soft(card(id)).not.toBeNull();
+			failure = { kind: 'refuse', reason: { kind: 'notPermitted' } };
+			await notify();
+			expect(reads).toBe(3);
+			expect(card(id)).toBeNull();
+		});
+	},
+);
+
+it.each(['Refresh', 'permission loss'])(
+	'keeps Portal waiting and both decided lists through a failed notice until %s',
+	async (next) => {
+		const decided = endedPortalApproval(personalPortalApproval, 'declined');
+		let failure: ScriptedReply | undefined;
+		const central = standInCentral({
+			views: [waitingAllowDecline, decidedAllowDeclineView(endedAllowDeclineId, allowOptionId)],
+			list: (body) => (body['filter'] === 'all' ? failure : undefined),
+			portal: (body) =>
+				body['operation'] === 'listMcpToolApprovals'
+					? (failure ?? {
+							kind: 'answer',
+							body: {
+								result: 'approvals',
+								approvals: body['filter'] === 'waiting' ? [sharedPortalApproval] : [decided],
+								next: null,
+							},
+						})
+					: undefined,
+		});
+		await withApprovalNotices(central, undefined, async (notify) => {
+			await chooseFilter('Status', 'All');
+			await React.act(async () => {
+				await vi.dynamicImportSettled();
+			});
+			const ids = [sharedPortalApproval.approvalId, decided.approvalId, endedAllowDeclineId];
+			for (const id of ids) expect(card(id)).not.toBeNull();
+			failure = { kind: 'refuse', reason: { kind: 'centralFault' } };
+			await notify();
+			expect(
+				central.portalCalls.filter(({ body }) => body['operation'] === 'listMcpToolApprovals'),
+			).toHaveLength(4);
+			expect(central.calls.filter(({ body }) => body['filter'] === 'all')).toHaveLength(2);
+			for (const id of ids) expect.soft(card(id), id).not.toBeNull();
+			expect.soft(statusWords()).toBe('');
+			if (next === 'Refresh') {
+				await click(pageButton('Refresh'));
+				expect(statusWords()).toContain('Portal approvals are unavailable');
+				expect(document.body.textContent).toContain('Older approval history could not be loaded');
+			} else {
+				failure = { kind: 'refuse', reason: { kind: 'notPermitted' } };
+				await notify();
+			}
+			for (const id of ids) expect(card(id)).toBeNull();
+			expect(card(allowDeclineId)).not.toBeNull();
+		});
+	},
+);
+
+function contextText(): string | null | undefined {
+	return document.querySelector('aside[aria-label="Context"]')?.textContent;
+}
+it.each(['person', 'portal', 'person with Waiting unavailable'])(
+	'distinguishes pending, failed and empty history during a held automatic retry (%s)',
+	async (source) => {
+		const first = Promise.withResolvers<ScriptedReply>();
+		const retry = Promise.withResolvers<ScriptedReply>();
+		let reads = 0;
+		function history(): ScriptedReply {
+			reads++;
+			return { kind: 'held', release: reads === 1 ? first.promise : retry.promise };
+		}
+		const central = standInCentral({
+			views: [waitingAllowDecline],
+			list: (body) => {
+				if (body['filter'] === 'all') return source === 'portal' ? undefined : history();
+				return source === 'person with Waiting unavailable'
+					? { kind: 'refuse', reason: { kind: 'centralFault' } }
+					: undefined;
+			},
+			portal: (body) => {
+				if (source === 'portal' && body['filter'] === 'all') return history();
+				if (
+					source === 'person with Waiting unavailable' &&
+					body['operation'] === 'listMcpToolApprovals' &&
+					body['filter'] === 'waiting'
+				)
+					return {
+						kind: 'answer',
+						body: { result: 'approvals', approvals: [sharedPortalApproval], next: null },
+					};
+				return undefined;
+			},
+		});
+		await withApprovalNotices(central, undefined, async (notify) => {
+			const empty = 'No related decisions found.';
+			const unavailable = 'History unavailable. Refresh to try again.';
+			expect(contextText()).toContain(empty);
+			await chooseFilter('Status', 'All');
+			expect(reads).toBe(1);
+			expect.soft(contextText()).toContain('Loading earlier decisions…');
+			expect.soft(contextText()).not.toContain(empty);
+			await React.act(async () =>
+				first.resolve({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+			);
+			expect(contextText()).toContain(unavailable);
+			await notify();
+			expect(reads).toBe(2);
+			expect.soft(contextText()).toContain(unavailable);
+			expect.soft(contextText()).not.toContain(empty);
+			await React.act(async () =>
+				retry.resolve({
+					kind: 'answer',
+					body:
+						source !== 'portal'
+							? { kind: 'page', items: [], next: null }
+							: { result: 'approvals', approvals: [], next: null },
+				}),
+			);
+			expect(contextText()).toContain(empty);
+			expect(contextText()).not.toContain(unavailable);
+		});
 	},
 );

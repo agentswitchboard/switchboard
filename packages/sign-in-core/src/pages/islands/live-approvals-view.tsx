@@ -269,6 +269,8 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 	if (waiting.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
 	// `⌘K` can load the history to search it while the queue stays on Waiting.
 	const [historyRequested, setHistoryRequested] = useState(false);
+	const [explicitHistoryRefreshFailed, setExplicitHistoryRefreshFailed] = useState(false);
+	const [personHistoryHadError, setPersonHistoryHadError] = useState(false);
 	const historyEnabled = activeStatusFilter !== 'waiting' || historyRequested;
 	// Keep the local confirmation visible when the waiting-only refresh omits it.
 	// Other tabs have no local settlement and simply remove the row.
@@ -283,6 +285,9 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 
 	// Bumped by Refresh, so the focused panel reads its request from central again too.
 	const [focusRefreshToken, setFocusRefreshToken] = useState(0);
+	const [failedFocusId, setFailedFocusId] = useState<string | null>(null);
+	if (failedFocusId !== null && (failedFocusId !== focusedApprovalId || !focusedError))
+		setFailedFocusId(null);
 
 	const retainedDecisions = useRef(new Map<string, RetainedDecision>());
 	// Another organization or link starts over: its approvals load afresh, with no notice and no
@@ -292,6 +297,9 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		setLoadedFor({ organizationId, personLink });
 		setStatusFilter(focusedApprovalId ? 'all' : 'waiting');
 		setHistoryRequested(false);
+		setFailedFocusId(null);
+		setExplicitHistoryRefreshFailed(false);
+		setPersonHistoryHadError(false);
 		setExplicitRefreshFailed(false);
 		setNotice(null);
 		setBusyRequestIds(new Set());
@@ -332,6 +340,15 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 	});
 	// Reconnect visits queries in registration order. A failed history read can close the link.
 	const history = useQuery({ ...listOptions('all'), enabled: historyEnabled }, queryClient);
+	if (history.isSuccess && explicitHistoryRefreshFailed) setExplicitHistoryRefreshFailed(false);
+	// A retry without cached rows is pending again until Central answers.
+	if (historyEnabled && history.isError && !history.data && !personHistoryHadError)
+		setPersonHistoryHadError(true);
+	if (history.isSuccess && personHistoryHadError) setPersonHistoryHadError(false);
+	const personHistoryFailed =
+		historyEnabled &&
+		((!history.data && (history.isError || personHistoryHadError)) ||
+			(history.isError && explicitHistoryRefreshFailed));
 	const central = useMemo((): CentralApprovalsState => {
 		if (waiting.isError && (!waiting.data || explicitRefreshFailed)) {
 			const failure = waiting.error;
@@ -345,7 +362,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 			};
 		}
 		if (!waiting.data) return { kind: 'loading' };
-		const historyPage = history.isError ? undefined : history.data;
+		const historyPage = personHistoryFailed ? undefined : history.data;
 		const rows = new Map(waiting.data.views.map((view) => [view.requestId, view]));
 		for (const view of historyPage?.views ?? [])
 			if (!rows.has(view.requestId)) rows.set(view.requestId, view);
@@ -357,15 +374,15 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 			views: [...rows.values()],
 			hasMoreWaiting: waiting.data.hasMore,
 			hasMoreHistory: historyPage?.hasMore ?? true,
-			historyFailed: history.isError,
+			historyFailed: personHistoryFailed,
 		};
 	}, [
 		explicitRefreshFailed,
 		waiting.isError,
 		waiting.error,
 		waiting.data,
+		personHistoryFailed,
 		history.data,
-		history.isError,
 		settlements,
 	]);
 	const ArgumentsReader = useMemo(() => createPortalArgumentsReader(connection), [connection]);
@@ -484,7 +501,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 
 	const focusedRead = useMemo((): FocusedApprovalRead | null => {
 		if (!focusedApprovalId) return null;
-		if (!focusedError && focusedResult)
+		if (focusedResult && failedFocusId !== focusedApprovalId)
 			return {
 				requestId: focusedApprovalId,
 				view: focusedResult.kind === 'visible' ? focusedResult.view : null,
@@ -494,7 +511,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 			focusedError.detail.reason.kind === 'notPermitted'
 			? { requestId: focusedApprovalId, view: null }
 			: null;
-	}, [focusedResult, focusedApprovalId, focusedError]);
+	}, [focusedResult, focusedApprovalId, focusedError, failedFocusId]);
 	const readFocusedLiveApproval = useCallback(
 		async (requestId: string): Promise<FocusedLiveApprovalRead> => {
 			if (requestId !== focusedApprovalId) return 'unavailable';
@@ -511,6 +528,9 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 					? latest
 					: await refetchFocused({ cancelRefetch: false });
 			if (error || !read) {
+				// A direct retry or Refresh reports its own failure. Notices only update the query.
+				if (error && read && linkRef.current === link && connection.isActive())
+					setFailedFocusId(requestId);
 				if (
 					error instanceof PersonLinkQueryFailure &&
 					error.detail.kind === 'link-refused' &&
@@ -526,7 +546,16 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 
 			return read.kind === 'visible' ? 'visible' : 'not-visible';
 		},
-		[ensureLink, refetchFocused, focusedApprovalId, queryClient, sessionGeneration, organizationId],
+		[
+			connection,
+			setFailedFocusId,
+			ensureLink,
+			refetchFocused,
+			focusedApprovalId,
+			queryClient,
+			sessionGeneration,
+			organizationId,
+		],
 	);
 
 	const views = useMemo(
@@ -711,7 +740,9 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 			: portalUnavailable
 				? 'Portal approvals are unavailable right now. Refresh to try again.'
 				: null);
-	const historyFailed =
+	const historyFailed = personHistoryFailed || portal.historyFailed;
+	// The main unavailable notice already covers person history when its queue failed.
+	const showHistoryWarning =
 		(central.kind === 'loaded' && central.historyFailed) || portal.historyFailed;
 	const hasMoreDurable = sessionApprovals.hasMore || portal.hasMore || portal.historyHasMore;
 	const loadingMoreDurable = sessionApprovals.loadingMore || portal.loadingMore;
@@ -729,6 +760,14 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 					confirmation.decision,
 				);
 
+	function refreshPersonHistory(): void {
+		const link = linkRef.current;
+		setExplicitHistoryRefreshFailed(false);
+		void history.refetch().then((result) => {
+			if (connection.isActive() && linkRef.current === link && result.isError)
+				setExplicitHistoryRefreshFailed(true);
+		});
+	}
 	function refreshApprovals(): void {
 		const link = linkRef.current;
 		if (link === null) return;
@@ -743,6 +782,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 				}),
 				refetchType: 'none',
 			});
+		setFailedFocusId(null);
 		setFocusRefreshToken((current) => current + 1);
 		setExplicitRefreshFailed(false);
 		void waiting.refetch().then((result) => {
@@ -752,7 +792,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		reloadSessions();
 		portal.reload();
 		if (workspaces.data) void workspaces.refetch();
-		if (historyEnabled) void history.refetch();
+		if (historyEnabled) refreshPersonHistory();
 		if (needLabels) void labels.refetch();
 	}
 	const refresh = <RefreshApprovals refreshing={refreshing} onRefresh={refreshApprovals} />;
@@ -822,6 +862,11 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 					portal.historyHasMore
 				}
 				historyUnavailable={historyFailed}
+				historyLoading={
+					historyEnabled &&
+					!historyFailed &&
+					((!history.data && history.isPending) || portal.historyLoading)
+				}
 				loading={
 					central.kind === 'loading' ||
 					sessionApprovals.listing.kind === 'loading' ||
@@ -870,7 +915,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 											onLoad: (): void => {
 												if (!historyEnabled) setHistoryRequested(true);
 												else {
-													void history.refetch();
+													refreshPersonHistory();
 													portal.reload();
 												}
 											},
@@ -954,7 +999,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 						) : null}
 						<ApprovalsWorkbenchStatus
 							message={shownWords}
-							historyWarning={historyFailed ? historyUnavailableWords : null}
+							historyWarning={showHistoryWarning ? historyUnavailableWords : null}
 							moreWaiting={
 								(central.kind === 'loaded' && central.hasMoreWaiting) || portal.hasMore
 									? moreWaitingWords

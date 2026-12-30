@@ -121,16 +121,30 @@ export function useLiveMcpToolApprovals(props: {
 	const [notice, setNotice] = useState<string | null>(null);
 
 	// Another connection starts over. A decision sent on the old one no longer reports here.
+	const [explicitWaitingRefreshFailed, setExplicitWaitingRefreshFailed] = useState(false);
+	const [explicitHistoryRefreshFailed, setExplicitHistoryRefreshFailed] = useState(false);
+	const [historyHadError, setHistoryHadError] = useState(false);
 	const [loadedFor, setLoadedFor] = useState(store);
 	if (loadedFor !== store) {
 		setLoadedFor(store);
+		setExplicitWaitingRefreshFailed(false);
+		setExplicitHistoryRefreshFailed(false);
+		setHistoryHadError(false);
 		setSettled(new Map());
 		setBusyRequestIds(new Set());
 		setNotice(null);
 	}
 
+	if (waiting.isSuccess && explicitWaitingRefreshFailed) setExplicitWaitingRefreshFailed(false);
+	if (history.isSuccess && explicitHistoryRefreshFailed) setExplicitHistoryRefreshFailed(false);
+	if (historyEnabled && history.isError && !history.data && !historyHadError)
+		setHistoryHadError(true);
+	if (history.isSuccess && historyHadError) setHistoryHadError(false);
+
 	// A failed continuation leaves the earlier pages valid.
-	const waitingFailed = waiting.isError && (!waiting.isFetchNextPageError || !waiting.data);
+	const waitingFailed =
+		waiting.isError &&
+		(!waiting.data || (explicitWaitingRefreshFailed && !waiting.isFetchNextPageError));
 	const refusal = waitingFailed ? refusalOf(waiting.error) : null;
 	const listing: ListingState = waitingFailed
 		? refusal === 'notPermitted'
@@ -141,9 +155,11 @@ export function useLiveMcpToolApprovals(props: {
 			: 'loading';
 	const waitingPages = waitingFailed ? undefined : waiting.data?.pages;
 	const historyFailed =
-		historyEnabled && history.isError && (!history.isFetchNextPageError || !history.data);
+		historyEnabled &&
+		((!history.data && (history.isError || historyHadError)) ||
+			(history.isError && explicitHistoryRefreshFailed && !history.isFetchNextPageError));
 	const historyPages = historyEnabled && !historyFailed ? history.data?.pages : undefined;
-	const focused = focus.isError ? undefined : focus.data?.approval;
+	const focused = focus.data?.approval;
 	const approvals = useMemo((): readonly McpToolApproval[] => {
 		const rows = new Map<string, McpToolApproval>();
 		for (const approval of [
@@ -191,6 +207,9 @@ export function useLiveMcpToolApprovals(props: {
 	}
 
 	function reload(): void {
+		const link = linkRef.current;
+		setExplicitWaitingRefreshFailed(false);
+		setExplicitHistoryRefreshFailed(false);
 		setNotice(null);
 		if (focusedApprovalId !== undefined) void focus.refetch();
 		for (const options of historyEnabled ? [waitingOptions, historyOptions] : [waitingOptions])
@@ -202,8 +221,15 @@ export function useLiveMcpToolApprovals(props: {
 						pageParams: current.pageParams.slice(0, 1),
 					},
 			);
-		void waiting.refetch();
-		if (historyEnabled) void history.refetch();
+		void waiting.refetch().then((result) => {
+			if (store.isActive() && linkRef.current === link && result.isError)
+				setExplicitWaitingRefreshFailed(true);
+		});
+		if (historyEnabled)
+			void history.refetch().then((result) => {
+				if (store.isActive() && linkRef.current === link && result.isError)
+					setExplicitHistoryRefreshFailed(true);
+			});
 	}
 
 	async function decide(approvalId: string, decision: PortalApprovalDecision): Promise<void> {
@@ -249,7 +275,7 @@ export function useLiveMcpToolApprovals(props: {
 		hasMore: listing === 'loaded' && waiting.hasNextPage,
 		historyHasMore: historyEnabled && history.hasNextPage,
 		historyFailed,
-		historyLoading: historyEnabled && history.isPending,
+		historyLoading: historyEnabled && !history.data && !historyFailed && history.isPending,
 		loadingMore: waiting.isFetching || (historyEnabled && history.isFetching),
 		refreshing: waiting.isFetching && !waiting.isFetchingNextPage,
 		focusedStatus,

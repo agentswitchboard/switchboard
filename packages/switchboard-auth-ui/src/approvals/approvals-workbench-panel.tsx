@@ -123,6 +123,7 @@ export interface ApprovalsWorkbenchPanelProps
 	readonly waitingCountIncomplete?: boolean;
 	readonly historyCountIncomplete?: boolean;
 	readonly historyUnavailable?: boolean;
+	readonly historyLoading?: boolean;
 	readonly onStatusChange?: (status: M2ApprovalsStatusFilter) => void;
 }
 
@@ -156,6 +157,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 		waitingCountIncomplete = false,
 		historyCountIncomplete = false,
 		historyUnavailable = false,
+		historyLoading = false,
 		topBanner,
 		onResetAgentFilter,
 		agentFilterLabel,
@@ -517,6 +519,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 							items={items}
 							onSelectWorkspace={selectWorkspace}
 							{...props.contextFor?.(selected)}
+							historyLoading={historyLoading}
 							historyUnavailable={historyUnavailable}
 						/>
 					) : (

@@ -152,6 +152,9 @@ function useInventory(
 		},
 		store.queryClient,
 	);
+	const [explicitWorkspaceRefreshFailed, setExplicitWorkspaceRefreshFailed] = useState(false);
+	if (workspaces.isSuccess && explicitWorkspaceRefreshFailed)
+		setExplicitWorkspaceRefreshFailed(false);
 	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
 	if (inventory.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
 	const [operation, setOperation] = useState<MachinesOperationState>({ kind: 'idle' });
@@ -171,7 +174,7 @@ function useInventory(
 				? {
 						kind: 'ready',
 						machines: distinctEnrollments(inventory.data.pages.flatMap((page) => page.machines)),
-						knownWorkspaces: workspaces.isError ? [] : (workspaces.data ?? []),
+						knownWorkspaces: explicitWorkspaceRefreshFailed ? [] : (workspaces.data ?? []),
 						hasMore: inventory.hasNextPage,
 						loadingMore: inventory.isFetching,
 					}
@@ -191,7 +194,10 @@ function useInventory(
 		void inventory.refetch({ cancelRefetch: true }).then((result) => {
 			if (current() && result.isError) setExplicitRefreshFailed(true);
 		});
-		void workspaces.refetch();
+		setExplicitWorkspaceRefreshFailed(false);
+		void workspaces.refetch().then((result) => {
+			if (current() && result.isError) setExplicitWorkspaceRefreshFailed(true);
+		});
 	}
 	async function loadMore(): Promise<void> {
 		if (!current() || !inventory.hasNextPage || inventory.isFetching || refreshing) return;

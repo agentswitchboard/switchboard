@@ -85,6 +85,7 @@ export function ApprovalsWorkbenchContextPane(
 		readonly item: ApprovalWorkbenchItem;
 		readonly items: readonly ApprovalWorkbenchItem[];
 		readonly historyUnavailable?: boolean;
+		readonly historyLoading?: boolean;
 		readonly onSelectWorkspace: (id: string) => void;
 	},
 ): ReactElement {
@@ -186,7 +187,9 @@ export function ApprovalsWorkbenchContextPane(
 					<p className="text-faint-foreground">
 						{props.historyUnavailable === true
 							? 'History unavailable. Refresh to try again.'
-							: 'No related decisions found.'}
+							: props.historyLoading === true
+								? 'Loading earlier decisions…'
+								: 'No related decisions found.'}
 					</p>
 				) : (
 					<ul className="flex flex-col gap-2">

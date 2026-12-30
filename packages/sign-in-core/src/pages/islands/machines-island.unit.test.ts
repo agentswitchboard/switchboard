@@ -642,3 +642,42 @@ it('keeps the open Revoke dialog through a background fault and removes rows on 
 	expect(document.querySelector('[data-machine-row]')).toBeNull();
 	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 });
+
+it('keeps workspace switches after a background workspace fault until access is refused', async () => {
+	let failure: 'centralFault' | 'notPermitted' | undefined;
+	const central = scriptedCentral({
+		reply: ({ call }) => {
+			if (call === 'listOrganizationWorkspaces')
+				return failure
+					? { kind: 'refuse', reason: { kind: failure } }
+					: { kind: 'answer', body: catalog };
+			return { kind: 'answer', body: first };
+		},
+	});
+	await mount(central);
+	const store = stores.at(-1);
+	if (!store) throw new Error('Missing machine store');
+	const refresh = async (): Promise<void> =>
+		act(async () => {
+			await store.queryClient.invalidateQueries(
+				{
+					queryKey: [
+						'central',
+						store.getSnapshot().sessionGeneration,
+						organizationId,
+						'listOrganizationWorkspaces',
+					],
+				},
+				{ cancelRefetch: false },
+			);
+		});
+	const toggle = element('button[aria-label="Design"]', HTMLButtonElement);
+	failure = 'centralFault';
+	await refresh();
+	expect.soft(document.querySelector('button[aria-label="Design"]')).toBe(toggle);
+	failure = 'notPermitted';
+	await refresh();
+	expect(document.querySelector('button[aria-label="Design"]')).toBeNull();
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+	expect(central.sent.filter((sent) => sent.call === 'listOrganizationWorkspaces')).toHaveLength(3);
+});
