@@ -44,15 +44,21 @@ export function ApprovalInboxFilters(props: ApprovalInboxFiltersProps): ReactEle
 					<TabsList aria-label="Filter by status" layout="inline">
 						<TabsTrigger size="sm" value="waiting">
 							<ClockIcon className="size-3.5" aria-hidden="true" />
-							Waiting ({props.counts.waiting})
+							<span>
+								Waiting (<span className="tabular-nums">{props.counts.waiting}</span>)
+							</span>
 						</TabsTrigger>
 						<TabsTrigger size="sm" value="terminal">
 							<CheckCircle2Icon className="size-3.5" aria-hidden="true" />
-							Decided ({props.counts.terminal})
+							<span>
+								Decided (<span className="tabular-nums">{props.counts.terminal}</span>)
+							</span>
 						</TabsTrigger>
 						<TabsTrigger size="sm" value="all">
 							<ListIcon className="size-3.5" aria-hidden="true" />
-							All ({props.counts.all})
+							<span>
+								All (<span className="tabular-nums">{props.counts.all}</span>)
+							</span>
 						</TabsTrigger>
 					</TabsList>
 				}

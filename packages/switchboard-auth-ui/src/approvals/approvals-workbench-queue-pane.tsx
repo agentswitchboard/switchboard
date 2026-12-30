@@ -151,11 +151,11 @@ function QueueFilter(props: {
 		<div
 			data-filter={label}
 			className={cn(
-				'inline-flex h-phone-control min-w-0 items-center rounded-md border text-xs',
+				'inline-flex h-phone-control min-w-0 items-center rounded-md border text-xs font-medium',
 				narrowed
 					? 'border-wb-border-selected bg-primary-tint text-primary-text'
 					: 'border-border-strong text-muted-foreground hover:bg-wb-hover',
-				clearable ? '' : 'shrink-0 font-semibold text-foreground',
+				clearable ? '' : 'shrink-0 text-foreground',
 			)}
 		>
 			<DropdownMenu>
@@ -167,7 +167,7 @@ function QueueFilter(props: {
 					{props.icon}
 					<span className="truncate">{chosen === undefined ? label : chosen.label}</span>
 					{clearable || chosen?.count === undefined ? null : (
-						<span className="font-mono tabular-nums opacity-75">{chosen.count}</span>
+						<span className="tabular-nums opacity-75">{chosen.count}</span>
 					)}
 					{narrowed ? null : <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />}
 				</DropdownMenuTrigger>
@@ -393,7 +393,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 							>
 								{label}
 								{count === undefined ? null : (
-									<span className="font-mono tabular-nums opacity-75">{count}</span>
+									<span className="tabular-nums opacity-75">{count}</span>
 								)}
 							</Button>
 						);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { expect, it, vi } from 'vitest';
 
@@ -144,6 +144,45 @@ it('starts the code of every kind of first card at once, not one after another',
 		vi.doUnmock('./approval-cards');
 		vi.doUnmock('./unknown-approval-card');
 		vi.resetModules();
+	}
+});
+
+it('uses one weight for queue filters and tabular UI digits for every zero count', (): void => {
+	try {
+		render(
+			createElement(ApprovalsWorkbenchPanel, {
+				organizationId: 'org',
+				organizationName: 'Example',
+				requests: [],
+				pendingLogins: [],
+				nextOperationId: () => 'operation',
+				onDecide: vi.fn(),
+				forcedTier: 'phone',
+			}),
+		);
+
+		const filters = within(screen.getByRole('group', { name: 'Filter approvals' }));
+		const status = filters.getByRole('button', { name: 'Status: Waiting 0' });
+		for (const trigger of [
+			status,
+			filters.getByRole('button', { name: 'Workspace' }),
+			filters.getByRole('button', { name: 'Machine' }),
+		]) {
+			const chip = trigger.closest('[data-filter]');
+			expect.soft(chip?.classList).toContain('font-medium');
+			expect.soft(chip?.classList).not.toContain('font-semibold');
+		}
+		const types = within(screen.getByRole('group', { name: 'Approval type' }));
+		const pills = ['All', 'Portal', 'Agent', 'Sessions', 'Machines'].map(
+			(label: string): HTMLElement => types.getByRole('button', { name: `${label} 0` }),
+		);
+		for (const control of [status, ...pills]) {
+			const count = within(control).getByText('0');
+			expect.soft(count.classList).toContain('tabular-nums');
+			expect.soft(count.closest('.font-mono')).toBeNull();
+		}
+	} finally {
+		cleanup();
 	}
 });
 
