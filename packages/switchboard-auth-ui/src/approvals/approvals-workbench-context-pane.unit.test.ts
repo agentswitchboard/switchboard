@@ -52,6 +52,7 @@ function contextPane(
 	count: number,
 	selectedId = 'first',
 	historyUnavailable = false,
+	historyLoading = false,
 ): ReactElement {
 	const items = buildApprovalWorkbenchItems({
 		requests: [
@@ -63,13 +64,14 @@ function contextPane(
 			),
 		],
 	});
-	return paneWithItems(items, selectedId, historyUnavailable);
+	return paneWithItems(items, selectedId, historyUnavailable, historyLoading);
 }
 
 function paneWithItems(
 	items: readonly ApprovalWorkbenchItem[],
 	selectedId = 'first',
 	historyUnavailable = false,
+	historyLoading = false,
 ): ReactElement {
 	const item = items.find(
 		(candidate: ApprovalWorkbenchItem): boolean => candidate.requestId === selectedId,
@@ -79,6 +81,7 @@ function paneWithItems(
 		item,
 		items,
 		historyUnavailable,
+		historyLoading,
 		onSelectWorkspace: vi.fn(),
 	});
 }
@@ -238,3 +241,17 @@ it('orders decided Portal calls among the other decisions by their time', () => 
 	]);
 	expect(screen.getByText('Agent …94c1')).toBeDefined();
 });
+
+it.each([false, true])(
+	'shows pending history in Context with unavailable taking precedence (%s)',
+	(unavailable) => {
+		render(contextPane(0, 'first', unavailable, true));
+		expect(
+			screen.getByText(
+				unavailable ? 'History unavailable. Refresh to try again.' : 'Loading earlier decisions…',
+			),
+		).toBeTruthy();
+		expect(screen.queryByText('No related decisions found.')).toBeNull();
+		if (unavailable) expect(screen.queryByText('Loading earlier decisions…')).toBeNull();
+	},
+);

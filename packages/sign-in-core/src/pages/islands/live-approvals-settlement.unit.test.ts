@@ -135,7 +135,7 @@ it.each(['unavailable', 'notVisible'])(
 		refreshing = true;
 		await click(pageButton('Refresh'));
 		await click(cardButton(allowDeclineId, 'Allow'));
-		expect(central.decisions()).toHaveLength(0);
+		expect(central.decisions()).toHaveLength(1);
 		await React.act(async () => {
 			firstPage.resolve({
 				kind: 'answer',
@@ -165,8 +165,8 @@ it.each(['unavailable', 'notVisible'])(
 			waiting,
 			waiting,
 			{ call: 'decidePersonApproval' },
-			{ ...waiting, body: { ...waiting.body, cursor: allowDeclineId } },
 			{ call: 'readPersonApproval', body: { requestId: allowDeclineId } },
+			{ ...waiting, body: { ...waiting.body, cursor: allowDeclineId } },
 			{ ...waiting, body: { ...waiting.body, cursor: approvalId } },
 		]);
 		expect(cardStatus(allowDeclineId)).toBe(expected);

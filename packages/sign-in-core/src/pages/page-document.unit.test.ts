@@ -194,6 +194,9 @@ it.each([
 			['', nonce],
 			['module', nonce],
 		]);
+		const stylesheet = page.head.querySelector('link[rel="stylesheet"]');
+		if (!stylesheet) throw new Error('Missing stylesheet');
+		expect(scripts[0]?.compareDocumentPosition(stylesheet)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 		const preboot = scripts[0]?.textContent ?? '';
 		const browserWindow = {};
 		expect((): void => {

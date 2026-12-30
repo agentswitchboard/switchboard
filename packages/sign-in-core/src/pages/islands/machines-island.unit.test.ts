@@ -488,7 +488,7 @@ it('searches active and revoked machines by name or workspace and shows the chos
 	expect(readLocation()?.selection).toBeNull();
 });
 
-it('starts both queries before the first reply, preserves socket order and tolerates a refused catalog', async () => {
+it('sends both reads before the first reply and tolerates a refused catalog', async () => {
 	const gate = Promise.withResolvers<void>();
 	const central = scriptedCentral({
 		repliesHeld: gate.promise,
@@ -508,11 +508,11 @@ it('starts both queries before the first reply, preserves socket order and toler
 	expect(inFlight).toEqual(
 		expect.arrayContaining(['listOrganizationMachines', 'listOrganizationWorkspaces']),
 	);
-	expect(beforeReply).toEqual(['listOrganizationMachines']);
-	expect(central.sent.map((sent) => sent.call)).toEqual([
+	expect(beforeReply.toSorted()).toEqual([
 		'listOrganizationMachines',
 		'listOrganizationWorkspaces',
 	]);
+	expect(central.sent.map((sent) => sent.call)).toEqual(beforeReply);
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Enrollment gen 1');
 	expect(document.querySelector('[data-machine-badges]')?.textContent).not.toContain('gen 1');
 });
@@ -573,19 +573,111 @@ it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }
 	async (reason) => {
 		let permitted = true;
 		const central = scriptedCentral({
-			reply: ({ call }) =>
-				call === 'listOrganizationWorkspaces'
+			reply: ({ call, link }) => {
+				// Bound a regression that would otherwise remount the catalog and redial indefinitely.
+				if (link > 1) return { kind: 'close' };
+				return call === 'listOrganizationWorkspaces'
 					? { kind: 'answer', body: catalog }
 					: permitted
 						? { kind: 'answer', body: first }
-						: { kind: 'refuse', reason },
+						: { kind: 'refuse', reason };
+			},
 		});
 		await mount(central);
 		expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
 		permitted = false;
 		await click('Refresh');
+		expect(central.linksOpened()).toBe(1);
 		expect(document.querySelector('[data-machine-row]')).toBeNull();
 		expect(readLocation()?.visibleItems).toEqual([]);
 		expect(central.sent.filter((sent) => sent.call === 'listOrganizationMachines')).toHaveLength(2);
 	},
 );
+
+it('keeps the open Revoke dialog through a background fault and removes rows on permission loss', async () => {
+	let failure: 'centralFault' | 'notPermitted' | undefined;
+	const central = scriptedCentral({
+		reply: ({ call }) => {
+			if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
+			return failure
+				? { kind: 'refuse', reason: { kind: failure } }
+				: { kind: 'answer', body: first };
+		},
+	});
+	await mount(central);
+	const store = stores.at(-1);
+	if (!store) throw new Error('Missing machine store');
+	const refresh = async (): Promise<void> =>
+		act(async () => {
+			await store.queryClient.invalidateQueries(
+				{
+					queryKey: [
+						'central',
+						store.getSnapshot().sessionGeneration,
+						organizationId,
+						'listOrganizationMachines',
+					],
+				},
+				{ cancelRefetch: false },
+			);
+		});
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	const revoke = element('[aria-label="Studio"] [data-sb-confirm-phase]', HTMLButtonElement);
+	await act(async () => revoke.click());
+	await act(async () => {
+		vi.advanceTimersByTime(180);
+	});
+	await click('Confirm revoke');
+	await act(async () => {
+		vi.advanceTimersByTime(150);
+	});
+	const dialog = element('[role="alertdialog"]', HTMLElement);
+	failure = 'centralFault';
+	await refresh();
+	expect(central.sent.filter((sent) => sent.call === 'listOrganizationMachines')).toHaveLength(2);
+	expect(document.querySelector('[role="alertdialog"]')).toBe(dialog);
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+	failure = 'notPermitted';
+	await refresh();
+	expect(document.querySelector('[data-machine-row]')).toBeNull();
+	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+
+it('keeps workspace switches after a background workspace fault until access is refused', async () => {
+	let failure: 'centralFault' | 'notPermitted' | undefined;
+	const central = scriptedCentral({
+		reply: ({ call }) => {
+			if (call === 'listOrganizationWorkspaces')
+				return failure
+					? { kind: 'refuse', reason: { kind: failure } }
+					: { kind: 'answer', body: catalog };
+			return { kind: 'answer', body: first };
+		},
+	});
+	await mount(central);
+	const store = stores.at(-1);
+	if (!store) throw new Error('Missing machine store');
+	const refresh = async (): Promise<void> =>
+		act(async () => {
+			await store.queryClient.invalidateQueries(
+				{
+					queryKey: [
+						'central',
+						store.getSnapshot().sessionGeneration,
+						organizationId,
+						'listOrganizationWorkspaces',
+					],
+				},
+				{ cancelRefetch: false },
+			);
+		});
+	const toggle = element('button[aria-label="Design"]', HTMLButtonElement);
+	failure = 'centralFault';
+	await refresh();
+	expect.soft(document.querySelector('button[aria-label="Design"]')).toBe(toggle);
+	failure = 'notPermitted';
+	await refresh();
+	expect(document.querySelector('button[aria-label="Design"]')).toBeNull();
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+	expect(central.sent.filter((sent) => sent.call === 'listOrganizationWorkspaces')).toHaveLength(3);
+});

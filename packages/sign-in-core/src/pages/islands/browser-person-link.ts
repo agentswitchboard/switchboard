@@ -31,7 +31,7 @@ export interface PrebootPersonLink {
 export interface BrowserPersonLinkPorts {
 	readonly consumePreboot?: (organizationId: string) => PrebootPersonLink | undefined;
 	readonly openTimeoutMs?: number;
-	readonly readTimeoutMs?: number;
+	readonly isVisible?: () => boolean;
 	readonly setTimeout?: typeof globalThis.setTimeout;
 	readonly clearTimeout?: typeof globalThis.clearTimeout;
 	/** The page's own `fetch`: a same-origin POST carries the session cookie and the page's Origin. */
@@ -66,7 +66,7 @@ export interface BrowserLinkSocket {
  * A browser does not see a refused upgrade's status, so a link that does not open is reported
  * on one more mint (`previousAttempt: 'not-opened'`), which lets sign-in recover an organization
  * central forgot, and dialled once more. A mint that loses admission ends the session. Other refused
- * mints and a second failed dial are unavailable. Nothing retries again. Each dial and pending read has its own deadline.
+ * mints and a second failed dial are unavailable. Nothing retries again. The dial deadline ends on open. The frame router owns call deadlines.
  */
 export async function openBrowserPersonLink(props: {
 	readonly organizationId: string;
@@ -87,6 +87,8 @@ async function mintAndDial(
 	props: { readonly organizationId: string; readonly ports: BrowserPersonLinkPorts },
 	request: PersonLinkTokenRequest,
 ): Promise<MintAndDial> {
+	if (props.ports.isVisible?.() === false)
+		return { kind: 'settled', connection: { kind: 'not-opened' } };
 	const pending =
 		request.previousAttempt === undefined
 			? props.ports.consumePreboot?.(props.organizationId)
@@ -121,6 +123,10 @@ async function mintAndDial(
 			return { kind: 'settled', connection: { kind: 'not-opened' } };
 		}
 		attempt = buffered;
+	}
+	if (props.ports.isVisible?.() === false) {
+		handoff?.abort();
+		return { kind: 'settled', connection: { kind: 'not-opened' } };
 	}
 	const connection = await dialCentral(answer, props.ports, attempt);
 	return connection.kind === 'open' ? { kind: 'settled', connection } : { kind: 'link-not-opened' };
@@ -203,8 +209,8 @@ async function dialCentral(
 	}, ports.openTimeoutMs ?? 10_000);
 	const receive = (message: Event): void => {
 		if (!(message instanceof MessageEvent)) return;
-		if (closedEvent === null && typeof message.data === 'string')
-			deliver({ kind: 'text', text: message.data });
+		if (closedEvent === null)
+			deliver({ kind: 'text', text: typeof message.data === 'string' ? message.data : '' });
 	};
 	const early = attempt?.take();
 	if (
@@ -243,13 +249,20 @@ async function dialCentral(
 	if (!(await opening.promise)) return { kind: 'not-opened' };
 	return {
 		kind: 'open',
+		after: (delay, run) => {
+			const timer = schedule(run, delay);
+			return (): void => cancel(timer);
+		},
 		onClose: (listener) => {
 			onClose = listener;
 			if (closedEvent !== null) listener();
 		},
 		isOpen: (): boolean => closedEvent === null && socket.readyState === webSocketOpenState,
 		close: (): void => {
-			if (closedEvent === null) socket.close(1000);
+			if (closedEvent !== null) return;
+			closedEvent = { kind: 'closed', code: 1000 };
+			deliver(closedEvent);
+			closeStalledSocket(1000);
 		},
 		socket: {
 			send: (text: string): void => socket.send(text),
@@ -258,15 +271,7 @@ async function dialCentral(
 				if (queued !== undefined) return queued;
 				if (closedEvent !== null) return closedEvent;
 				return new Promise<PersonLinkSocketEvent>((resolve): void => {
-					const readTimer = schedule((): void => {
-						closedEvent = { kind: 'closed', code: 1006 };
-						closeStalledSocket(4000);
-						deliver(closedEvent);
-					}, ports.readTimeoutMs ?? 15_000);
-					waiting = (event): void => {
-						cancel(readTimer);
-						resolve(event);
-					};
+					waiting = resolve;
 				});
 			},
 		},

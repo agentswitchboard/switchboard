@@ -645,11 +645,13 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			personId: PERSON_ID,
 			organizationId: NORTH.organizationId,
 		});
+		const checkSent = Promise.withResolvers<void>();
 		const releaseCheck = Promise.withResolvers<void>();
 		const central = scriptedBoardCentral({
 			organizationId: NORTH.organizationId,
 			script: (frame) => {
 				if (central.sent.length === 1) return 'close';
+				checkSent.resolve();
 				const { operationId, name, description } = frame.request.envelope.body;
 				return releaseCheck.promise.then(() => ({
 					result: 'created',
@@ -693,6 +695,7 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await expect
 			.element(page.getByText('Checking whether the workspace was created…'))
 			.toBeVisible();
+		await checkSent.promise;
 		expect(central.sent).toHaveLength(2);
 		releaseCheck.resolve();
 		await expectFoldedInPane();

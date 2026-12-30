@@ -17,7 +17,6 @@ import {
 	type LoadMorePaginationProps,
 } from '@agent-collaboration/switchboard-auth-ui/boards';
 import { prefetchMarkdownText } from '@agent-collaboration/switchboard-auth-ui/markdown-text';
-import { composerNudgeTarget } from '@agent-collaboration/switchboard-auth-ui/registry';
 import {
 	createWorkbenchLayoutStore,
 	defaultWorkbenchPaneSplit,
@@ -534,7 +533,7 @@ function ConnectedBoards(
 						if ('itemId' in action && action.itemKind === 'thread') openBoardThread(action.itemId);
 						if ('itemId' in action && action.itemKind === 'live-agent') {
 							const agent = liveAgents.find((candidate) => candidate.actorId === action.itemId);
-							if (agent) nudge(composerNudgeTarget(agent));
+							if (agent) nudge({ ...agent, recipientLabel: agent.displayName });
 						}
 						if (action.kind === 'set-filter' && action.filterId === 'threads') {
 							const value = action.value.toLowerCase().replaceAll(' ', '-');

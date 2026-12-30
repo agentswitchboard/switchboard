@@ -377,7 +377,16 @@ describe('LiveApprovalsView: the focused panel never waits on the inbox', () => 
 		const description = 'Confirm approving session admission in production-ops.';
 		expect(dialog?.textContent).toContain(description);
 		await click('Refresh');
-		expect(sessionOperations(central)).toEqual([readOp, listOp, 'decideSessionApproval', readOp]);
+		expect(sessionOperations(central).slice(0, 3)).toEqual([
+			readOp,
+			listOp,
+			'decideSessionApproval',
+		]);
+		expect(
+			sessionOperations(central)
+				.slice(3)
+				.toSorted((a, b) => String(a).localeCompare(String(b))),
+		).toEqual([listOp, readOp]);
 		expect(focusedCards()[0]).toBe(card);
 		expect(focusKind()).toBe('live');
 		expect(document.querySelector('[aria-label="Loading approval"]')).toBeNull();
@@ -387,7 +396,7 @@ describe('LiveApprovalsView: the focused panel never waits on the inbox', () => 
 		});
 		expect(focusedCards()[0]).toBe(card);
 		expect(focusKind()).toBe('live');
-		expect(sessionOperations(central).at(-1)).toBe(listOp);
+		expect(sessionOperations(central)).toHaveLength(5);
 	});
 
 	it('drops a retry superseded by Refresh on the same link before the fresh read arrives', async () => {
@@ -544,6 +553,7 @@ describe('LiveApprovalsView: the focused panel never waits on the inbox', () => 
 			reply: (sent: SentCall): ScriptedReply => {
 				if (sent.call === 'personSessionApproval')
 					return { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } };
+				if (sent.call === 'mcpPerson') return noPortalApprovals(sent);
 				if (sent.call !== 'listPersonApprovals') throw new Error(`Unexpected ${sent.call}`);
 				return { kind: 'answer', body: listedPage(false) };
 			},

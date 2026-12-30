@@ -83,7 +83,7 @@ it('mints every web person-link claim: the person-fleet facts under the web prof
 			permissions: ['organization:view', 'workspace:create'],
 			session_expires_at_ms: snapshotAt + 3_600_000,
 			authorization_snapshot_at_ms: snapshotAt,
-			authorization_snapshot_valid_until_ms: snapshotAt + 300_000,
+			authorization_snapshot_valid_until_ms: snapshotAt + 3_600_000,
 			second_factor_at: Math.floor((snapshotAt - 600_000) / 1000),
 			second_factor_method: 'passkey',
 		},
@@ -180,3 +180,35 @@ it('the closed schema refuses cnf, a missing or non-UUIDv7 sid, an aud array, an
 	);
 	expect(personLinkTokenClaimsSchema.safeParse({ ...minted, exp: minted.iat }).success).toBe(false);
 });
+
+it.each(['web', 'cli', 'tui-gateway'] as const)(
+	'bounds the %s snapshot independently of the 60 second token',
+	(client): void => {
+		const long = decide(
+			snapshot({ sessionExpiresAt: epochMillisecondsSchema.parse(snapshotAt + 7_200_000) }),
+			client,
+		);
+		if (long.kind !== 'mint') throw new Error('Expected a mint');
+		expect(long.claims.exp - long.claims.iat).toBe(60);
+		expect(long.claims.authorization_snapshot_valid_until_ms - snapshotAt).toBe(
+			client === 'web' ? 3_600_000 : 300_000,
+		);
+		for (const duration of client === 'web' ? [0, 3_600_001, 3_660_000] : [0, 300_001, 3_600_000]) {
+			expect(
+				personLinkTokenClaimsSchema.safeParse({
+					...long.claims,
+					authorization_snapshot_valid_until_ms: snapshotAt + duration,
+				}).success,
+			).toBe(false);
+		}
+		const end = epochMillisecondsSchema.parse(snapshotAt + (client === 'web' ? 12 : 2) * 60_000);
+		expect(decide(snapshot({ sessionExpiresAt: end }), client)).toMatchObject({
+			kind: 'mint',
+			claims: { authorization_snapshot_valid_until_ms: end },
+		});
+		expect(decide(snapshot({ sessionExpiresAt: snapshotAt }), client)).toEqual({
+			kind: 'refused',
+			reason: 'session-expired',
+		});
+	},
+);

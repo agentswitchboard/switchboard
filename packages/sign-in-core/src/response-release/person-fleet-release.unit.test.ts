@@ -1,11 +1,29 @@
 import { expect, it } from 'vitest';
 
+import { personFleetApplicationClaimsSchema } from '#sign-in-core/contracts/person-fleet-token';
 import { decidePersonFleetRelease } from '#sign-in-core/response-release/person-fleet-release';
 
 const snapshotAt = 2_208_988_800_000;
 const personId = '019a3dce-2000-7000-8000-0000000000a1';
 const sessionId = '019a3dce-2000-7000-8000-0000000000a2';
 const organizationId = '019a3dce-2000-7000-8000-0000000000a3';
+
+function applicationClaims(): Record<string, unknown> {
+	return {
+		token_profile: 'person-fleet',
+		organization_id: organizationId,
+		authorization_subject_id: '019a3dce-2000-7000-8000-0000000000a4',
+		person_revision: 1,
+		organization_revision: 1,
+		permission_policy_digest: 'd'.repeat(64),
+		permissions: ['organization:view'],
+		session_expires_at_ms: snapshotAt + 3_600_000,
+		authorization_snapshot_at_ms: snapshotAt,
+		authorization_snapshot_valid_until_ms: snapshotAt + 300_000,
+		second_factor_at: snapshotAt / 1000 - 60,
+		second_factor_method: 'passkey',
+	};
+}
 
 /** A signed person-fleet token whose three deadlines are independent. */
 function signedClaims(overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
@@ -21,18 +39,7 @@ function signedClaims(overrides: Readonly<Record<string, unknown>> = {}): Record
 		azp: 'client',
 		scope: 'fleet:admin',
 		jti: 'native-jti',
-		token_profile: 'person-fleet',
-		organization_id: organizationId,
-		authorization_subject_id: '019a3dce-2000-7000-8000-0000000000a4',
-		person_revision: 1,
-		organization_revision: 1,
-		permission_policy_digest: 'd'.repeat(64),
-		permissions: ['organization:view'],
-		session_expires_at_ms: snapshotAt + 3_600_000,
-		authorization_snapshot_at_ms: snapshotAt,
-		authorization_snapshot_valid_until_ms: snapshotAt + 300_000,
-		second_factor_at: snapshotAt / 1000 - 60,
-		second_factor_method: 'passkey',
+		...applicationClaims(),
 		...overrides,
 	};
 }
@@ -116,6 +123,18 @@ it.each<{ readonly name: string; readonly claims: Record<string, unknown> }>([
 		claims: signedClaims({ permission_policy_digest: 'D'.repeat(64) }),
 	},
 ])('refuses $name as an invalid profile', ({ claims }): void => {
+	expect(decidePersonFleetRelease({ signedClaims: claims, now: snapshotAt + 1 })).toEqual({
+		kind: 'refused',
+		reason: 'profile-invalid',
+	});
+});
+
+it('rejects a one-hour OAuth snapshot in the application claims and release fence', (): void => {
+	const valid = applicationClaims();
+	const overlong = { ...valid, authorization_snapshot_valid_until_ms: snapshotAt + 3_600_000 };
+	expect(personFleetApplicationClaimsSchema.safeParse(valid).success).toBe(true);
+	expect(personFleetApplicationClaimsSchema.safeParse(overlong).success).toBe(false);
+	const claims = signedClaims(overlong);
 	expect(decidePersonFleetRelease({ signedClaims: claims, now: snapshotAt + 1 })).toEqual({
 		kind: 'refused',
 		reason: 'profile-invalid',

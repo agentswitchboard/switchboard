@@ -22,15 +22,33 @@ export function hasPrebootTokenForOrganization(organizationId: string): boolean 
 	);
 }
 
+const isVisible = (): boolean => !document.hidden;
 export const personLinkCallPorts: PersonLinkCallPorts = {
-	openPersonLink: (organizationId) =>
+	openPersonLink: (organizationId, canDial = isVisible) =>
 		openBrowserPersonLink({
 			organizationId,
 			ports: {
 				fetch: (input, init) => fetch(input, { ...init, redirect: 'manual' }),
 				WebSocket,
+				isVisible: canDial,
 				consumePreboot,
 			},
 		}),
 	nextId: mintBrowserUuidV7,
+	lifecycle: {
+		isVisible,
+		random: () => Math.random(),
+		after: (delay, run) => {
+			const timer = window.setTimeout(run, delay);
+			return (): void => window.clearTimeout(timer);
+		},
+		listen: (wake) => {
+			document.addEventListener('visibilitychange', wake);
+			window.addEventListener('online', wake);
+			return (): void => {
+				document.removeEventListener('visibilitychange', wake);
+				window.removeEventListener('online', wake);
+			};
+		},
+	},
 };

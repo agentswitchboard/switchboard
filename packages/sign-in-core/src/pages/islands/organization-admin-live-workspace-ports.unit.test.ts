@@ -472,11 +472,11 @@ it('a listing whose read started before a self-join answered never overwrites th
 	await render(central, false, { canJoinWorkspacesAsOwner: true });
 	await until('not joined', () => badge(researchWorkspaceId).includes('—'));
 
-	// A refresh starts and is held at its first read; a self-join is sent behind it on the link.
+	// A refresh starts and is held at its first read; the self-join can be sent while it waits.
 	await submitRevoke();
 	await until('the refresh started', () => callsOf(central, 'readOrganizationChangeRecords') === 2);
 	await click('Join research');
-	expect(operationsOf(central, 'joinWorkspaceAsOwner')).toBe(0);
+	expect(operationsOf(central, 'joinWorkspaceAsOwner')).toBe(1);
 
 	// Act: the refresh goes on; the join answers before the refresh's listing does.
 	await React.act(async (): Promise<void> => {

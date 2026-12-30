@@ -18,6 +18,7 @@ import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store'
 
 import {
 	loadOrganizationAdminOverview,
+	protectedResource,
 	type OrganizationAdminCall,
 	type OrganizationAdminCallOutcome,
 	type OrganizationAdminLink,
@@ -362,19 +363,16 @@ function matchesCall<Name extends PersonLinkCallName>(
 	return error instanceof RefusedAnswer && error.call === call;
 }
 
-function protectedResource({ body }: OrganizationAdminCall<PersonLinkCallName>): object {
-	return Object.fromEntries(
-		Object.entries(body).filter(
-			([field, value]) =>
-				value !== null &&
-				['workspaceId', 'threadId', 'requestId', 'approvalId', 'filter', 'operation'].includes(
-					field,
-				),
-		),
-	);
-}
 function rejectsAuthority(reason: string): boolean {
 	return reason === 'authorityLapsed' || reason === 'sessionProofNotAccepted';
+}
+function revokesProtectedReads(reason: string): boolean {
+	return (
+		rejectsAuthority(reason) ||
+		reason === 'notPermitted' ||
+		reason === 'notMember' ||
+		reason === 'secondFactorRequired'
+	);
 }
 export function evictProtectedReads(
 	client: QueryClient,
@@ -384,7 +382,7 @@ export function evictProtectedReads(
 ): void {
 	const namespace = ['central', scope.sessionGeneration, scope.organizationId];
 	const all = rejectsAuthority(reason);
-	if (!all && reason !== 'notPermitted' && reason !== 'secondFactorRequired') return;
+	if (!revokesProtectedReads(reason)) return;
 	const { call } = request;
 	const key = all ? namespace : [...namespace, call, protectedResource(request)];
 	const cache = client.getQueryCache();
@@ -405,13 +403,26 @@ export function evictProtectedReads(
 				if (query.state.status === 'error' && !query.getObserversCount()) cache.remove(query);
 			});
 		} else {
+			// Live lists and their workspace options would redial on remount. Boards
+			// delivers its sign-in refusal through the replacement query instead.
+			const observedCall = query.queryKey[3];
+			const keepObserver =
+				query.getObserversCount() > 0 &&
+				(observedCall === listOrganizationMachines ||
+					observedCall === listOrganizationWorkspaces ||
+					observedCall === listPersonApprovals ||
+					observedCall === readPersonApproval ||
+					observedCall === personSessionApproval ||
+					observedCall === mcpPerson);
+			if (keepObserver) void query.cancel({ silent: true });
 			query.setState({
+				fetchStatus: 'idle',
 				data: undefined,
 				dataUpdatedAt: 0,
 				status: 'error',
 				error: new PersonLinkQueryFailure({ kind: 'unavailable' }),
 			});
-			cache.remove(query);
+			if (!keepObserver) cache.remove(query);
 		}
 	}
 }
@@ -422,8 +433,7 @@ export function createQueryLink(
 	input: QueryLinkOptions,
 ): OrganizationAdminLink & { readonly checked: OrganizationAdminLink } {
 	const { transport, scope, queryClient } = input;
-	// The transport drains replies in order. A page already queued at refusal
-	// must not publish under the authority that was just lost.
+	// Pending pages must not publish under authority lost while their reads overlapped.
 	interface PendingRead {
 		readonly call: PersonLinkCallName;
 		readonly resource: string;
@@ -431,8 +441,7 @@ export function createQueryLink(
 	}
 	const pendingReads = new Set<PendingRead>();
 	function refuse(request: OrganizationAdminCall<PersonLinkCallName>, reason: string): void {
-		if (!rejectsAuthority(reason) && reason !== 'notPermitted' && reason !== 'secondFactorRequired')
-			return;
+		if (!revokesProtectedReads(reason)) return;
 		const resource = hashKey([protectedResource(request)]);
 		for (const pending of pendingReads) {
 			if (

@@ -10,9 +10,12 @@ import { approvalsSessionFactors } from '#sign-in-core/pages/islands/approvals-i
 import {
 	card,
 	cardButton,
+	cardStatus,
+	chooseFilter,
 	click,
 	organizationId,
 	providerApprovalView,
+	shownStatus,
 	standInCentral,
 	type ScriptedReply,
 	type SentCall,
@@ -63,6 +66,7 @@ let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 
 beforeEach(() => {
+	vi.spyOn(Date, 'now').mockReturnValue(Date.parse(admissionApproval.createdAt));
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	host = document.createElement('div');
 	document.body.append(host);
@@ -247,8 +251,47 @@ it('switches between the stack and the selected card and saves pane widths for t
 	}
 });
 
+it('moves an untouched session out of Waiting at its deadline without a Central frame', async () => {
+	const { approvalId, expiresAt } = admissionApproval;
+	let now = Date.parse(expiresAt) - 30_000;
+	vi.spyOn(Date, 'now').mockImplementation(() => now);
+	vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+	const central = standInCentral({ views: [], sessionApproval: stepUpThenDecided });
+	await renderApprovalsIsland({ central, hasEnrolledPasskey: false, webAuthnAvailable: true });
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	const queueRow = `[data-approval-row="${approvalId}"]`;
+	expect(document.querySelector(queueRow)).not.toBeNull();
+	expect(shownStatus()).toBe('Waiting 1');
+	expect(cardStatus(approvalId)).toBe('waiting');
+	expect(cardButton(approvalId, 'Approve admission')?.disabled).toBe(false);
+	expect(cardButton(approvalId, 'Decline')?.disabled).toBe(false);
+	const calls = (): readonly number[] => [
+		central.calls.length,
+		central.sessionCalls.length,
+		central.portalCalls.length,
+		central.workspaceCalls.length,
+	];
+	const before = calls();
+	await React.act(async () => {
+		now += 30_000;
+		vi.advanceTimersByTime(30_000);
+		await vi.dynamicImportSettled();
+	});
+	expect(shownStatus()).toBe('Waiting 0');
+	expect(document.querySelector(queueRow)).toBeNull();
+	expect(calls()).toEqual(before);
+	await chooseFilter('Status', 'All');
+	await vi.waitFor(() => expect(shownStatus()).toBe('All 1'));
+	expect(cardStatus(approvalId)).toBe('expired');
+	expect(cardButton(approvalId, 'Approve admission')).toBeUndefined();
+	expect(cardButton(approvalId, 'Decline')).toBeUndefined();
+	expect(decisionLinks(central)).toEqual([]);
+});
+
 it('uses fresh confirmation copy and refreshes it immediately when a suspended tab becomes visible', async () => {
-	let now = 2_000_000_000_000;
+	let now = Date.parse(admissionApproval.createdAt);
 	vi.spyOn(Date, 'now').mockImplementation(() => now);
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
 	const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
