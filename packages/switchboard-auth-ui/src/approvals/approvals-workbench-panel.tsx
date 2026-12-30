@@ -459,7 +459,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 								data-approvals-stack=""
 								className="min-h-0 min-w-0 sm:overflow-y-auto"
 							>
-								<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
+								<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-3 p-2.5 sm:gap-4 sm:p-5">
 									{phone ? null : topBanner}
 									{!phone && loading && selected === undefined ? readerLoadingSkeleton : null}
 									{items.length === 0 && !loading && !unavailable ? (

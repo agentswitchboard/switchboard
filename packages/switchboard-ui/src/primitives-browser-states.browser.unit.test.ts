@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 import { SwitchboardShell, type SwitchboardShellProps } from './shell/switchboard-shell';
+import { Button } from './ui/button';
 import { ConfirmActionButton } from './ui/confirm-action-button';
 import { FilterBar, FilterChip, FilterPicker, type FilterPickerOption } from './ui/filter-picker';
 import { OtpInput } from './ui/otp-input';
@@ -919,4 +920,37 @@ describe('FilterBar long content in a real browser', () => {
 			expect(Math.round(bar.getBoundingClientRect().top)).toBe(pinnedTop);
 		},
 	);
+});
+
+describe('Button icon sizing in a real browser', () => {
+	it('keeps regular button SVG icons at integer 14px while keeping ShortcutHint glyphs at 12px', async () => {
+		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+		mountInBrowser(
+			createElement(
+				Button,
+				{
+					type: 'button',
+					shortcut: [{ kind: 'mod' }, { kind: 'enter' }],
+				},
+				createElement('svg', {
+					className: 'size-3.5',
+					viewBox: '0 0 24 24',
+					'aria-hidden': 'true',
+					'data-test-action-icon': '',
+				}),
+				'Save',
+			),
+		);
+		const button = page.getByRole('button', { name: 'Save' }).element();
+		const actionIcon = button.querySelector('[data-test-action-icon]');
+		if (!(actionIcon instanceof SVGSVGElement)) throw new Error('Missing action icon');
+		const shortcutGlyphs = [...button.querySelectorAll('svg[data-shortcut-glyph]')];
+		expect(shortcutGlyphs).toHaveLength(2);
+		expect(Math.round(actionIcon.getBoundingClientRect().width)).toBe(14);
+		expect(Math.round(actionIcon.getBoundingClientRect().height)).toBe(14);
+		for (const glyph of shortcutGlyphs) {
+			expect(Math.round(glyph.getBoundingClientRect().width)).toBe(12);
+			expect(Math.round(glyph.getBoundingClientRect().height)).toBe(12);
+		}
+	});
 });

@@ -161,6 +161,8 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 		expect(readToken('--sb-bg-canvas')).toBe('#15171a');
 		expect(readToken('--sb-bg-surface')).toBe('#252a34');
 		expect(readToken('--sb-bg-elevated')).toBe('#2c323d');
+		expect(readToken('--sb-control-hover')).toBe('#363d4a');
+		expect(readToken('--sb-control-active')).toBe('#3e4656');
 		expect(readToken('--sb-bg-input')).toBe('#101319');
 		expect(readToken('--sb-text-faint')).toBe('#9aa3b2');
 		expect(readToken('--sb-border-subtle')).toBe('rgba(185, 200, 228, 0.065)');
@@ -212,6 +214,14 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 
 	it('computes WCAG contrast correctly for the reference pair (white on black is 21:1)', () => {
 		expect(contrastRatio([255, 255, 255], [0, 0, 0])).toBeCloseTo(21, 5);
+	});
+
+	it('keeps control hover and active surfaces visibly distinct above elevated/popover backgrounds', () => {
+		const elevated = parseColor(readToken('--sb-bg-elevated')).rgb;
+		const hover = parseColor(readToken('--sb-control-hover')).rgb;
+		const active = parseColor(readToken('--sb-control-active')).rgb;
+		expect(contrastRatio(hover, elevated)).toBeGreaterThanOrEqual(1.15);
+		expect(contrastRatio(active, hover)).toBeGreaterThanOrEqual(1.1);
 	});
 
 	it.each(TEXT_CONTRAST_PAIRS)(

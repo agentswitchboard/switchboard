@@ -411,12 +411,20 @@ function MachinesRouteContent(props: MachinesContentProps): ReactElement {
 		<LiveSwitchboardShell
 			navigation={state.navigation}
 			personLink={signedInPersonLink}
+			fullBleed={viewMode === 'map'}
 			topbarTitleSlot={viewSwitch}
 			phoneTopbarViewSlot={viewSwitch}
 			topbarRightSlot={<TopbarRefreshButton {...refreshProps} />}
 			phoneTopbarRightSlot={<TopbarRefreshButton {...refreshProps} iconOnly />}
 		>
-			<div aria-busy={isViewTransitionPending}>
+			<div
+				aria-busy={isViewTransitionPending}
+				className={
+					viewMode === 'map'
+						? 'flex min-h-0 flex-1 flex-col gap-4 px-4 pt-4 sm:overflow-y-auto sm:px-6 sm:py-5'
+						: undefined
+				}
+			>
 				{isViewTransitionPending ? <RouteTransitionSkeleton label="Loading map…" /> : null}
 				<AgentPageLocation
 					page="machines"
