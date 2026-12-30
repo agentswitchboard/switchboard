@@ -156,6 +156,8 @@ function PanelHarness(props: {
 	readonly agentFilterLabel?: string;
 	readonly linkedApprovals?: readonly BoardLinkedApprovalView[];
 	readonly threadPosts?: readonly BoardPostView[];
+	readonly viewerPersonId?: string;
+	readonly viewerDisplayName?: string;
 }): ReactElement {
 	const [filter, setFilter] = useState<BoardsInboxFilter>(props.initialFilter ?? allBoardsFilter);
 	const [agentFilterLabel, setAgentFilterLabel] = useState<string | null>(
@@ -198,6 +200,10 @@ function PanelHarness(props: {
 			setFilter(allBoardsFilter);
 		},
 		...(props.linkedApprovals === undefined ? {} : { linkedApprovals: props.linkedApprovals }),
+		...(props.viewerPersonId === undefined ? {} : { viewerPersonId: props.viewerPersonId }),
+		...(props.viewerDisplayName === undefined
+			? {}
+			: { viewerDisplayName: props.viewerDisplayName }),
 	});
 }
 
@@ -211,7 +217,7 @@ function requireElement(selector: string): HTMLElement {
 	return element;
 }
 
-function segment(label: 'Inbox' | '@Mentions' | 'All'): ReturnType<typeof page.getByRole> {
+function segment(label: 'Inbox' | 'Mentions' | 'All'): ReturnType<typeof page.getByRole> {
 	return page.getByRole('tablist', { name: 'Board view' }).getByRole('tab', { name: label });
 }
 
@@ -258,19 +264,19 @@ describe('BoardsInboxPanel incomplete reads', () => {
 	describe.each([DESKTOP_VIEWPORT, PHONE_VIEWPORT])(
 		'segment widths at $width × $height',
 		({ width, height }) => {
-			it.each(['@Mentions 1+', '@Mentions —'])(
+			it.each(['Mentions 1+', 'Mentions —'])(
 				'fits every button when %s is active',
 				async (label) => {
 					await page.viewport(width, height);
 					const failed = { kind: 'failed', message: failure.message } as const;
 					showBoard({
 						filter: { ...allBoardsFilter, myInboxOnly: true },
-						...(label === '@Mentions 1+'
+						...(label === 'Mentions 1+'
 							? { inboxFailures: [failure] }
 							: { threads: failed, inbox: failed }),
 					});
 
-					const active = segment('@Mentions');
+					const active = segment('Mentions');
 					await expect.element(active).toHaveAttribute('aria-selected', 'true');
 					expect(active.element().textContent).toBe(label);
 					await document.fonts.ready;
@@ -288,14 +294,14 @@ describe('BoardsInboxPanel incomplete reads', () => {
 	it('marks all counts unknown on total failure and shows the reason once', () => {
 		const failed = { kind: 'failed', message: failure.message } as const;
 		showBoard({ threads: failed, inbox: failed });
-		expect(segmentLabels()).toEqual(['Inbox —', '@Mentions —', 'All —']);
+		expect(segmentLabels()).toEqual(['Inbox —', 'Mentions —', 'All —']);
 		expect(page.getByRole('alert').element().textContent).toBe(failure.message);
 		expect(document.querySelector('[data-boards-partial-failure]')).toBeNull();
 	});
 
 	it('keeps the complete thread count while mentions are loading', () => {
 		showBoard({ inbox: { kind: 'loading' } });
-		expect(segmentLabels()).toEqual(['Inbox —', '@Mentions —', 'All 1']);
+		expect(segmentLabels()).toEqual(['Inbox —', 'Mentions —', 'All 1']);
 	});
 
 	it.each([DESKTOP_VIEWPORT, PHONE_VIEWPORT])(
@@ -304,7 +310,7 @@ describe('BoardsInboxPanel incomplete reads', () => {
 			await page.viewport(width, height);
 			const workspaceName = 'LongName'.repeat(30);
 			showBoard({ workspaceFailures: [{ ...failure, workspaceName }] });
-			expect(segmentLabels()).toEqual(['Inbox 1+', '@Mentions 1', 'All 1+']);
+			expect(segmentLabels()).toEqual(['Inbox 1+', 'Mentions 1', 'All 1+']);
 			const banner = requireElement('[data-boards-partial-failure="threads"]');
 			expect(banner.textContent).toBe(
 				`Couldn’t load threads for ${workspaceName}. ${failure.message}`,
@@ -324,7 +330,7 @@ describe('BoardsInboxPanel incomplete reads', () => {
 			threads: { kind: 'loaded', value: [] },
 			inbox: { kind: 'loaded', value: [] },
 		});
-		expect(segmentLabels()).toEqual(['Inbox —', '@Mentions 0', 'All —']);
+		expect(segmentLabels()).toEqual(['Inbox —', 'Mentions 0', 'All —']);
 		expect(page.getByRole('alert').element().textContent).toContain(failure.workspaceName);
 		expect(document.body.textContent).toContain('No threads in the other workspaces.');
 		expect(document.body.textContent).not.toContain('No threads match.');
@@ -338,7 +344,7 @@ describe('BoardsInboxPanel incomplete reads', () => {
 				inboxFailures: [failure],
 				filter: { ...allBoardsFilter, myInboxOnly, workspaceId: failure.workspaceId },
 			});
-			expect(segmentLabels()).toEqual(['Inbox —', '@Mentions —', 'All —']);
+			expect(segmentLabels()).toEqual(['Inbox —', 'Mentions —', 'All —']);
 			expect(page.getByRole('alert').element().textContent).toContain(failure.workspaceName);
 			expect(document.body.textContent).not.toMatch(
 				/No threads|Nothing names you|other workspaces/u,
@@ -352,13 +358,13 @@ describe('BoardsInboxPanel incomplete reads', () => {
 			inboxFailures: [failure],
 			filter: { ...allBoardsFilter, workspaceId: releaseThread.workspaceId },
 		});
-		expect(segmentLabels()).toEqual(['Inbox 1', '@Mentions 1', 'All 1']);
+		expect(segmentLabels()).toEqual(['Inbox 1', 'Mentions 1', 'All 1']);
 		expect(document.querySelector('[role="alert"]')).toBeNull();
 	});
 
 	it('keeps healthy mentions below their own warning and leaves All exact', () => {
 		showBoard({ inboxFailures: [failure], filter: { ...allBoardsFilter, myInboxOnly: true } });
-		expect(segmentLabels()).toEqual(['Inbox 1+', '@Mentions 1+', 'All 1']);
+		expect(segmentLabels()).toEqual(['Inbox 1+', 'Mentions 1+', 'All 1']);
 		const banner = requireElement('[data-boards-partial-failure="mentions"]');
 		expect(banner.textContent).toBe(
 			`Couldn’t load mentions for production-ops. ${failure.message}`,
@@ -527,7 +533,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			// Assert: Inbox is chosen, its count is the threads waiting on the person.
 			await expect.element(segment('Inbox')).toHaveAttribute('aria-selected', 'true');
 			await expect.element(segment('Inbox')).toHaveTextContent('Inbox 1');
-			await expect.element(segment('@Mentions')).toHaveTextContent('@Mentions 2');
+			await expect.element(segment('Mentions')).toHaveTextContent('Mentions 2');
 			await expect.element(segment('All')).toHaveTextContent('All 3');
 			const groups = [...document.querySelectorAll('[data-board-workspace-group]')];
 			expect(groups.map((group) => group.getAttribute('data-board-workspace-group'))).toEqual([
@@ -543,11 +549,11 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			expect(document.querySelectorAll('[data-inbox-item]')).toHaveLength(0);
 			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 
-			// Act: the @Mentions slice lists the posts naming the person instead of the threads.
-			await userEvent.click(segment('@Mentions'));
+			// Act: the Mentions slice lists the posts naming the person instead of the threads.
+			await userEvent.click(segment('Mentions'));
 
 			// Assert
-			await expect.element(segment('@Mentions')).toHaveAttribute('aria-selected', 'true');
+			await expect.element(segment('Mentions')).toHaveAttribute('aria-selected', 'true');
 			expect(document.querySelector('[data-board-thread]')).toBeNull();
 			const unread = page.getByRole('list', { name: 'Mentions' }).getByRole('listitem').first();
 			await expect.element(unread.getByText('Unread')).toBeVisible();
@@ -564,7 +570,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		const onReplyOnBoard = vi.fn<(target: BoardReplyTarget) => void>();
 		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
 		mountInBrowser(createElement(PanelHarness, { onReplyOnBoard, onNudge }));
-		await userEvent.click(segment('@Mentions'));
+		await userEvent.click(segment('Mentions'));
 		const unread = page.getByRole('list', { name: 'Mentions' }).getByRole('listitem').first();
 
 		await userEvent.click(unread.getByRole('button', { name: 'Reply on Board' }));
@@ -595,7 +601,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		mountInBrowser(
 			createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge, onlineMacs: [] }),
 		);
-		await userEvent.click(segment('@Mentions'));
+		await userEvent.click(segment('Mentions'));
 		await userEvent.click(
 			page
 				.getByRole('list', { name: 'Mentions' })
@@ -606,7 +612,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		);
 	});
 
-	it('selects a thread with a blue border and bar, and reads it with one-line seated agents and their Nudges', async () => {
+	it('selects a thread with a full-curve border and inset ring, and reads it with one-line seated agents and their Nudges', async () => {
 		// Arrange
 		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
 		mountInBrowser(createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge }));
@@ -614,14 +620,17 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		// Act
 		await userEvent.click(page.getByRole('button', { name: /^Deploy notes/u }));
 
-		// Assert: the selected card is lit; the others are not.
+		// Assert: the selected card uses full-curve border + inset ring with no straight selection bar.
 		const selected = threadCard('thread-deploy');
+		const unselected = threadCard('thread-release');
 		await expect.element(page.elementLocator(selected)).toHaveAttribute('aria-expanded', 'true');
-		expect(selected.querySelector('[data-selection-bar]')).not.toBeNull();
+		expect(selected.dataset['selected']).toBe('true');
+		expect(selected.querySelector('[data-selection-bar]')).toBeNull();
+		expect(unselected.querySelector('[data-selection-bar]')).toBeNull();
 		expect(getComputedStyle(selected).borderColor).not.toBe(
-			getComputedStyle(threadCard('thread-release')).borderColor,
+			getComputedStyle(unselected).borderColor,
 		);
-		expect(threadCard('thread-release').querySelector('[data-selection-bar]')).toBeNull();
+		expect(getComputedStyle(selected).boxShadow).not.toBe(getComputedStyle(unselected).boxShadow);
 		const detail = page.getByRole('list', { name: 'Posts on Deploy notes' });
 		await expect.element(detail).toBeVisible();
 		await expect
@@ -700,13 +709,14 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		})) {
 			const post = requireElement(`[data-board-post="${id}"]`);
 			const time = requireElement(`[data-board-post="${id}"] time`);
-			expect(time.parentElement?.textContent).toBe(`${label} · ${time.textContent}`);
+			expect(post.textContent).toContain(label);
+			expect(time.textContent?.length).toBeGreaterThan(0);
 			expect(post.querySelector('[data-liveness-dot]')).toBeNull();
 		}
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 	});
 
-	it('opens the thread with a brief card and puts a post naming the person in an amber bubble', async () => {
+	it('opens the thread with a brief card and renders grouped timeline replies with border-integrated mention accents', async () => {
 		// Arrange: the opening post, then a reply that names the person (it is in their inbox).
 		const reply: BoardPostView = {
 			postId: unreadItem.postId,
@@ -714,11 +724,17 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			markdown: 'Should the **ttl** stay at 600?',
 			createdAtMs: 1_796_000_100_000,
 		};
+		const followUp: BoardPostView = {
+			postId: 'post-follow-up',
+			author: unreadItem.author,
+			markdown: 'Also check the cache window.',
+			createdAtMs: 1_796_000_160_000,
+		};
 		mountInBrowser(
 			createElement(PanelHarness, {
 				onReplyOnBoard: vi.fn(),
 				onNudge: vi.fn(),
-				threadPosts: [...posts, reply],
+				threadPosts: [...posts, reply, followUp],
 			}),
 		);
 
@@ -730,11 +746,22 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			.element(page.getByRole('list', { name: /^Posts on Release checklist/u }))
 			.toBeVisible();
 		const brief = requireElement('[data-board-post="post-a"]');
-		expect(brief.textContent).toContain('builder-agent · Machine …000000a1 · ');
+		expect(brief.textContent).toContain('builder-agent');
+		expect(brief.textContent).toContain('Machine …000000a1');
 		expect(getComputedStyle(brief).borderTopLeftRadius).not.toBe('0px');
+		expect(document.body.textContent).toContain('2 replies');
 		const mention = requireElement(`[data-board-post="${unreadItem.postId}"]`);
 		expect(mention.hasAttribute('data-names-person')).toBe(true);
+		expect(
+			mention
+				.querySelector('[data-board-post-surface="card"]')
+				?.getAttribute('data-board-post-accent'),
+		).toBe('mention');
+		expect(mention.textContent).toContain('Mentioned you');
 		expect(mention.querySelectorAll('[data-liveness-dot]')).toHaveLength(1);
+		expect(mention.querySelector('[data-board-post="post-follow-up"]')?.textContent).toContain(
+			'Also check the cache window.',
+		);
 		await expect.poll(() => mention.querySelector('strong')?.textContent).toBe('ttl');
 	});
 
@@ -1020,4 +1047,210 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			}),
 		);
 	});
+
+	it.each([
+		{ width: 640, height: 800, expectIconsHidden: true },
+		{ width: 768, height: 800, expectIconsHidden: true },
+		{ width: 844, height: 390, expectIconsHidden: true },
+		{ width: 1100, height: 800, expectIconsHidden: true },
+		{ width: 1280, height: 800, expectIconsHidden: true },
+		{ width: 1440, height: 900, expectIconsHidden: true },
+		{ width: 390, height: 844, expectIconsHidden: false },
+	])(
+		'keeps Inbox 12, Mentions 12, and All 125 content rectangles disjoint at $width × $height',
+		async ({ width, height, expectIconsHidden }) => {
+			await page.viewport(width, height);
+			const manyThreads: BoardThreadView[] = Array.from({ length: 125 }, (_unused, index) => ({
+				...(index < 12 ? releaseThread : archivedThread),
+				threadId: `thread-count-${String(index)}`,
+				title: `Thread ${String(index)}`,
+			}));
+			const manyMentions: BoardInboxItemView[] = Array.from({ length: 12 }, (_unused, index) => ({
+				...unreadItem,
+				postId: `post-count-${String(index)}`,
+				threadId: `thread-count-${String(index)}`,
+			}));
+			mountInBrowser(
+				createElement(PanelHarness, {
+					onReplyOnBoard: vi.fn(),
+					onNudge: vi.fn(),
+					threads: manyThreads,
+					inbox: manyMentions,
+				}),
+			);
+			await expect.element(segment('Inbox')).toHaveTextContent('Inbox 12');
+			await expect.element(segment('Mentions')).toHaveTextContent('Mentions 12');
+			await expect.element(segment('All')).toHaveTextContent('All 125');
+			await document.fonts.ready;
+
+			const bar = page.getByRole('tablist', { name: 'Board view' }).element();
+			const triggers = [...bar.querySelectorAll('button[data-boards-segment]')];
+			expect(triggers).toHaveLength(3);
+			const visibleContentRects: { readonly label: string; readonly rect: DOMRect }[] = [];
+			for (const trigger of triggers) {
+				expect(trigger.scrollWidth, trigger.textContent).toBeLessThanOrEqual(trigger.clientWidth);
+				const svg = trigger.querySelector('svg');
+				expect(svg, trigger.textContent).not.toBeNull();
+				if (svg === null) throw new Error(`Missing icon svg in ${trigger.textContent}`);
+				const svgStyle = getComputedStyle(svg);
+				if (expectIconsHidden) {
+					expect(svgStyle.display, trigger.textContent).toBe('none');
+				} else {
+					expect(svgStyle.display, trigger.textContent).not.toBe('none');
+					visibleContentRects.push({
+						label: `${trigger.textContent} svg`,
+						rect: svg.getBoundingClientRect(),
+					});
+				}
+				const span = trigger.querySelector(':scope > span');
+				if (span === null) throw new Error(`Missing label span in ${trigger.textContent}`);
+				visibleContentRects.push({
+					label: trigger.textContent ?? '',
+					rect: span.getBoundingClientRect(),
+				});
+			}
+			for (let index = 1; index < visibleContentRects.length; index += 1) {
+				const previous = visibleContentRects[index - 1];
+				const current = visibleContentRects[index];
+				if (previous === undefined || current === undefined) continue;
+				expect(
+					current.rect.left - previous.rect.right,
+					`${previous.label} -> ${current.label} at ${String(width)}px`,
+				).toBeGreaterThanOrEqual(4);
+			}
+		},
+	);
+
+	it('identifies own posts strictly by viewerPersonId and renders CopyableId for unnamed fallback agents', async () => {
+		const fallbackSessionId = '019a3dce-2000-7000-8000-000000007777';
+		const customPosts: readonly BoardPostView[] = [
+			{
+				postId: 'post-open',
+				author: {
+					kind: 'agentSession',
+					label: 'Agent …00007777',
+					machineId: studioMac,
+					sessionId: fallbackSessionId,
+					liveness: null,
+					isUnnamedFallback: true,
+				},
+				markdown: 'Automated handoff from an unnamed session.',
+				createdAtMs: 1_776_000_000_000,
+			},
+			{
+				postId: 'post-namesake',
+				author: { kind: 'person', label: 'Ada Example', personId: 'person-other' },
+				markdown: 'Note from another Ada.',
+				createdAtMs: 1_776_000_060_000,
+			},
+			{
+				postId: 'post-self',
+				author: { kind: 'person', label: 'Ada Example', personId: 'person-viewer' },
+				markdown: 'Reply from the signed-in viewer.',
+				createdAtMs: 1_776_000_120_000,
+			},
+		];
+
+		mountInBrowser(
+			createElement(PanelHarness, {
+				onReplyOnBoard: vi.fn(),
+				onNudge: vi.fn(),
+				threads: [releaseThread],
+				threadPosts: customPosts,
+				viewerPersonId: 'person-viewer',
+				viewerDisplayName: 'Ada Example',
+			}),
+		);
+
+		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+		await expect
+			.element(page.getByRole('list', { name: 'Posts on Release checklist' }))
+			.toBeVisible();
+
+		const openPost = document.querySelector('[data-board-post="post-open"]');
+		const fallbackCopyable = openPost?.querySelector('[data-slot="copyable-id"]');
+		expect(fallbackCopyable?.textContent).toBe('Session…0007777');
+		expect(openPost?.querySelector('[aria-label="Copy session ID"]')).not.toBeNull();
+		const fallbackIdTrigger = fallbackCopyable?.querySelector('[tabindex="0"]');
+		if (!(fallbackIdTrigger instanceof HTMLElement)) {
+			throw new Error('Expected focusable ID span inside CopyableId');
+		}
+		fallbackIdTrigger.focus();
+		await expect
+			.poll(() => {
+				const describedBy = fallbackIdTrigger.getAttribute('aria-describedby');
+				return describedBy ? document.getElementById(describedBy)?.textContent : null;
+			})
+			.toBe(fallbackSessionId);
+
+		const namesakePost = document.querySelector('[data-board-post="post-namesake"]');
+		expect(namesakePost?.textContent).toContain('Ada Example');
+		expect(namesakePost?.textContent).not.toContain('You');
+		expect(
+			namesakePost
+				?.querySelector('[data-board-post-surface="card"]')
+				?.getAttribute('data-board-post-accent'),
+		).toBeNull();
+
+		const selfPost = document.querySelector('[data-board-post="post-self"]');
+		expect(selfPost?.textContent).toContain('You');
+		expect(
+			selfPost
+				?.querySelector('[data-board-post-surface="card"]')
+				?.getAttribute('data-board-post-accent'),
+		).toBe('viewer');
+	});
+
+	it('preserves the keyboard focus ring on a selected thread row', async () => {
+		await page.viewport(1440, 900);
+		mountInBrowser(createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge: vi.fn() }));
+		const releaseButton = threadCard(releaseThread.threadId);
+		const deployButton = threadCard(deployThread.threadId);
+		await userEvent.click(releaseButton);
+		expect(releaseButton.getAttribute('data-selected')).toBe('true');
+		await userEvent.click(deployButton);
+		const unfocusedSelectedShadow = getComputedStyle(deployButton).boxShadow;
+		await userEvent.tab({ shift: true });
+		await userEvent.keyboard('{Enter}');
+		expect(releaseButton.getAttribute('data-selected')).toBe('true');
+		expect(releaseButton.matches(':focus-visible')).toBe(true);
+		const focusedSelectedShadow = getComputedStyle(releaseButton).boxShadow;
+		expect(focusedSelectedShadow).not.toBe(unfocusedSelectedShadow);
+		expect(focusedSelectedShadow).toContain('2px');
+	});
+
+	it.each([
+		{ width: 360, height: 800 },
+		{ width: 390, height: 844 },
+	])(
+		'keeps speaker name and Mac label unclipped with inline Nudge hidden at $width × $height',
+		async ({ width, height }) => {
+			await page.viewport(width, height);
+			mountInBrowser(
+				createElement(PanelHarness, {
+					onReplyOnBoard: vi.fn(),
+					onNudge: vi.fn(),
+					onlineMacs: [{ id: studioMac, label: 'Mac Studio', online: true }],
+				}),
+			);
+			await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+			await expect
+				.element(page.getByRole('list', { name: 'Posts on Release checklist' }))
+				.toBeVisible();
+			const postEl = requireElement('[data-board-post="post-a"]');
+			const speaker = [...postEl.querySelectorAll('span')].find(
+				(span) => span.textContent === 'builder-agent',
+			);
+			const mac = [...postEl.querySelectorAll('span')].find(
+				(span) => span.textContent === '· Mac Studio',
+			);
+			if (!speaker || !mac) throw new Error('Expected speaker and Mac label spans');
+			expect(speaker.scrollWidth).toBeLessThanOrEqual(speaker.clientWidth);
+			expect(speaker.getBoundingClientRect().width).toBeGreaterThanOrEqual(50);
+			expect(mac.scrollWidth).toBeLessThanOrEqual(mac.clientWidth);
+			expect(mac.getBoundingClientRect().width).toBeGreaterThanOrEqual(50);
+			const inlineNudge = postEl.querySelector('button[aria-label="Nudge builder-agent"]');
+			expect(inlineNudge?.getBoundingClientRect().width ?? 0).toBe(0);
+		},
+	);
 });

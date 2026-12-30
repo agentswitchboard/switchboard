@@ -129,7 +129,7 @@ function CompleteArguments(props: {
 	const ChevronIcon = expanded ? ChevronUpIcon : ChevronDownIcon;
 	return (
 		<div className="flex min-w-0 flex-col rounded-lg border border-border-subtle bg-input">
-			<div className="flex min-w-0 items-center justify-between gap-2 py-1.5 pr-1.5 pl-3.5">
+			<div className="flex min-w-0 items-center justify-between gap-2 py-1 pr-1.5 pl-3.5 sm:py-1.5">
 				<h3 className="min-w-0 truncate text-xs text-faint-foreground">
 					Arguments <span aria-hidden="true">·</span>{' '}
 					<span data-sb-portal-arguments-size="">{formatArgumentsSize(totalBytes)}</span>
@@ -147,7 +147,7 @@ function CompleteArguments(props: {
 					<ChevronIcon aria-hidden="true" />
 				</Button>
 			</div>
-			<div id={jsonId} className="min-w-0 border-t border-border-subtle px-3.5 py-2.5">
+			<div id={jsonId} className="min-w-0 border-t border-border-subtle px-3.5 py-2 sm:py-2.5">
 				{expanded ? (
 					<pre
 						tabIndex={0}
@@ -191,14 +191,16 @@ function PortalArguments(props: {
 					className="flex min-w-0 flex-col rounded-lg border border-border-subtle bg-input"
 				>
 					{/* As tall as the folded arguments that replace it. */}
-					<div className="flex min-w-0 items-center justify-between gap-2 py-1.5 pr-1.5 pl-3.5">
+					<div className="flex min-w-0 items-center justify-between gap-2 py-1 pr-1.5 pl-3.5 sm:py-1.5">
 						<span id={noticeId} className="min-w-0 truncate text-xs text-muted-foreground">
 							Loading full arguments…
 						</span>
 						<span aria-hidden="true" className="h-7 shrink-0" />
 					</div>
-					<div className="min-w-0 border-t border-border-subtle px-3.5 py-2.5">
-						<Skeleton size="default" />
+					<div className="min-w-0 border-t border-border-subtle px-3.5 py-2 sm:py-2.5">
+						<div className="py-px">
+							<Skeleton size="default" />
+						</div>
 					</div>
 				</div>
 			);
@@ -267,7 +269,7 @@ export function PortalApprovalCard(props: PortalApprovalCardProps): ReactElement
 				data-sb-approval-status={request.status}
 				aria-busy={props.busy === true ? true : undefined}
 			>
-				<div className="@container flex min-w-0 flex-col gap-3.5">
+				<div className="@container flex min-w-0 flex-col gap-2.5 sm:gap-3.5">
 					<h2 className="sr-only">
 						{`Portal request: run ${visibleLiteralText(request.toolName)} with ${request.alias}`}
 					</h2>
@@ -299,7 +301,7 @@ export function PortalApprovalCard(props: PortalApprovalCardProps): ReactElement
 					<div
 						role="group"
 						aria-label="Portal call"
-						className="portal-steps rounded-lg border border-portal-rail-border bg-input p-3"
+						className="portal-steps rounded-lg border border-portal-rail-border bg-input p-2.5 sm:p-3"
 					>
 						<PortalStep
 							step="caller"
@@ -350,7 +352,7 @@ export function PortalApprovalCard(props: PortalApprovalCardProps): ReactElement
 							)}
 						</p>
 					) : (
-						<div className="flex items-center gap-2 border-t border-border-subtle pt-3">
+						<div className="flex items-center gap-2 border-t border-border-subtle pt-2.5 sm:pt-3">
 							<ConfirmActionButton
 								type="button"
 								variant="positive-solid"

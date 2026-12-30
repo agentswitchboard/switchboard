@@ -125,6 +125,7 @@ async function mountBoard(
 	vi.spyOn(composeNudge, 'useComposeNudge').mockReturnValue({
 		openComposer,
 		lastConfirmedBoardPost: null,
+		setBottomSlot: vi.fn(),
 	});
 	const publication = vi.spyOn(location, 'useAgentLocation');
 	store = createPersonLinkStore({ organizationId, ports: central.ports });
@@ -254,7 +255,9 @@ it('updates the mounted card, inspector, live agents and Nudge after a page-two 
 		liveness: 'offline',
 	});
 	await act(async () =>
-		document.querySelector<HTMLButtonElement>('[data-seated-agent] button')?.click(),
+		document
+			.querySelector<HTMLButtonElement>('[data-seated-agent] button[aria-label^="Nudge"]')
+			?.click(),
 	);
 	expect(board.openComposer).toHaveBeenCalledWith(
 		expect.objectContaining({

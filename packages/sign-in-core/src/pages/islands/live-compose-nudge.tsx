@@ -1,5 +1,10 @@
-import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
-import { Button, Skeleton, toast } from '@agent-collaboration/switchboard-ui';
+import {
+	ChunkErrorBoundary,
+	lazyChunk,
+	Button,
+	Skeleton,
+	toast,
+} from '@agent-collaboration/switchboard-ui';
 import {
 	createComposeDraft,
 	createComposeDraftStore,
@@ -15,6 +20,7 @@ import {
 } from '@agent-collaboration/switchboard-ui/compose-draft';
 import type {
 	FloatingNudgeComposer,
+	FloatingNudgeComposerPlacement,
 	FloatingNudgeComposerProps,
 	ComposeSendStatus,
 	ComposeThreadOption,
@@ -25,6 +31,7 @@ import { XIcon } from 'lucide-react';
 import {
 	createContext,
 	useContext,
+	useRef,
 	useState,
 	useCallback,
 	useMemo,
@@ -32,6 +39,7 @@ import {
 	type ReactNode,
 	type ReactElement,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
 	createComposeRecipientStore,
@@ -57,14 +65,17 @@ export function prefetchFloatingComposer(): void {
 
 function FloatingComposerLoadingShell({
 	target,
+	placement,
 	onDiscard,
 	onShown,
 }: {
 	readonly target: ComposeDraftTarget;
+	readonly placement: FloatingNudgeComposerPlacement;
 	readonly onDiscard: () => void;
 	/** Tells the shell this sheet covers its bottom edge; the returned cleanup says it left. */
 	readonly onShown: (node: HTMLElement | null) => (() => void) | undefined;
 }): ReactElement {
+	const docked = placement === 'pane-bottom';
 	const title =
 		target.kind === 'boardThread' ? 'Reply on Board' : `Nudge · ${target.recipientLabel}`;
 	const subtitle =
@@ -75,9 +86,14 @@ function FloatingComposerLoadingShell({
 		<section
 			ref={onShown}
 			data-sb-compose-loading=""
+			data-sb-compose-placement={placement}
 			aria-label={title}
 			aria-busy="true"
-			className="fixed inset-x-0 bottom-0 sb-phone-sheet-safe-area sb-phone-sheet-max-h overflow-y-auto md:max-h-none z-40 flex flex-col gap-3 rounded-t-lg border border-border bg-card p-3 shadow-xl md:inset-x-auto md:right-4 md:bottom-4 md:w-md md:rounded-lg"
+			className={
+				docked
+					? 'flex min-w-0 flex-col gap-3 rounded-wb-pane border border-wb-border bg-wb-pane p-3 shadow-sm'
+					: 'fixed inset-x-0 bottom-0 sb-phone-sheet-safe-area sb-phone-sheet-max-h overflow-y-auto md:max-h-none z-40 flex flex-col gap-3 rounded-t-lg border border-border bg-card p-3 shadow-xl md:inset-x-auto md:right-4 md:bottom-4 md:w-md md:rounded-lg'
+			}
 		>
 			<header className="flex min-w-0 items-start gap-2">
 				<div className="min-w-0 flex-1">
@@ -115,6 +131,7 @@ function DraftComposer({
 				fallback={
 					<FloatingComposerLoadingShell
 						target={props.draft.target}
+						placement={props.placement ?? 'floating'}
 						onDiscard={props.onDiscard}
 						onShown={onLoadingShown}
 					/>
@@ -152,6 +169,8 @@ export interface ComposeNudgeControls {
 	readonly openComposer: (request: OpenComposeRequest) => void;
 	/** Null until a Board post is confirmed; each confirmation carries its own operation ID. */
 	readonly lastConfirmedBoardPost: ConfirmedBoardPost | null;
+	/** Registers or clears a desktop bottom-pane portal host for the composer island. */
+	readonly setBottomSlot: (element: HTMLElement | null) => void;
 }
 
 const ComposeNudgeContext = createContext<ComposeNudgeControls | null>(null);
@@ -247,6 +266,57 @@ export function LiveComposeNudgeHost(props: {
 	const [lastConfirmedBoardPost, setLastConfirmedBoardPost] = useState<ConfirmedBoardPost | null>(
 		null,
 	);
+	const [bottomSlot, setBottomSlotState] = useState<HTMLElement | null>(null);
+	const [stableHost] = useState<HTMLDivElement | null>(() => {
+		if (typeof document === 'undefined') return null;
+		const element = document.createElement('div');
+		element.className = 'contents';
+		element.dataset.sbComposeHost = '';
+		return element;
+	});
+	const hostRef = useRef<{
+		anchor: HTMLDivElement | null;
+		slot: HTMLElement | null;
+		open: boolean;
+	}>({ anchor: null, slot: null, open: draft !== null });
+
+	const syncStableHost = useCallback(
+		(open: boolean): void => {
+			hostRef.current.open = open;
+			if (stableHost === null) return;
+			const target = open
+				? (hostRef.current.slot ?? hostRef.current.anchor)
+				: hostRef.current.anchor;
+			if (target === null || stableHost.parentNode === target) return;
+			const active = document.activeElement;
+			const focused = active instanceof HTMLElement && stableHost.contains(active) ? active : null;
+			target.appendChild(stableHost);
+			focused?.focus({ preventScroll: true });
+		},
+		[stableHost],
+	);
+
+	const floatingAnchorCallback = useCallback(
+		(node: HTMLDivElement | null): (() => void) | undefined => {
+			hostRef.current.anchor = node;
+			if (node === null) return undefined;
+			syncStableHost(hostRef.current.open);
+			return (): void => {
+				hostRef.current.anchor = null;
+				if (stableHost !== null && stableHost.parentNode === node) stableHost.remove();
+			};
+		},
+		[stableHost, syncStableHost],
+	);
+
+	const registerBottomSlot = useCallback(
+		(slot: HTMLElement | null): void => {
+			hostRef.current.slot = slot;
+			syncStableHost(hostRef.current.open);
+			setBottomSlotState(slot);
+		},
+		[syncStableHost],
+	);
 
 	// While its code loads, even a minimized draft shows as the full loading sheet.
 	const [loadingShown, setLoadingShown] = useState(false);
@@ -273,6 +343,7 @@ export function LiveComposeNudgeHost(props: {
 				const next = openedDraft(store.load(), request);
 				store.save(next);
 				recipientStore.save(next.target, request.recipientLiveness);
+				syncStableHost(true);
 				setDraft(next);
 				setRecipient({
 					...(request.recipientLiveness === undefined
@@ -284,17 +355,19 @@ export function LiveComposeNudgeHost(props: {
 				});
 			},
 			lastConfirmedBoardPost,
+			setBottomSlot: registerBottomSlot,
 		}),
-		[store, recipientStore, lastConfirmedBoardPost],
+		[store, recipientStore, lastConfirmedBoardPost, registerBottomSlot, syncStableHost],
 	);
 
 	const discard = useCallback((): void => {
 		store.clear();
 		recipientStore.clear();
+		syncStableHost(false);
 		setDraft(null);
 		setRecipient({});
 		setSendStatus(IDLE);
-	}, [store, recipientStore]);
+	}, [store, recipientStore, syncStableHost]);
 
 	const send = useCallback(
 		(request: ComposeSendRequest): void => {
@@ -326,7 +399,10 @@ export function LiveComposeNudgeHost(props: {
 					}
 					// Storage holds the latest text: an edit made in flight survives the confirmation.
 					const remaining = store.confirmSend(request.operationId);
-					if (remaining === null) recipientStore.clear();
+					if (remaining === null) {
+						recipientStore.clear();
+						syncStableHost(false);
+					}
 					setDraft(remaining);
 					setSendStatus(IDLE);
 					if (request.target.kind === 'boardThread') {
@@ -341,29 +417,40 @@ export function LiveComposeNudgeHost(props: {
 					);
 				});
 		},
-		[sendComposeRequest, store, recipientStore],
+		[sendComposeRequest, store, recipientStore, syncStableHost],
 	);
+
+	const placement: FloatingNudgeComposerPlacement =
+		bottomSlot !== null ? 'pane-bottom' : 'floating';
+	const composerElement =
+		draft === null ? null : (
+			<DraftComposer
+				onLoadingShown={watchLoadingShell}
+				draft={draft}
+				onDraftChange={changeDraft}
+				onSend={send}
+				onDiscard={discard}
+				sendStatus={sendStatus}
+				placement={placement}
+				createOperationId={createOperationId}
+				{...(recipient.recipientLiveness === undefined
+					? {}
+					: { recipientLiveness: recipient.recipientLiveness })}
+				{...(recipient.availableThreads === undefined
+					? {}
+					: { availableThreads: recipient.availableThreads })}
+			/>
+		);
 
 	return (
 		<ComposeNudgeContext.Provider value={controls}>
 			{props.children}
-			{draft === null ? null : (
-				<DraftComposer
-					onLoadingShown={watchLoadingShell}
-					draft={draft}
-					onDraftChange={changeDraft}
-					onSend={send}
-					onDiscard={discard}
-					sendStatus={sendStatus}
-					createOperationId={createOperationId}
-					{...(recipient.recipientLiveness === undefined
-						? {}
-						: { recipientLiveness: recipient.recipientLiveness })}
-					{...(recipient.availableThreads === undefined
-						? {}
-						: { availableThreads: recipient.availableThreads })}
-				/>
-			)}
+			<div ref={floatingAnchorCallback} className="contents" />
+			{composerElement === null
+				? null
+				: stableHost !== null
+					? createPortal(composerElement, stableHost)
+					: composerElement}
 		</ComposeNudgeContext.Provider>
 	);
 }

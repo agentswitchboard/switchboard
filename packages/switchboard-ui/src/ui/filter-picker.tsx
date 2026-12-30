@@ -61,6 +61,8 @@ export interface FilterPickerProps {
 	readonly searchable?: boolean;
 	readonly searchPlaceholder?: string;
 	readonly ariaLabel?: string;
+	readonly align?: 'start' | 'end' | undefined;
+	readonly triggerWidth?: 'compact' | 'wide' | undefined;
 	readonly ref?: Ref<HTMLButtonElement>;
 }
 
@@ -73,6 +75,9 @@ export function FilterPicker({ ref, ...props }: FilterPickerProps): ReactElement
 	const visibleOptions = props.options.filter((option) =>
 		option.label.toLowerCase().includes(normalizedQuery),
 	);
+
+	const align = props.align ?? 'end';
+	const triggerWidthClass = props.triggerWidth === 'wide' ? 'max-w-72' : 'max-w-32';
 
 	return (
 		<Popover.Root
@@ -88,11 +93,11 @@ export function FilterPicker({ ref, ...props }: FilterPickerProps): ReactElement
 				render={<Button variant="outline" size="xs" />}
 			>
 				{props.icon}
-				<span className="max-w-32 truncate">{props.label}</span>
+				<span className={cn('truncate', triggerWidthClass)}>{props.label}</span>
 				<ChevronDownIcon aria-hidden="true" />
 			</Popover.Trigger>
 			<Popover.Portal>
-				<Popover.Positioner align="end" sideOffset={4} className="z-50">
+				<Popover.Positioner align={align} sideOffset={4} className="z-50">
 					<Popover.Popup className="filter-picker-popup flex min-w-56 flex-col gap-1 rounded-lg border border-border bg-popover p-1.5 shadow-xl">
 						<Popover.Title className="sr-only">{props.ariaLabel ?? props.label}</Popover.Title>
 						{searchable ? (

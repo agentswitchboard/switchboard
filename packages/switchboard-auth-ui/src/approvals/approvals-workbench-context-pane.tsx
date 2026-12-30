@@ -1,4 +1,4 @@
-import { Button } from '@agent-collaboration/switchboard-ui';
+import { Badge, Button, CopyableId } from '@agent-collaboration/switchboard-ui';
 import { resolveLivenessTone } from '@agent-collaboration/switchboard-ui/tokens';
 import { cn } from 'cn';
 import { ArrowRightIcon, MessageSquareIcon } from 'lucide-react';
@@ -13,6 +13,44 @@ import { ApprovalWorkspaces } from './approvals-workbench-queue-pane';
 
 const DEFAULT_EARLIER_DECISIONS_LIMIT = 5;
 const UUIDV7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const RELATIVE_TIME_WINDOW_MS = 7 * DAY_MS;
+const decisionTimeFormat = new Intl.DateTimeFormat(undefined, {
+	dateStyle: 'medium',
+	timeStyle: 'short',
+});
+
+function formatDecisionTime(ms: number, nowMs?: number): string {
+	if (nowMs !== undefined) {
+		const ageMs = nowMs - ms;
+		if (ageMs >= 0 && ageMs < RELATIVE_TIME_WINDOW_MS) {
+			if (ageMs < MINUTE_MS) return 'just now';
+			if (ageMs < HOUR_MS) return `${String(Math.floor(ageMs / MINUTE_MS))}m ago`;
+			if (ageMs < DAY_MS) return `${String(Math.floor(ageMs / HOUR_MS))}h ago`;
+			return `${String(Math.floor(ageMs / DAY_MS))}d ago`;
+		}
+	}
+	return decisionTimeFormat.format(new Date(ms));
+}
+
+type EarlierDecisionBadgeVariant = 'positive' | 'destructive' | 'neutral';
+
+function earlierDecisionBadgeVariant(outcomeLabel: string): EarlierDecisionBadgeVariant {
+	switch (outcomeLabel) {
+		case 'Approved':
+		case 'Allowed':
+		case 'Answered':
+			return 'positive';
+		case 'Declined':
+		case 'Denied':
+		case 'Aborted':
+			return 'destructive';
+		default:
+			return 'neutral';
+	}
+}
 
 function earlierDecisionTimeMs(item: ApprovalWorkbenchItem): number | null {
 	if (
@@ -86,6 +124,8 @@ export function ApprovalsWorkbenchContextPane(
 		readonly items: readonly ApprovalWorkbenchItem[];
 		readonly historyUnavailable?: boolean;
 		readonly historyLoading?: boolean;
+		readonly nowMs?: number | undefined;
+		readonly onSelectDecision?: ((requestId: string) => void) | undefined;
 		readonly onSelectWorkspace: (id: string) => void;
 	},
 ): ReactElement {
@@ -102,7 +142,8 @@ export function ApprovalsWorkbenchContextPane(
 	const displayRequester = item.requester === null ? null : formatDisplayIdentifier(item.requester);
 	const displayMachine =
 		item.machineLabel === null ? null : formatDisplayIdentifier(item.machineLabel);
-	const subtitle = [item.harness, displayMachine, requesterStatus].filter(Boolean).join(' · ');
+	const subtitle = [item.harness, requesterStatus].filter(Boolean).join(' · ');
+	const hasInlineMachine = item.requester !== null && item.machineLabel !== null;
 	const related = props.relatedThread;
 	const machine = item.machineId ?? item.machineLabel;
 	const earlier = props.items
@@ -125,25 +166,54 @@ export function ApprovalsWorkbenchContextPane(
 	return (
 		<div className="flex min-w-0 flex-col gap-5 p-3.5 text-xs text-muted-foreground">
 			<ContextSection title={item.sessionId !== null ? 'Requested by' : 'Source'}>
-				<div className="flex min-w-0 items-center gap-2 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2">
-					{props.online === undefined ? null : <StatusDot online={props.online} />}
-					<div className="min-w-0 flex-1">
-						{item.requester !== null ? (
-							<p className="truncate font-bold text-foreground" title={item.requester}>
-								{displayRequester}
-							</p>
-						) : (
-							<p className="text-muted-foreground">Requester not reported</p>
+				<div className="flex min-w-0 flex-col gap-2 rounded-lg border border-wb-border bg-wb-raised p-3">
+					<div className="flex min-w-0 items-start gap-2">
+						{props.online === undefined ? null : (
+							<span className="mt-1.5 flex">
+								<StatusDot online={props.online} />
+							</span>
 						)}
-						{subtitle.length > 0 ? (
-							<p className="mt-0.5 text-faint-foreground wrap-anywhere">{subtitle}</p>
+						<div className="min-w-0 flex-1">
+							<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+								{item.requester !== null ? (
+									<p
+										className="min-w-0 truncate text-sm font-semibold text-foreground"
+										title={item.requester}
+									>
+										{displayRequester}
+									</p>
+								) : (
+									<p className="text-muted-foreground">Requester not reported</p>
+								)}
+								<span className="shrink-0 text-faint-foreground">
+									<CopyableId id={item.requestId} label="request ID" />
+								</span>
+							</div>
+							{subtitle.length > 0 ? (
+								<p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">{subtitle}</p>
+							) : null}
+						</div>
+						{waiting && item.sessionId !== null && props.onNudge ? (
+							<Button type="button" size="xs" variant="outline" onClick={props.onNudge}>
+								<MessageSquareIcon className="size-3.5" aria-hidden="true" />
+								Nudge
+							</Button>
 						) : null}
 					</div>
-					{waiting && item.sessionId !== null && props.onNudge ? (
-						<Button type="button" size="xs" variant="outline" onClick={props.onNudge}>
-							<MessageSquareIcon className="size-3.5" aria-hidden="true" />
-							Nudge
-						</Button>
+					{hasInlineMachine && item.machineLabel !== null ? (
+						<div className="flex min-w-0 items-center gap-2 border-t border-wb-border pt-2 text-xs">
+							{props.machineOnline === undefined ? null : (
+								<StatusDot online={props.machineOnline} />
+							)}
+							<span className="min-w-0 truncate text-foreground" title={item.machineLabel}>
+								{displayMachine}
+							</span>
+							{props.machineOnline === undefined ? null : (
+								<span className="ml-auto shrink-0 text-faint-foreground">
+									{props.machineOnline ? 'online' : 'offline'}
+								</span>
+							)}
+						</div>
 					) : null}
 				</div>
 			</ContextSection>
@@ -154,7 +224,7 @@ export function ApprovalsWorkbenchContextPane(
 					</div>
 				</ContextSection>
 			) : null}
-			{item.machineLabel === null ? null : (
+			{item.requester === null && item.machineLabel !== null ? (
 				<ContextSection title="Machine">
 					<div className="flex min-w-0 items-center gap-2">
 						{props.machineOnline === undefined ? null : <StatusDot online={props.machineOnline} />}
@@ -168,7 +238,7 @@ export function ApprovalsWorkbenchContextPane(
 						)}
 					</div>
 				</ContextSection>
-			)}
+			) : null}
 			{related ? (
 				<ContextSection title="Related thread">
 					<button
@@ -192,28 +262,79 @@ export function ApprovalsWorkbenchContextPane(
 								: 'No related decisions found.'}
 					</p>
 				) : (
-					<ul className="flex flex-col gap-2">
-						{visibleEarlier.map((decision: ApprovalWorkbenchItem): ReactElement => (
-							<li key={decision.requestId} className="wrap-anywhere">
-								{decision.question} · {decision.outcomeLabel}
-							</li>
-						))}
-					</ul>
-				)}
-				{earlier.length > DEFAULT_EARLIER_DECISIONS_LIMIT ? (
-					<div className="flex self-start">
-						<Button
-							type="button"
-							size="xs"
-							variant="ghost"
-							onClick={(): void => {
-								setExpandedForRequestId(showAllEarlier ? null : item.requestId);
-							}}
-						>
-							{showAllEarlier ? 'Show fewer' : `Show ${String(hiddenEarlierCount)} more`}
-						</Button>
+					<div
+						data-earlier-decisions-card=""
+						className="overflow-hidden rounded-lg border border-wb-border bg-wb-raised"
+					>
+						<ul className="flex min-w-0 flex-col divide-y divide-wb-border/60">
+							{visibleEarlier.map((decision: ApprovalWorkbenchItem): ReactElement => {
+								const decidedMs = earlierDecisionTimeMs(decision);
+								const decisionRequester =
+									decision.requester === null ? null : formatDisplayIdentifier(decision.requester);
+								const metaText = [decisionRequester, decision.harness].filter(Boolean).join(' · ');
+								const rowContent = (
+									<>
+										<span className="flex w-full min-w-0 items-center justify-between gap-2">
+											<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+												{decision.question}
+											</span>
+											<Badge variant={earlierDecisionBadgeVariant(decision.outcomeLabel)}>
+												{decision.outcomeLabel}
+											</Badge>
+										</span>
+										{metaText.length > 0 || decidedMs !== null ? (
+											<span className="flex w-full min-w-0 items-center justify-between gap-2 text-xs text-faint-foreground">
+												<span className="min-w-0 truncate">{metaText}</span>
+												{decidedMs === null ? null : (
+													<time
+														dateTime={new Date(decidedMs).toISOString()}
+														className="shrink-0 tabular-nums"
+													>
+														{formatDecisionTime(decidedMs, props.nowMs)}
+													</time>
+												)}
+											</span>
+										) : null}
+									</>
+								);
+								return (
+									<li
+										key={decision.requestId}
+										data-earlier-decision={decision.requestId}
+										className="min-w-0"
+									>
+										{props.onSelectDecision === undefined ? (
+											<div className="flex w-full min-w-0 flex-col gap-1 px-3 py-2.5 text-left">
+												{rowContent}
+											</div>
+										) : (
+											<button
+												type="button"
+												onClick={(): void => {
+													props.onSelectDecision?.(decision.requestId);
+												}}
+												className="flex w-full min-w-0 cursor-pointer flex-col gap-1 px-3 py-2.5 text-left transition-colors outline-none hover:bg-wb-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+											>
+												{rowContent}
+											</button>
+										)}
+									</li>
+								);
+							})}
+						</ul>
+						{earlier.length > DEFAULT_EARLIER_DECISIONS_LIMIT ? (
+							<button
+								type="button"
+								onClick={(): void => {
+									setExpandedForRequestId(showAllEarlier ? null : item.requestId);
+								}}
+								className="w-full cursor-pointer border-t border-wb-border/60 px-3 py-2 text-center text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-wb-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+							>
+								{showAllEarlier ? 'Show fewer' : `Show ${String(hiddenEarlierCount)} more`}
+							</button>
+						) : null}
 					</div>
-				) : null}
+				)}
 			</ContextSection>
 		</div>
 	);

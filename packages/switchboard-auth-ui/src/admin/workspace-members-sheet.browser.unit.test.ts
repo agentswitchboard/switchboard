@@ -69,6 +69,19 @@ it.each([
 			.toBeLessThanOrEqual(window.innerWidth);
 		await document.fonts.ready;
 
+		const loadedInterFaces = [...document.fonts].filter(
+			(face) => face.family.replace(/^['"]|['"]$/gu, '') === 'Inter' && face.status === 'loaded',
+		);
+		expect(loadedInterFaces.length).toBeGreaterThanOrEqual(1);
+
+		for (const displayName of ['Ada Manager', 'Linus Operator']) {
+			const nameElement = sheet.element().querySelector(`span.truncate[title="${displayName}"]`);
+			if (!(nameElement instanceof HTMLElement)) {
+				throw new Error(`Expected member name element for ${displayName}`);
+			}
+			expect(nameElement.scrollWidth).toBeLessThanOrEqual(nameElement.clientWidth);
+		}
+
 		const role = sheet.getByRole('combobox', { name: 'Role for Ada Manager' });
 		await expect.element(role).toBeVisible();
 		await expect.element(role).toHaveValue('workspace_manager');

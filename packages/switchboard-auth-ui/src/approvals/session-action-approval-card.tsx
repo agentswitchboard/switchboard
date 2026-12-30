@@ -1,3 +1,4 @@
+import { CopyableId } from '@agent-collaboration/switchboard-ui';
 import {
 	ArmedActionButton,
 	type ArmedActionPhase,
@@ -47,6 +48,7 @@ interface Detail {
 	readonly label: string;
 	readonly value: ReactNode;
 	readonly identifier?: boolean;
+	readonly copyable?: boolean;
 }
 
 /** The workspace's name when central named it; otherwise its ID, shortened. */
@@ -65,7 +67,16 @@ interface ActionDetails {
 }
 
 function identifierDetail(label: string, value: string): Detail {
-	return { label, value, identifier: true };
+	return {
+		label,
+		value: (
+			<span className="inline-flex justify-end">
+				<CopyableId id={value} display={value} label={label} />
+			</span>
+		),
+		identifier: true,
+		copyable: true,
+	};
 }
 
 function actionDetails(request: SessionActionApprovalCardRecord, workspace: string): ActionDetails {
@@ -113,9 +124,16 @@ function actionDetails(request: SessionActionApprovalCardRecord, workspace: stri
 	};
 }
 
-function renderDetailRow({ label, value, identifier }: Detail): ReactElement {
+function renderDetailRow({ label, value, identifier, copyable }: Detail): ReactElement {
 	return (
-		<div key={label} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
+		<div
+			key={label}
+			className={
+				copyable === true
+					? 'flex min-h-14 items-center justify-between gap-3 px-3.5 py-2.5 sm:min-h-0 sm:items-start'
+					: 'flex items-start justify-between gap-3 px-3.5 py-2.5'
+			}
+		>
 			<dt className="shrink-0 text-faint-foreground">{label}</dt>
 			<dd
 				className={

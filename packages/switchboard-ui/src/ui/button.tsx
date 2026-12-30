@@ -4,30 +4,39 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
 import type { ReactElement } from 'react';
 
+import {
+	ShortcutHint,
+	type ShortcutHintVariant,
+	type ShortcutKeyToken,
+} from '../primitives/shortcut-hint';
+
+const borderedInteractive =
+	'border-border hover:bg-accent hover:border-border-strong active:bg-control-active active:border-border-strong';
+const neutralInteractive =
+	'hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground';
+
 const buttonVariants = cva(
-	'inline-flex shrink-0 items-center gap-2 rounded-md border border-transparent text-sm font-medium whitespace-nowrap transition duration-100 active:scale-98 motion-reduce:active:scale-100 disabled:active:scale-100 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4',
+	'inline-flex shrink-0 items-center gap-2 rounded-md border border-transparent text-sm font-medium whitespace-nowrap transition duration-100 active:scale-98 motion-reduce:active:scale-100 disabled:active:scale-100 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([data-shortcut-glyph])]:size-4',
 	{
 		variants: {
 			variant: {
 				/** Solid primary call to action: white text on the solid blue token (WCAG AA). */
 				default:
 					'bg-primary-solid text-primary-solid-foreground font-semibold hover:bg-primary-solid/90 active:bg-primary-solid/80',
-				secondary:
-					'bg-elevated text-foreground border-border hover:bg-accent hover:border-border-strong active:bg-control-active active:border-border-strong',
-				outline:
-					'bg-transparent text-foreground border-border hover:bg-accent hover:border-border-strong active:bg-control-active active:border-border-strong',
-				ghost:
-					'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
-				'topbar-control':
-					'border-border-strong bg-input text-faint-foreground hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
+				secondary: ['bg-elevated text-foreground', borderedInteractive],
+				outline: ['bg-transparent text-foreground', borderedInteractive],
+				ghost: ['bg-transparent text-muted-foreground', neutralInteractive],
+				'topbar-control': [
+					'border-border-strong bg-input text-faint-foreground',
+					neutralInteractive,
+				],
 				/** Ghost control whose resting text sits one step quieter (faint) than `ghost`. */
-				'ghost-faint':
-					'bg-transparent text-faint-foreground hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
+				'ghost-faint': ['bg-transparent text-faint-foreground', neutralInteractive],
 				/** Low-emphasis destructive action (for example "Abort turn") beside tinted buttons. */
 				'ghost-destructive':
 					'bg-transparent text-destructive hover:bg-destructive-tint hover:text-destructive active:bg-destructive/25',
 				/** Suggestion chip on the Request Bar: card-tinted surface with a subtle border. */
-				chip: 'bg-card/60 text-muted-foreground border-border-subtle hover:bg-accent hover:text-foreground active:bg-control-active active:text-foreground',
+				chip: ['bg-card/60 text-muted-foreground border-border-subtle', neutralInteractive],
 				/** One choice in a row of filters, tinted while `aria-pressed`. */
 				'filter-pill':
 					'bg-elevated/60 text-muted-foreground border-border gap-1.5 hover:bg-accent hover:text-foreground active:bg-control-active aria-pressed:border-primary-border aria-pressed:bg-primary-tint aria-pressed:text-primary-text',
@@ -88,6 +97,13 @@ const buttonVariants = cva(
 				false: '',
 			},
 		},
+		compoundVariants: [
+			{
+				variant: 'filter-pill',
+				size: 'sm',
+				class: 'gap-1 px-1.5',
+			},
+		],
 		defaultVariants: {
 			variant: 'default',
 			size: 'default',
@@ -98,7 +114,23 @@ const buttonVariants = cva(
 	},
 );
 
-export type ButtonProps = ButtonPrimitive.Props & VariantProps<typeof buttonVariants>;
+type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>['variant']>;
+
+const SOLID_BUTTON_VARIANTS: ReadonlySet<ButtonVariant> = new Set([
+	'default',
+	'destructive-solid',
+	'positive-solid',
+	'warning-solid',
+]);
+
+function shortcutVariantForButton(variant: ButtonVariant): ShortcutHintVariant {
+	return SOLID_BUTTON_VARIANTS.has(variant) ? 'on-solid' : 'on-subtle';
+}
+
+export type ButtonProps = ButtonPrimitive.Props &
+	VariantProps<typeof buttonVariants> & {
+		readonly shortcut?: readonly ShortcutKeyToken[] | undefined;
+	};
 
 export function Button({
 	className,
@@ -107,6 +139,8 @@ export function Button({
 	shape = 'default',
 	align = 'center',
 	phoneHitbox = false,
+	shortcut,
+	children,
 	...props
 }: ButtonProps): ReactElement {
 	return (
@@ -114,7 +148,17 @@ export function Button({
 			data-slot="button"
 			className={cn(buttonVariants({ variant, size, shape, align, phoneHitbox, className }))}
 			{...props}
-		/>
+		>
+			{children}
+			{shortcut !== undefined && shortcut.length > 0 ? (
+				<ShortcutHint
+					keys={shortcut}
+					variant={shortcutVariantForButton(variant ?? 'default')}
+					desktopOnly
+					className="ml-0.5"
+				/>
+			) : null}
+		</ButtonPrimitive>
 	);
 }
 

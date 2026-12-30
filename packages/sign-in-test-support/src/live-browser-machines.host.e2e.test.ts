@@ -168,6 +168,23 @@ async function capture(
 		if (view === 'map') {
 			const inspector = page.locator('ul[aria-label="Selected machine"]');
 			await inspector.waitFor();
+			await expect
+				.poll(async () =>
+					section.evaluate((canvas) => {
+						const canvasRect = canvas.getBoundingClientRect();
+						let readable = 0;
+						for (const node of canvas.querySelectorAll('.react-flow__node')) {
+							const rect = node.getBoundingClientRect();
+							const width =
+								Math.min(rect.right, canvasRect.right) - Math.max(rect.left, canvasRect.left);
+							const height =
+								Math.min(rect.bottom, canvasRect.bottom) - Math.max(rect.top, canvasRect.top);
+							if (width >= 100 && height >= 40) readable += 1;
+						}
+						return readable;
+					}),
+				)
+				.toBeGreaterThanOrEqual(2);
 			if (viewport === phone) {
 				const box = await section.boundingBox();
 				expect(box?.height).toBeGreaterThanOrEqual(380);

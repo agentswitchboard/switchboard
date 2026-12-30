@@ -310,7 +310,7 @@ describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 					};
 				});
 
-				expect(layoutMetrics.backgroundColor).toBe('rgb(28, 32, 38)');
+				expect(layoutMetrics.backgroundColor).toBe('rgb(21, 23, 26)');
 				expect(layoutMetrics.overflow).toBe(false);
 				expect(layoutMetrics.loadedFonts).toContain('Inter');
 				expect(layoutMetrics.loadedFonts).toContain('JetBrains Mono');

@@ -66,7 +66,7 @@ export function LoadMoreFooter(props: LoadMoreFooterProps): ReactElement | null 
 			return (
 				<div
 					data-load-more="board-posts"
-					className="mx-auto flex w-full max-w-2xl justify-center px-4.5 pb-4"
+					className="mx-auto flex w-full max-w-7xl justify-center px-4.5 pb-4"
 				>
 					{button}
 				</div>

@@ -415,14 +415,6 @@
 	min-height: 0;
 	flex: 1;
 }
-@media (min-width: 640px) and (max-width: 999px) {
-	[data-sb-frame='switchboard-shell'] > [data-sb-top-bar='desktop']:has([data-workspaces-switch]) {
-		grid-template-columns: 56px minmax(0, 1fr) minmax(140px, 32vw) auto;
-	}
-	[data-workspaces-switch] {
-		margin-left: 8px;
-	}
-}
 @media (max-width: 639px) {
 	[data-sb-main-column]:has([data-workspaces-tabs='boards']) [data-sb-workbench-tier='phone'],
 	[data-sb-main-column]:has([data-workspaces-tabs='boards']) [data-wb-pane='list'],

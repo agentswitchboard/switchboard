@@ -21,6 +21,7 @@ import {
 import { MarkdownComposer } from './markdown-composer';
 
 export type NudgeRecipientLiveness = 'active' | 'idle' | 'offline';
+export type FloatingNudgeComposerPlacement = 'floating' | 'pane-bottom';
 
 export interface ComposeThreadOption {
 	readonly threadId: string;
@@ -50,6 +51,8 @@ export interface FloatingNudgeComposerProps {
 	/** Threads a board post can go to in the draft's workspace. */
 	readonly availableThreads?: readonly ComposeThreadOption[];
 	readonly sendStatus?: ComposeSendStatus;
+	/** Floating overlay (default) or in-flow desktop workbench bottom island (`pane-bottom`). */
+	readonly placement?: FloatingNudgeComposerPlacement | undefined;
 	/**
 	 * Mints the idempotency key for a new send. Must return a UUIDv7 (Switchboard IDs are v7 only,
 	 * S12), so the caller injects its platform's generator; there is deliberately no default.
@@ -59,6 +62,7 @@ export interface FloatingNudgeComposerProps {
 
 const IDLE_SEND_STATUS: ComposeSendStatus = { kind: 'idle' };
 const NO_THREADS: readonly ComposeThreadOption[] = [];
+const SEND_SHORTCUT_KEYS = [{ kind: 'mod' }, { kind: 'enter' }] as const;
 
 const SEND_FAILURE_TITLES: Readonly<Record<'refused' | 'uncertain' | 'network', string>> = {
 	refused: 'Not delivered',
@@ -106,13 +110,20 @@ function boardTargetForNudge(target: DirectNudgeComposeTarget): ComposeDraftTarg
 function MinimizedComposePill(props: {
 	readonly title: string;
 	readonly hasDraftText: boolean;
+	readonly placement: FloatingNudgeComposerPlacement;
 	readonly onExpand: () => void;
 	readonly onDiscard: () => void;
 }): ReactElement {
+	const docked = props.placement === 'pane-bottom';
 	return (
 		<div
 			data-sb-compose-state="minimized"
-			className="fixed inset-x-3 sb-phone-above-tab-bar z-40 flex min-w-0 items-center gap-1 rounded-full border border-border bg-card py-1 pr-1 pl-1 shadow-xl sm:inset-x-auto sm:right-4 sm:bottom-4"
+			data-sb-compose-placement={props.placement}
+			className={
+				docked
+					? 'flex min-w-0 items-center gap-1 rounded-wb-pane border border-wb-border bg-wb-pane px-3 py-1.5'
+					: 'fixed inset-x-3 sb-phone-above-tab-bar z-40 flex min-w-0 items-center gap-1 rounded-full border border-border bg-card py-1 pr-1 pl-1 shadow-xl sm:inset-x-auto sm:right-4 sm:bottom-4'
+			}
 		>
 			{/* A raw button: unlike <Button> it may shrink, so a long title truncates in the pill. */}
 			<button
@@ -158,8 +169,10 @@ export function FloatingNudgeComposer({
 	recipientLiveness,
 	availableThreads = NO_THREADS,
 	sendStatus = IDLE_SEND_STATUS,
+	placement = 'floating',
 	createOperationId,
 }: FloatingNudgeComposerProps): ReactElement {
+	const docked = placement === 'pane-bottom';
 	const { target } = draft;
 	const { title, subtitle } = describeTarget(target);
 	const presence =
@@ -185,11 +198,30 @@ export function FloatingNudgeComposer({
 		onSend(started.request);
 	};
 
+	const threadOptions = availableThreads.map((thread) => ({
+		value: thread.threadId,
+		label: thread.threadLabel,
+	}));
+
+	const selectBoardThread = (threadId: string): void => {
+		if (target.kind !== 'boardThread') return;
+		const chosen = availableThreads.find((thread) => thread.threadId === threadId);
+		if (chosen === undefined) return;
+		onDraftChange(
+			retargetComposeDraft(draft, {
+				...target,
+				threadId: chosen.threadId,
+				threadLabel: chosen.threadLabel,
+			}),
+		);
+	};
+
 	if (draft.uiState === 'minimized') {
 		return (
 			<MinimizedComposePill
 				title={target.kind === 'directNudge' ? title : subtitle}
 				hasDraftText={draft.markdown.trim() !== ''}
+				placement={placement}
 				onExpand={(): void => {
 					onDraftChange(setComposeDraftUiState(draft, 'open'));
 				}}
@@ -202,20 +234,83 @@ export function FloatingNudgeComposer({
 		<section
 			aria-label={title}
 			data-sb-compose-state="open"
-			className="fixed inset-x-0 bottom-0 sb-phone-sheet-safe-area sb-phone-sheet-max-h overflow-y-auto md:max-h-none z-40 flex flex-col gap-3 rounded-t-lg border border-border bg-card p-3 shadow-xl md:inset-x-auto md:right-4 md:bottom-4 md:w-md md:rounded-lg"
+			data-sb-compose-placement={placement}
+			className={
+				docked
+					? 'flex min-w-0 flex-col gap-3 rounded-wb-pane border border-wb-border bg-wb-pane p-3 shadow-sm'
+					: 'fixed inset-x-0 bottom-0 sb-phone-sheet-safe-area sb-phone-sheet-max-h overflow-y-auto md:max-h-none z-40 flex flex-col gap-3 rounded-t-lg border border-border bg-card p-3 shadow-xl md:inset-x-auto md:right-4 md:bottom-4 md:w-md md:rounded-lg'
+			}
 		>
-			<header className="flex min-w-0 items-start gap-2">
-				<div className="min-w-0 flex-1">
-					<div className="flex min-w-0 items-center gap-2">
-						<h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</h2>
-						{target.kind === 'directNudge' && presence !== undefined ? (
-							<Badge variant={presence.tone} dot={presence.dot}>
-								{presence.label}
-							</Badge>
-						) : null}
+			<header
+				className={docked ? 'flex min-w-0 items-center gap-2' : 'flex min-w-0 items-start gap-2'}
+			>
+				{docked ? (
+					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+						{target.kind === 'boardThread' ? (
+							<>
+								<h2 className="shrink-0 text-sm font-semibold text-foreground">{title}</h2>
+								<span aria-hidden="true" className="shrink-0 text-faint-foreground">
+									·
+								</span>
+								<span className="shrink-0 font-mono text-muted-foreground">
+									{target.workspaceLabel}
+								</span>
+								{target.threadId !== null ? (
+									<>
+										<span aria-hidden="true" className="shrink-0 text-faint-foreground">
+											·
+										</span>
+										<span className="min-w-0 text-foreground wrap-anywhere">
+											{target.threadLabel ?? target.threadId}
+										</span>
+									</>
+								) : availableThreads.length > 0 ? (
+									<FilterPicker
+										label={target.threadLabel ?? 'Select a thread'}
+										ariaLabel="Choose a board thread"
+										align="start"
+										triggerWidth="wide"
+										value=""
+										options={threadOptions}
+										onValueChange={selectBoardThread}
+									/>
+								) : (
+									<>
+										<span aria-hidden="true" className="shrink-0 text-faint-foreground">
+											·
+										</span>
+										<span className="text-muted-foreground">Select a thread</span>
+									</>
+								)}
+							</>
+						) : (
+							<>
+								<h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</h2>
+								{presence !== undefined ? (
+									<Badge variant={presence.tone} dot={presence.dot}>
+										{presence.label}
+									</Badge>
+								) : null}
+								<span aria-hidden="true" className="shrink-0 text-faint-foreground">
+									·
+								</span>
+								<span className="min-w-0 truncate text-muted-foreground">{subtitle}</span>
+							</>
+						)}
 					</div>
-					<p className="truncate text-xs text-muted-foreground">{subtitle}</p>
-				</div>
+				) : (
+					<div className="min-w-0 flex-1">
+						<div className="flex min-w-0 items-center gap-2">
+							<h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</h2>
+							{target.kind === 'directNudge' && presence !== undefined ? (
+								<Badge variant={presence.tone} dot={presence.dot}>
+									{presence.label}
+								</Badge>
+							) : null}
+						</div>
+						<p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+					</div>
+				)}
 				<Button
 					type="button"
 					variant="ghost"
@@ -264,28 +359,15 @@ export function FloatingNudgeComposer({
 				</Alert>
 			) : null}
 
-			{target.kind === 'boardThread' && availableThreads.length > 0 ? (
+			{!docked && target.kind === 'boardThread' && availableThreads.length > 0 ? (
 				<div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
 					<span>Thread</span>
 					<FilterPicker
 						label={target.threadLabel ?? 'Select a thread'}
 						ariaLabel="Choose a board thread"
 						value={target.threadId ?? ''}
-						options={availableThreads.map((thread) => ({
-							value: thread.threadId,
-							label: thread.threadLabel,
-						}))}
-						onValueChange={(threadId): void => {
-							const chosen = availableThreads.find((thread) => thread.threadId === threadId);
-							if (chosen === undefined) return;
-							onDraftChange(
-								retargetComposeDraft(draft, {
-									...target,
-									threadId: chosen.threadId,
-									threadLabel: chosen.threadLabel,
-								}),
-							);
-						}}
+						options={threadOptions}
+						onValueChange={selectBoardThread}
 					/>
 				</div>
 			) : null}
@@ -317,10 +399,15 @@ export function FloatingNudgeComposer({
 			)}
 
 			<footer className="flex items-center justify-end gap-2">
-				{recipientOffline ? null : (
-					<span className="mr-auto text-xs text-faint-foreground">⌘/Ctrl + Enter to send</span>
-				)}
-				<Button type="button" size="sm" disabled={!canSend} aria-busy={sending} onClick={send}>
+				<Button
+					type="button"
+					size="sm"
+					disabled={!canSend}
+					aria-busy={sending}
+					aria-keyshortcuts={!recipientOffline && !sending ? 'Meta+Enter Control+Enter' : undefined}
+					shortcut={!recipientOffline && !sending ? SEND_SHORTCUT_KEYS : undefined}
+					onClick={send}
+				>
 					{sending ? (
 						<Spinner aria-label="Sending" />
 					) : (
