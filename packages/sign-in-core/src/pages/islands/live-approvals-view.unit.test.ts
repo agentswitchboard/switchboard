@@ -46,11 +46,14 @@ import {
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
 import { approvalsMachineLabelsQuery } from './approval-directory-queries';
+import { personApprovalsListQuery } from './approval-list-queries';
 import { machinesKnownWorkspacesQuery } from './known-workspaces-query';
 import { LiveApprovalsView } from './live-approvals-view';
 import { signedInPersonLink } from './live-switchboard-shell';
 import { createLiveTopics } from './live-topics';
+import { PersonLinkQueryFailure, type PersonLinkQueryError } from './person-link-query-factories';
 import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
+import { observeWaitingApprovals } from './waiting-approval-observer';
 
 useLiveApprovalsRoot();
 
@@ -267,6 +270,140 @@ it.each([
 		if (badge) expect(counts.at(-1)).toBe(1);
 	},
 );
+
+it.each([
+	{ outcome: { kind: 'link-refused', reason: { kind: 'notPermitted' } } },
+	{ outcome: { kind: 'unavailable' } },
+] satisfies { readonly outcome: PersonLinkQueryError }[])(
+	'preserves a returned $outcome.kind outcome in the Waiting query',
+	async ({ outcome }) => {
+		const central = standInCentral({ views: [] });
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		try {
+			// The checked link normally throws. Exercise the loader's returned failure path too.
+			vi.spyOn(store.checked, 'call').mockResolvedValue(outcome);
+			const read = personApprovalsListQuery(store, 'waiting').queryFn();
+			await expect(read).rejects.toBeInstanceOf(PersonLinkQueryFailure);
+			await expect(read).rejects.toMatchObject({ detail: outcome });
+		} finally {
+			store.close();
+		}
+	},
+);
+
+const cachedApprovalTime = (): number => Date.parse('2026-11-23T12:00:30Z');
+
+async function withCachedWaitingFailure(
+	list: () => ScriptedReply | undefined,
+	exercise: (statuses: readonly string[]) => Promise<void>,
+): Promise<void> {
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		list,
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	const now = cachedApprovalTime;
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	const statuses: string[] = [];
+	const stop = observeWaitingApprovals({ store, now, onCount: () => undefined });
+	try {
+		// Join the shell's read before the route exists. Keep its observer mounted across navigation.
+		const query = personApprovalsListQuery(store, 'waiting');
+		await expect(store.queryClient.fetchQuery(query)).rejects.toThrow();
+		expect(store.queryClient.getQueryState(query.queryKey)).toMatchObject({
+			status: 'error',
+			data: undefined,
+			fetchStatus: 'idle',
+		});
+		expect(central.approvalCalls).toHaveLength(1);
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(
+						React.Profiler,
+						{
+							id: 'approvals',
+							onRender: (): void => {
+								statuses.push(statusWords());
+							},
+						},
+						React.createElement(LiveApprovalsView, {
+							organizationId,
+							organizationName: 'Research',
+							personLink: central.ports,
+							pendingLogins: [],
+							now,
+						}),
+					),
+				),
+			),
+		);
+		await exercise(statuses);
+	} finally {
+		await React.act(async () => root.unmount());
+		stop();
+		store.close();
+		container.remove();
+	}
+}
+
+it('recovers a cached Waiting failure on back-navigation without flashing unavailable', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const list = vi.fn((): ScriptedReply => ({ kind: 'held', release: held.promise }));
+	list.mockReturnValueOnce({ kind: 'refuse', reason: { kind: 'centralFault' } });
+	await withCachedWaitingFailure(list, async (statuses) => {
+		expect(statuses.length).toBeGreaterThan(0);
+		expect(statuses.join('')).not.toContain('Approvals are unavailable');
+		expect(document.querySelector('[aria-label="Loading approvals"]')).not.toBeNull();
+		expect(list).toHaveBeenCalledTimes(2);
+		await React.act(async () => {
+			held.resolve({
+				kind: 'answer',
+				body: { kind: 'page', items: [waitingAllowDecline], next: null },
+			});
+		});
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+		expect(statuses.join('')).not.toContain('Approvals are unavailable');
+		expect(statusWords()).toBe('');
+		expect(list).toHaveBeenCalledTimes(2);
+	});
+});
+
+it('tries a cached Waiting failure once on back-navigation and recovers on inline Retry', async () => {
+	const fault: ScriptedReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+	const list = vi.fn((): ScriptedReply | undefined => undefined);
+	list.mockReturnValueOnce(fault).mockReturnValueOnce(fault);
+	await withCachedWaitingFailure(list, async () => {
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(statusWords()).toBe('Approvals are unavailable right now. Refresh to try again.');
+		await click(pageButton('Retry'));
+		expect(list).toHaveBeenCalledTimes(3);
+		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+		expect(statusWords()).toBe('');
+		expect(pageButton('Retry')).toBeUndefined();
+	});
+});
+
+it('keeps a cached Waiting refusal on back-navigation without retrying', async () => {
+	const list = vi.fn((): ScriptedReply => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }));
+	await withCachedWaitingFailure(list, async () => {
+		expect(statusWords()).toBe(
+			'You do not have permission to decide approvals in this organization.',
+		);
+		expect(list).toHaveBeenCalledOnce();
+		expect(pageButton('Retry')).toBeUndefined();
+	});
+});
 
 async function renderRecoveredInbox(
 	heldDecision?: Promise<ScriptedReply>,
@@ -893,6 +1030,40 @@ it('marks Decided and All as lower bounds when only provider history has more pa
 	expect(await statusOptions()).toEqual(['Waiting (1)', 'Decided (1+)', 'All (2+)']);
 	await chooseFilter('Status', 'Decided');
 	expect(card(endedAllowDeclineId)).not.toBeNull();
+});
+
+it('removes list Retry when a failed decision notice replaces a session list outage', async (): Promise<void> => {
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		sessionApproval: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+		decide: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(statusWords()).toBe('Session approvals are unavailable right now. Refresh to try again.');
+	expect(pageButton('Retry')?.disabled).toBe(false);
+
+	await click(cardButton(allowDeclineId, 'Allow'));
+
+	expect(central.decisions()).toHaveLength(1);
+	expect(statusWords()).toBe('Switchboard did not answer. Your decision is safe to send again.');
+	expect(pageButton('Retry')).toBeUndefined();
+	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+});
+
+it('shows a Waiting refusal without Retry during a session list outage', async (): Promise<void> => {
+	const central = standInCentral({
+		views: [],
+		list: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
+		sessionApproval: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+	});
+
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+
+	expect(central.sessionCalls).toHaveLength(1);
+	expect(statusWords()).toBe(
+		'You do not have permission to decide approvals in this organization.',
+	);
+	expect(pageButton('Retry')).toBeUndefined();
 });
 
 it('keeps partial counts when the session listing is unavailable', async () => {
