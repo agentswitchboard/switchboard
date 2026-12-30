@@ -148,6 +148,10 @@
 	display: none;
 }
 
+[data-wb-bottom-pane-slot]:empty {
+	display: none;
+}
+
 /* Full tier (>= 1100px): list | gap | reader | gap | inspector (or the docked override). */
 [data-sb-workbench-grid][data-sb-workbench-tier='full'] {
 	display: grid;

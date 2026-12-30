@@ -198,7 +198,9 @@ function PortalArguments(props: {
 						<span aria-hidden="true" className="h-7 shrink-0" />
 					</div>
 					<div className="min-w-0 border-t border-border-subtle px-3.5 py-2.5">
-						<Skeleton size="default" />
+						<div className="py-px">
+							<Skeleton size="default" />
+						</div>
 					</div>
 				</div>
 			);

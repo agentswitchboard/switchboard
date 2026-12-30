@@ -586,4 +586,63 @@ describe('WorkbenchShell in real Chromium', () => {
 			.element(page.getByRole('dialog', { name: 'Inspector' }).getByText('Inspector content'))
 			.toBeVisible();
 	});
+
+	it('gives the full-tier inspector the same list surface while keeping the reader distinct', async () => {
+		mountInBrowser(shell());
+
+		await expect.element(page.getByText('Inspector content')).toBeVisible();
+		const listBg = getComputedStyle(requireElement('[data-wb-pane="list"]')).backgroundColor;
+		const readerBg = getComputedStyle(requireElement('[data-wb-pane="reader"]')).backgroundColor;
+		const inspectorBg = getComputedStyle(
+			requireElement('[data-wb-pane="inspector"][data-wb-surface="inspector"]'),
+		).backgroundColor;
+		expect(inspectorBg).toBe(listBg);
+		expect(readerBg).not.toBe(listBg);
+	});
+
+	it('keeps the phone list grid, pane, and main column on the list background and switches to reader background on selection', async () => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		const rerender = mountInBrowser(
+			createElement('main', { 'data-sb-main': '' }, shell({ hasSelection: false })),
+		);
+
+		await expect.element(page.getByText('List content')).toBeVisible();
+		const main = requireElement('main[data-sb-main]');
+		const listPane = requireElement('[data-wb-pane="list"]');
+		const listBg = getComputedStyle(listPane).backgroundColor;
+		expect(getComputedStyle(grid()).backgroundColor).toBe(listBg);
+		expect(getComputedStyle(main).backgroundColor).toBe(listBg);
+		expect(listPane.classList.contains('flex-1')).toBe(true);
+
+		rerender(createElement('main', { 'data-sb-main': '' }, shell({ hasSelection: true })));
+
+		await expect.element(page.getByText('Reader content')).toBeVisible();
+		const readerBg = getComputedStyle(requireElement('[data-wb-pane="reader"]')).backgroundColor;
+		expect(readerBg).not.toBe(listBg);
+		expect(getComputedStyle(grid()).backgroundColor).toBe(readerBg);
+		expect(getComputedStyle(main).backgroundColor).toBe(readerBg);
+	});
+
+	it('renders bottomPaneSlot after the reader inside the reader column and hides it when empty', async () => {
+		const rerender = mountInBrowser(shell({ bottomPaneSlot: textPane('Bottom') }));
+
+		await expect.element(page.getByText('Bottom content')).toBeVisible();
+		const readerColumn = requireElement('[data-wb-main]');
+		const reader = requireElement('[data-wb-pane="reader"]');
+		const bottomSlot = requireElement('[data-wb-bottom-pane-slot]');
+		expect(readerColumn.lastElementChild).toBe(bottomSlot);
+		expect(reader.nextElementSibling).toBe(bottomSlot);
+		expect(
+			Math.abs(
+				bottomSlot.getBoundingClientRect().top - reader.getBoundingClientRect().bottom - GAP_PX,
+			),
+		).toBeLessThanOrEqual(1);
+		expect(requireElement('[data-wb-pane="list"]').contains(bottomSlot)).toBe(false);
+		expect(requireElement('[data-wb-pane="inspector"]').contains(bottomSlot)).toBe(false);
+
+		rerender(shell({ bottomPaneSlot: createElement('span') }));
+		const emptySlot = requireElement('[data-wb-bottom-pane-slot]');
+		emptySlot.replaceChildren();
+		expect(getComputedStyle(emptySlot).display).toBe('none');
+	});
 });

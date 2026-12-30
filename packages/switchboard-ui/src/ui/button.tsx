@@ -4,8 +4,14 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
 import type { ReactElement } from 'react';
 
+import {
+	ShortcutHint,
+	type ShortcutHintVariant,
+	type ShortcutKeyToken,
+} from '../primitives/shortcut-hint';
+
 const buttonVariants = cva(
-	'inline-flex shrink-0 items-center gap-2 rounded-md border border-transparent text-sm font-medium whitespace-nowrap transition duration-100 active:scale-98 motion-reduce:active:scale-100 disabled:active:scale-100 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4',
+	"inline-flex shrink-0 items-center gap-2 rounded-md border border-transparent text-sm font-medium whitespace-nowrap transition duration-100 active:scale-98 motion-reduce:active:scale-100 disabled:active:scale-100 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
 	{
 		variants: {
 			variant: {
@@ -88,6 +94,13 @@ const buttonVariants = cva(
 				false: '',
 			},
 		},
+		compoundVariants: [
+			{
+				variant: 'filter-pill',
+				size: 'sm',
+				class: 'gap-1 px-2',
+			},
+		],
 		defaultVariants: {
 			variant: 'default',
 			size: 'default',
@@ -98,7 +111,39 @@ const buttonVariants = cva(
 	},
 );
 
-export type ButtonProps = ButtonPrimitive.Props & VariantProps<typeof buttonVariants>;
+type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>['variant']>;
+
+function shortcutVariantForButton(variant: ButtonVariant): ShortcutHintVariant {
+	switch (variant) {
+		case 'default':
+		case 'destructive-solid':
+		case 'positive-solid':
+		case 'warning-solid':
+			return 'on-solid';
+		case 'secondary':
+		case 'outline':
+		case 'ghost':
+		case 'topbar-control':
+		case 'ghost-faint':
+		case 'ghost-destructive':
+		case 'chip':
+		case 'filter-pill':
+		case 'destructive':
+		case 'destructive-outline':
+		case 'positive':
+		case 'positive-outline':
+		case 'warning':
+		case 'composer-cancel':
+			return 'on-subtle';
+		default:
+			return variant satisfies never;
+	}
+}
+
+export type ButtonProps = ButtonPrimitive.Props &
+	VariantProps<typeof buttonVariants> & {
+		readonly shortcut?: readonly ShortcutKeyToken[] | undefined;
+	};
 
 export function Button({
 	className,
@@ -107,14 +152,32 @@ export function Button({
 	shape = 'default',
 	align = 'center',
 	phoneHitbox = false,
+	shortcut,
+	children,
 	...props
 }: ButtonProps): ReactElement {
+	const resolvedVariant: ButtonVariant = variant ?? 'default';
+	const hasShortcut = shortcut !== undefined && shortcut.length > 0;
 	return (
 		<ButtonPrimitive
 			data-slot="button"
 			className={cn(buttonVariants({ variant, size, shape, align, phoneHitbox, className }))}
 			{...props}
-		/>
+		>
+			{hasShortcut ? (
+				<>
+					{children}
+					<ShortcutHint
+						keys={shortcut}
+						variant={shortcutVariantForButton(resolvedVariant)}
+						desktopOnly
+						className="ml-0.5"
+					/>
+				</>
+			) : (
+				children
+			)}
+		</ButtonPrimitive>
 	);
 }
 

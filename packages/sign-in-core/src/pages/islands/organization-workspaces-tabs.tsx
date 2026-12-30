@@ -91,7 +91,7 @@ function BoardsLoading(): ReactElement {
 }
 
 /**
- * Workspaces' page title with its underlined `Boards & Inbox | Manage` (and any host-added tabs)
+ * Workspaces' page title with its segmented `Boards & Inbox | Manage` (and any host-added tabs)
  * beside it. The title is the page's only `<h1>`: Manage is rendered with `pageTitleFromHost` so
  * it adds none of its own. Manage (the existing panel) stays mounted under
  * either tab, so its listing (which supplies Boards its workspaces), sheets and `#status` keep their
@@ -146,8 +146,8 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	const switcher = (
 		<TabsList
 			aria-label="Workspaces view"
-			variant="underline"
-			placement={inShell && !phone ? 'topbar' : 'page'}
+			variant="segmented"
+			layout={extraTabs.length > 0 ? 'inline' : 'fit'}
 		>
 			<TabsTrigger phoneHitbox size="sm" value="boards">
 				<InboxIcon className="size-3.5" aria-hidden="true" />

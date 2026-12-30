@@ -503,15 +503,15 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		await expect.element(page.getByRole('textbox', { name: 'Card name' })).toBeVisible();
 		await settleSurfaceAnimations();
 
-		// Assert: raised #272d38 for the card, input #14171d for its field and the ask input.
+		// Assert: raised #282d37 for the card, input #11141a for its field and the ask input.
 		expect(getComputedStyle(requireElement('[data-agent-card-reveal] > *')).backgroundColor).toBe(
-			'rgb(39, 45, 56)',
+			'rgb(40, 45, 55)',
 		);
 		expect(getComputedStyle(requireElement('[data-agent-card-slot] input')).backgroundColor).toBe(
-			'rgb(20, 23, 29)',
+			'rgb(17, 20, 26)',
 		);
 		expect(getComputedStyle(requireElement('[data-agent-input-slot] input')).backgroundColor).toBe(
-			'rgb(20, 23, 29)',
+			'rgb(17, 20, 26)',
 		);
 	});
 

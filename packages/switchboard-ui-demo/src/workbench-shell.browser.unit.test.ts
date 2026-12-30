@@ -48,13 +48,13 @@ describe('Agent navigation and Machines in the prototype', () => {
 		const name = page.getByRole('textbox', { name: 'Name', exact: true });
 		await expect.element(name).toHaveValue('Caldera');
 		const pane = requiredElement('[data-wb-pane-slot] [data-agent-presentation="pane"]');
-		expect(getComputedStyle(pane).backgroundColor).toBe('rgb(27, 30, 38)');
+		expect(getComputedStyle(pane).backgroundColor).toBe('rgb(24, 26, 30)');
 		expect(getComputedStyle(pane).boxShadow).not.toBe('none');
 		expect(getComputedStyle(requiredElement('[data-demo-workspace-draft]')).backgroundColor).toBe(
-			'rgb(39, 45, 56)',
+			'rgb(40, 45, 55)',
 		);
 		expect(getComputedStyle(requiredElement('[data-agent-input-slot] form')).backgroundColor).toBe(
-			'rgb(20, 23, 29)',
+			'rgb(17, 20, 26)',
 		);
 		await userEvent.fill(name, 'Caldera preview');
 

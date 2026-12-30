@@ -155,7 +155,7 @@ function MemberRoleControl(props: {
 	}
 	const isReserved = member.role === 'workspace_member';
 	return (
-		<div className="flex flex-col gap-1 -mx-1.5">
+		<div className="flex flex-col gap-1 -mx-2">
 			<Select
 				selectSize="sm"
 				surface="elevated"

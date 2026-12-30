@@ -103,15 +103,21 @@ function BoardsSegmentBar(props: {
 				<TabsList layout="workbench" aria-label="Board view">
 					<TabsTrigger phoneHitbox size="sm" value="inbox" data-boards-segment="Inbox">
 						<InboxIcon className="size-3.5" aria-hidden="true" />
-						Inbox <span className="tabular-nums">{props.inboxCountLabel}</span>
+						<span>
+							Inbox <span className="tabular-nums">{props.inboxCountLabel}</span>
+						</span>
 					</TabsTrigger>
 					<TabsTrigger phoneHitbox size="sm" value="mentions" data-boards-segment="@Mentions">
 						<BellIcon className="size-3.5" aria-hidden="true" />
-						@Mentions <span className="tabular-nums">{props.mentionsCountLabel}</span>
+						<span>
+							@Mentions <span className="tabular-nums">{props.mentionsCountLabel}</span>
+						</span>
 					</TabsTrigger>
 					<TabsTrigger phoneHitbox size="sm" value="all" data-boards-segment="All">
 						<LayersIcon className="size-3.5" aria-hidden="true" />
-						All <span className="tabular-nums">{props.allCountLabel}</span>
+						<span>
+							All <span className="tabular-nums">{props.allCountLabel}</span>
+						</span>
 					</TabsTrigger>
 				</TabsList>
 			</Tabs>
