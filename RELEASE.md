@@ -65,7 +65,7 @@ Because `switchboard` decodes Central person-link replies with `z.strictObject` 
 
 ## 2. Build & Guard Production Candidate Bundles (From Clean Isolated Worktrees)
 
-Build from clean isolated worktrees pinned to the exact verified `origin/main` SHAs (`HEAD == origin/main`, zero dirty tracked files). Record exact SHA-256 digests so production deploys the **exact bytes proven in staging**:
+Build from clean isolated worktrees with zero dirty tracked files. Pin each checkout to its verified commit (`HEAD == origin/main` or, for a §5 Class-1 code-only hotfix, the exact hotfix tag descending from an existing release tag on `main`). Record exact SHA-256 digests so production deploys the **exact bytes proven in staging**:
 
 1. **Sign-in (`switchboard`):**
    - Run `pnpm install --frozen-lockfile` and `pnpm --filter @agent-collaboration/sign-in-host-cloudflare... build`.
@@ -145,9 +145,21 @@ Execute automatically once a 100% PASS staging receipt is recorded — do not pa
 ## 5. `agent-collaboration` Version Bumps, GitHub Release & Homebrew Tap
 
 1. **When the release is cut, before §1 pins the candidate:**
-   - Advance the workspace package version (`Cargo.toml`, `Cargo.lock`, and any version-checked schema files such as `provider_observation.schema.json`) once.
+   - In `agent-collaboration`, fetch tags with `git fetch --tags origin`. Pick a version higher than both the workspace version and every release tag, including off-`main` hotfixes.
+   - Preview with `pnpm --dir verification run release:version -- <version> --dry-run`. Run `pnpm --dir verification run release:version -- <version>` once to update the workspace version, inheriting packages in `Cargo.lock` and the exact `x-router-version` bytes in `provider_observation.schema.json`. Audit without writing with `pnpm --dir verification run release:version -- --check`.
 2. **Publishing `v<version>` (Standing Promotion, §0.1):**
-   - Only after the versioned commit is on `main` (and any required Central/Website/TUI consumers are live when coupled), push the matching `v<version>` tag, then start the release from `main` with `gh workflow run release.yml --ref main -f tag=v<version> -f dry_run=false` (pushing the tag alone starts nothing) so `.github/workflows/release.yml` builds the Developer ID signed Apple Silicon release asset (`dev.shravansunder.<executable>`).
-   - Once the build job has published the GitHub release asset, optionally run `node verification/tooling/publish-homebrew-tap-local.ts` from the repository root on Apple Silicon to verify the digest, update `ShravanSunder/homebrew-taps`, test a real Homebrew install, and push without waiting for a second CI runner. Confirm `.github/workflows/release.yml` completes green on both jobs.
+   - For a normal release, only after the versioned commit is on `main` (and any required Central/Website/TUI consumers are live when coupled), push the matching `v<version>` tag, then start the release from `main` with `gh workflow run release.yml --ref main -f tag=v<version> -f dry_run=false` (pushing the tag alone starts nothing) so `.github/workflows/release.yml` builds the Developer ID signed Apple Silicon release asset (`dev.shravansunder.<executable>`).
+   - Once the build job has published the GitHub release asset, optionally run `node verification/tooling/publish-homebrew-tap-local.ts` from the repository root on Apple Silicon to verify the digest, update `ShravanSunder/homebrew-taps`, test a real Homebrew install, and push without waiting for a second CI runner. Confirm all applicable jobs in `.github/workflows/release.yml` pass.
    - Do **not** `cargo install` release binaries into `~/.cargo/bin` (they shadow `/opt/homebrew/bin`).
    - A passing `RELEASE.md` promotion covers installation and restarting the production Router on each enrolled Mac at a quiet moment (§0.1). Outside a release promotion or a direct owner request for the restart, installing or upgrading Homebrew alone never authorizes a restart.
+   - **On each real Mac**, save the upgrade inventory before the upgrade. Afterwards run the upgrade, tools and sessions checks there with the person's own settings, following §3.9 of `agent-collaboration`'s `RELEASE.md`. These checks start a few short sessions and close them.
+   - Complete the cutover reconciliation in §3.7 of `agent-collaboration`'s `RELEASE.md` before declaring a Homebrew release cutover complete.
+
+### OD-3c Class-1 code-only hotfix
+
+Use this exception only for a verified code-only fix. Keep the usual review, verification and promotion gates. Confirm the scope in review. The path check rejects migrations, Durable Object class migrations, `schema.sql`, Wrangler and Cloudflare binding configuration and changes under `.github/`, `verification/tooling/`, `verification/release/` or `scripts/tooling/`. Class-2 changes require the normal release path.
+
+1. Branch from a published `v<base>` on `main`. Commit the fix separately from the version bump. If the base predates the bumper, run the script from a current `main` checkout with `--repo <hotfix-checkout>`. Push the verified, strictly newer `v<version>` tag on the hotfix branch. For an off-`main` hotfix branch, open a PR or run CI on the branch and confirm `CI Gate` passes on the exact tagged commit before dispatching `release.yml`.
+2. Dispatch `gh workflow run release.yml --ref main -f release_kind=hotfix -f base_tag=v<base> -f tag=v<version> -f dry_run=true`. The workflow uses automation from the dispatch commit and checks the exact tag, strict descent and nonempty diff even on dry runs. After the gates pass, repeat with `-f dry_run=false`. Hotfixes never save or prune the main release cache.
+3. For local tap publication after the asset is available, run `node verification/tooling/publish-homebrew-tap-local.ts --version <version> --release-kind hotfix --base-tag v<base>` from current `main` on Apple Silicon. Follow the same installation and cutover checks above.
+4. **Cherry-pick the fix commits back to `main`** through review. Leave the hotfix version bump on its branch. The next normal release must exceed the hotfix tag.
