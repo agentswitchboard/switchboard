@@ -272,6 +272,17 @@ it('filters the loaded page by state and copies full IDs from compact labels', a
 	await expect
 		.element(page.getByRole('tab', { name: 'Active (2)' }))
 		.toHaveAttribute('aria-selected', 'true');
+	for (const [name, count] of [
+		['Active (2)', '2'],
+		['Revoked (1)', '1'],
+		['All (3)', '3'],
+	] as const) {
+		const tab = page.getByRole('tab', { name, exact: true }).element();
+		expect(tab.textContent).toBe(name);
+		const digits = tab.querySelector('.tabular-nums');
+		expect(digits?.textContent).toBe(count);
+		expect(digits?.closest('.font-mono')).toBeNull();
+	}
 	await expect.element(page.getByText('…12345678')).toBeVisible();
 	await userEvent.click(row().getByRole('button', { name: 'Copy machine ID' }));
 	await userEvent.click(row().getByRole('button', { name: 'Copy enrollment ID' }));

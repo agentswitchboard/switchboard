@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { createElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { FilterBar, FilterPicker } from './filter-picker';
+import { FilterBar, FilterChip, FilterPicker } from './filter-picker';
 
 afterEach(cleanup);
 
@@ -45,6 +45,44 @@ it('renders only the primary row when the bar is non-sticky and has no optional 
 	expect(bar?.firstElementChild?.children).toHaveLength(1);
 	expect(bar?.firstElementChild?.firstElementChild).toBe(screen.getByText('Status tabs'));
 	expect(container.querySelector('[data-slot="filter-bar-chips"]')).toBeNull();
+});
+
+it('keeps the compact search and option labels in the UI font with tabular counts', (): void => {
+	render(
+		createElement(FilterPicker, {
+			label: 'Workspace',
+			searchable: true,
+			options: [
+				{ value: 'lab', label: 'Research', count: 0 },
+				{ value: 'ops', label: 'Operations', count: 12 },
+				{ value: 'design', label: 'Design' },
+			],
+			value: 'lab',
+			onValueChange: vi.fn(),
+		}),
+	);
+
+	fireEvent.click(screen.getByRole('button', { name: 'Workspace' }));
+	const picker = within(screen.getByRole('dialog', { name: 'Workspace' }));
+	const search = picker.getByRole('searchbox');
+	expect(search.closest('[data-slot="search-input"]')?.classList).toContain('text-sm');
+	expect.soft(search.closest('.font-mono')).toBeNull();
+	for (const name of ['Research (0)', 'Operations (12)', 'Design']) {
+		const option = picker.getByRole('button', { name });
+		expect.soft(option.classList).toContain('font-medium');
+		expect.soft(option.classList).not.toContain('font-mono');
+	}
+	for (const count of ['0', '12']) {
+		expect(picker.getByText(count).classList).toContain('tabular-nums');
+	}
+});
+
+it('uses medium UI text for a selected workspace name', (): void => {
+	render(createElement(FilterChip, { label: 'Workspace', value: 'Research', onClear: vi.fn() }));
+
+	const value = screen.getByText('Research');
+	expect.soft(value.classList).toContain('font-medium');
+	expect(value.closest('.font-mono')).toBeNull();
 });
 
 it('honors searchable=false with more than four options', () => {
