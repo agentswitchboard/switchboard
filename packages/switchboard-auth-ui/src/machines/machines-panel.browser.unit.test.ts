@@ -667,3 +667,48 @@ it('validates manual IDs, rejects known revoked machines and requires explicit c
 	await userEvent.click(button('Revoke machine'));
 	expect(onRevoke).toHaveBeenCalledExactlyOnceWith('external');
 });
+
+function advanceArmTimer(milliseconds: number): void {
+	flushSync(() => {
+		vi.advanceTimersByTime(milliseconds);
+	});
+}
+
+it('rejects a rapid grant double press and forgets a completed arm when the row becomes disabled', async () => {
+	const onToggleWorkspaceAllowance = vi.fn();
+	const render = panel({ armDelayMs: 180, onToggleWorkspaceAllowance });
+	const grant = row().getByRole('listitem', { name: 'Research', exact: true }).getByRole('button');
+	await expect.element(grant).toHaveTextContent('Grant access');
+	const control = grant.element();
+	if (!(control instanceof HTMLButtonElement)) throw new Error('Missing grant control');
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	try {
+		const press = (): void => flushSync(() => control.click());
+
+		press();
+		press();
+		expect(control.dataset['sbConfirmPhase']).toBe('arming');
+		expect(onToggleWorkspaceAllowance).not.toHaveBeenCalled();
+		advanceArmTimer(180);
+		expect(control.dataset['sbConfirmPhase']).toBe('armed');
+		render({ operation: busy });
+		expect(control.disabled).toBe(true);
+		expect(control.dataset['sbConfirmPhase']).toBe('idle');
+		render({ operation: { kind: 'idle' } });
+		expect(control.disabled).toBe(false);
+		expect(control.textContent).toContain('Grant access');
+		press();
+		advanceArmTimer(179);
+		press();
+		expect(onToggleWorkspaceAllowance).not.toHaveBeenCalled();
+		advanceArmTimer(1);
+		press();
+		expect(onToggleWorkspaceAllowance).toHaveBeenCalledExactlyOnceWith({
+			enrollmentId: laptop.enrollmentId,
+			workspaceId: 'w3',
+			nextState: 'active',
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+});

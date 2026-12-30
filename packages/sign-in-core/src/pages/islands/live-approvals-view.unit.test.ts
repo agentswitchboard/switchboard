@@ -45,6 +45,7 @@ import {
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
 import { LiveApprovalsView } from './live-approvals-view';
+import { signedInPersonLink } from './live-switchboard-shell';
 import { createLiveTopics } from './live-topics';
 import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
 
@@ -160,6 +161,80 @@ it.each(['refusal', 'disconnect'])(
 		await click(cardButton(allowDeclineId, 'Allow'));
 		expect(central.decisions()).toHaveLength(1);
 		expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('expired');
+	},
+);
+
+it.each([
+	{ badge: true, lapse: false },
+	{ badge: false, lapse: false },
+	{ badge: true, lapse: true },
+])(
+	'recovers Waiting on link reopen without a click (badge $badge, authority lapse $lapse)',
+	async ({ badge, lapse }) => {
+		const lifecycle = signedInPersonLink.lifecycle;
+		if (!lifecycle) throw new Error('Missing link lifecycle');
+		const counts: number[] = [];
+		let lapsed = false;
+		let listings = 0;
+		const refusal = {
+			kind: 'refuse',
+			reason: { kind: 'authorityLapsed', cause: 'expired' },
+		} as const;
+		const central = standInCentral({
+			views: [waitingAllowDecline],
+			list: (body) => {
+				if (body['filter'] !== 'waiting') throw new Error('Unexpected history');
+				listings++;
+				if (lapsed) return refusal;
+				return !lapse && listings === 1 ? { kind: 'close' } : undefined;
+			},
+			sessionApproval: () =>
+				lapsed ? refusal : { kind: 'answer', body: { result: 'page', approvals: [], next: null } },
+			portal: () => (lapsed ? refusal : undefined),
+			listMachines: () =>
+				lapsed ? refusal : { kind: 'answer', body: { machines: [], next: null } },
+			listWorkspaces: () =>
+				lapsed ? refusal : { kind: 'answer', body: { workspaces: [], next: null } },
+		});
+		const openPersonLink = vi.fn(central.ports.openPersonLink);
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+		try {
+			await renderLiveApprovals({
+				pendingLogins: [],
+				ports: {
+					...central.ports,
+					openPersonLink,
+					lifecycle: { ...lifecycle, isVisible: () => true, random: () => 0.5 },
+				},
+				...(badge ? { waitingCounts: counts } : {}),
+			});
+			if (lapse) {
+				expect(card(allowDeclineId)).not.toBeNull();
+				lapsed = true;
+				await click(pageButton('Refresh'));
+				await React.act(async () => {
+					await vi.advanceTimersByTimeAsync(0);
+				});
+				lapsed = false;
+			}
+			expect(card(allowDeclineId)).toBeNull();
+			expect(statusWords()).toContain('Approvals are unavailable');
+			const attempts = listings;
+			expect(attempts).toBe(lapse ? 2 : 1);
+			await React.act(async () => {
+				await vi.advanceTimersByTimeAsync(5000);
+			});
+			expect(openPersonLink.mock.calls.length).toBeGreaterThan(1);
+			expect(listings).toBeGreaterThan(attempts);
+		} finally {
+			vi.useRealTimers();
+		}
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		await vi.waitFor(() => expect(card(allowDeclineId)).not.toBeNull());
+		expect(statusWords()).not.toContain('Approvals are unavailable');
+		if (badge) expect(counts.at(-1)).toBe(1);
 	},
 );
 

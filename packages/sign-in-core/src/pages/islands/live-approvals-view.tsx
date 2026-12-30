@@ -226,8 +226,8 @@ function ApprovalsWithFocus(
 	const inbox = { ...props, connection, feeds };
 	return (
 		<RouteDataBoundary
-			pending={<WaitingFallback {...inbox} />}
-			renderFailure={(_error, retry) => <WaitingFallback {...inbox} retry={retry} />}
+			pending={<WaitingPendingFallback {...inbox} />}
+			renderFailure={(_error, retry) => <WaitingRecoveryFallback {...inbox} retry={retry} />}
 		>
 			<WaitingApprovals {...inbox} />
 		</RouteDataBoundary>
@@ -255,17 +255,31 @@ function WaitingApprovals(props: InboxProps): ReactElement {
 	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'ready' }} />;
 }
 // Keep device requests and the independent session and portal sources usable during a failed read.
-function WaitingFallback(props: InboxProps & { readonly retry?: () => void }): ReactElement {
+function WaitingPendingFallback(props: InboxProps): ReactElement {
 	const waiting = useQuery(
 		{ ...personApprovalsListQuery(props.connection, 'waiting'), enabled: false },
 		props.connection.queryClient,
 	);
-	return (
-		<ApprovalSources
-			{...props}
-			waiting={{ ...waiting, kind: props.retry ? 'failed' : 'pending' }}
-		/>
+	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'pending' }} />;
+}
+function WaitingRecoveryFallback({
+	retry,
+	...props
+}: InboxProps & { readonly retry: () => void }): ReactElement {
+	// Reconnect refetches active reads. Mounting after a failed initial read must not retry it.
+	const waiting = useQuery(
+		{
+			...personApprovalsListQuery(props.connection, 'waiting'),
+			refetchOnMount: false,
+			retryOnMount: false,
+		},
+		props.connection.queryClient,
 	);
+	if (waiting.isSuccess && waiting.data !== undefined)
+		return (
+			<ApprovalSources {...props} waiting={{ ...waiting, kind: 'ready', data: waiting.data }} />
+		);
+	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'failed' }} retry={retry} />;
 }
 function ApprovalSources(
 	props: InboxProps & {
@@ -314,8 +328,8 @@ function ApprovalSources(
 		history,
 		personHistoryFailed,
 	} = props.feeds;
-	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
-	if (waiting.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
+	const [refreshError, setRefreshError] = useState<Error | null>(null);
+	const explicitRefreshFailed = refreshError !== null && refreshError === waiting.error;
 	const central = useMemo((): CentralApprovalsState => {
 		if (waiting.isError && (!waiting.data || explicitRefreshFailed)) {
 			const failure = waiting.error;
@@ -328,8 +342,8 @@ function ApprovalSources(
 						: 'unavailable',
 			};
 		}
-		if (waiting.kind !== 'ready')
-			return { kind: waiting.kind === 'failed' ? 'unavailable' : 'loading' };
+		if (waiting.kind !== 'ready' || waiting.data === undefined)
+			return { kind: waiting.kind === 'pending' ? 'loading' : 'unavailable' };
 		const historyPage = personHistoryFailed ? undefined : history.data;
 		const rows = new Map(waiting.data.views.map((view) => [view.requestId, view]));
 		for (const view of historyPage?.views ?? [])
@@ -715,10 +729,10 @@ function ApprovalSources(
 			});
 		setFailedFocusId(null);
 		setFocusRefreshToken((current) => current + 1);
-		setExplicitRefreshFailed(false);
+		setRefreshError(null);
 		void waiting.refetch().then((result) => {
 			if (connection.isActive() && linkRef.current === link) {
-				if (result.isError) setExplicitRefreshFailed(true);
+				if (result.isError) setRefreshError(result.error);
 				else props.retry?.();
 			}
 		});
