@@ -249,11 +249,14 @@ function queueMetadataParts(item: ApprovalWorkbenchItem): readonly QueueMetadata
 	}
 	// The row's own line already says who calls.
 	if (item.kind === 'portalToolApproval') return machine === null ? [] : [{ text: machine }];
-	const parts: string[] = [];
-	if (item.harness && requester?.startsWith('…')) parts.push(item.harness);
-	if (requester && requester !== parts.at(-1)) parts.push(requester);
-	if (machine && machine !== parts.at(-1)) parts.push(machine);
-	return parts.map((text) => ({ text }));
+	const parts: QueueMetadataPart[] = [];
+	if (item.harness && requester?.startsWith('…')) parts.push({ text: item.harness });
+	if (requester && requester !== parts.at(-1)?.text) {
+		const isShortId = requester.startsWith('…');
+		parts.push({ text: requester, mono: isShortId, preserve: isShortId });
+	}
+	if (machine && machine !== parts.at(-1)?.text) parts.push({ text: machine });
+	return parts;
 }
 
 export function formatQueueExpiryLabel(expiresLabel: string): string {
@@ -463,12 +466,6 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 										item.kind === 'portalToolApproval' && 'border-l-2 border-l-portal-accent',
 									)}
 								>
-									{selected ? (
-										<span
-											aria-hidden="true"
-											className="absolute top-2.5 bottom-2.5 -left-px w-selection-bar rounded-full bg-primary"
-										/>
-									) : null}
 									<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1">
 										<span className="inline-flex min-w-0 items-center gap-1">
 											<ApprovalKindPill item={item} />

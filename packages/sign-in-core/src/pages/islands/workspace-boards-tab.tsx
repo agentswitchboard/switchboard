@@ -20,6 +20,7 @@ import { prefetchMarkdownText } from '@agent-collaboration/switchboard-auth-ui/m
 import {
 	createWorkbenchLayoutStore,
 	defaultWorkbenchPaneSplit,
+	useWorkbenchTier,
 	type WorkbenchLayoutStore,
 	type WorkbenchPaneSplit,
 } from '@agent-collaboration/switchboard-ui/shell';
@@ -79,6 +80,8 @@ const LOADING = { kind: 'loading' } as const;
 
 interface WorkspaceBoardsTabProps {
 	readonly organizationId: OrganizationId;
+	/** The signed-in viewer's person ID, for identifying own posts in the thread timeline. */
+	readonly viewerPersonId?: string;
 	/** The workspaces the Manage listing showed; null until that listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
 	readonly ports: PersonLinkCallPorts;
@@ -372,6 +375,15 @@ function ConnectedBoards(
 	);
 
 	const active = useContext(AgentBoardsActive);
+	const phone = useWorkbenchTier(undefined) === 'phone';
+	const setBottomSlot = compose?.setBottomSlot;
+	const bottomPaneSlot = useMemo(
+		() =>
+			active && !phone && setBottomSlot !== undefined ? (
+				<div ref={setBottomSlot} data-boards-compose-slot="" className="empty:hidden" />
+			) : undefined,
+		[active, phone, setBottomSlot],
+	);
 	const [needsYou, setNeedsYou] = useState(false);
 	const unread = useMemo(
 		() =>
@@ -585,6 +597,8 @@ function ConnectedBoards(
 			threadPosts={threadPosts}
 			paneSplit={paneSplit}
 			onPaneSplitChange={changePaneSplit}
+			{...(props.viewerPersonId === undefined ? {} : { viewerPersonId: props.viewerPersonId })}
+			{...(bottomPaneSlot === undefined ? {} : { bottomPaneSlot })}
 			{...(compose === null ? {} : { onReplyOnBoard: replyOnBoard, onNudge: nudge })}
 		/>
 	);

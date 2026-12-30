@@ -18,6 +18,7 @@ import {
 	FloatingNudgeComposer,
 	type ComposeSendStatus,
 	type ComposeThreadOption,
+	type FloatingNudgeComposerPlacement,
 	type NudgeRecipientLiveness,
 } from './floating-nudge-composer';
 
@@ -130,6 +131,7 @@ interface NudgeHarnessProps {
 	readonly recipientLiveness?: NudgeRecipientLiveness;
 	readonly availableThreads?: readonly ComposeThreadOption[];
 	readonly sendStatus?: ComposeSendStatus;
+	readonly placement?: FloatingNudgeComposerPlacement;
 	readonly createOperationId: () => string;
 }
 
@@ -184,7 +186,12 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 			await expect.element(panel).toBeVisible();
 			await expect.element(panel.getByText('build-mac · staging')).toBeVisible();
 			await expect.element(panel.getByText('Active')).toBeVisible();
-			await expect.element(panel.getByText('⌘/Ctrl + Enter to send')).toBeVisible();
+			await expect.element(panel.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
+			const sendButton = panel.getByRole('button', { name: 'Send nudge' });
+			expect(sendButton.element().querySelector('[data-slot="shortcut-hint"]')).not.toBeNull();
+			expect(sendButton.element().getAttribute('aria-keyshortcuts')).toBe(
+				'Meta+Enter Control+Enter',
+			);
 			await userEvent.click(nudgeEditor());
 			await userEvent.keyboard('Please rebase onto `main`');
 			await expect.poll(() => store.load()?.markdown).toBe('Please rebase onto `main`');
@@ -264,7 +271,9 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		expect(store.load()?.pendingWrite?.operationId).toBe(FIRST_OPERATION_ID);
 
 		rerender(harness({ kind: 'sending', operationId: FIRST_OPERATION_ID }));
-		await expect.element(page.getByRole('button', { name: /Send nudge/u })).toBeDisabled();
+		const sendingButton = page.getByRole('button', { name: /Send nudge/u });
+		await expect.element(sendingButton).toBeDisabled();
+		expect(sendingButton.element().getAttribute('aria-keyshortcuts')).toBeNull();
 
 		rerender(
 			harness({
@@ -376,7 +385,9 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 		const guard = page.getByRole('alert').filter({ hasText: 'reviewer-agent is offline' });
 		await expect.element(guard).toBeVisible();
 		await expect.element(page.getByText('Offline', { exact: true })).toBeVisible();
-		await expect.element(page.getByRole('button', { name: 'Send nudge' })).toBeDisabled();
+		const offlineSendButton = page.getByRole('button', { name: 'Send nudge' });
+		await expect.element(offlineSendButton).toBeDisabled();
+		expect(offlineSendButton.element().getAttribute('aria-keyshortcuts')).toBeNull();
 		await expect.element(page.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
 		// The keyboard shortcut is held to the same guard as the disabled button.
 		await userEvent.click(nudgeEditor());
@@ -490,5 +501,105 @@ describe('FloatingNudgeComposer inside the phone shell', () => {
 		const tabBarBox = tabBar.getBoundingClientRect();
 		expect(pillBox.bottom).toBeLessThanOrEqual(tabBarBox.top);
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+	});
+});
+
+describe('FloatingNudgeComposer pane-bottom desktop island in a real browser', () => {
+	it('docks in-flow with 180px editor, plain thread header, and Button shortcut hint', async () => {
+		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+		const store = createBrowserDraftStore();
+		const onSend = vi.fn<(request: ComposeSendRequest) => void>();
+		const boardDraft = createComposeDraft(
+			{
+				kind: 'boardThread',
+				workspaceId: 'ws-staging',
+				workspaceLabel: 'staging',
+				threadId: 'thread-9',
+				threadLabel: 'Release checklist for Boards craft rollout',
+			},
+			'Ready to ship',
+		);
+
+		mountInBrowser(
+			createElement(NudgeComposerHarness, {
+				initialDraft: boardDraft,
+				store,
+				onSend,
+				availableThreads: boardThreads,
+				placement: 'pane-bottom',
+				createOperationId: createSequentialUuidV7s(),
+			}),
+		);
+
+		const panel = page.getByRole('region', { name: 'Reply on Board' });
+		await expect.element(panel).toBeVisible();
+		expect(panel.element().getAttribute('data-sb-compose-placement')).toBe('pane-bottom');
+		expect(getComputedStyle(panel.element()).position).not.toBe('fixed');
+		await expect
+			.element(panel.getByText('Release checklist for Boards craft rollout'))
+			.toBeVisible();
+		expect(panel.element().querySelector('[aria-label="Choose a board thread"]')).toBeNull();
+		await expect.element(panel.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
+
+		const postButton = panel.getByRole('button', { name: 'Post to Board' });
+		expect(postButton.element().querySelector('[data-slot="shortcut-hint"]')).not.toBeNull();
+		expect(postButton.element().getAttribute('aria-keyshortcuts')).toBe('Meta+Enter Control+Enter');
+
+		await expect
+			.poll(
+				() =>
+					panel
+						.element()
+						.querySelector('[data-slot="markdown-composer-editor"]')
+						?.getBoundingClientRect().height ?? 0,
+			)
+			.toBeGreaterThanOrEqual(179);
+
+		await userEvent.click(page.getByRole('button', { name: 'Minimize composer' }));
+		const minimized = document.querySelector('[data-sb-compose-state="minimized"]');
+		expect(minimized?.getAttribute('data-sb-compose-placement')).toBe('pane-bottom');
+		expect(minimized instanceof HTMLElement ? getComputedStyle(minimized).position : '').not.toBe(
+			'fixed',
+		);
+	});
+
+	it('renders a left-aligned thread picker in the header when no thread is chosen yet', async () => {
+		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+		const store = createBrowserDraftStore();
+		const onSend = vi.fn<(request: ComposeSendRequest) => void>();
+		const unchosenDraft = createComposeDraft(
+			{
+				kind: 'boardThread',
+				workspaceId: 'ws-staging',
+				workspaceLabel: 'staging',
+				threadId: null,
+				threadLabel: null,
+			},
+			'Needs thread selection',
+		);
+
+		mountInBrowser(
+			createElement(NudgeComposerHarness, {
+				initialDraft: unchosenDraft,
+				store,
+				onSend,
+				availableThreads: boardThreads,
+				placement: 'pane-bottom',
+				createOperationId: createSequentialUuidV7s(),
+			}),
+		);
+
+		const pickerTrigger = page.getByRole('button', { name: 'Choose a board thread' });
+		await expect.element(pickerTrigger).toBeVisible();
+		await userEvent.click(pickerTrigger);
+		const pickerDialog = page.getByRole('dialog', { name: 'Choose a board thread' });
+		await expect.element(pickerDialog).toBeVisible();
+		const triggerRect = pickerTrigger.element().getBoundingClientRect();
+		const dialogRect = pickerDialog.element().getBoundingClientRect();
+		expect(Math.abs(dialogRect.left - triggerRect.left)).toBeLessThanOrEqual(2);
+		await userEvent.click(pickerDialog.getByRole('button', { name: 'Deploy notes' }));
+
+		await expect.element(page.getByText('Deploy notes')).toBeVisible();
+		expect(document.querySelector('[aria-label="Choose a board thread"]')).toBeNull();
 	});
 });

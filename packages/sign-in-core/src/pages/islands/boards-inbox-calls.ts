@@ -151,11 +151,13 @@ export function toAuthorView(props: {
 				machineId: identity.session.machineId,
 				sessionId: identity.session.sessionId,
 				liveness: known?.sessionLiveness ?? null,
+				...(known === undefined ? { isUnnamedFallback: true } : {}),
 			};
 		case 'person':
 			return {
 				kind: 'person',
 				label: known?.displayName ?? `Person ${shortId(identity.personId)}`,
+				personId: identity.personId,
 			};
 		case 'unknown':
 			return { kind: 'unknown', label: known?.displayName.trim() || 'Unknown actor' };

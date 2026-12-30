@@ -148,7 +148,8 @@
 	display: none;
 }
 
-[data-wb-bottom-pane-slot]:empty {
+[data-wb-bottom-pane-slot]:empty,
+[data-wb-bottom-pane-slot]:has(> [data-boards-compose-slot]:empty) {
 	display: none;
 }
 
@@ -222,4 +223,29 @@
 
 [data-sb-workbench-grid][data-sb-workbench-tier='phone'] > [data-wb-phone-banner] > * {
 	margin-top: 8px;
+}
+
+/* Full-curve left-pane selection ring that follows the exact rounded-lg corner radius. */
+[data-board-thread] > button[data-selected='true']:not(:focus-visible),
+[data-approval-row][aria-pressed='true']:not(:focus-visible) {
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sb-primary) 35%, transparent);
+}
+
+/* Border-integrated 4% card accent tints for Boards timeline replies. */
+[data-board-post-surface='card'][data-board-post-accent='viewer'] {
+	background-color: color-mix(in srgb, var(--sb-primary) 4%, var(--sb-wb-raised));
+}
+
+[data-board-post-surface='card'][data-board-post-accent='mention'] {
+	background-color: color-mix(in srgb, var(--sb-warning) 4%, var(--sb-wb-raised));
+}
+
+/* Docked desktop bottom composer island editor sizing. */
+[data-sb-compose-placement='pane-bottom'] [data-slot='markdown-composer-editor'] {
+	min-height: 180px;
+	max-height: 360px;
+}
+
+[data-sb-compose-placement='pane-bottom'] .markdown-composer-editor {
+	min-height: 180px;
 }

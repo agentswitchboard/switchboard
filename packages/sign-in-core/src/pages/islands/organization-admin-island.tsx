@@ -41,7 +41,6 @@ import {
 	type WorkspacesSubTab,
 } from '#sign-in-core/pages/islands/organization-workspaces-tabs';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
-import { lookupWorkspaceMemberCandidate } from '#sign-in-core/pages/islands/workspace-member-candidate-lookup';
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 
 import { boardsDirectoryQuery } from './boards-directory-query';
@@ -82,12 +81,17 @@ export async function loadViewerPersonId(
 }
 
 const LazyOrganizationAdmin = lazyChunk(async () => {
-	const [{ OrganizationAdmin }, { verifySecondFactor }, { confirmBrowserPasskey }] =
-		await Promise.all([
-			import('#sign-in-core/pages/islands/organization-admin'),
-			import('#sign-in-core/pages/islands/browser-second-factor'),
-			import('#sign-in-core/pages/islands/passkey-step-up'),
-		]);
+	const [
+		{ OrganizationAdmin },
+		{ verifySecondFactor },
+		{ confirmBrowserPasskey },
+		{ lookupWorkspaceMemberCandidate },
+	] = await Promise.all([
+		import('#sign-in-core/pages/islands/organization-admin'),
+		import('#sign-in-core/pages/islands/browser-second-factor'),
+		import('#sign-in-core/pages/islands/passkey-step-up'),
+		import('#sign-in-core/pages/islands/workspace-member-candidate-lookup'),
+	]);
 	const organizationAdminPorts: OrganizationAdminPorts = {
 		...signedInPersonLink,
 		verifySecondFactor,
@@ -96,11 +100,24 @@ const LazyOrganizationAdmin = lazyChunk(async () => {
 		reload: (): void => location.reload(),
 	};
 
-	return {
-		default: (props: Omit<ComponentProps<typeof OrganizationAdmin>, 'ports'>): ReactElement => (
-			<OrganizationAdmin {...props} ports={organizationAdminPorts} />
-		),
-	};
+	function ManageAdmin(
+		props: Omit<ComponentProps<typeof OrganizationAdmin>, 'ports' | 'lookupAddMemberCandidate'>,
+	): ReactElement {
+		const lookupAddMemberCandidate = useCallback(
+			(email: string): Promise<WorkspaceMemberCandidateLookup> =>
+				lookupWorkspaceMemberCandidate({ organizationId: props.organizationId, email }),
+			[props.organizationId],
+		);
+		return (
+			<OrganizationAdmin
+				{...props}
+				ports={organizationAdminPorts}
+				lookupAddMemberCandidate={lookupAddMemberCandidate}
+			/>
+		);
+	}
+
+	return { default: ManageAdmin };
 });
 
 function ManageLoading(): ReactElement {
@@ -354,12 +371,6 @@ function WorkspaceRoute(props: {
 		[routeSearch],
 	);
 
-	const lookupAddMemberCandidate = useCallback(
-		(email: string): Promise<WorkspaceMemberCandidateLookup> =>
-			lookupWorkspaceMemberCandidate({ organizationId: state.organizationId, email }),
-		[state.organizationId],
-	);
-
 	const admin =
 		manageOpened || activeSubTab === 'manage' ? (
 			<ChunkErrorBoundary onRetry={LazyOrganizationAdmin.retry}>
@@ -385,12 +396,12 @@ function WorkspaceRoute(props: {
 						}}
 						onWorkspacesChanged={handleWorkspacesChanged}
 						canJoinWorkspacesAsOwner={owner}
-						lookupAddMemberCandidate={lookupAddMemberCandidate}
 					/>
 				</Suspense>
 			</ChunkErrorBoundary>
 		) : null;
 	if (legacySigningKeys) return <></>;
+	const viewerPersonId = state.viewerPersonId ?? state.navigation?.personId;
 	return state.navigation === undefined ? (
 		<CeremonyFrame wide>{admin}</CeremonyFrame>
 	) : (
@@ -439,6 +450,7 @@ function WorkspaceRoute(props: {
 					phoneTopbarSlot={phoneTabSlot}
 					manage={admin}
 					organizationId={state.organizationId}
+					{...(viewerPersonId === undefined ? {} : { viewerPersonId })}
 					workspaces={boardWorkspaces}
 					ports={signedInPersonLink}
 					onTabChange={handleSubTabChange}

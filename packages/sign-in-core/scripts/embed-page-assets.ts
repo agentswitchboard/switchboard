@@ -163,12 +163,17 @@ await build({
 								roots.add('device-island');
 								roots.add('signed-in-app-island');
 							} else if (
-								roots.size === 1 &&
-								(roots.has('organization-admin-island') || roots.has('workspace-boards-tab'))
+								roots.has('approvals-island') &&
+								roots.has('workspace-boards-tab') &&
+								!roots.has('me-island') &&
+								!roots.has('people-island') &&
+								!roots.has('signed-in-app-island')
 							) {
-								// Boards and its route frame share these helpers, outside the Security and People shell.
-								roots.add('organization-admin-island');
-								roots.add('workspace-boards-tab');
+								// Tiny leaf helpers shared by Approvals and Boards (short IDs, UUID check)
+								// ride with shared-ap-de-l0 instead of spawning 85–224 B requests.
+								roots.clear();
+								roots.add('approvals-island');
+								roots.add('device-island');
 							}
 						}
 						// The queue and the shell badge both request the list reader and its leaf codecs.
