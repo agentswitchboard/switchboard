@@ -86,7 +86,7 @@ for (const host of ['node', 'cloudflare'] as const) {
 		try {
 			const database = harness.database;
 			const tableNames = Object.keys(signInSchema);
-			expect(tableNames).toHaveLength(25);
+			expect(tableNames).toHaveLength(26);
 			// The one-statement form carries no blob column; a future one needs an explicit hex().
 			expect(
 				Object.values(signInSchema).flatMap((table) =>
