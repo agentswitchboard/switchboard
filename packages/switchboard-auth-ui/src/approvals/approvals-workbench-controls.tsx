@@ -7,21 +7,43 @@ export function ApprovalsWorkbenchStatus(props: {
 	readonly message: string | null;
 	readonly historyWarning: string | null;
 	readonly moreWaiting: string | null;
+	readonly onRetry?: (() => void) | undefined;
+	readonly retrying?: boolean | undefined;
 }): ReactElement {
+	const showRetry = props.message !== null && props.onRetry !== undefined;
 	return (
 		<>
 			<div
 				role="status"
 				aria-live="polite"
-				data-sb-live-approvals-status=""
+				data-sb-live-approvals-status={showRetry ? undefined : ''}
 				className="flex flex-col gap-2 empty:hidden"
 			>
-				{[props.message, props.historyWarning].map((message) =>
-					message === null ? null : (
-						<Alert key={message} variant="warning">
-							<AlertDescription>{message}</AlertDescription>
-						</Alert>
-					),
+				{props.message === null ? null : showRetry ? (
+					<Alert variant="warning">
+						<div className="flex w-full items-center justify-between gap-3">
+							<AlertDescription data-sb-live-approvals-status="">{props.message}</AlertDescription>
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								phoneHitbox
+								disabled={props.retrying === true}
+								onClick={props.onRetry}
+							>
+								{props.retrying ? 'Retrying…' : 'Retry'}
+							</Button>
+						</div>
+					</Alert>
+				) : (
+					<Alert variant="warning">
+						<AlertDescription>{props.message}</AlertDescription>
+					</Alert>
+				)}
+				{props.historyWarning === null ? null : (
+					<Alert variant="warning">
+						<AlertDescription>{props.historyWarning}</AlertDescription>
+					</Alert>
 				)}
 			</div>
 			{props.moreWaiting === null ? null : (
