@@ -291,7 +291,7 @@ function AgentCommandTrigger(props: {
 					{agentOpen ? 'Agent open · Esc to fold' : 'Ask Switchboard…'}
 				</span>
 			</span>
-			<ShortcutHint keys={COMMAND_BAR_SHORTCUT} variant="surface" accessibleText />
+			<ShortcutHint keys={COMMAND_BAR_SHORTCUT} accessibleText />
 		</button>
 	);
 }

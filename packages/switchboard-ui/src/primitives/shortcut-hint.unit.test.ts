@@ -51,7 +51,7 @@ describe('ShortcutHint primitive', () => {
 		expect(container.querySelector('[data-slot="shortcut-hint"]')).toBeNull();
 	});
 
-	it('renders Lucide SVG icons for modifier and enter keys instead of baseline-sagging Unicode glyphs', () => {
+	it('renders distinct SVG glyphs in token order for modifier and enter keys without baseline-sagging Unicode glyphs', () => {
 		const { container } = render(
 			createElement(ShortcutHint, {
 				keys: [
@@ -61,30 +61,51 @@ describe('ShortcutHint primitive', () => {
 					{ kind: 'enter' },
 					{ kind: 'esc' },
 					{ kind: 'key', label: 'K' },
+					{ kind: 'key', label: 'P' },
 				],
 			}),
 		);
 		const kbd = container.querySelector('kbd[data-slot="shortcut-hint"]');
 		expect(kbd).not.toBeNull();
-		const svgs = kbd?.querySelectorAll('svg') ?? [];
-		expect(svgs).toHaveLength(4);
+		const children = [...(kbd?.children ?? [])];
+		expect(children.map((child) => child.tagName.toLowerCase())).toEqual([
+			'svg',
+			'svg',
+			'svg',
+			'svg',
+			'span',
+			'span',
+			'span',
+		]);
+		const svgs = [...(kbd?.querySelectorAll('svg') ?? [])];
+		expect(svgs.map((svg) => svg.getAttribute('data-shortcut-glyph'))).toEqual([
+			'mod',
+			'shift',
+			'alt',
+			'enter',
+		]);
+		const pathSignatures = svgs.map((svg) =>
+			[...svg.querySelectorAll('path')].map((path) => path.getAttribute('d')).join('|'),
+		);
+		expect(new Set(pathSignatures).size).toBe(4);
 		for (const svg of svgs) {
-			expect(classTokens(svg)).toEqual(expect.arrayContaining(['size-shortcut-icon', 'shrink-0']));
+			expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
+			expect(classTokens(svg)).toContain('size-shortcut-icon');
 			expect(svg.getAttribute('aria-hidden')).toBe('true');
 		}
-		expect(kbd?.textContent).toBe('EscK');
+		expect(children.slice(4).map((span) => span.textContent)).toEqual(['Esc', 'K', 'P']);
+		expect(kbd?.textContent).toBe('EscKP');
 		expect(kbd?.textContent).not.toContain('↵');
 		expect(kbd?.textContent).not.toContain('⌘');
 	});
 
-	it('applies framed keycap styling only to surface and keeps on-solid / on-subtle borderless', () => {
+	it('emits data-variant and omits data-desktop-only by default across surface, on-solid, and on-subtle', () => {
 		const { container } = render(
 			createElement(
 				'div',
 				null,
 				createElement(ShortcutHint, {
 					keys: [{ kind: 'mod' }, { kind: 'key', label: 'K' }],
-					variant: 'surface',
 				}),
 				createElement(ShortcutHint, {
 					keys: [{ kind: 'mod' }, { kind: 'enter' }],
@@ -96,45 +117,29 @@ describe('ShortcutHint primitive', () => {
 				}),
 			),
 		);
-		const surface = container.querySelector('[data-slot="shortcut-hint"][data-variant="surface"]');
-		const onSolid = container.querySelector('[data-slot="shortcut-hint"][data-variant="on-solid"]');
-		const onSubtle = container.querySelector(
-			'[data-slot="shortcut-hint"][data-variant="on-subtle"]',
-		);
-
-		expect(classTokens(surface)).toEqual(
-			expect.arrayContaining([
-				'inline-flex',
-				'border',
-				'border-border-strong',
-				'bg-elevated',
-				'font-mono',
-				'text-muted-foreground',
-			]),
-		);
-
-		const solidClasses = classTokens(onSolid);
-		expect(solidClasses).toEqual(expect.arrayContaining(['inline-flex', 'opacity-75']));
-		expect(solidClasses).not.toContain('border');
-		expect(solidClasses).not.toContain('bg-elevated');
-
-		const subtleClasses = classTokens(onSubtle);
-		expect(subtleClasses).toEqual(expect.arrayContaining(['inline-flex', 'text-faint-foreground']));
-		expect(subtleClasses).not.toContain('border');
-		expect(subtleClasses).not.toContain('bg-elevated');
+		const hints = [...container.querySelectorAll('[data-slot="shortcut-hint"]')];
+		expect(hints.map((hint) => hint.getAttribute('data-variant'))).toEqual([
+			'surface',
+			'on-solid',
+			'on-subtle',
+		]);
+		for (const hint of hints) {
+			expect(hint.hasAttribute('data-desktop-only')).toBe(false);
+		}
 	});
 
-	it('switches display from inline-flex to hidden sm:inline-flex when desktopOnly is true', () => {
+	it('emits data-desktop-only when desktopOnly is true and preserves custom className', () => {
 		const { container } = render(
 			createElement(ShortcutHint, {
 				keys: [{ kind: 'mod' }, { kind: 'enter' }],
 				variant: 'on-solid',
 				desktopOnly: true,
+				className: 'ml-0.5',
 			}),
 		);
-		const classes = classTokens(container.querySelector('[data-slot="shortcut-hint"]'));
-		expect(classes).toEqual(expect.arrayContaining(['hidden', 'sm:inline-flex']));
-		expect(classes).not.toContain('inline-flex');
+		const hint = container.querySelector('[data-slot="shortcut-hint"]');
+		expect(hint?.getAttribute('data-desktop-only')).toBe('');
+		expect(classTokens(hint)).toEqual(['ml-0.5']);
 	});
 
 	it('keeps visual tokens aria-hidden and exposes a single sr-only label when accessibleText is enabled', () => {
@@ -178,29 +183,58 @@ describe('ShortcutHint primitive', () => {
 });
 
 describe('Button shortcut integration', () => {
-	const variantExpectations: readonly {
-		readonly buttonVariant: NonNullable<ButtonProps['variant']>;
-		readonly expectedShortcutVariant: ShortcutHintVariant;
-	}[] = [
-		{ buttonVariant: 'default', expectedShortcutVariant: 'on-solid' },
-		{ buttonVariant: 'destructive-solid', expectedShortcutVariant: 'on-solid' },
-		{ buttonVariant: 'positive-solid', expectedShortcutVariant: 'on-solid' },
-		{ buttonVariant: 'warning-solid', expectedShortcutVariant: 'on-solid' },
-		{ buttonVariant: 'secondary', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'outline', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'ghost', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'topbar-control', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'ghost-faint', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'ghost-destructive', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'chip', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'filter-pill', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'destructive', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'destructive-outline', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'positive', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'positive-outline', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'warning', expectedShortcutVariant: 'on-subtle' },
-		{ buttonVariant: 'composer-cancel', expectedShortcutVariant: 'on-subtle' },
+	const variantExpectationsByKey: Readonly<
+		Record<NonNullable<ButtonProps['variant']>, ShortcutHintVariant>
+	> = {
+		default: 'on-solid',
+		'destructive-solid': 'on-solid',
+		'positive-solid': 'on-solid',
+		'warning-solid': 'on-solid',
+		secondary: 'on-subtle',
+		outline: 'on-subtle',
+		ghost: 'on-subtle',
+		'topbar-control': 'on-subtle',
+		'ghost-faint': 'on-subtle',
+		'ghost-destructive': 'on-subtle',
+		chip: 'on-subtle',
+		'filter-pill': 'on-subtle',
+		destructive: 'on-subtle',
+		'destructive-outline': 'on-subtle',
+		positive: 'on-subtle',
+		'positive-outline': 'on-subtle',
+		warning: 'on-subtle',
+		'composer-cancel': 'on-subtle',
+	};
+
+	const allButtonVariants: readonly NonNullable<ButtonProps['variant']>[] = [
+		'default',
+		'destructive-solid',
+		'positive-solid',
+		'warning-solid',
+		'secondary',
+		'outline',
+		'ghost',
+		'topbar-control',
+		'ghost-faint',
+		'ghost-destructive',
+		'chip',
+		'filter-pill',
+		'destructive',
+		'destructive-outline',
+		'positive',
+		'positive-outline',
+		'warning',
+		'composer-cancel',
 	];
+
+	const variantExpectations = allButtonVariants.map((buttonVariant) => ({
+		buttonVariant,
+		expectedShortcutVariant: variantExpectationsByKey[buttonVariant],
+	}));
+
+	it('covers every Button variant key in the mapping table', () => {
+		expect(new Set(allButtonVariants).size).toBe(Object.keys(variantExpectationsByKey).length);
+	});
 
 	it.each(variantExpectations)(
 		'maps Button variant="$buttonVariant" to ShortcutHint variant="$expectedShortcutVariant"',
@@ -219,12 +253,37 @@ describe('Button shortcut integration', () => {
 			const button = screen.getByRole('button', { name: 'Action' });
 			const hint = button.querySelector('[data-slot="shortcut-hint"]');
 			expect(hint?.getAttribute('data-variant')).toBe(expectedShortcutVariant);
+			expect(hint?.getAttribute('data-desktop-only')).toBe('');
 			expect(hint?.getAttribute('aria-hidden')).toBe('true');
-			expect(classTokens(hint)).toEqual(
-				expect.arrayContaining(['hidden', 'sm:inline-flex', 'ml-0.5']),
-			);
+			expect(classTokens(hint)).toEqual(expect.arrayContaining(['ml-0.5']));
 		},
 	);
+
+	it('forwards the chord after button children and uses on-solid when Button variant is omitted', () => {
+		render(
+			createElement(
+				Button,
+				{
+					type: 'button',
+					shortcut: [{ kind: 'mod' }, { kind: 'shift' }, { kind: 'key', label: 'P' }],
+				},
+				'Publish',
+			),
+		);
+		const button = screen.getByRole('button', { name: 'Publish' });
+		const hint = button.querySelector('[data-slot="shortcut-hint"]');
+		expect(hint).not.toBeNull();
+		expect(button.lastElementChild).toBe(hint);
+		expect(button.childNodes[0]?.textContent).toBe('Publish');
+		expect(hint?.getAttribute('data-variant')).toBe('on-solid');
+		expect(hint?.getAttribute('data-desktop-only')).toBe('');
+		expect(
+			[...(hint?.querySelectorAll('svg') ?? [])].map((svg) =>
+				svg.getAttribute('data-shortcut-glyph'),
+			),
+		).toEqual(['mod', 'shift']);
+		expect(hint?.textContent).toBe('P');
+	});
 
 	it('omits ShortcutHint when shortcut is omitted or empty', () => {
 		render(

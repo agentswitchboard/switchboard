@@ -1,5 +1,4 @@
-import { cn } from 'cn';
-import { ArrowBigUpIcon, CommandIcon, CornerDownLeftIcon, OptionIcon } from 'lucide-react';
+// 24x24 icon paths match lucide-react (ISC); see THIRD_PARTY_NOTICES.md.
 import type { ReactElement } from 'react';
 
 export type ShortcutKeyToken =
@@ -20,67 +19,43 @@ export interface ShortcutHintProps {
 	readonly className?: string;
 }
 
-function formatShortcutTokenLabel(token: ShortcutKeyToken): string {
-	switch (token.kind) {
-		case 'mod':
-			return '⌘';
-		case 'enter':
-			return '↵';
-		case 'esc':
-			return 'Esc';
-		case 'shift':
-			return '⇧';
-		case 'alt':
-			return '⌥';
-		case 'key':
-			return token.label;
-		default:
-			return token satisfies never;
-	}
-}
+const SHORTCUT_GLYPH_PATH = {
+	mod: 'M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3',
+	enter: 'M20 4v7a4 4 0 0 1-4 4H4M9 10l-5 5 5 5',
+	shift:
+		'M9 19a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-6a1 1 0 0 1 1-1h3.293a.707.707 0 0 0 .5-1.207l-7.086-7.086a1 1 0 0 0-1.414 0l-7.086 7.086a.707.707 0 0 0 .5 1.207H8a1 1 0 0 1 1 1z',
+	alt: 'M14 3h7M3 3h5.28a1 1 0 0 1 .948.684l5.544 16.632a1 1 0 0 0 .949.684H21',
+} as const;
+
+const SHORTCUT_TOKEN_LABEL = {
+	mod: '⌘',
+	enter: '↵',
+	esc: 'Esc',
+	shift: '⇧',
+	alt: '⌥',
+} as const;
 
 export function formatShortcutAccessibleLabel(keys: readonly ShortcutKeyToken[]): string {
-	return keys.map(formatShortcutTokenLabel).join('');
+	return keys
+		.map((token) => (token.kind === 'key' ? token.label : SHORTCUT_TOKEN_LABEL[token.kind]))
+		.join('');
 }
 
 function renderShortcutToken(token: ShortcutKeyToken, index: number): ReactElement {
-	switch (token.kind) {
-		case 'mod':
-			return <CommandIcon key={index} className="size-shortcut-icon shrink-0" aria-hidden="true" />;
-		case 'enter':
-			return (
-				<CornerDownLeftIcon
-					key={index}
-					className="size-shortcut-icon shrink-0"
-					aria-hidden="true"
-				/>
-			);
-		case 'esc':
-			return <span key={index}>Esc</span>;
-		case 'shift':
-			return (
-				<ArrowBigUpIcon key={index} className="size-shortcut-icon shrink-0" aria-hidden="true" />
-			);
-		case 'alt':
-			return <OptionIcon key={index} className="size-shortcut-icon shrink-0" aria-hidden="true" />;
-		case 'key':
-			return <span key={index}>{token.label}</span>;
-		default:
-			return token satisfies never;
+	if (token.kind === 'esc' || token.kind === 'key') {
+		return <span key={index}>{token.kind === 'esc' ? 'Esc' : token.label}</span>;
 	}
-}
-
-function shortcutHintVariantClasses(variant: ShortcutHintVariant): string {
-	switch (variant) {
-		case 'surface':
-			return 'rounded-sm border border-border-strong bg-elevated px-1.5 py-0.5 font-mono text-xs leading-none text-muted-foreground';
-		case 'on-solid':
-			return 'text-xs leading-none opacity-75';
-		case 'on-subtle':
-			return 'text-xs leading-none text-faint-foreground';
-		default:
-			return variant satisfies never;
-	}
+	return (
+		<svg
+			key={index}
+			viewBox="0 0 24 24"
+			className="size-shortcut-icon"
+			aria-hidden="true"
+			data-shortcut-glyph={token.kind}
+		>
+			<path d={SHORTCUT_GLYPH_PATH[token.kind]} />
+		</svg>
+	);
 }
 
 export function ShortcutHint({
@@ -92,30 +67,22 @@ export function ShortcutHint({
 }: ShortcutHintProps): ReactElement | null {
 	if (keys.length === 0) return null;
 	const visualTokens = keys.map(renderShortcutToken);
-	const kbdClassName = cn(
-		desktopOnly ? 'hidden sm:inline-flex' : 'inline-flex',
-		'shrink-0 items-center gap-0.5',
-		shortcutHintVariantClasses(variant),
-		className,
-	);
-	if (accessibleText) {
-		return (
-			<kbd data-slot="shortcut-hint" data-variant={variant} className={kbdClassName}>
-				<span aria-hidden="true" className="inline-flex items-center gap-0.5">
-					{visualTokens}
-				</span>
-				<span className="sr-only">{formatShortcutAccessibleLabel(keys)}</span>
-			</kbd>
-		);
-	}
 	return (
 		<kbd
 			data-slot="shortcut-hint"
 			data-variant={variant}
-			aria-hidden="true"
-			className={kbdClassName}
+			data-desktop-only={desktopOnly ? '' : undefined}
+			aria-hidden={accessibleText ? undefined : true}
+			className={className}
 		>
-			{visualTokens}
+			{accessibleText ? (
+				<>
+					<span aria-hidden="true">{visualTokens}</span>
+					<span className="sr-only">{formatShortcutAccessibleLabel(keys)}</span>
+				</>
+			) : (
+				visualTokens
+			)}
 		</kbd>
 	);
 }

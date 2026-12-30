@@ -66,6 +66,41 @@
 	@apply shrink-0 rounded-sm border border-border-strong bg-elevated px-1.5 font-mono text-xs text-muted-foreground;
 }
 
+@layer components {
+	[data-slot='shortcut-hint'] {
+		@apply inline-flex shrink-0 items-center gap-0.5 text-xs leading-none;
+	}
+
+	[data-slot='shortcut-hint'][data-desktop-only=''] {
+		@apply hidden sm:inline-flex;
+	}
+
+	[data-slot='shortcut-hint'][data-variant='surface'] {
+		@apply rounded-sm border border-border-strong bg-elevated px-1.5 py-0.5 font-mono text-muted-foreground;
+	}
+
+	[data-slot='shortcut-hint'][data-variant='on-solid'] {
+		@apply opacity-75;
+	}
+
+	[data-slot='shortcut-hint'][data-variant='on-subtle'] {
+		@apply text-faint-foreground;
+	}
+
+	[data-slot='shortcut-hint'] > span[aria-hidden='true'] {
+		display: contents;
+	}
+
+	[data-slot='shortcut-hint'] svg {
+		@apply shrink-0;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+}
+
 @utility tabs-underline-topbar {
 	@apply inline-flex h-full items-stretch gap-4 rounded-none border-0 bg-transparent p-0;
 }

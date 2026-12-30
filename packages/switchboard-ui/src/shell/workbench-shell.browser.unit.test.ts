@@ -623,7 +623,10 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(getComputedStyle(main).backgroundColor).toBe(readerBg);
 	});
 
-	it('renders bottomPaneSlot after the reader inside the reader column and hides it when empty', async () => {
+	it('renders bottomPaneSlot after the reader inside the reader column and collapses when empty or omitted', async () => {
+		function EmptyBottomPane(): null {
+			return null;
+		}
 		const rerender = mountInBrowser(shell({ bottomPaneSlot: textPane('Bottom') }));
 
 		await expect.element(page.getByText('Bottom content')).toBeVisible();
@@ -640,9 +643,13 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(requireElement('[data-wb-pane="list"]').contains(bottomSlot)).toBe(false);
 		expect(requireElement('[data-wb-pane="inspector"]').contains(bottomSlot)).toBe(false);
 
-		rerender(shell({ bottomPaneSlot: createElement('span') }));
+		rerender(shell({ bottomPaneSlot: createElement(EmptyBottomPane) }));
+		await expect.element(page.getByText('Bottom content')).not.toBeInTheDocument();
 		const emptySlot = requireElement('[data-wb-bottom-pane-slot]');
-		emptySlot.replaceChildren();
+		expect(emptySlot.childNodes).toHaveLength(0);
 		expect(getComputedStyle(emptySlot).display).toBe('none');
+
+		rerender(shell({ bottomPaneSlot: undefined }));
+		expect(document.querySelector('[data-wb-bottom-pane-slot]')).toBeNull();
 	});
 });
