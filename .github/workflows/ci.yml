@@ -59,6 +59,72 @@ jobs:
       - name: Validate flake quarantine
         run: node scripts/validate-flake-quarantine.ts
 
+      - name: Test cache pruning CLI
+        # Vitest units stay process-local.
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { spawnSync } from 'node:child_process';
+          import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { join } from 'node:path';
+
+          const bin = mkdtempSync(join(tmpdir(), 'cache-cli-'));
+          const pnpm = 'Linux-pnpm-store-' + 'a'.repeat(64);
+          const browser = 'Linux-playwright-1.61.1-chromium-headless-shell';
+          const stale = 'node-cache-Linux-x64-pnpm-' + 'b'.repeat(64);
+          try {
+            writeFileSync(join(bin, 'gh'), `#!/bin/sh
+          case "$*" in
+            'api repos/example/project/actions/caches?per_page=100&page=1') echo "$LISTING" ;;
+            'api repos/example/project/actions/workflows/ci.yml/runs?event=push&branch=main&per_page=100 --jq {workflow_runs: [.workflow_runs[] | {id, status}]}')
+              [ "$#" -eq 4 ] || exit 1
+              # Pad JSON on stdout so the large fixture stays out of the process environment.
+              printf '%*s' "$RUN_BYTES" "$RUNS" ;;
+            *) echo "$*" >> "$PATH/calls" ;;
+          esac
+          `, { mode: 0o700 });
+            for (const [scenario, status, message, deletes] of [
+              ['apply', 0, 'Pruned cache 1', true],
+              ['plan', 0, 'Would prune cache 1', false],
+              ['missing', 1, 'Missing active main cache', false],
+              ['unknown', 1, 'unexpected-key', false],
+              ['budget', 1, '10 GB', true],
+              ['large-response', 0, 'Pruned cache 1', true],
+              ['newer-completed', 0, 'Deferring', false],
+            ]) {
+              const keys = [stale, pnpm];
+              if (scenario !== 'missing') keys.push(browser);
+              if (scenario === 'unknown') keys.push('unexpected-key');
+              const caches = keys.map((key, index) => ({
+                id: index + 1, key, ref: 'refs/heads/main',
+                size_in_bytes: scenario === 'budget' && key === pnpm ? 10_000_000_000 : 1,
+              }));
+              const args = ['scripts/prune-main-caches.ts'];
+              if (scenario === 'plan') args.push('--plan');
+              writeFileSync(join(bin, 'calls'), '');
+              const result = spawnSync(process.execPath, args, {
+                encoding: 'utf8',
+                env: {
+                  PATH: bin, GITHUB_REPOSITORY: 'example/project', GITHUB_RUN_ID: '42',
+                  ACTIVE_PNPM_CACHE_KEY: pnpm, ACTIVE_PLAYWRIGHT_CACHE_KEY: browser,
+                  LISTING: JSON.stringify({ total_count: caches.length, actions_caches: caches }),
+                  RUN_BYTES: scenario === 'large-response' ? '1384397' : '0',
+                  RUNS: JSON.stringify({ workflow_runs: scenario === 'newer-completed'
+                    ? [{ id: 43, status: 'completed' }] : [] }),
+                },
+              });
+              assert.equal(result.status, status, scenario + ' ' + result.stderr);
+              assert.ok((status ? result.stderr : result.stdout).includes(message), scenario);
+              assert.equal(readFileSync(join(bin, 'calls'), 'utf8'),
+                deletes ? 'api --method DELETE repos/example/project/actions/caches/1\n' : '', scenario);
+              console.log(scenario, result.status, result.stdout.trim(), result.stderr.trim());
+            }
+          } finally {
+            rmSync(bin, { recursive: true, force: true });
+          }
+          NODE
+
       - name: Quality checks
         run: pnpm check
 
@@ -84,6 +150,8 @@ jobs:
     outputs:
       artifact-name: workspace-build-${{ github.run_id }}-${{ github.run_attempt }}
       build_sha512: ${{ steps.package_build.outputs.build_sha512 }}
+      pnpm_cache_key: ${{ steps.cache_keys.outputs.pnpm_cache_key }}
+      playwright_cache_key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -94,6 +162,12 @@ jobs:
         with:
           build: 'false'
           save-pnpm-cache: 'true'
+
+      - name: Export pnpm cache key
+        id: cache_keys
+        env:
+          PNPM_CACHE_KEY: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+        run: echo "pnpm_cache_key=$PNPM_CACHE_KEY" >> "$GITHUB_OUTPUT"
 
       - name: Build workspace
         run: pnpm build
@@ -371,3 +445,48 @@ jobs:
             echo "CI lane did not pass: ${result}" >&2
             exit 1
           done
+
+  prune-caches:
+    name: Prune superseded main caches
+    needs: [build-workspace, check]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build-workspace.result == 'success'
+    permissions:
+      contents: read
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: prune-main-caches
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.7.0
+
+      - name: Locate pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pnpm store
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ needs.build-workspace.outputs.pnpm_cache_key }}
+
+      - name: Install root dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+
+      - name: Prune main caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          ACTIVE_PNPM_CACHE_KEY: ${{ needs.build-workspace.outputs.pnpm_cache_key }}
+          ACTIVE_PLAYWRIGHT_CACHE_KEY: ${{ needs.build-workspace.outputs.playwright_cache_key }}
+        run: node scripts/prune-main-caches.ts
