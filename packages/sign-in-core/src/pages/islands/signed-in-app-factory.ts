@@ -56,6 +56,7 @@ import {
 	usePersonLinkSnapshot,
 	type PersonLinkStore,
 } from './person-link-store';
+import { prefetchSignedInRouteData } from './route-data-prefetch';
 import { RouteTransitionSkeleton } from './route-transition-skeleton';
 import {
 	signedInRouteAnswerSchema,
@@ -665,6 +666,13 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 					session?.switchOrganization();
 					return { kind: 'refused' };
 				}
+				if (answer.kind === 'signed-in-app')
+					prefetchSignedInRouteData({
+						state: answer,
+						session,
+						nextId: signedInPersonLink.nextId,
+						search: destination.searchStr,
+					});
 				return answer;
 			},
 		}),
@@ -734,6 +742,13 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			hasPrebootTokenForOrganization(initialState.navigation.activeOrganization.organizationId)
 		)
 			session.store.preconnect();
+		prefetchSignedInRouteData({
+			state: initialState,
+			session,
+			nextId: signedInPersonLink.nextId,
+			search:
+				history?.location.search ?? (typeof window === 'undefined' ? '' : window.location.search),
+		});
 	}
 	if (typeof window !== 'undefined') window.addEventListener('pageshow', revalidate);
 	return {

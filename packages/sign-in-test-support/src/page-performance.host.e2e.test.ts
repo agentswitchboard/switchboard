@@ -183,8 +183,8 @@ function expectStructuralPerformance(
 	expect.soft(metrics.firstContentfulPaintMs, `${route} first paint`).not.toBeNull();
 	expect.soft(metrics.timeToUsefulInteractionMs, `${route} useful interaction`).not.toBeNull();
 	if (route !== signedOutRoute) {
-		expect.soft(metrics.jsRequestCount, route).toBeLessThanOrEqual(52);
-		expect.soft(metrics.jsDecodedBytes, route).toBeLessThanOrEqual(820_000);
+		expect.soft(metrics.jsRequestCount, route).toBeLessThanOrEqual(22);
+		expect.soft(metrics.jsDecodedBytes, route).toBeLessThanOrEqual(815_000);
 	}
 	if (
 		(route === '/approvals' || route === '/organization-admin' || route === '/machines') &&

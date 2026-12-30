@@ -70,7 +70,11 @@ export interface PersonLinkCaller {
 	readonly sessionId: Uuid7;
 }
 export type PersonLinkBrowserAuthentication =
-	| { readonly kind: 'authenticated'; readonly caller: PersonLinkCaller }
+	| {
+			readonly kind: 'authenticated';
+			readonly caller: PersonLinkCaller;
+			readonly snapshot?: PersonFleetAuthorizationSnapshot;
+	  }
 	| { readonly kind: 'refused' }
 	| { readonly kind: 'unavailable' };
 /**
@@ -92,7 +96,9 @@ export type PersonLinkSigning =
 /** Everything the decision reads from outside, injected: core holds no runtime. */
 export interface PersonLinkMintPorts {
 	/** The Better Auth session the cookie names, live and verified. */
-	readonly authenticateBrowserSession: () => Promise<PersonLinkBrowserAuthentication>;
+	readonly authenticateBrowserSession: (
+		organizationId: OrganizationId,
+	) => Promise<PersonLinkBrowserAuthentication>;
 	/** The person-fleet token and its DPoP proof over this POST (htm POST, htu this route's URL). */
 	readonly authenticateCliCredential: (credential: {
 		readonly accessToken: string;
@@ -217,15 +223,21 @@ export async function authenticatePersonMint<Body>(props: {
 	const organization = organizationIdSchema.safeParse(request.organizationSegment);
 	if (!organization.success) return personLinkMintRefusal(403, 'organization-refused');
 	const organizationId = organization.data;
-	const authentication =
+	const startedAt = ports.clock.now();
+	const authentication:
+		| Extract<PersonLinkBrowserAuthentication, { kind: 'authenticated' }>
+		| PersonLinkMintRefusal =
 		shape.kind === 'browser'
-			? await authenticateBrowser(ports)
+			? await authenticateBrowser(ports, organizationId)
 			: await authenticateCli(ports, shape.credential, organizationId);
 	if (authentication.kind === 'refuse') return authentication;
 	const { caller } = authentication;
 	// S is sampled before the read is dispatched, as the person-fleet issuance requires.
-	const snapshotAt = ports.clock.now();
-	const snapshot = await ports.readAuthorizationSnapshot(caller, organizationId);
+	const captured = authentication.snapshot;
+	const snapshotAt = captured ? startedAt : ports.clock.now();
+	const snapshot = captured
+		? { kind: 'available' as const, value: captured }
+		: await ports.readAuthorizationSnapshot(caller, organizationId);
 	if (snapshot.kind === 'store-unavailable')
 		return personLinkMintRefusal(503, 'authorization-unavailable');
 
@@ -303,10 +315,11 @@ export function isJsonContentType(value: string | null): boolean {
 
 async function authenticateBrowser(
 	ports: PersonLinkMintPorts,
+	organizationId: OrganizationId,
 ): Promise<
-	{ readonly kind: 'authenticated'; readonly caller: PersonLinkCaller } | PersonLinkMintRefusal
+	Extract<PersonLinkBrowserAuthentication, { kind: 'authenticated' }> | PersonLinkMintRefusal
 > {
-	const session = await ports.authenticateBrowserSession();
+	const session = await ports.authenticateBrowserSession(organizationId);
 	if (session.kind === 'refused') return personLinkMintRefusal(401, 'session-required');
 	if (session.kind === 'unavailable')
 		return personLinkMintRefusal(503, 'authorization-unavailable');

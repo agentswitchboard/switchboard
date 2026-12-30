@@ -258,6 +258,23 @@ it('retires pending pages when the organization changes', async () => {
 	expect(document.body.textContent).not.toContain('Laptop');
 });
 
+async function confirmStudioAccess(): Promise<void> {
+	const action = element(
+		'[aria-label="Studio"] [data-machine-workspace-row][aria-label="Design"] button',
+		HTMLButtonElement,
+	);
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	await act(async () => action.click());
+	await act(async () => action.click());
+	expect(action.dataset.sbConfirmPhase).toBe('arming');
+	await act(async () => {
+		vi.advanceTimersByTime(180);
+	});
+	expect(action.textContent).toContain('Confirm grant');
+	vi.useRealTimers();
+	await act(async () => action.click());
+}
+
 it('locks both refresh controls without spinning during an allowance update', async () => {
 	const pending = Promise.withResolvers<void>();
 	const central = scriptedCentral({
@@ -274,9 +291,7 @@ it('locks both refresh controls without spinning during an allowance update', as
 			call === 'setMachineWorkspaceAllowance' ? pending.promise : undefined,
 	});
 	await mount(central);
-	await act(async () =>
-		element('[aria-label="Studio"] button[aria-label="Design"]', HTMLButtonElement).click(),
-	);
+	await confirmStudioAccess();
 	const controls = Array.from(
 		document.querySelectorAll<HTMLButtonElement>('[data-sb-top-bar] button'),
 	).filter((button) => button.textContent === 'Refresh');
@@ -314,10 +329,11 @@ it('deduplicates enrollments and reconciles a toggle and revoke without losing t
 	await click('Load more');
 	expect(document.querySelectorAll('[data-machine-row]')).toHaveLength(2);
 	expect(document.body.textContent).not.toContain('Duplicate');
-	const toggle = element('[aria-label="Studio"] button[aria-label="Design"]', HTMLButtonElement);
-	await act(async () => toggle.click());
+	await confirmStudioAccess();
 	expect(central.sent.at(-1)?.body).toMatchObject({ machineId, workspaceId, state: 'active' });
-	expect(toggle.getAttribute('aria-pressed')).toBe('true');
+	expect(
+		element('[aria-label="Studio"] [data-machine-workspace-row]', HTMLElement).textContent,
+	).toContain('Granted');
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
 	const revoke = element('[aria-label="Studio"] [data-sb-confirm-phase]', HTMLButtonElement);
 	await act(async () => revoke.click());
@@ -552,7 +568,9 @@ it('hides machine rows when Refresh fails after a successful read', async () => 
 	});
 	await mount(central);
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
-	expect(document.querySelector('button[aria-label="Design"]')).not.toBeNull();
+	expect(
+		document.querySelector('[data-machine-workspace-row][aria-label="Design"] button'),
+	).not.toBeNull();
 
 	failedCall = 'listOrganizationMachines';
 	await click('Refresh');
@@ -565,7 +583,9 @@ it('hides machine rows when Refresh fails after a successful read', async () => 
 	failedCall = 'listOrganizationWorkspaces';
 	await click('Retry');
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
-	expect(document.querySelector('button[aria-label="Design"]')).toBeNull();
+	expect(
+		document.querySelector('[data-machine-workspace-row][aria-label="Design"] button'),
+	).toBeNull();
 });
 
 it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }] as const)(
@@ -671,13 +691,20 @@ it('keeps workspace switches after a background workspace fault until access is 
 				{ cancelRefetch: false },
 			);
 		});
-	const toggle = element('button[aria-label="Design"]', HTMLButtonElement);
+	const toggle = element(
+		'[data-machine-workspace-row][aria-label="Design"] button',
+		HTMLButtonElement,
+	);
 	failure = 'centralFault';
 	await refresh();
-	expect.soft(document.querySelector('button[aria-label="Design"]')).toBe(toggle);
+	expect
+		.soft(document.querySelector('[data-machine-workspace-row][aria-label="Design"] button'))
+		.toBe(toggle);
 	failure = 'notPermitted';
 	await refresh();
-	expect(document.querySelector('button[aria-label="Design"]')).toBeNull();
+	expect(
+		document.querySelector('[data-machine-workspace-row][aria-label="Design"] button'),
+	).toBeNull();
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
 	expect(central.sent.filter((sent) => sent.call === 'listOrganizationWorkspaces')).toHaveLength(3);
 });

@@ -14,6 +14,7 @@ import type { OrganizationPeopleAudit } from '#sign-in-core/storage/organization
 import type { OrganizationMembershipRecords } from '#sign-in-core/storage/organization-membership-store';
 import type { OwnerBootstrapRecords } from '#sign-in-core/storage/owner-bootstrap-store';
 import type { PersonFleetAuthorizationRecords } from '#sign-in-core/storage/person-fleet-authorization-store';
+import type { NavigationRecords } from '#sign-in-core/storage/signed-in-navigation-read-store';
 import type { WorkspaceManagementRecords } from '#sign-in-core/storage/workspace-management-audit';
 import type { WorkspaceResourceRecords } from '#sign-in-core/storage/workspace-resource-store';
 
@@ -23,6 +24,7 @@ export type PersonId = z.infer<typeof personIdSchema>;
 export type OrganizationId = z.infer<typeof organizationIdSchema>;
 
 export interface SignInStore {
+	readonly navigation: NavigationRecords;
 	readonly authorizations: PersonFleetAuthorizationRecords;
 	readonly revisionDelivery: AuthorizationRevisionDeliveryRecords;
 	readonly passkeys: PasskeyCredentialRecords;

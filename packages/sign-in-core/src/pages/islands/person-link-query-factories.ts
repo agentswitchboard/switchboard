@@ -83,6 +83,13 @@ export function semanticParams(params: object): object {
 	);
 }
 
+export interface RouteReadOptions<Data> {
+	readonly queryKey: ReturnType<typeof centralQueryKey> | ReturnType<typeof signInQueryKey>;
+	readonly staleTime: number;
+	readonly retryOnMount?: boolean;
+	readonly queryFn: () => Promise<Data>;
+}
+
 type CentralKey = readonly ['central', number, OrganizationId, PersonLinkCallName, object];
 export function centralQueryKey(
 	sessionGeneration: number,

@@ -130,7 +130,7 @@ export default defineConfig({
 				},
 				{
 					name: 'query-observers',
-					test: /node_modules\/@tanstack\/(?:query-core|react-query)\/build\/modern\/(?:queryObserver|infiniteQueryObserver|useBaseQuery|useQuery|useInfiniteQuery|QueryErrorResetBoundary|IsRestoringProvider|errorBoundaryUtils|suspense)\.js$/u,
+					test: /node_modules\/@tanstack\/(?:query-core|react-query)\/build\/modern\/(?:queryObserver|infiniteQueryObserver|useBaseQuery|useQuery|useInfiniteQuery|useSuspenseQuery|useSuspenseInfiniteQuery|QueryErrorResetBoundary|IsRestoringProvider|errorBoundaryUtils|suspense)\.js$/u,
 					minShareCount: 2,
 					priority: 13,
 				},
@@ -162,7 +162,7 @@ export default defineConfig({
 		},
 	},
 	platform: 'browser',
-	outDir: '__generated__/islands',
+	outDir: '__generated__/island-parts',
 	outExtensions: () => ({ js: '.js' }),
 	clean: true,
 	dts: false,

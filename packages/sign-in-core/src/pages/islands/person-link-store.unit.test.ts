@@ -433,6 +433,8 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 	const central = scriptedCentral({
 		reply: ({ call }) => {
 			switch (call) {
+				case 'listOrganizationMachines':
+					return { kind: 'answer', body: { machines: [], next: null } };
 				case 'listPersonApprovals':
 					return { kind: 'answer', body: { kind: 'page', items: [], next: null } };
 				case 'personSessionApproval':

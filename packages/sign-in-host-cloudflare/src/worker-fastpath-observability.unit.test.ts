@@ -25,6 +25,7 @@ vi.mock(import('@agent-collaboration/sign-in-core/better-auth'), async (original
 }));
 afterEach(() => {
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 const origin = 'https://auth.example.invalid';
 it.each([
@@ -69,6 +70,29 @@ it.each([
 	expect(unexpected).not.toHaveBeenCalled();
 	expect(createSignInHttpHandler).not.toHaveBeenCalled();
 	expect(log).not.toHaveBeenCalled();
+	const cached = new Response('cached bytes', { headers: { 'content-type': type } });
+	const match = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(cached);
+	const put = vi.fn(async (_key: Request, copy: Response) => copy.arrayBuffer());
+	vi.stubGlobal('caches', { default: { match, put } });
+	const writes: Promise<unknown>[] = [];
+	const context = {
+		waitUntil: (work: Promise<unknown>): void => {
+			writes.push(work);
+		},
+	};
+	const head = await worker.fetch(
+		new Request(origin + path, { method: 'HEAD' }),
+		bindings,
+		context,
+	);
+	expect(head.body).toBeNull();
+	expect(writes).toHaveLength(1);
+	expect(await writes[0]).toEqual(await response.arrayBuffer());
+	const hit = await worker.fetch(new Request(origin + path), bindings, context);
+	expect(await hit.text()).toBe('cached bytes');
+	expect(put).toHaveBeenCalledOnce();
+	expect(match).toHaveBeenCalledTimes(2);
+	expect(unexpected).not.toHaveBeenCalled();
 });
 it('counts the first non-asset once and emits only templated cold, slow and failed summaries', () => {
 	let time = 0;

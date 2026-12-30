@@ -15,6 +15,7 @@ import { createBindingRequestLimiter } from '#sign-in-host-cloudflare/binding-re
 import {
 	openSignInDatabase,
 	createD1AtomicRunner,
+	createD1ReadBatchRunner,
 } from '#sign-in-host-cloudflare/sign-in-database';
 
 export { createD1AtomicRunner, openSignInDatabase };
@@ -138,6 +139,7 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 			personLinkTokens: bindings.PERSON_LINK_TOKENS,
 		}),
 		runAtomically: createD1AtomicRunner(openDatabase),
+		runReadBatch: createD1ReadBatchRunner(openDatabase),
 		log(observation: SignInObservation): void {
 			try {
 				console.log(JSON.stringify(observation));

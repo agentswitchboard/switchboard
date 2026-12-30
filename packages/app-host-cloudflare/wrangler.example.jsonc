@@ -2,6 +2,7 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "agent-app-example",
 	"main": "dist/index.js",
+	"assets": { "directory": "./dist/public" },
 	"compatibility_date": "2026-08-15",
 	"compatibility_flags": ["nodejs_compat"],
 	"workers_dev": false,

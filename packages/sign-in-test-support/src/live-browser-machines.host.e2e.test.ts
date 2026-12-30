@@ -207,10 +207,14 @@ async function exerciseMap(proof: PlaywrightBrowserPage, central: Directory): Pr
 	const inspector = page.getByRole('list', { name: 'Selected machine' });
 	await inspector.locator('[data-machine-row="' + enrollmentId + '"]').waitFor();
 	await capture(proof, 'map');
-	const toggle = inspector.getByRole('button', { name: workspaceName, exact: true });
-	expect(await toggle.getAttribute('aria-pressed')).toBe('false');
+	const workspace = inspector.getByRole('listitem', { name: workspaceName, exact: true });
+	await workspace.getByText('No access', { exact: true }).waitFor();
 	const before = central.passages.length;
-	await toggle.click();
+	await workspace.getByRole('button', { name: 'Grant access' }).click();
+	expect(
+		central.calls.filter((frame) => frame.call === 'setMachineWorkspaceAllowance'),
+	).toHaveLength(0);
+	await workspace.getByRole('button', { name: 'Confirm grant' }).click();
 	const dialog = page
 		.locator('[data-sb-step-up-dialog]')
 		.filter({ hasText: 'Confirm workspace access change' });
@@ -223,7 +227,7 @@ async function exerciseMap(proof: PlaywrightBrowserPage, central: Directory): Pr
 		dialog.locator('#step-up-passkey').click(),
 	]);
 	expect(confirmation.status()).toBe(200);
-	await inspector.locator('button[aria-pressed="true"][aria-label="Design"]').waitFor();
+	await workspace.getByText('Granted', { exact: true }).waitFor();
 	expect(central.passages).toHaveLength(before + 1);
 	const sent = writes();
 	expect(sent).toHaveLength(2);

@@ -26,6 +26,7 @@ import {
 } from '#sign-in-core/organizations/person-organization-context';
 import type { SignedInRouteAnswer } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
+import type { FactorSessionState } from '#sign-in-core/second-factors/second-factor-session';
 import {
 	decideRecentSecondFactor,
 	remainingApprovalStepUpMs,
@@ -36,6 +37,7 @@ import type {
 	SignInStoreResult,
 } from '#sign-in-core/storage/models/sign-in-database';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
+import type { NavigationBundle } from '#sign-in-core/storage/signed-in-navigation-read-store';
 
 export interface SignedInNavigationAccount {
 	readonly approvalStepUpRemainingMs?: number;
@@ -64,7 +66,15 @@ export async function readSignedInNavigationAccount(props: {
 	]);
 	if (organization.kind !== 'available') throw new Error('Organization context unavailable');
 	const storedFactors = requireStoredValue(factors);
-	const now = props.clock.now();
+	return navigationAccount(session.value, organization.choices, storedFactors, props.clock);
+}
+function navigationAccount(
+	current: NavigationBundle['current'],
+	choices: readonly OrganizationChoice[],
+	storedFactors: FactorSessionState | null,
+	clock: SignInPlatform['clock'],
+): SignedInNavigationAccount {
+	const now = clock.now();
 	const factorPage =
 		storedFactors === null
 			? 'hidden'
@@ -85,14 +95,13 @@ export async function readSignedInNavigationAccount(props: {
 						confirmation: storedFactors.confirmation,
 					}),
 				}),
-		choices: organization.choices,
+		choices,
 		activeOrganization:
-			organization.choices.find(
-				(choice) => choice.organizationId === organization.activeOrganizationId,
-			) ?? null,
+			choices.find((choice) => choice.organizationId === current.session.activeOrganizationId) ??
+			null,
 		factorPage,
-		email: session.value.user.email,
-		userId: session.value.user.id,
+		email: current.user.email,
+		userId: current.user.id,
 	};
 }
 
@@ -297,6 +306,7 @@ export async function respondToSignedInNavigation(props: {
 	readonly focusedApprovalId?: Uuid7;
 	readonly url: URL;
 	readonly headers: Headers;
+	readonly readBundle?: () => Promise<NavigationBundle | null>;
 	readonly readAccount: () => Promise<SignedInNavigationAccount | null>;
 	readonly contextOnly: boolean;
 	readonly tracer?: SignInTracer;
@@ -327,7 +337,24 @@ export async function respondToSignedInNavigation(props: {
 					),
 				);
 	}
-	const account = await trace('account', props.readAccount);
+	const bundle = props.readBundle ? await trace('account', props.readBundle) : undefined;
+	const account =
+		bundle === undefined
+			? await trace('account', props.readAccount)
+			: bundle === null
+				? null
+				: navigationAccount(
+						bundle.current,
+						bundle.memberships
+							.map(({ organizationId, organizationName, role }) => ({
+								organizationId,
+								organizationName,
+								role,
+							}))
+							.toSorted((left, right) => left.organizationId.localeCompare(right.organizationId)),
+						bundle.factors,
+						props.platform.clock,
+					);
 	// A deeplink keeps its request through sign-in and setup as the `approval=` continuation,
 	// as a machine login keeps its `device=` code; the deeplink's own query is not carried.
 	const approvalContinuation =
@@ -377,19 +404,26 @@ export async function respondToSignedInNavigation(props: {
 		openDatabase !== undefined &&
 		routerClientId !== undefined
 	) {
-		pendingDevices = await trace('pending-devices', () =>
-			listPendingDeviceCodesForApprover({
-				openDatabase,
-				organizationId: activeOrganization.organizationId,
-				approver: account.userId,
-				routerClientId,
-				now: props.platform.clock.now(),
-			}),
-		);
+		pendingDevices =
+			bundle?.pendingDevices ??
+			(await trace('pending-devices', () =>
+				listPendingDeviceCodesForApprover({
+					openDatabase,
+					organizationId: activeOrganization.organizationId,
+					approver: account.userId,
+					routerClientId,
+					now: props.platform.clock.now(),
+				}),
+			));
 	}
 
-	const hasEnrolledPasskey =
-		props.page === '/organization-admin' || (props.page === '/me' && contribution === undefined)
+	const hasEnrolledPasskey = bundle
+		? props.page === '/approvals' ||
+			((props.page === '/organization-admin' || (props.page === '/me' && !contribution)) &&
+				activeOrganization.role === 'owner')
+			? bundle.hasPasskey
+			: undefined
+		: props.page === '/organization-admin' || (props.page === '/me' && contribution === undefined)
 			? activeOrganization.role === 'owner'
 				? requireStoredValue(
 						await props.store.passkeys.listForPerson(personIdSchema.parse(account.userId)),

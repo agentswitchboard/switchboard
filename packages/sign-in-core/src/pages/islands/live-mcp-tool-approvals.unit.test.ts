@@ -199,13 +199,13 @@ it('names callers by what the page holds, and otherwise by the end of their ID',
 						{
 							enrollmentId: '019a3dce-2000-7000-8000-00000000e0e0',
 							machineId: portalMachineId,
-							ownerPersonId: portalPersonId,
+							enrollmentGeneration: 1,
 							label: 'Studio Mac',
 							state: 'active',
-							enrolledAt: shared.createdAt,
-							revokedAt: null,
-							liveness: { kind: 'offline', lastSeenAt: null },
-							allowances: [],
+							createdAtMillis: 1,
+							updatedAtMillis: 1,
+							presence: { kind: 'offline', lastSeenAtMillis: null },
+							allowedWorkspaces: [],
 						},
 					],
 					next: null,
@@ -226,7 +226,7 @@ it('names callers by what the page holds, and otherwise by the end of their ID',
 		'listPersonApprovals',
 		'listOrganizationMachines',
 	]);
-	expect(callerOf(shared)).toMatch(/^Agent …94c1(?:Studio Mac|Machine …ab12)$/u);
+	expect(callerOf(shared)).toBe('Agent …94c1Studio Mac');
 });
 
 it('approves with folded arguments, and shows the exact text on one tap', async () => {

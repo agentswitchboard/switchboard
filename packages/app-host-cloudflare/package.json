@@ -25,7 +25,7 @@
 		}
 	},
 	"scripts": {
-		"build": "tsdown",
+		"build": "tsdown && cp -R ../sign-in-core/__generated__/public dist/",
 		"typecheck": "tsc -p tsconfig.json --noEmit"
 	},
 	"dependencies": {

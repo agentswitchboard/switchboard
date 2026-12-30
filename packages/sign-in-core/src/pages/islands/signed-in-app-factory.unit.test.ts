@@ -199,7 +199,14 @@ it('keeps the first request anchor when two SPA loaders share an in-flight appro
 			now = 45_000;
 			const queries = vi.spyOn(app.queryClient, 'fetchQuery');
 			const second = app.router.navigate({ to: '/approvals' });
-			await vi.waitFor(() => expect(queries).toHaveBeenCalledTimes(1));
+			// Page reads use the same client. Count only the second loader's admission request.
+			await vi.waitFor(() =>
+				expect(
+					queries.mock.calls.filter(
+						([options]) => options.queryKey[2] === '/api/fleet/signed-in-route-context',
+					),
+				).toHaveLength(1),
+			);
 			expect(fetchApprovals).toHaveBeenCalledTimes(1);
 			response.resolve(Response.json(initialState));
 			await Promise.all([first, second]);
@@ -220,7 +227,12 @@ it('warms Boards on navigation intent and the editor only on reply intent withou
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	vi.stubGlobal('scrollTo', vi.fn());
 	const admission = vi.fn(async () => Response.json({ kind: 'refused' }, { status: 403 }));
-	vi.stubGlobal('fetch', admission);
+	const peopleRead = vi.fn(async () => Response.json({ kind: 'unavailable' }));
+	vi.stubGlobal('fetch', async (input: string) =>
+		new URL(input, location.origin).pathname === '/api/auth/organization/people-list'
+			? peopleRead()
+			: admission(),
+	);
 	const history = createMemoryHistory({ initialEntries: ['/people'] });
 	const app = createSignedInApp({
 		initialState: { ...initialState, navigation: { ...initialState.navigation, page: '/people' } },
@@ -232,6 +244,7 @@ it('warms Boards on navigation intent and the editor only on reply intent withou
 		await vi.dynamicImportSettled();
 		const link = document.querySelector<HTMLAnchorElement>('[data-sb-rail-item="workspaces"]');
 		if (!link) throw new Error('Missing Workspaces navigation');
+		const beforeHover = peopleRead.mock.calls.length;
 		expect(routeProbe.boards).not.toHaveBeenCalled();
 		expect(routeProbe.editor).not.toHaveBeenCalled();
 		await act(async () => {
@@ -268,6 +281,7 @@ it('warms Boards on navigation intent and the editor only on reply intent withou
 			document.querySelector<HTMLButtonElement>('[aria-label="Discard draft"]')?.click();
 		});
 		expect(history.location.pathname).toBe('/people');
+		expect(peopleRead.mock.calls).toHaveLength(beforeHover);
 		expect(admission).not.toHaveBeenCalled();
 		await act(async () => app.router.navigate({ to: '/organization-admin' }));
 		expect(admission).toHaveBeenCalledOnce();

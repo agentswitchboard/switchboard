@@ -150,8 +150,14 @@ function differenceFromAllowlist(
 function collectWorkerSectionViolations(
 	section: unknown,
 	policy: WorkerBindingPolicy,
+	staticRoot = false,
 ): readonly string[] {
-	const parsed = workerSectionSchema.safeParse(section);
+	const schema = staticRoot
+		? workerSectionSchema.extend({
+				assets: z.strictObject({ directory: z.literal(join(repositoryRoot, 'dist/public')) }),
+			})
+		: workerSectionSchema;
+	const parsed = schema.safeParse(section);
 	if (!parsed.success) {
 		return parsed.error.issues.map((issue) =>
 			['invalid', issue.path.join('.'), ...(issue.code === 'unrecognized_keys' ? issue.keys : [])]
@@ -213,7 +219,11 @@ function collectSingleTenantTemplateViolations(path: string, jsoncText: string):
 		JSON.parse(resolveExternalWranglerConfig(jsoncText, repositoryRoot)),
 	);
 	return [
-		...collectWorkerSectionViolations(root, policy).map((violation) => `root: ${violation}`),
+		...collectWorkerSectionViolations(
+			root,
+			policy,
+			path === signInTemplate || path === appHostTemplate,
+		).map((violation) => `root: ${violation}`),
 		...differenceFromAllowlist('environment', Object.keys(env), policy.environments),
 		...Object.entries(env).flatMap(([name, section]) =>
 			collectWorkerSectionViolations(section, policy).map(
@@ -293,6 +303,35 @@ describe('single-tenant template violations', () => {
 	}
 
 	const mutations: readonly TemplateMutation[] = [
+		{
+			name: 'a different static directory',
+			path: signInTemplate,
+			find: '"./dist/public"',
+			replacement: '"./dist/private"',
+			violations: ['root: invalid assets.directory'],
+		},
+		{
+			name: 'an asset binding',
+			path: appHostTemplate,
+			find: '"directory": "./dist/public"',
+			replacement: '"directory":"./dist/public","binding":"ASSETS"',
+			violations: ['root: invalid assets binding'],
+		},
+		{
+			name: 'assets on a non-asset Worker',
+			path: composerTemplate,
+			find: '"workers_dev": false',
+			replacement: '"assets":{"directory":"./dist/public"},"workers_dev":false',
+			violations: ['root: invalid assets'],
+		},
+		{
+			name: 'an environment asset override',
+			path: signInTemplate,
+			within: '"staging": {',
+			find: '"workers_dev": false',
+			replacement: '"assets":{"directory":"./dist/public"},"workers_dev":false',
+			violations: ['env.staging: invalid assets'],
+		},
 		{
 			name: 'a workers.dev route at the root',
 			path: composerTemplate,

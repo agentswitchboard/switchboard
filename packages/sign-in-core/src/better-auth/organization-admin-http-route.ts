@@ -8,6 +8,7 @@ import {
 	type SignInProviderProps,
 } from '#sign-in-core/better-auth/provider-configuration';
 import type { ProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
+import { verifiedSessionCookie } from '#sign-in-core/better-auth/shell-session-plugin';
 import {
 	personSessionPorts,
 	requireStoredValue,
@@ -18,6 +19,7 @@ import {
 	type SignInTracer,
 } from '#sign-in-core/contracts/sign-in-tracing';
 import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+import type { NavigationBundle } from '#sign-in-core/storage/signed-in-navigation-read-store';
 
 /** Cookie-bound admin document admission. Tokens remain with the existing native mint route. */
 export async function respondToOrganizationAdminPage(props: {
@@ -28,17 +30,52 @@ export async function respondToOrganizationAdminPage(props: {
 }): Promise<Response> {
 	const { request, state, configuration, tracer } = props;
 	const machineLogin = configuration.configuration.machineLogin;
-	const provider = createSignInProvider({
-		...configuration,
-		requestState: state,
-		authority: { kind: 'public' },
-	});
+	const provider = configuration.platform.runReadBatch
+		? undefined
+		: createSignInProvider({
+				...configuration,
+				requestState: state,
+				authority: { kind: 'public' },
+			});
+	if (request.method !== 'GET') return Response.json({ error: 'not-found' }, { status: 404 });
+	const readBundle = async (): Promise<NavigationBundle | null | undefined> => {
+		if (!configuration.platform.runReadBatch) return undefined;
+		const token = await verifiedSessionCookie(
+			request.headers,
+			configuration.configuration.issuer,
+			configuration.secret,
+		);
+		if (!token) return null;
+		const result = requireStoredValue(
+			await configuration.store.navigation.readNavigationBundleByToken({
+				token,
+				page: '/organization-admin',
+			}),
+		);
+		return result.kind === 'live' ? result.bundle : null;
+	};
+	const bundle = await readBundle();
 	const persons = personSessionPorts(configuration.store.persons);
 	const liveSession = async (): Promise<{
 		readonly personId: string;
 		readonly accountEmail: string;
 		readonly activeOrganizationId: string | null;
 	} | null> => {
+		if (bundle !== undefined) {
+			if (!bundle) return null;
+			const { session, user } = bundle.current;
+			if (
+				session.activeOrganizationId !== null &&
+				!bundle.memberships.some((entry) => entry.organizationId === session.activeOrganizationId)
+			)
+				return null;
+			return {
+				personId: user.id,
+				accountEmail: user.email,
+				activeOrganizationId: session.activeOrganizationId,
+			};
+		}
+		if (!provider) return null;
 		const current = await provider.api.getSession({
 			headers: request.headers,
 			query: { disableCookieCache: true, disableRefresh: true },
@@ -60,7 +97,6 @@ export async function respondToOrganizationAdminPage(props: {
 			activeOrganizationId,
 		};
 	};
-	if (request.method !== 'GET') return Response.json({ error: 'not-found' }, { status: 404 });
 	const spanAttributes = { 'url.route': organizationAdminPagePath };
 	const current = await runSignInTracedOperation(liveSession, (run) =>
 		tracer.withSpan('sign-in.org-admin.session', spanAttributes, run),
@@ -75,12 +111,14 @@ export async function respondToOrganizationAdminPage(props: {
 			},
 		});
 	if (current === null) return seeOther('/sign-in');
-	const memberships = requireStoredValue(
-		await runSignInTracedOperation(
-			() => configuration.store.organizations.membershipsForPerson(current.personId),
-			(run) => tracer.withSpan('sign-in.org-admin.memberships', spanAttributes, run),
-		),
-	);
+	const memberships =
+		bundle?.memberships ??
+		requireStoredValue(
+			await runSignInTracedOperation(
+				() => configuration.store.organizations.membershipsForPerson(current.personId),
+				(run) => tracer.withSpan('sign-in.org-admin.memberships', spanAttributes, run),
+			),
+		);
 	const membership = memberships.find(
 		(candidate) => candidate.organizationId === current.activeOrganizationId,
 	);
@@ -89,15 +127,17 @@ export async function respondToOrganizationAdminPage(props: {
 		async () => {
 			let showPeopleLink = false;
 			try {
-				showPeopleLink = (
-					await provider.api.hasPermission({
-						headers: request.headers,
-						body: {
-							organizationId: membership.organizationId,
-							permissions: { organization: ['view'] },
-						},
-					})
-				).success;
+				showPeopleLink = !provider
+					? organizationChoiceAllows(membership.role, 'organization:view')
+					: (
+							await provider.api.hasPermission({
+								headers: request.headers,
+								body: {
+									organizationId: membership.organizationId,
+									permissions: { organization: ['view'] },
+								},
+							})
+						).success;
 			} catch {
 				// A failed read hides only the link; the People page keeps its own guard.
 			}
@@ -142,6 +182,7 @@ export async function respondToOrganizationAdminPage(props: {
 			...(membership.role === 'owner'
 				? {
 						hasEnrolledPasskey:
+							bundle?.hasPasskey ??
 							requireStoredValue(
 								await configuration.store.passkeys.listForPerson(
 									personIdSchema.parse(current.personId),

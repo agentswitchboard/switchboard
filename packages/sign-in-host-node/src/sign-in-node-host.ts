@@ -162,6 +162,7 @@ export function createNodeSignInConfiguration(props: {
 		centralClient: createCentralLinkClient(central),
 		requestLimiter: createFixedWindowRequestLimiter(capabilities.clock),
 		runAtomically: props.database.runAtomically,
+		runReadBatch: props.database.runReadBatch,
 		log: props.log,
 	};
 	return {

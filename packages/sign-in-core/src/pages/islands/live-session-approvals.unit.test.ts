@@ -296,13 +296,13 @@ it('ignores a continuation superseded by Refresh even before the new listing arr
 	expect(pageButton('Refresh')?.disabled).toBe(false);
 });
 
-it('shows workspace names on the first cards and filters without a workspace lookup', async () => {
+it('uses session workspace names while the shared directory loads and filters without another lookup', async () => {
 	const central = standInCentral({
 		views: [],
 		sessionApproval: () => ({ kind: 'answer', body: { result: 'page', approvals, next: null } }),
 	});
 	await renderLiveApprovals({ ports: central.ports });
-	expect(central.workspaceCalls).toHaveLength(0);
+	expect(central.workspaceCalls).toHaveLength(1);
 	expect(workspaceDetail(elevateSessionApproval.approvalId)?.textContent).toBe('staging-ops');
 	await chooseFilter('Workspace', 'production-ops');
 	expect(workspaceDetail(admissionApproval.approvalId)?.textContent).toBe('production-ops');
@@ -544,7 +544,7 @@ it('opens the step-up dialog on the app code, naming the workspace, when the pas
 	});
 	expect(workspaceDetail(approvalId)?.textContent).toBe('production-ops');
 	expect(workspaceDetail(approvalId)?.getAttribute('title')).toBe(sessionWorkspaceId);
-	expect(central.workspaceCalls).toHaveLength(0);
+	expect(central.workspaceCalls).toHaveLength(1);
 
 	// Act: the armed button's passkey does not complete.
 	await armAndConfirm(approvalId, 'Approve admission');
@@ -617,7 +617,7 @@ it('opens the step-up dialog at once on the app code for a person with no passke
 		ports: central.ports,
 		sessionApprovalFactors: { verifySecondFactor: vi.fn(async (): Promise<boolean> => true) },
 	});
-	expect(central.workspaceCalls).toHaveLength(0);
+	expect(central.workspaceCalls).toHaveLength(1);
 	expect(workspaceDetail(approvalId)?.textContent).toBe('production-ops');
 	expect(workspaceDetail(approvalId)?.getAttribute('title')).toBe(sessionWorkspaceId);
 	const machineIdLabel = Array.from(card(approvalId)?.querySelectorAll('details dt') ?? []).find(
@@ -662,7 +662,7 @@ it('shows the renamed workspace from the refreshed session record', async () => 
 	expect(workspaceDetail(admissionApproval.approvalId)?.getAttribute('title')).toBe(
 		sessionWorkspaceId,
 	);
-	expect(central.workspaceCalls).toHaveLength(0);
+	expect(central.workspaceCalls).toHaveLength(2);
 	expect(statusWords()).toBe('');
 });
 

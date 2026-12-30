@@ -1,7 +1,6 @@
 import { getCookies } from 'better-auth/cookies';
 import { makeSignature } from 'better-auth/crypto';
 import { eq } from 'drizzle-orm';
-import { decodeJwt } from 'jose';
 import { z } from 'zod';
 
 import {
@@ -13,7 +12,13 @@ import {
 	type OrganizationBffAnswer,
 } from '#sign-in-core/better-auth/auth-bff-contracts';
 import { mintEndSessionProof } from '#sign-in-core/better-auth/end-session-proof';
-import { createOrganizationRevisionDrainTarget } from '#sign-in-core/better-auth/organization-fleet-call-guard';
+import { fleetPermissionsForRole } from '#sign-in-core/better-auth/fleet-permission-policy';
+import {
+	createOrganizationFleetCallRunner,
+	createOrganizationRevisionDrainTarget,
+} from '#sign-in-core/better-auth/organization-fleet-call-guard';
+import { createSignInProvider } from '#sign-in-core/better-auth/provider-configuration';
+import { createProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
 import {
 	createSignInHttpHandler,
 	type SignInHttpConfiguration,
@@ -21,17 +26,25 @@ import {
 } from '#sign-in-core/better-auth/sign-in-http-handler';
 import {
 	readSignedInNavigationAccount,
+	resolveSignedInNavigationTarget,
+	respondToSignedInNavigation,
+	routeContextDestination,
 	type SignedInNavigationAccount,
 } from '#sign-in-core/better-auth/sign-in-navigation';
 import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
-import { personLinkTokenAnswerSchema } from '#sign-in-core/contracts/person-link-mint';
+import { deriveOriginTopology } from '#sign-in-core/contracts/deployment-configuration';
 import { trustedSignInClientAddressHeader } from '#sign-in-core/contracts/sign-in-client-address';
 import { switchboardEndSessionPath } from '#sign-in-core/contracts/sign-in-navigation';
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
+import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-permission-policy-digest';
+import { decidePersonLinkClaims } from '#sign-in-core/organizations/person-link-claims';
 import {
 	signedInRouteAnswerSchema,
 	type SignedInAppState,
 } from '#sign-in-core/pages/islands/sign-in-island-state';
+import { mintGuardedPersonLink } from '#sign-in-core/person-link/person-link-guarded-mint';
+import { refusalForClaims } from '#sign-in-core/person-link/person-link-mint-route';
+import { admitSignInRequest } from '#sign-in-core/request-limits/sign-in-request-admission';
 import type { LiveOwnerSession } from '#sign-in-core/storage/models/person-session-records';
 import {
 	organizationIdSchema,
@@ -119,6 +132,15 @@ export function createAuthBffService(
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
 			}),
 		);
+	}
+	async function admitBff(input: SessionInput, path: string): Promise<AuthBffRefusal | null> {
+		const admission = await admitSignInRequest({
+			request: new Request(new URL(path, configuration.configuration.issuer), {
+				headers: { [trustedSignInClientAddressHeader]: 'bff-person:' + input.sub },
+			}),
+			platform: configuration.platform,
+		});
+		return admission.kind === 'allowed' ? null : responseRefusal(admission.response);
 	}
 	async function responseRefusal(response: Response): Promise<AuthBffRefusal | null> {
 		if (response.ok) return null;
@@ -219,12 +241,62 @@ export function createAuthBffService(
 							.refine((route) => !route.startsWith('//') && !/[\\#\p{Cc}]/u.test(route)),
 					})
 					.parse(input);
-				const live = await liveSession({ sid: parsed.sid, sub: parsed.sub });
-				if (!live.ok) return live;
-				const response = await authenticatedRequest(
-					live.current,
-					'/api/fleet/signed-in-route-context?route=' + encodeURIComponent(parsed.route),
-				);
+				const path = '/api/fleet/signed-in-route-context?route=' + encodeURIComponent(parsed.route);
+				let response: Response;
+				if (configuration.platform.runReadBatch) {
+					const destination = routeContextDestination(
+						new URL(path, configuration.configuration.issuer),
+					);
+					if (!destination) return unavailable();
+					const target = resolveSignedInNavigationTarget(destination.pathname);
+					const page =
+						target?.page ??
+						(destination.pathname === '/organization-admin' ? '/organization-admin' : undefined);
+					if (!page) return unavailable();
+					const { machineLogin, centralWebSocketOrigin } = configuration.configuration;
+					const result = requireStoredValue(
+						await configuration.store.navigation.readNavigationBundleBySession({
+							personId: parsed.sub,
+							sessionId: parsed.sid,
+							page,
+							...(machineLogin ? { routerClientId: machineLogin.routerClientId } : {}),
+						}),
+					);
+					if (result.kind !== 'live')
+						return {
+							ok: false,
+							refusal: { kind: result.kind === 'expired' ? 'session-expired' : 'session-revoked' },
+						};
+					const denied = await admitBff(parsed, path);
+					if (denied) return { ok: false, refusal: denied };
+					const topology = deriveOriginTopology(configuration.configuration);
+					response = await respondToSignedInNavigation({
+						page,
+						contextOnly: true,
+						url: destination,
+						headers: new Headers(),
+						readBundle: async () => result.bundle,
+						readAccount: async () => null,
+						store: configuration.store,
+						platform: configuration.platform,
+						machineLoginEnabled: machineLogin !== undefined,
+						centralWebSocketOrigin,
+						...(target?.kind === 'focusedApproval'
+							? { focusedApprovalId: target.focusedApprovalId }
+							: {}),
+						...(topology.kind === 'split-origin' ? { appOrigin: topology.appOrigin } : {}),
+						...(machineLogin
+							? {
+									routerClientId: machineLogin.routerClientId,
+									openDatabase: configuration.openDatabase,
+								}
+							: {}),
+					});
+				} else {
+					const live = await liveSession({ sid: parsed.sid, sub: parsed.sub });
+					if (!live.ok) return live;
+					response = await authenticatedRequest(live.current, path);
+				}
 				const refusal = await responseRefusal(response);
 				if (refusal !== null) return { ok: false, refusal };
 				const context = signedInRouteAnswerSchema.parse(await response.json());
@@ -240,18 +312,64 @@ export function createAuthBffService(
 				const parsed = authBffSessionSchema
 					.extend({ organizationId: organizationIdSchema })
 					.parse(input);
-				const live = await liveSession({ sid: parsed.sid, sub: parsed.sub });
-				if (!live.ok) return live;
-				const response = await authenticatedRequest(
-					live.current,
-					`/api/fleet/organizations/${parsed.organizationId}/ws/web-token`,
-					{},
+				const { platform, configuration: settings } = configuration;
+				const snapshotAt = platform.clock.now();
+				const snapshot = requireStoredValue(
+					await configuration.store.authorizations.readPersonFleetSnapshot(parsed.sub, parsed.sid, {
+						browserOrganizationId: parsed.organizationId,
+					}),
 				);
-				const refusal = await responseRefusal(response);
-				if (refusal !== null) return { ok: false, refusal };
-				const token = personLinkTokenAnswerSchema.parse(await response.json()).token;
-				const claims = z.object({ exp: z.number().int() }).parse(decodeJwt(token));
-				return { ok: true, token, expiresAt: claims.exp * 1000 };
+				if (!snapshot) return { ok: false, refusal: { kind: 'session-revoked' } };
+				if (snapshot.sessionExpiresAt <= snapshotAt)
+					return { ok: false, refusal: { kind: 'session-expired' } };
+				const denied = await admitBff(
+					parsed,
+					`/api/fleet/organizations/${parsed.organizationId}/ws/web-token`,
+				);
+				if (denied) return { ok: false, refusal: denied };
+				const claims = decidePersonLinkClaims({
+					client: 'web',
+					subject: parsed.sub,
+					sessionId: parsed.sid,
+					issuer: settings.issuer,
+					audience: settings.centralWebLinkAudience,
+					issuedAtSeconds: Math.floor(platform.clock.now() / 1000),
+					tokenId: platform.ids.nextId(),
+					issuance: {
+						snapshot,
+						snapshotAt,
+						permissionsForRole: fleetPermissionsForRole,
+						loadedPolicyDigest: fleetPermissionPolicyDigest,
+						tokenLifetimeMilliseconds: settings.accessTokenSeconds * 1000,
+					},
+				});
+				if (claims.kind === 'refused') {
+					const { status } = refusalForClaims(claims.reason);
+					if (status === 403) return { ok: false, refusal: { kind: 'role-insufficient' } };
+					if (status === 401) return { ok: false, refusal: { kind: 'session-revoked' } };
+					return unavailable();
+				}
+				const result = await mintGuardedPersonLink({
+					decision: {
+						kind: 'authorized',
+						organizationId: parsed.organizationId,
+						request: {},
+						claims: claims.claims,
+					},
+					runFleetCall: createOrganizationFleetCallRunner(configuration),
+					async signToken(body) {
+						const provider = createSignInProvider({
+							...configuration,
+							requestState: createProviderRequestState(),
+							authority: { kind: 'public' },
+						});
+						const signed = await provider.api.signPersonLinkToken({ body });
+						return { kind: 'signed', token: signed.token };
+					},
+				});
+				return result.kind === 'minted'
+					? { ok: true, token: result.token, expiresAt: claims.claims.exp * 1000 }
+					: unavailable();
 			} catch {
 				return unavailable();
 			}

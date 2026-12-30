@@ -2,7 +2,6 @@ import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
 import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
-import { ToggleChip } from '@agent-collaboration/switchboard-ui/ui/toggle-chip';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import {
 	type LucideIcon,
@@ -107,6 +106,7 @@ function MachineIdentifier({
 }
 
 function WorkspaceAccess({
+	armDelayMs,
 	machine,
 	authority,
 	operation = idleMachinesOperation,
@@ -124,55 +124,81 @@ function WorkspaceAccess({
 	return (
 		<div className="flex min-w-0 flex-col gap-2">
 			<span className="text-xs font-medium text-muted-foreground">Workspace access</span>
-			<div
-				data-machine-workspace-toggles=""
-				className="sb-phone-chip-group flex min-w-0 flex-wrap items-center gap-2"
-			>
-				{visible.map(({ workspaceId, workspaceName, state }): ReactElement => {
-					if (!toggle)
-						return (
-							<div key={workspaceId} className="min-w-0 max-w-full">
-								<Badge variant="info" mono>
-									<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
-									<span className="wrap-anywhere whitespace-normal">{workspaceName}</span>
-								</Badge>
-							</div>
-						);
-					const active = state === 'active';
-					const updating =
-						operation.kind === 'updating_allowance' &&
-						operation.enrollmentId === machine.enrollmentId &&
-						operation.workspaceId === workspaceId;
-					return (
+			{!toggle ? (
+				<div className="sb-phone-chip-group flex min-w-0 flex-wrap items-center gap-2">
+					{visible.map(({ workspaceId, workspaceName }) => (
 						<div key={workspaceId} className="min-w-0 max-w-full">
-							<IconTooltip
-								label={
-									<span className="block max-w-64 wrap-anywhere whitespace-normal">
+							<Badge variant="info" mono>
+								<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
+								<span className="wrap-anywhere whitespace-normal">{workspaceName}</span>
+							</Badge>
+						</div>
+					))}
+				</div>
+			) : (
+				<ul
+					data-machine-workspace-access=""
+					aria-label="Workspace access"
+					className="divide-y divide-border-subtle rounded-md border border-border-subtle"
+				>
+					{visible.map(({ workspaceId, workspaceName, state }): ReactElement => {
+						const active = state === 'active';
+						const updating =
+							operation.kind === 'updating_allowance' &&
+							operation.enrollmentId === machine.enrollmentId &&
+							operation.workspaceId === workspaceId;
+						const ActionIcon = active ? ShieldOffIcon : CheckIcon;
+						const ConfirmIcon = active ? AlertTriangleIcon : CheckIcon;
+						return (
+							<li
+								key={workspaceId}
+								data-machine-workspace-row={workspaceId}
+								aria-label={workspaceName}
+								className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2"
+							>
+								<div className="flex min-w-0 flex-1 basis-40 items-center gap-2">
+									<LayersIcon
+										className="size-3.5 shrink-0 text-muted-foreground"
+										aria-hidden="true"
+									/>
+									<span className="min-w-0 font-mono text-sm text-foreground wrap-anywhere">
 										{workspaceName}
 									</span>
-								}
-							>
-								<ToggleChip
-									phoneHitbox
-									mono
-									icon={<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />}
-									label={workspaceName}
-									checked={active}
-									pending={updating}
-									disabled={!eligibility.allowed}
-									onToggle={(): void =>
-										toggle({
-											enrollmentId: machine.enrollmentId,
-											workspaceId,
-											nextState: active ? 'withdrawn' : 'active',
-										})
-									}
-								/>
-							</IconTooltip>
-						</div>
-					);
-				})}
-			</div>
+									<Badge variant={active ? 'positive' : 'neutral'}>
+										{active ? 'Granted' : 'No access'}
+									</Badge>
+								</div>
+								<div className="flex min-h-[44px] items-center">
+									<ArmedActionButton
+										key={`${machine.enrollmentId}:${workspaceId}:${active ? 'withdraw' : 'grant'}`}
+										label={active ? 'Withdraw access' : 'Grant access'}
+										armedLabel={active ? 'Confirm withdraw' : 'Confirm grant'}
+										pendingLabel={active ? 'Withdrawing…' : 'Granting…'}
+										confirmedLabel={active ? 'Withdrawn' : 'Granted'}
+										variant="secondary"
+										armedVariant={active ? 'destructive' : 'default'}
+										tone={active ? 'destructive' : 'positive'}
+										size="sm"
+										phoneHitbox
+										icon={<ActionIcon className="size-3.5" aria-hidden="true" />}
+										armedIcon={<ConfirmIcon className="size-3.5" aria-hidden="true" />}
+										{...(armDelayMs === undefined ? {} : { armDelayMs })}
+										pending={updating}
+										disabled={!eligibility.allowed}
+										onConfirm={(): void =>
+											toggle({
+												enrollmentId: machine.enrollmentId,
+												workspaceId,
+												nextState: active ? 'withdrawn' : 'active',
+											})
+										}
+									/>
+								</div>
+							</li>
+						);
+					})}
+				</ul>
+			)}
 		</div>
 	);
 }
@@ -190,6 +216,7 @@ export function RevokeButton({
 	return (
 		<ArmedActionButton
 			key={machine.enrollmentId}
+			phoneHitbox
 			label={label}
 			armedLabel="Confirm revoke"
 			pendingLabel="Revoking…"
