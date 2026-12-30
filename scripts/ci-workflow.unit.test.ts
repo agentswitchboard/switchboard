@@ -461,12 +461,28 @@ describe('Switchboard CI workflow topology', () => {
 		);
 		expect(prune).not.toContain('continue-on-error');
 		const steps = extractStepBlocks(prune);
-		expect(steps).toHaveLength(3);
+		expect(steps).toHaveLength(7);
 		expect(steps[0]).toContain('uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262');
 		expect(steps[0]).toContain('persist-credentials: false');
-		expect(steps[1]).toContain('uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020');
-		expect(steps[1]).toContain('node-version: 24.7.0');
-		expect(steps[2]?.trimEnd().split('\n').slice(1)).toEqual([
+		expect(steps[1]).toContain('uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1');
+		expect(steps[2]).toContain('uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020');
+		expect(steps[2]).toContain('node-version: 24.7.0');
+		expect(steps[3]).toBe(requireNamedStep(prune, 'Locate pnpm store'));
+		expect(steps[3]).toContain(
+			'id: pnpm-store\n        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"',
+		);
+		expect(steps[4]).toBe(requireNamedStep(prune, 'Restore pnpm store'));
+		expect(steps[4]).toContain(
+			'uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830',
+		);
+		expect(steps[4]).toContain('path: ${{ steps.pnpm-store.outputs.path }}');
+		expect(steps[4]).toContain('key: ${{ needs.build-workspace.outputs.pnpm_cache_key }}');
+		expect(prune).not.toMatch(/actions\/cache(?:\/save)?@|^\s+cache:/mu);
+		expect(steps[5]?.trim()).toBe(
+			'- name: Install root dependencies\n        run: pnpm install --frozen-lockfile --ignore-scripts --filter .',
+		);
+		expect(steps.slice(0, 6).join('\n')).not.toContain('github.token');
+		expect(steps[6]?.trimEnd().split('\n').slice(1)).toEqual([
 			'        env:',
 			'          GH_TOKEN: ${{ github.token }}',
 			'          GITHUB_REPOSITORY: ${{ github.repository }}',

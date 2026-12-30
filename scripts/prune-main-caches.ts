@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+
+import { z } from 'zod';
 
 const mainRef = 'refs/heads/main';
 const pnpmKey = /^Linux-pnpm-store-[a-f0-9]{64}$/u;
@@ -10,12 +11,43 @@ const activeStatuses = new Set(['queued', 'in_progress', 'waiting', 'requested',
 const budgetBytes = 10_000_000_000;
 const pageSize = 100;
 
-interface CacheEntry {
-	readonly id: number;
-	readonly ref: string;
-	readonly key: string;
-	readonly size_in_bytes: number;
-}
+const argumentsSchema = z.union([z.tuple([]), z.tuple([z.literal('--plan')])]);
+const environmentSchema = z.object({
+	GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/u),
+	GITHUB_RUN_ID: z
+		.string()
+		.regex(/^[1-9]\d*$/u)
+		.transform(Number)
+		.pipe(z.int().positive()),
+	ACTIVE_PNPM_CACHE_KEY: z.string().regex(pnpmKey),
+	ACTIVE_PLAYWRIGHT_CACHE_KEY: z.string().regex(playwrightKey),
+});
+const invocationSchema = z.discriminatedUnion('plan', [
+	z.strictObject({ plan: z.literal(false), env: environmentSchema }),
+	z.strictObject({
+		plan: z.literal(true),
+		env: environmentSchema.partial({ GITHUB_RUN_ID: true }),
+	}),
+]);
+
+// GitHub returns additional cache metadata. Only these fields participate in pruning.
+const cacheEntrySchema = z.object({
+	id: z.int().positive(),
+	ref: z.string().regex(/\S/u),
+	key: z.string().min(1),
+	size_in_bytes: z.int().nonnegative(),
+});
+const cachePageSchema = z.object({
+	total_count: z.int().nonnegative(),
+	actions_caches: z.array(cacheEntrySchema).max(pageSize),
+});
+const workflowRunSchema = z.strictObject({
+	id: z.int().positive(),
+	status: z.string().regex(/\S/u),
+});
+const workflowRunsSchema = z.strictObject({ workflow_runs: z.array(workflowRunSchema) });
+type CacheEntry = z.infer<typeof cacheEntrySchema>;
+type WorkflowRun = z.infer<typeof workflowRunSchema>;
 
 interface GhResult {
 	readonly status: number | null;
@@ -33,37 +65,19 @@ interface PrunerCli {
 
 class PruningError extends Error {}
 
-function validatedInput(env: NodeJS.ProcessEnv, name: string, pattern: RegExp): string {
-	const value = env[name];
-	if (!value || !pattern.test(value)) throw new PruningError(`Invalid or missing ${name}`);
-	return value;
+function parseInvocation(cli: PrunerCli): z.infer<typeof invocationSchema> {
+	const args = argumentsSchema.safeParse(cli.args);
+	if (!args.success) throw new PruningError('Usage: node scripts/prune-main-caches.ts [--plan]');
+	const invocation = invocationSchema.safeParse({ plan: args.data.length === 1, env: cli.env });
+	if (!invocation.success) {
+		const field = invocation.error.issues[0]?.path[1] ?? 'environment';
+		throw new PruningError(`Invalid or missing ${String(field)}`);
+	}
+	return invocation.data;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isCount(value: unknown): value is number {
-	return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-function parseCache(value: unknown): CacheEntry {
-	if (
-		!isRecord(value) ||
-		!isCount(value.id) ||
-		value.id === 0 ||
-		typeof value.ref !== 'string' ||
-		!value.ref.trim() ||
-		typeof value.key !== 'string' ||
-		!value.key ||
-		!isCount(value.size_in_bytes)
-	)
-		throw new PruningError('Malformed cache entry');
-	return { id: value.id, ref: value.ref, key: value.key, size_in_bytes: value.size_in_bytes };
-}
-
-function readApi(gh: PrunerCli['gh'], endpoint: string): unknown {
-	const result = gh(['api', endpoint]);
+function readApi(gh: PrunerCli['gh'], endpoint: string, jq?: string): unknown {
+	const result = gh(jq === undefined ? ['api', endpoint] : ['api', endpoint, '--jq', jq]);
 	if (result.status !== 0) throw new PruningError(`GET failed for ${endpoint}`);
 	try {
 		return JSON.parse(result.stdout);
@@ -76,24 +90,16 @@ function listCaches(gh: PrunerCli['gh'], base: string): CacheEntry[] {
 	const caches = new Map<number, CacheEntry>();
 	let total: number | undefined;
 	for (let page = 1; ; page++) {
-		const response = readApi(gh, `${base}/caches?per_page=${pageSize}&page=${page}`);
-		if (
-			!isRecord(response) ||
-			!isCount(response.total_count) ||
-			!Array.isArray(response.actions_caches)
-		) {
-			throw new PruningError('Malformed cache listing');
-		}
-		total ??= response.total_count;
-		const entries: unknown[] = response.actions_caches;
-		if (
-			total !== response.total_count ||
-			entries.length !== Math.min(pageSize, total - caches.size)
-		) {
+		const response = cachePageSchema.safeParse(
+			readApi(gh, `${base}/caches?per_page=${pageSize}&page=${page}`),
+		);
+		if (!response.success) throw new PruningError('Malformed cache listing');
+		const { total_count: count, actions_caches: entries } = response.data;
+		total ??= count;
+		if (total !== count || entries.length !== Math.min(pageSize, total - caches.size)) {
 			throw new PruningError('Incomplete or changing cache listing');
 		}
-		for (const entry of entries) {
-			const cache = parseCache(entry);
+		for (const cache of entries) {
 			if (caches.has(cache.id)) throw new PruningError('Duplicate cache id');
 			caches.set(cache.id, cache);
 		}
@@ -101,24 +107,19 @@ function listCaches(gh: PrunerCli['gh'], base: string): CacheEntry[] {
 	}
 }
 
-function anotherPushActive(gh: PrunerCli['gh'], base: string, runId: number): boolean {
-	const response = readApi(gh, `${base}/workflows/ci.yml/runs?event=push&branch=main&per_page=100`);
-	if (!isRecord(response) || !Array.isArray(response.workflow_runs)) {
-		throw new PruningError('Malformed workflow run listing');
-	}
-	const runs: unknown[] = response.workflow_runs;
-	return runs.some((run: unknown): boolean => {
-		if (
-			!isRecord(run) ||
-			!isCount(run.id) ||
-			run.id === 0 ||
-			typeof run.status !== 'string' ||
-			!run.status
-		) {
-			throw new PruningError('Malformed workflow run');
-		}
-		return run.id !== runId && activeStatuses.has(run.status);
-	});
+function shouldDeferForOtherPush(gh: PrunerCli['gh'], base: string, runId: number): boolean {
+	const response = workflowRunsSchema.safeParse(
+		readApi(
+			gh,
+			`${base}/workflows/ci.yml/runs?event=push&branch=main&per_page=100`,
+			'{workflow_runs: [.workflow_runs[] | {id, status}]}',
+		),
+	);
+	if (!response.success) throw new PruningError('Malformed workflow run listing');
+	return response.data.workflow_runs.some(
+		(run: WorkflowRun): boolean =>
+			(run.id !== runId && activeStatuses.has(run.status)) || run.id > runId,
+	);
 }
 
 function planDeletions(
@@ -167,31 +168,23 @@ function deleteCache(cli: PrunerCli, base: string, id: number): void {
 }
 
 function pruneMainCaches(cli: PrunerCli): void {
-	const { args, env, gh, log } = cli;
-	const plan = args.length === 1 && args[0] === '--plan';
-	if (!plan && args.length)
-		throw new PruningError('Usage: node scripts/prune-main-caches.ts [--plan]');
-	const repo = validatedInput(env, 'GITHUB_REPOSITORY', /^[\w.-]+\/[\w.-]+$/u);
-	const pnpm = validatedInput(env, 'ACTIVE_PNPM_CACHE_KEY', pnpmKey);
-	const playwright = validatedInput(env, 'ACTIVE_PLAYWRIGHT_CACHE_KEY', playwrightKey);
-	const runId = env.GITHUB_RUN_ID;
-	if (
-		(!plan || runId !== undefined) &&
-		(!runId || !/^[1-9]\d*$/u.test(runId) || !Number.isSafeInteger(Number(runId)))
-	) {
-		throw new PruningError('Invalid or missing GITHUB_RUN_ID');
-	}
-	const base = `repos/${repo}/actions`;
+	const { gh, log } = cli;
+	const { plan, env } = parseInvocation(cli);
+	const base = `repos/${env.GITHUB_REPOSITORY}/actions`;
 	const caches = listCaches(gh, base);
 	let remaining = caches.reduce(
 		(sum: number, cache: CacheEntry): number => sum + cache.size_in_bytes,
 		0,
 	);
 	if (!Number.isSafeInteger(remaining)) throw new PruningError('Unsafe cache byte total');
-	if (!plan && anotherPushActive(gh, base, Number(runId))) {
-		log('Deferring cache pruning while another main push is active');
+	if (!plan && shouldDeferForOtherPush(gh, base, env.GITHUB_RUN_ID)) {
+		log('Deferring cache pruning while another main push is active or newer');
 	} else {
-		for (const cache of planDeletions(caches, pnpm, playwright)) {
+		for (const cache of planDeletions(
+			caches,
+			env.ACTIVE_PNPM_CACHE_KEY,
+			env.ACTIVE_PLAYWRIGHT_CACHE_KEY,
+		)) {
 			if (!plan) deleteCache(cli, base, cache.id);
 			log(`${plan ? 'Would prune' : 'Pruned'} cache ${cache.id} ${cache.key}`);
 			remaining -= cache.size_in_bytes;
@@ -214,11 +207,12 @@ export function runCachePruner(cli: PrunerCli): number {
 	}
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.main) {
 	process.exitCode = runCachePruner({
 		args: process.argv.slice(2),
 		env: process.env,
-		gh: (args: readonly string[]): GhResult => spawnSync('gh', args, { encoding: 'utf8' }),
+		gh: (args: readonly string[]): GhResult =>
+			spawnSync('gh', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }),
 		log: (message: string): void => {
 			process.stdout.write(`${message}\n`);
 		},

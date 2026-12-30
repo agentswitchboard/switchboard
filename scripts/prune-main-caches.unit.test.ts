@@ -26,7 +26,7 @@ const candidates = retired.map((key: string, index: number) => ({
 }));
 const baseline = [...active, ...candidates];
 const repo = 'repos/example/project/actions';
-const runs = `api ${repo}/workflows/ci.yml/runs?event=push&branch=main&per_page=100`;
+const runs = `api ${repo}/workflows/ci.yml/runs?event=push&branch=main&per_page=100 --jq {workflow_runs: [.workflow_runs[] | {id, status}]}`;
 const listing = `api ${repo}/caches?per_page=100&page=`;
 const deletion = `api --method DELETE ${repo}/caches/`;
 const environment = {
@@ -80,7 +80,7 @@ function exerciseCli(scenario: Scenario = {}): Observation {
 					stdout: JSON.stringify({
 						workflow_runs: scenario.workflowRuns ?? [
 							{ id: 42, status: 'in_progress' },
-							{ id: 43, status: 'completed' },
+							{ id: 41, status: 'completed' },
 						],
 					}),
 					stderr: '',
@@ -157,9 +157,9 @@ describe('main cache pruning CLI', () => {
 	});
 
 	it.each(['in_progress', 'queued', 'waiting', 'requested', 'pending'])(
-		'defers for a different %s push',
+		'defers for an older %s push',
 		(status: string) => {
-			const result = exerciseCli({ workflowRuns: [{ id: 43, status }] });
+			const result = exerciseCli({ workflowRuns: [{ id: 41, status }] });
 			expect(result.status).toBe(0);
 			expect(result.stdout).toContain('Deferring');
 			expect(result.stdout).toContain('100 bytes');
@@ -167,15 +167,27 @@ describe('main cache pruning CLI', () => {
 		},
 	);
 
-	it('checks the unpruned budget when deferring', () => {
-		const result = exerciseCli({
-			workflowRuns: [{ id: 43, status: 'queued' }],
-			entries: [...baseline, { id: 9, ref: pull, key: 'other', size_in_bytes: 9_999_999_980 }],
-		});
-		expect(result.status).toBe(1);
-		expect(result.stderr).toContain('10 GB');
+	it('protects newer caches even after the newer push has completed', () => {
+		const result = exerciseCli({ workflowRuns: [{ id: 43, status: 'completed' }] });
+		expect(result.status).toBe(0);
 		expectNoDeletion(result);
+		expect(result.stdout).toContain('Deferring');
+		expect(result.stdout).toContain('100 bytes');
 	});
+
+	it.each(['queued', 'completed'])(
+		'checks the unpruned budget when a newer push is %s',
+		(status: string) => {
+			const result = exerciseCli({
+				workflowRuns: [{ id: 43, status }],
+				entries: [...baseline, { id: 9, ref: pull, key: 'other', size_in_bytes: 9_999_999_980 }],
+			});
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain('10 GB');
+			expect(result.stderr).toContain('10000000080');
+			expectNoDeletion(result);
+		},
+	);
 
 	it.each([runs, `${listing}1`])(
 		'stops before deleting on GET failure for %s',
@@ -217,6 +229,36 @@ describe('main cache pruning CLI', () => {
 		expect(result.calls.slice(0, 3)).toEqual([`${listing}1`, `${listing}2`, runs]);
 		expect(result.calls.slice(3)).toEqual([3, 4, 5, 6].map((id: number) => `${deletion}${id}`));
 		expect(result.stdout).toContain('119 bytes');
+	});
+
+	it('rejects a changed total even when the second page has the expected length', () => {
+		const padding = Array.from({ length: 94 }, (_, index: number) => ({
+			id: 100 + index,
+			key: 'other',
+			ref: pull,
+			size_in_bytes: 1,
+		}));
+		const result = exerciseCli({
+			pages: [
+				{ total_count: 101, actions_caches: [...baseline, ...padding] },
+				{ total_count: 102, actions_caches: [{ id: 9, key: pnpm, ref: main, size_in_bytes: 1 }] },
+			],
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain('changing cache listing');
+		expectNoDeletion(result);
+	});
+
+	it('rejects an unsafe sum before deleting any caches', () => {
+		const result = exerciseCli({
+			entries: [
+				...baseline,
+				{ id: 9, key: pnpm, ref: pull, size_in_bytes: Number.MAX_SAFE_INTEGER },
+			],
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain('Unsafe cache byte total');
+		expectNoDeletion(result);
 	});
 
 	it.each([main, pull])(
@@ -285,8 +327,10 @@ describe('main cache pruning CLI', () => {
 		...[
 			{ id: 0 },
 			{ id: 1.5 },
+			{ id: Number.MAX_SAFE_INTEGER + 1 },
 			{ ref: '' },
 			{ size_in_bytes: -1 },
+			{ size_in_bytes: Number.MAX_SAFE_INTEGER + 1 },
 			{ size_in_bytes: '9' },
 			{ key: null },
 		].map((fields) => ({
@@ -304,6 +348,13 @@ describe('main cache pruning CLI', () => {
 		{ workflowRuns: {} },
 		{ workflowRuns: [{ id: '43', status: 'queued' }] },
 		{ workflowRuns: [{ id: 43 }] },
+		{
+			workflowRuns: [
+				{ id: 41, status: 'queued' },
+				{ id: 0, status: 'completed' },
+			],
+		},
+		{ workflowRuns: [{ id: 41, status: 'completed', unexpected: environment.GH_TOKEN }] },
 	])('refuses malformed run data %#', (scenario) => {
 		const result = exerciseCli(scenario);
 		expect(result.status).toBe(1);

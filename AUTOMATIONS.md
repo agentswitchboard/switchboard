@@ -13,6 +13,7 @@ failure diagnosis. Local dual-host verification still applies where [REVIEW.md](
 | [CI](.github/workflows/ci.yml) · `E2E (main smoke)` | Push to `main` | Runs `people-passkey-sign-in` and `management-boundaries` with the shared build on the default host. | Failed smoke job and `sign-in-browser-failures-main-smoke` when produced | [verify-auth](.agents/skills/verify-auth/SKILL.md), smoke logs |
 | [CI](.github/workflows/ci.yml) · `check` | PR targeting `main`, `merge_group`, or push to `main` | Requires a successful plan with a valid boolean. Full PRs and merge groups require validation, build and all four shards. Docs-only PRs may skip those jobs. Pushes require a full plan, build and main smoke. | Any failure, cancellation or unexpected skip fails the gate | [review-switchboard](.agents/skills/review-switchboard/SKILL.md), lane results |
 | [CI](.github/workflows/ci.yml) · `prune-caches` | Push to `main` with a successful build, after `check` finishes | [Pruner](scripts/prune-main-caches.ts) logs deleted cache IDs and remaining bytes across all refs. Only this job has `actions: write`. | Pruning or budget failure marks the workflow red without changing `check` | Inspect the active build keys and the [cache policy](#shared-builds-and-caches) below |
+| [Nightly Node Parity](.github/workflows/nightly-node-parity.yml) · `Build workspace` | Daily at 07:00 UTC and manual `workflow_dispatch` | Builds once for all three shards and exports the SHA-512 checksum and name of the one-day artifact. | Build or upload failure blocks all shards | Inspect the package and upload steps in the build log |
 | [Nightly Node Parity](.github/workflows/nightly-node-parity.yml) · `E2E (node 1/3..3/3)` | Daily at 07:00 UTC and manual `workflow_dispatch` | Full `e2e-host` project across three shards with `SIGN_IN_TEST_HOST=node`. This is a scheduled fixture run. | Failed nightly run, `e2e-host-node-timings-*`, and `sign-in-browser-failures-node-*` when produced | [verify-auth](.agents/skills/verify-auth/SKILL.md), job logs for failure diagnosis, [review-switchboard](.agents/skills/review-switchboard/SKILL.md) for rubric changes |
 | [Nightly Page Performance](.github/workflows/nightly-page-performance.yml) | Daily at 08:00 UTC and manual `workflow_dispatch` | Chromium measurements on Cloudflare and Node fixtures, including populated mobile WAN Approvals on Cloudflare. Job summary and `nightly-page-performance-report` JSON for 30 days. | Failed measurement or report step | Check the host step and its report against [page performance assertions](packages/sign-in-test-support/src/page-performance.host.e2e.test.ts) |
 
@@ -72,12 +73,18 @@ Page performance builds once in its measurement job on every run.
 After `check` finishes, the serialized `prune-caches` job removes superseded pnpm and
 Chromium caches and retired setup-node and workspace build caches by ID on
 `refs/heads/main` only. Missing active keys on main, unknown main keys or an
-incomplete inventory stop deletion. Another active main push defers pruning.
+incomplete inventory stop deletion.
 A DELETE returning HTTP 404 means the cache is already gone. Other errors stop the job.
+
+A newer `main` push can replace a pending job in the `prune-main-caches` concurrency
+group. A running job defers deletion if another push is active or a newer push exists,
+even if it already finished. The next eligible run catches up using its own active keys.
 
 The 10 GB limit (10,000,000,000 bytes) counts every ref including PRs. The job
 checks remaining bytes after pruning, or the full inventory when deferred.
-For a read-only preview, set `GITHUB_REPOSITORY`, `ACTIVE_PNPM_CACHE_KEY` and
+For a read-only preview, install the root dependencies with
+`pnpm install --frozen-lockfile --ignore-scripts --filter .` and set
+`GITHUB_REPOSITORY`, `ACTIVE_PNPM_CACHE_KEY` and
 `ACTIVE_PLAYWRIGHT_CACHE_KEY` from the target repository and build outputs.
 Run `node scripts/prune-main-caches.ts --plan` with authenticated `gh` to see
 proposed deletions and projected usage. Validation tests the CLI with an isolated
