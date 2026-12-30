@@ -21,6 +21,7 @@ import {
 } from '#sign-in-test-support/refresh-chains/person-cli-login-storage-cases';
 import {
 	acknowledgedProvider,
+	postFromBrowser,
 	seededClis,
 } from '#sign-in-test-support/refresh-chains/person-cli-upgrade-case';
 import {
@@ -43,7 +44,7 @@ interface NamedCredential {
 	readonly accessToken: string;
 }
 
-interface Cutover {
+export interface Cutover {
 	readonly provider: StorageProvider;
 	readonly handler: StorageHandler;
 	readonly adopt: () => ReturnType<typeof runPersonCliLoginBackfill>;
@@ -96,19 +97,11 @@ export async function openCutover(
 	};
 }
 
-export async function signOutBrowser(
-	{ provider, handler }: Pick<Cutover, 'provider' | 'handler'>,
+export const signOutBrowser = (
+	browser: Pick<Cutover, 'provider' | 'handler'>,
 	cookie: string,
-): Promise<number> {
-	const response = await handler(
-		new Request(provider.configuration.issuer + '/api/auth/switchboard/sign-out', {
-			method: 'POST',
-			headers: { cookie, origin: provider.configuration.issuer, 'sec-fetch-site': 'same-origin' },
-		}),
-	);
-	await response.arrayBuffer();
-	return response.status;
-}
+): Promise<number> =>
+	postFromBrowser(browser, cookie, { pathname: '/api/auth/switchboard/sign-out', body: {} });
 
 async function sessionRows(context: StorageCaseContext, sessionId: string): Promise<number> {
 	return (

@@ -25,6 +25,7 @@ import {
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import { uuid7Schema, type SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import type { PersonFleetAuthorizationSnapshot } from '#sign-in-core/organizations/person-fleet-issuance';
+import { runPersonCliLoginBackfill } from '#sign-in-core/refresh-chains/person-cli-login-backfill';
 import {
 	decideRefreshChainTransition,
 	type RefreshChainDecision,
@@ -53,7 +54,7 @@ export interface PersonCliRefreshProps {
 		SignInConfiguration,
 		'issuer' | 'centralAdminAudience' | 'ownerFleetCliClientId' | 'accessTokenSeconds'
 	>;
-	readonly platform: Pick<SignInPlatform, 'clock' | 'crypto' | 'ids' | 'runAtomically'>;
+	readonly platform: Pick<SignInPlatform, 'clock' | 'crypto' | 'ids' | 'runAtomically' | 'log'>;
 	readonly openDatabase: SignInDatabaseFactory;
 	readonly store: Pick<SignInStore, 'authorizations'>;
 	readonly secret: string;
@@ -160,11 +161,21 @@ async function refreshPersonCliLogin(
 	const scopes = form.data.scope?.split(' ') ?? storedScopes;
 	if (!scopes.every((scope) => storedScopes.includes(scope)))
 		throw new APIError('BAD_REQUEST', { error: 'invalid_scope' });
-	const presented: PresentedRefresh = { context, props, provider, dpopJkt, predecessor, scopes };
+	return answerPresentedToken({ context, props, provider, dpopJkt, predecessor, scopes });
+}
+
+async function answerPresentedToken(presented: PresentedRefresh): Promise<PersonCliTokenResponse> {
+	const { predecessor } = presented;
 	const { decision, replay } = await decidePersonCliRefresh(presented, predecessor);
 	switch (decision.kind) {
 		case 'rotate-active':
-			return rotateActiveToken(presented);
+			// Decided again on the row the adoption left: another request may have used it meanwhile.
+			return awaitsLoginAdoption(predecessor)
+				? answerPresentedToken({
+						...presented,
+						predecessor: await adoptWaitingToken(presented.props, predecessor.id),
+					})
+				: rotateActiveToken(presented);
 		case 'replay-successor-and-slide':
 			if (replay.kind !== 'active-successor') throw refreshTemporarilyUnavailableError();
 			return replaySuccessor(presented, replay);
@@ -176,6 +187,28 @@ async function refreshPersonCliLogin(
 		default:
 			return decision satisfies never;
 	}
+}
+
+/** Whether the version before 0009 wrote this token and the login adoption has yet to look at it. */
+function awaitsLoginAdoption(row: RefreshTokenRow): boolean {
+	return row.revoked === null && row.chainId === null && row.legacyAdoptionState === 'pending';
+}
+
+/**
+ * Runs the login adoption for a token still waiting for it, and never returns one that still is.
+ * Such a login was approved for one organization, and the browser may have switched to another
+ * since, so only a token the adoption defers may take the browser's.
+ */
+async function adoptWaitingToken(
+	{ openDatabase, platform }: PersonCliRefreshProps,
+	rowId: string,
+): Promise<RefreshTokenRow> {
+	const adoption = await runPersonCliLoginBackfill({ openDatabase, platform });
+	if (adoption.kind === 'store-unavailable') throw refreshTemporarilyUnavailableError();
+	const current = await readRefreshToken(openDatabase, { id: rowId });
+	if (current === null) throw invalidGrantError();
+	if (awaitsLoginAdoption(current)) throw refreshTemporarilyUnavailableError();
+	return current;
 }
 
 function storedProofKeyMatches(row: RefreshTokenRow, dpopJkt: string): boolean {
@@ -347,8 +380,12 @@ async function rotateActiveToken(presented: PresentedRefresh): Promise<PersonCli
 			replay.chainId === chainId ? signed : await signForLogin(presented, replay.chainId);
 		return { ...body, refresh_token: replay.refreshToken };
 	}
-	// Still unused, but the startup adoption gave it a login meanwhile: the retry finds that login.
-	if (winner !== null && winner.revoked === null && winner.chainId !== predecessor.chainId)
+	// Still unused, but the login adoption gave it a login meanwhile or has yet to: a retry finds it.
+	if (
+		winner !== null &&
+		winner.revoked === null &&
+		(winner.chainId !== predecessor.chainId || awaitsLoginAdoption(winner))
+	)
 		throw refreshTemporarilyUnavailableError();
 	throw invalidGrantError();
 }
@@ -367,7 +404,7 @@ async function continueLogin(
 }
 
 /**
- * A token from before 0009 whose organization the startup adoption could not be sure of. Its
+ * A token from before 0009 whose organization the login adoption could not be sure of. Its
  * browser session must still be live, and names the organization exactly as it did before.
  */
 async function adoptUnownedToken({

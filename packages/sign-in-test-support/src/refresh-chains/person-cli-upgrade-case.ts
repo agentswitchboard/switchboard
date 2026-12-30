@@ -78,6 +78,35 @@ export function acknowledgedProvider(
 	};
 }
 
+/** A signed-in page's own request, answered by its status. */
+export async function postFromBrowser(
+	{
+		provider,
+		handler,
+	}: {
+		readonly provider: ReturnType<typeof storageProviderProperties>;
+		readonly handler: ReturnType<typeof createSignInHttpHandler>;
+	},
+	cookie: string,
+	request: { readonly pathname: string; readonly body: Readonly<Record<string, string>> },
+): Promise<number> {
+	const { issuer } = provider.configuration;
+	const response = await handler(
+		new Request(issuer + request.pathname, {
+			method: 'POST',
+			headers: {
+				cookie,
+				origin: issuer,
+				'sec-fetch-site': 'same-origin',
+				'content-type': 'application/json',
+			},
+			body: JSON.stringify(request.body),
+		}),
+	);
+	await response.arrayBuffer();
+	return response.status;
+}
+
 /** Adopts the seeded logins after 0009, then uses each one the way its Mac would. */
 export async function exerciseUpgradedCliLogins(
 	context: StorageCaseContext,
@@ -129,26 +158,11 @@ export async function exerciseUpgradedCliLogins(
 			confirmationKept: claims.second_factor_at !== undefined,
 		};
 	};
-	const fromBrowser = async (
+	const fromBrowser = (
 		cookie: string,
 		pathname: string,
 		body: Readonly<Record<string, string>>,
-	): Promise<number> => {
-		const response = await handler(
-			new Request(provider.configuration.issuer + pathname, {
-				method: 'POST',
-				headers: {
-					cookie,
-					origin: provider.configuration.issuer,
-					'sec-fetch-site': 'same-origin',
-					'content-type': 'application/json',
-				},
-				body: JSON.stringify(body),
-			}),
-		);
-		await response.arrayBuffer();
-		return response.status;
-	};
+	): Promise<number> => postFromBrowser({ provider, handler }, cookie, { pathname, body });
 
 	at(0);
 	const adoptions = [

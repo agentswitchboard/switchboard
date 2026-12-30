@@ -13,7 +13,11 @@ import {
 	exercisePersonCliLogin,
 	personCliLoginScenarioSchema,
 } from '#sign-in-test-support/refresh-chains/person-cli-login-storage-cases';
-import { exerciseRollingDeploy } from '#sign-in-test-support/refresh-chains/person-cli-rolling-deploy-case';
+import {
+	exerciseLateAmbiguousSuccessor,
+	exerciseLateSuccessorRefresh,
+	exerciseRollingDeploy,
+} from '#sign-in-test-support/refresh-chains/person-cli-rolling-deploy-case';
 import { exerciseUpgradedCliLogins } from '#sign-in-test-support/refresh-chains/person-cli-upgrade-case';
 import {
 	cliUpgradeSeedSchema,
@@ -93,12 +97,18 @@ export const storageCommandSchema = z.discriminatedUnion('kind', [
 			'exercise-upgraded-cli-logins',
 			'exercise-failed-cutover',
 			'exercise-repeated-cutover',
+			'exercise-late-ambiguous-successor',
 		]),
 		seed: cliUpgradeSeedSchema,
 	}),
 	z.strictObject({
 		kind: z.literal('exercise-rolling-deploy'),
 		overlap: z.enum(['before-adoption', 'after-adoption']),
+		seed: cliUpgradeSeedSchema,
+	}),
+	z.strictObject({
+		kind: z.literal('exercise-late-successor-refresh'),
+		circumstance: z.enum(['undisturbed', 'adoption-fails-once', 'used-meanwhile']),
 		seed: cliUpgradeSeedSchema,
 	}),
 	z.strictObject({
@@ -183,6 +193,10 @@ export async function executeStorageCommand(
 			return exerciseRepeatedCutover(context, command.seed);
 		case 'exercise-rolling-deploy':
 			return exerciseRollingDeploy(context, command.seed, command.overlap);
+		case 'exercise-late-successor-refresh':
+			return exerciseLateSuccessorRefresh(context, command.seed, command.circumstance);
+		case 'exercise-late-ambiguous-successor':
+			return exerciseLateAmbiguousSuccessor(context, command.seed);
 		case 'interrupt-loopback-exchange':
 			return interruptLoopbackExchange(context, command.interruption);
 		case 'device-redemption-race':

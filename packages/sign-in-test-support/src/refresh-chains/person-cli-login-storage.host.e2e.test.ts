@@ -244,6 +244,70 @@ it.each(
 	},
 );
 
+const waitingToken = { namesItsSession: 1, chainId: null, legacyAdoptionState: 'pending' };
+const asApproved = { signed: 'approved', stored: 'approved' };
+
+it.each(
+	(['better-sqlite3', 'd1-workerd'] as const).flatMap((leg) =>
+		(
+			[
+				['undisturbed', null],
+				['adoption-fails-once', { answer: retryableCliAnswer, token: waitingToken, logins: 4 }],
+				['used-meanwhile', { sameSuccessor: true, ...asApproved }],
+			] as const
+		).map(([circumstance, interference]) => ({ circumstance, interference, leg })),
+	),
+)(
+	'C5 keeps a late login on its approved organization after its browser switched, $circumstance, on $leg',
+	async ({ circumstance, interference, leg }) => {
+		const host = await createStorageTestHost(leg, 'before-cli-logins');
+		try {
+			const seed = cliUpgradeSeedSchema.parse(
+				await host.runCommand({ kind: 'seed-cli-logins-0008' }),
+			);
+			await host.upgrade();
+
+			expect(
+				await host.runCommand({ kind: 'exercise-late-successor-refresh', seed, circumstance }),
+			).toEqual({
+				firstAdoption: adopts(4),
+				switched: 200,
+				written: waitingToken,
+				interference,
+				refreshed: asApproved,
+				loginOwnsToken: true,
+				afterwards: { ...waitingToken, chainId: expect.any(String), legacyAdoptionState: null },
+				minted: 'minted',
+				loginsForSwitchedOrganization: 0,
+			});
+		} finally {
+			await host.close();
+		}
+	},
+);
+
+it.each(['better-sqlite3', 'd1-workerd'] as const)(
+	'C5 lets a late login of no certain organization take the browser choice once deferred on %s',
+	async (leg) => {
+		const host = await createStorageTestHost(leg, 'before-cli-logins');
+		try {
+			const seed = cliUpgradeSeedSchema.parse(
+				await host.runCommand({ kind: 'seed-cli-logins-0008' }),
+			);
+			await host.upgrade();
+
+			expect(await host.runCommand({ kind: 'exercise-late-ambiguous-successor', seed })).toEqual({
+				written: waitingToken,
+				whileWaiting: retryableCliAnswer,
+				afterRefusal: waitingToken,
+				refreshed: { signed: 'switched to', stored: 'switched to' },
+			});
+		} finally {
+			await host.close();
+		}
+	},
+);
+
 it.each(['better-sqlite3', 'd1-workerd'] as const)(
 	'C2 leaves a loopback sign-in in progress alone when another start adopts older logins on %s',
 	async (leg) => {

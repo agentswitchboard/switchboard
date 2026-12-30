@@ -8,6 +8,7 @@ import {
 	isNotNull,
 	isNull,
 	ne,
+	or,
 	sql,
 	type SQL,
 } from 'drizzle-orm';
@@ -236,8 +237,17 @@ export async function commitAtomicRefreshRotation(
 			and(
 				eq(oauthRefreshToken.id, props.predecessorId),
 				isNull(oauthRefreshToken.revoked),
-				// Another adoption may have given the row its login since it was read.
-				chain.kind === 'person-cli-adoption' ? isNull(oauthRefreshToken.chainId) : undefined,
+				// Another adoption may have given the row its login since it was read. A row the login
+				// adoption has yet to look at may have a certain organization, so it is refused too.
+				chain.kind === 'person-cli-adoption'
+					? and(
+							isNull(oauthRefreshToken.chainId),
+							or(
+								isNull(oauthRefreshToken.legacyAdoptionState),
+								ne(oauthRefreshToken.legacyAdoptionState, 'pending'),
+							),
+						)
+					: undefined,
 				chain.kind === 'person-cli' ? eq(oauthRefreshToken.chainId, chainId) : undefined,
 				chain.kind === 'person-cli'
 					? livePersonCliLogin(openDatabase, chainId, chain.snapshotAtMs)
