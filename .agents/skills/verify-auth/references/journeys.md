@@ -27,6 +27,7 @@ Use these for the part that the change touches, beside the feature check.
 
 | Component | Run when | Entry and observations |
 | --- | --- | --- |
+| Live sync | A change affects approval notices, the shell badge, pending `/device` machine logins or live updates to paginated Machines lists | Run `packages/sign-in-test-support/src/live-sync.host.e2e.test.ts` with `SIGN_IN_TEST_HOST=node` and `SIGN_IN_TEST_HOST=cloudflare`. See [Live sync](#live-sync) for the two-window checks and the limits of the Central stand-in. |
 | Self-hosted pair, one command | `switchboard-pair`, LaunchAgent, Tailscale Serve or pair health changes | `scripts/verify-auth/self-hosted-pair.ts` · [self-hosted pair](self-hosted-pair.md) |
 | Self-hosted loopback staging (Tier 3) | Self-hosted Node sign-in, MCP portal, Composer proxy, local Tokio Central pairing or loopback staging wiring changes | `pnpm verify:self-hosted:staging --central-bin <path> [--composer]` (`scripts/verify-auth/self-hosted-staging-gate.ts`) · [self-hosted loopback staging](self-hosted-staging.md) |
 | B2 organization and revision fence | Statement, key retention or fence behavior changes | `pnpm verify:sign-in organization` or `revision-fence` with a private `--target-file` · [organization statements](organization-statements.md), [revision fences](revision-fences.md) |
@@ -39,6 +40,21 @@ Use these for the part that the change touches, beside the feature check.
 | Hosted agent latency (V10) | Measuring the real model on an authorized hosted test organization | Set `AGENT_SURFACE_LATENCY_ORIGIN` to the HTTPS origin and run `pnpm exec vitest run --project e2e-host packages/sign-in-test-support/src/agent-surface-latency.host.e2e.test.ts`. Sign in to the test organization in the fresh Chromium window. Report all 20 Enter-to-render samples and how many met 2,000 ms. At least 15 must qualify. Without the origin the test skips and V10 remains unverified. · [hosted latency (V10)](agent-surface.md#hosted-agent-latency-v10-agent-surface-latencyhoste2etestts) |
 | UI Taste, Feel & Flow Storyboard | Signed-out or signed-in layout, responsive shell, mobile ergonomics, scroll, motion/CLS, copy or transition polish changes | `pnpm verify:sign-in:ui-taste --engine both` (`scripts/verify-auth/ui-flow-storyboard.ts`, Chromium 4× CPU + WebKit `iPhone 15 Pro`) and `SIGN_IN_TEST_HOST=cloudflare` / `node` via `packages/sign-in-test-support/src/ui-taste/ui-flow-storyboard.host.e2e.test.ts` · [UI taste, feel and flow](ui-taste-and-flow.md) |
 | Bombadil UI exploration | Sign-in, Workspaces (including machine revoke), People, Security or Approvals UI changes | `pnpm verify:sign-in:bombadil --viewport all --fault-check` and `packages/sign-in-test-support/src/bombadil/bombadil-ui-exploration.host.e2e.test.ts` · [Bombadil UI exploration](bombadil-ui-exploration.md) |
+
+## Live sync
+
+Run both commands from the repository root with Chromium installed.
+
+```sh
+SIGN_IN_TEST_HOST=node pnpm exec vitest run --config vitest.config.ts --project e2e-host packages/sign-in-test-support/src/live-sync.host.e2e.test.ts
+SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --config vitest.config.ts --project e2e-host packages/sign-in-test-support/src/live-sync.host.e2e.test.ts
+```
+
+- **Approvals** appear in two windows. Answering a request or letting it expire removes it from the other window and clears the shell badge.
+- **Machines** refreshes all three loaded pages after a revocation. A workspace grant appears in the other window. The unsent compose draft survives both changes, and a member subscribed only to approvals receives no machine notices.
+- **Pending machine logins** add zero route-context requests on a cold `/approvals` load. A simulated return to the tab shows the first pending `/device` login. Refresh shows the second. The badge on Machines updates as that tab becomes visible again.
+
+The fixture assigns the logins to the owner and marks them approved in the database. A `machines` notice from the Central stand-in simulates the enrollment notification and clears both cards and the badge without reloading Approvals. This checks the browser response only. Real enrollment and push delivery from Sign-in through Central, including new or denied logins while the tab stays visible, need separate proof.
 
 ## Routes that do not run
 
