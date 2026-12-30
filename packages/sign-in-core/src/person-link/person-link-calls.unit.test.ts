@@ -897,6 +897,13 @@ it.each(['0', '-42.5', '100', '0.007'])(
 	},
 );
 
+it('rejects the retired lease limit reply at the grant decoder', () => {
+	const call = 'grantApprovalLease';
+	const text = reply(call, { kind: 'leaseLimitReached' });
+	const result = decodePersonLinkReply({ call, correlationId, organizationId, text });
+	expect(result).toStrictEqual({ kind: 'protocol-violation', detail: 'answer shape' });
+});
+
 it('checks lease requests and replies at the Person Link boundary', () => {
 	const target = { kind: 'workspaceRoot', workspaceId: organizationId };
 	const grant = { target, durationPreset: '8h', operationId };

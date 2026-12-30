@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 
 import { createStandInApprovalLeases } from '../../../../sign-in-test-support/src/test-fixtures/stand-in-approval-leases';
 import {
+	formatLeaseRemaining,
 	loadApprovalLeases,
 	readPreferredLeaseDuration,
 	savePreferredLeaseDuration,
@@ -15,6 +16,15 @@ import { standInCentral, organizationId } from './live-approvals-test-harness';
 import { createOrganizationAdminLink } from './organization-admin-calls';
 
 const now = '2026-11-23T12:00:00Z';
+
+it('rounds up remaining minutes and stops counting at the deadline', () => {
+	const deadlineMs = Date.parse(now);
+	expect(formatLeaseRemaining(now, deadlineMs - 57 * 60_000 - 1)).toBe('58m left');
+	expect(formatLeaseRemaining(now, deadlineMs - 1)).toBe('1m left');
+	expect(formatLeaseRemaining(now, deadlineMs)).toBe('Deadline passed');
+	expect(formatLeaseRemaining(now, deadlineMs + 1)).toBe('Deadline passed');
+});
+
 it('sends lease operations with stable receipts and reports ended history', async () => {
 	const { ports } = standInCentral({ views: [], leaseReply: createStandInApprovalLeases(now) });
 	const link = createOrganizationAdminLink({ organizationId, ports });

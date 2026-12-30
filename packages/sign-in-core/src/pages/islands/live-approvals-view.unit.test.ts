@@ -1142,7 +1142,16 @@ it('loads timed passes only on demand and restores the duration on reopening', a
 	expect(central.calls.map((row) => row.call)).not.toContain('listApprovalLeases');
 	expect(central.workspaceCalls).toHaveLength(0);
 	await click(pageButton('Timed passes'));
-	await vi.waitFor(() => expect(pageButton('8h')).toBeDefined());
+	// Presets render while the lease and workspace queries are still loading.
+	await vi.waitFor(() => {
+		expect(central.calls.some(({ call }) => call === 'listApprovalLeases')).toBe(true);
+		expect(central.workspaceCalls.some(({ call }) => call === 'listOrganizationWorkspaces')).toBe(
+			true,
+		);
+		const drawer = document.querySelector('[data-slot="drawer-body"]');
+		expect(drawer?.textContent).toContain('No active timed passes.');
+		expect(drawer?.textContent).toContain('No active workspaces available.');
+	});
 	expect(central.calls.filter((row) => row.call === 'listApprovalLeases')).toEqual([
 		{ call: 'listApprovalLeases', body: { includeEnded: true, limit: 50 } },
 	]);

@@ -561,7 +561,9 @@ async function withApprovalsBrowser(
 				if (route === 'deeplink')
 					expect((await harness.auth('/approvals/not-a-uuid')).status).toBe(404);
 				const viewport =
-					route === 'deeplink' ? { width: 1440, height: 900 } : { width: 1280, height: 840 };
+					route === 'deeplink' || route === 'leases'
+						? { width: 1440, height: 900 }
+						: { width: 1280, height: 840 };
 				proof = await launchProofBrowser({
 					evidence,
 					origin: harness.issuer,
@@ -1078,9 +1080,15 @@ it.each(hosts)('grants, revokes and remembers timed passes on %s', async (host) 
 		const id = await passRow.getAttribute('data-sb-approval-lease-row');
 		await passRow.getByRole('button', { name: 'Revoke', exact: true }).click();
 		await passRow.locator('[data-sb-confirm-phase="armed"]').click();
-		const dialog = page.getByRole('alertdialog');
+		const dialog = page.getByRole('alertdialog', { name: 'Revoke timed pass?' });
 		expect(await dialog.innerText()).toContain('Research');
-		await dialog.getByRole('button', { name: 'Revoke pass' }).click();
+		const confirm = dialog.getByRole('button', { name: 'Revoke pass', disabled: false });
+		await confirm.waitFor();
+		await proof.recordScreenshot(
+			'timed-pass-revoke-confirm-' + host,
+			await page.screenshot({ animations: 'disabled' }),
+		);
+		await confirm.click();
 		await drawer.getByText('No active timed passes.').waitFor();
 		await drawer.getByText('Show ended (1)').click();
 		await passRow.getByText('Revoked by person').waitFor();
@@ -1118,7 +1126,7 @@ it.each(hosts)('grants, revokes and remembers timed passes on %s', async (host) 
 			await page.screenshot({ animations: 'disabled' }),
 		);
 		await drawer.getByRole('button', { name: 'Close', exact: true }).click();
-		await page.setViewportSize({ width: 1280, height: 840 });
+		await page.setViewportSize({ width: 1440, height: 900 });
 		await chooseStatus(page, 'Decided');
 		await waitForCards(page, [toolRequestId]);
 		expect(await page.locator('[data-sb-approval-card]').innerText()).toContain(
@@ -1126,6 +1134,14 @@ it.each(hosts)('grants, revokes and remembers timed passes on %s', async (host) 
 		);
 		expect(await page.locator('[data-approval-row]').innerText()).toContain(
 			'Workspace pass · …000000d2',
+		);
+		await page
+			.locator('[data-sb-approval-card]')
+			.getByText('Auto-approved by pass · Workspace pass · …000000d2', { exact: true })
+			.scrollIntoViewIfNeeded();
+		await proof.recordScreenshot(
+			'timed-pass-decided-card-' + host,
+			await page.screenshot({ animations: 'disabled' }),
 		);
 		expect(central.violations).toEqual([]);
 		expect(await trackers.cspViolations()).toBe(0);
