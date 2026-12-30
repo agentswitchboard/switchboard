@@ -1,4 +1,4 @@
-// 24x24 icon paths match lucide-react (ISC); see THIRD_PARTY_NOTICES.md.
+// 24x24 icon paths copied from lucide-react 1.59.0 (ISC; command & corner-down-left Feather MIT); see THIRD_PARTY_NOTICES.md.
 import type { ReactElement } from 'react';
 
 export type ShortcutKeyToken =
