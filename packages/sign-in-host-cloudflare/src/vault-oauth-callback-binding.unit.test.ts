@@ -14,8 +14,8 @@ vi.mock('cloudflare:workers', () => ({
 	tracing: undefined,
 }));
 // The first-request login adoption needs a store; its own host tests cover it.
-vi.mock('#sign-in-host-cloudflare/refresh-chains/worker-person-cli-login-backfill', () => ({
-	ensurePersonCliLoginsAdopted: async (): Promise<void> => {},
+vi.mock(import('#sign-in-host-cloudflare/refresh-chains/worker-person-cli-login-backfill'), () => ({
+	ensurePersonCliLoginsAdopted: async () => 'ready' as const,
 }));
 vi.mock('#sign-in-host-cloudflare/worker-configuration', () => ({
 	signInWorkerConfiguration: () => ({}),
