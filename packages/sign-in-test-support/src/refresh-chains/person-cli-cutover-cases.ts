@@ -240,20 +240,22 @@ export async function interruptLoopbackExchange(
 	context.beforeAtomic(async (group) => {
 		if (!inspectBuiltStatement(group[0]).sql.startsWith('insert into "person_cli_login"')) return;
 		context.beforeAtomic(null);
-		const unbound = await database
-			.select({
-				chainId: oauthRefreshToken.chainId,
-				legacyAdoptionState: oauthRefreshToken.legacyAdoptionState,
-			})
-			.from(oauthRefreshToken);
-		if (interruption === 'browser-session-ended') await database.delete(session);
-		held = {
-			unbound,
-			adoption:
-				interruption === 'adoption'
-					? await runPersonCliLoginBackfill({ openDatabase, platform })
-					: null,
-		};
+		const readUnbound = async (): Promise<unknown> =>
+			database
+				.select({
+					chainId: oauthRefreshToken.chainId,
+					legacyAdoptionState: oauthRefreshToken.legacyAdoptionState,
+				})
+				.from(oauthRefreshToken);
+		const stored = await readUnbound();
+		const interrupted =
+			interruption === 'adoption'
+				? { adoption: await runPersonCliLoginBackfill({ openDatabase, platform }) }
+				: {
+						signOut: await signOutBrowser({ provider, handler }, cookie),
+						sessionsLeft: (await database.select({ id: session.id }).from(session)).length,
+					};
+		held = { stored, ...interrupted, afterwards: await readUnbound() };
 	});
 	const mac = { address, key };
 	const answer = await client.token(mac, grant);

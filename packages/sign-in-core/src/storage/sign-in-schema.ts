@@ -230,12 +230,11 @@ export const oauthRefreshToken = sqliteTable(
 		/**
 		 * `pending` on a token the version before 0009 wrote, until the login adoption has looked at
 		 * it; `deferred` when that could not be sure of its organization. That version may still write
-		 * while a deploy rolls out and does not know this column, so `pending` is the default, and
-		 * every insert since 0009 must say null.
+		 * while a deploy rolls out, and leaves this column out, so 0009 makes `pending` its default in
+		 * SQL. Never repeat that default here: without one, Drizzle writes null in every insert this
+		 * version makes, the provider's own included, and the adoption leaves those tokens alone.
 		 */
-		legacyAdoptionState: text('legacy_adoption_state', {
-			enum: ['pending', 'deferred'],
-		}).default('pending'),
+		legacyAdoptionState: text('legacy_adoption_state', { enum: ['pending', 'deferred'] }),
 	},
 	(table) => [
 		index('oauthRefreshToken_chain_id_idx').on(table.chainId),

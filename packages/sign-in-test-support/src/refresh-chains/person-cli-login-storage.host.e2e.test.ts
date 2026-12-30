@@ -253,21 +253,21 @@ it.each(['better-sqlite3', 'd1-workerd'] as const)(
 			expect(
 				await host.runCommand({ kind: 'interrupt-loopback-exchange', interruption: 'adoption' }),
 			).toEqual({
-				held: { unbound, adoption: adopts(0) },
+				held: { stored: unbound, adoption: adopts(0), afterwards: unbound },
 				loginNamed: [true],
 				signOut: 303,
 				sessionsLeft: 0,
 				sameLogin: true,
 				minted: 'minted',
 			});
-			// A browser that really signed out meanwhile still gets no login.
+			// The new token never holds up a sign-out, which then leaves the exchange no login.
 			expect(
 				await host.runCommand({
 					kind: 'interrupt-loopback-exchange',
 					interruption: 'browser-session-ended',
 				}),
 			).toEqual({
-				held: { unbound, adoption: null },
+				held: { stored: unbound, signOut: 303, sessionsLeft: 0, afterwards: unbound },
 				answer: refusedCliAnswer('invalid_grant'),
 				logins: 0,
 			});
