@@ -44,7 +44,6 @@ import {
 	sessionApprovalsUnavailable,
 	sessionDecisionConfirmationWords,
 	type useLiveSessionApprovals,
-	type SessionActionFocusState,
 	type SessionApprovalFactors,
 } from '#sign-in-core/pages/islands/live-session-approvals';
 import {
@@ -61,7 +60,6 @@ import {
 	submitPersonApprovalDecision,
 	type FocusedApprovalRead,
 } from '#sign-in-core/pages/islands/person-approvals-calls';
-import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { loadedScopeLabel } from './agent-surface/agent-local-search';
@@ -81,12 +79,16 @@ import {
 	publishedApprovalItems,
 } from './approvals-agent-location';
 import {
+	combineFocus,
 	deriveApprovalsStatusBanner,
+	derivePendingApprovalsState,
 	deriveWaitingFeedState,
 	evaluateMountWaitingRecovery,
 	initialWaitingRefreshOverlayState,
 	shouldRecoverOnFallbackMount,
 	transitionWaitingRefreshOverlay,
+	withoutRequest,
+	type CentralApprovalsState,
 	type MountWaitingRecovery,
 	type WaitingFeedDerivationInput,
 } from './approvals-recovery/approvals-waiting-state-machine';
@@ -134,19 +136,6 @@ export interface LiveApprovalsViewProps {
 	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
 }
 
-type CentralApprovalsState =
-	| { readonly kind: 'loading' }
-	| {
-			readonly kind: 'loaded';
-			readonly views: readonly WireApprovalRequestView[];
-			/** Central holds waiting requests beyond the ones listed. */
-			readonly hasMoreWaiting: boolean;
-			readonly hasMoreHistory: boolean;
-			readonly historyFailed: boolean;
-	  }
-	| { readonly kind: 'not-permitted' }
-	| { readonly kind: 'unavailable' };
-
 const unavailableWords = 'Approvals are unavailable right now. Refresh to try again.';
 const historyUnavailableWords = 'Older approval history could not be loaded right now.';
 export const moreWaitingWords =
@@ -158,25 +147,7 @@ const emptyApprovalRecords: ComponentProps<typeof ApprovalsWorkbenchPanel>['requ
 const emptySessionRecords: ReturnType<typeof useLiveSessionApprovals>['records'] = [];
 const emptyPortalRecords: readonly ReturnType<typeof mapMcpToolApprovalToRecord>[] = [];
 
-/** One source that shows the request is enough; only when none does do the others matter. */
-function combineFocus(
-	left: SessionActionFocusState,
-	right: SessionActionFocusState,
-): SessionActionFocusState {
-	return (
-		(['visible', 'loading', 'unavailable'] as const).find(
-			(state) => left === state || right === state,
-		) ?? 'absent'
-	);
-}
-
 export { decisionOutcomeWords, unreadAfterDecisionNotice };
-
-function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySet<string> {
-	const next = new Set(set);
-	next.delete(requestId);
-	return next;
-}
 
 export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	const shared = usePersonLinkStore();
@@ -683,18 +654,13 @@ function ApprovalSources(
 		portal.hasMore ||
 		portalUnavailable;
 	const sessionsUnavailable = sessionApprovalsUnavailable(sessionApprovals.listing);
-	const pendingApprovalsState =
-		central.kind === 'loading' ||
-		sessionApprovals.listing.kind === 'loading' ||
-		portal.listing === 'loading'
-			? 'loading'
-			: central.kind !== 'loaded'
-				? sessionApprovals.listing.kind === 'loaded' || portal.listing === 'loaded'
-					? 'partial'
-					: 'unavailable'
-				: central.hasMoreWaiting || durableCountsIncomplete || sessionsUnavailable
-					? 'partial'
-					: 'loaded';
+	const pendingApprovalsState = derivePendingApprovalsState({
+		central,
+		waitingSourceLoading,
+		hasLoadedDurableList: sessionApprovals.listing.kind === 'loaded' || portal.listing === 'loaded',
+		durableCountsIncomplete,
+		sessionsUnavailable,
+	});
 	const statusBanner = deriveApprovalsStatusBanner({
 		sessionNotice: sessionApprovals.notice,
 		portalNotice: portal.notice,

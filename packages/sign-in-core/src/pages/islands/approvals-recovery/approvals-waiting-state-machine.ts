@@ -1,5 +1,8 @@
 import type { QueryState } from '@tanstack/react-query';
 
+import type { SessionActionFocusState } from '#sign-in-core/pages/islands/live-session-approvals';
+import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
+
 import type { LoadedPersonApprovals } from '../approval-list-queries';
 import { PersonLinkQueryFailure } from '../person-link-query-factories';
 
@@ -110,6 +113,38 @@ export function deriveWaitingFeedState(input: WaitingFeedDerivationInput): Waiti
 	}
 }
 
+export type CentralApprovalsState =
+	| { readonly kind: 'loading' }
+	| {
+			readonly kind: 'loaded';
+			readonly views: readonly WireApprovalRequestView[];
+			/** Central holds waiting requests beyond the ones listed. */
+			readonly hasMoreWaiting: boolean;
+			readonly hasMoreHistory: boolean;
+			readonly historyFailed: boolean;
+	  }
+	| { readonly kind: 'not-permitted' }
+	| { readonly kind: 'unavailable' };
+
+interface PendingApprovalsInput {
+	readonly central: CentralApprovalsState;
+	readonly waitingSourceLoading: boolean;
+	readonly hasLoadedDurableList: boolean;
+	readonly durableCountsIncomplete: boolean;
+	readonly sessionsUnavailable: boolean;
+}
+
+export function derivePendingApprovalsState(
+	input: PendingApprovalsInput,
+): 'loading' | 'partial' | 'unavailable' | 'loaded' {
+	if (input.waitingSourceLoading) return 'loading';
+	if (input.central.kind !== 'loaded')
+		return input.hasLoadedDurableList ? 'partial' : 'unavailable';
+	return input.central.hasMoreWaiting || input.durableCountsIncomplete || input.sessionsUnavailable
+		? 'partial'
+		: 'loaded';
+}
+
 export type ApprovalsStatusBanner =
 	| { readonly kind: 'none' }
 	| { readonly kind: 'notice'; readonly message: string }
@@ -120,7 +155,7 @@ export interface ApprovalsStatusBannerInput {
 	readonly sessionNotice: string | null;
 	readonly portalNotice: string | null;
 	readonly decisionNotice: string | null;
-	readonly centralKind: 'loading' | 'loaded' | 'not-permitted' | 'unavailable';
+	readonly centralKind: CentralApprovalsState['kind'];
 	readonly sessionsUnavailable: boolean;
 	readonly portalUnavailable: boolean;
 	readonly notPermittedMessage: string;
@@ -151,4 +186,22 @@ export function deriveApprovalsStatusBanner(
 		default:
 			return input.centralKind satisfies never;
 	}
+}
+
+/** One source that shows the request is enough; only when none does do the others matter. */
+export function combineFocus(
+	left: SessionActionFocusState,
+	right: SessionActionFocusState,
+): SessionActionFocusState {
+	return (
+		(['visible', 'loading', 'unavailable'] as const).find(
+			(state) => left === state || right === state,
+		) ?? 'absent'
+	);
+}
+
+export function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySet<string> {
+	const next = new Set(set);
+	next.delete(requestId);
+	return next;
 }
