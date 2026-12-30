@@ -4,6 +4,7 @@
 /scripts/select-ci-plan.ts @ShravanSunder
 /scripts/ensure-playwright-chromium.ts @ShravanSunder
 /scripts/validate-flake-quarantine.ts @ShravanSunder
+/scripts/prune-main-caches.ts @ShravanSunder
 /scripts/flake-quarantine.json @ShravanSunder
 /RELEASE.md @ShravanSunder
 /REVIEW.md @ShravanSunder
