@@ -46,15 +46,23 @@ export function formatShortcutAccessibleLabel(keys: readonly ShortcutKeyToken[])
 function renderShortcutToken(token: ShortcutKeyToken, index: number): ReactElement {
 	switch (token.kind) {
 		case 'mod':
-			return <CommandIcon key={index} className="size-3 shrink-0" aria-hidden="true" />;
+			return <CommandIcon key={index} className="size-shortcut-icon shrink-0" aria-hidden="true" />;
 		case 'enter':
-			return <CornerDownLeftIcon key={index} className="size-3 shrink-0" aria-hidden="true" />;
+			return (
+				<CornerDownLeftIcon
+					key={index}
+					className="size-shortcut-icon shrink-0"
+					aria-hidden="true"
+				/>
+			);
 		case 'esc':
 			return <span key={index}>Esc</span>;
 		case 'shift':
-			return <ArrowBigUpIcon key={index} className="size-3 shrink-0" aria-hidden="true" />;
+			return (
+				<ArrowBigUpIcon key={index} className="size-shortcut-icon shrink-0" aria-hidden="true" />
+			);
 		case 'alt':
-			return <OptionIcon key={index} className="size-3 shrink-0" aria-hidden="true" />;
+			return <OptionIcon key={index} className="size-shortcut-icon shrink-0" aria-hidden="true" />;
 		case 'key':
 			return <span key={index}>{token.label}</span>;
 		default:

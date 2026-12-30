@@ -186,6 +186,8 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 		expect(css).toContain('--text-sm--line-height: 19px;');
 		expect(css).toContain('--text-base: 14px;');
 		expect(css).toContain('--text-base--line-height: 21px;');
+		expect(css).toContain('--spacing-workbench-tab-icon: 14px;');
+		expect(css).toContain('--spacing-shortcut-icon: 12px;');
 	});
 
 	it('centres a >=44px x 44px phone hit target on every .sb-phone-hitbox rule and keeps the chip row 44px tall', () => {

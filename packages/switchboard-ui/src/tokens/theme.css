@@ -81,9 +81,9 @@
 		@apply pointer-events-none shrink-0 size-3.5;
 	}
 	[data-slot='tabs-list'][data-layout='workbench'] & {
-		@apply min-w-0 flex-auto gap-1.5 px-1.5 text-sm sm:text-xs;
+		@apply min-w-0 flex-auto gap-1.5 px-1 text-sm sm:text-xs;
 		& svg {
-			@apply size-3.5;
+			@apply size-workbench-tab-icon;
 		}
 	}
 	[data-slot='tabs-list'][data-variant='underline'] & {
@@ -533,6 +533,8 @@
 	--spacing-agent-control: 26px;
 	--spacing-agent-control-icon: 14px;
 	--spacing-agent-spark: 20px;
+	--spacing-workbench-tab-icon: 14px;
+	--spacing-shortcut-icon: 12px;
 	--spacing-dock-island: 420px;
 	/* The 3px blue bar on a selected rail item or Workbench card's left edge. */
 	--spacing-selection-bar: 3px;

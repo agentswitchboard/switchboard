@@ -69,7 +69,7 @@ describe('ShortcutHint primitive', () => {
 		const svgs = kbd?.querySelectorAll('svg') ?? [];
 		expect(svgs).toHaveLength(4);
 		for (const svg of svgs) {
-			expect(classTokens(svg)).toEqual(expect.arrayContaining(['size-3', 'shrink-0']));
+			expect(classTokens(svg)).toEqual(expect.arrayContaining(['size-shortcut-icon', 'shrink-0']));
 			expect(svg.getAttribute('aria-hidden')).toBe('true');
 		}
 		expect(kbd?.textContent).toBe('EscK');
