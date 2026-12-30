@@ -275,9 +275,13 @@ function WaitingRecoveryFallback({
 		},
 		props.connection.queryClient,
 	);
-	if (waiting.isSuccess && waiting.data !== undefined)
+	if (waiting.data !== undefined)
 		return (
-			<ApprovalSources {...props} waiting={{ ...waiting, kind: 'ready', data: waiting.data }} />
+			<ApprovalSources
+				{...props}
+				waiting={{ ...waiting, kind: 'ready', data: waiting.data }}
+				retry={retry}
+			/>
 		);
 	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'failed' }} retry={retry} />;
 }
@@ -328,8 +332,8 @@ function ApprovalSources(
 		history,
 		personHistoryFailed,
 	} = props.feeds;
-	const [refreshError, setRefreshError] = useState<Error | null>(null);
-	const explicitRefreshFailed = refreshError !== null && refreshError === waiting.error;
+	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
+	if (waiting.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
 	const central = useMemo((): CentralApprovalsState => {
 		if (waiting.isError && (!waiting.data || explicitRefreshFailed)) {
 			const failure = waiting.error;
@@ -729,10 +733,10 @@ function ApprovalSources(
 			});
 		setFailedFocusId(null);
 		setFocusRefreshToken((current) => current + 1);
-		setRefreshError(null);
+		setExplicitRefreshFailed(false);
 		void waiting.refetch().then((result) => {
 			if (connection.isActive() && linkRef.current === link) {
-				if (result.isError) setRefreshError(result.error);
+				if (result.isError) setExplicitRefreshFailed(true);
 				else props.retry?.();
 			}
 		});

@@ -566,6 +566,64 @@ it('keeps loaded machine rows and shows the failure when Load more returns a cen
 	);
 });
 
+it.each(['listOrganizationMachines', 'listOrganizationWorkspaces'] as const)(
+	'keeps a failed Refresh of %s unavailable across background faults until a successful read',
+	async (resource) => {
+		let failing = false;
+		const central = scriptedCentral({
+			reply: ({ call }) => {
+				if (failing && call === resource)
+					return { kind: 'refuse', reason: { kind: 'centralFault' } };
+				return { kind: 'answer', body: call === 'listOrganizationMachines' ? first : catalog };
+			},
+		});
+		await mount(central);
+		const store = stores.at(-1);
+		if (!store) throw new Error('Missing machine store');
+		const background = async (): Promise<void> =>
+			act(async () => {
+				await store.queryClient.invalidateQueries(
+					{ predicate: ({ queryKey }) => queryKey[3] === resource },
+					{ cancelRefetch: false },
+				);
+			});
+		const reads = (): number => central.sent.filter(({ call }) => call === resource).length;
+		const rowSelector = '[data-machine-row]';
+		const toggleSelector = '[data-machine-workspace-row][aria-label="Design"] button';
+		function expectUnavailable(): void {
+			if (resource === 'listOrganizationMachines') {
+				expect(document.querySelector(rowSelector)).toBeNull();
+				expect(readLocation()?.visibleItems).toEqual([]);
+				expect(document.body.textContent).toContain('Machines could not be loaded');
+			} else {
+				expect(document.querySelector(rowSelector)?.textContent).toContain('Studio');
+				expect(document.querySelector(toggleSelector)).toBeNull();
+			}
+		}
+
+		expect(document.querySelector(rowSelector)?.textContent).toContain('Studio');
+		expect(document.querySelector(toggleSelector)).not.toBeNull();
+		failing = true;
+		await click('Refresh');
+		expect(reads()).toBe(2);
+		expectUnavailable();
+
+		await background();
+		expect(reads()).toBe(3);
+		expectUnavailable();
+		await background();
+		expect(reads()).toBe(4);
+		expectUnavailable();
+
+		failing = false;
+		await background();
+		expect(reads()).toBe(5);
+		expect(document.querySelector(rowSelector)?.textContent).toContain('Studio');
+		expect(document.querySelector(toggleSelector)).not.toBeNull();
+		expect(document.body.textContent).not.toContain('Machines could not be loaded');
+	},
+);
+
 it('hides machine rows when Refresh fails after a successful read', async () => {
 	let failedCall: 'listOrganizationMachines' | 'listOrganizationWorkspaces' | undefined;
 	const central = scriptedCentral({

@@ -125,6 +125,7 @@ interface MachinesContentProps extends MachinesRouteProps {
 		| 'isFetching'
 		| 'isFetchingNextPage'
 		| 'isError'
+		| 'isSuccess'
 		| 'isFetchNextPageError'
 		| 'hasNextPage'
 		| 'refetch'
@@ -160,11 +161,11 @@ function useInventory(
 	};
 	const client = { link, nextId: signedInPersonLink.nextId };
 	const key = machinesInventoryQuery(store, client.nextId).queryKey;
-	const [workspaceRefreshError, setWorkspaceRefreshError] = useState<Error | null>(null);
-	const explicitWorkspaceRefreshFailed =
-		workspaceRefreshError !== null && workspaceRefreshError === workspaces.error;
-	const [refreshError, setRefreshError] = useState<Error | null>(null);
-	const explicitRefreshFailed = refreshError !== null && refreshError === inventory.error;
+	const [explicitWorkspaceRefreshFailed, setExplicitWorkspaceRefreshFailed] = useState(false);
+	if (workspaces.isSuccess && explicitWorkspaceRefreshFailed)
+		setExplicitWorkspaceRefreshFailed(false);
+	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
+	if (inventory.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
 	const [operation, setOperation] = useState<MachinesOperationState>({ kind: 'idle' });
 	const refreshing =
 		(inventory.isFetching && !inventory.isFetchingNextPage) || workspaces.isFetching;
@@ -202,15 +203,15 @@ function useInventory(
 					pageParams: previous.pageParams.slice(0, 1),
 				},
 		);
-		setRefreshError(null);
+		setExplicitRefreshFailed(false);
 		void inventory.refetch({ cancelRefetch: true }).then((result) => {
 			if (!current()) return;
-			if (result.isError) setRefreshError(result.error);
+			if (result.isError) setExplicitRefreshFailed(true);
 			else if (view.kind === 'unavailable') onErrorRetry?.();
 		});
-		setWorkspaceRefreshError(null);
+		setExplicitWorkspaceRefreshFailed(false);
 		void workspaces.refetch().then((result) => {
-			if (current() && result.isError) setWorkspaceRefreshError(result.error);
+			if (current() && result.isError) setExplicitWorkspaceRefreshFailed(true);
 		});
 	}
 	async function loadMore(): Promise<void> {

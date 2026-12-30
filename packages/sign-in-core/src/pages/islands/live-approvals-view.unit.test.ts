@@ -1365,6 +1365,96 @@ async function withApprovalNotices(
 	}
 }
 
+it('keeps Waiting unavailable after a failed Refresh until a live notice succeeds', async () => {
+	let failing = false;
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		list: () => (failing ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined),
+	});
+	await withApprovalNotices(central, undefined, async (notify) => {
+		expect(card(allowDeclineId)).not.toBeNull();
+		failing = true;
+		await click(pageButton('Refresh'));
+		expect(card(allowDeclineId)).toBeNull();
+		expect(statusWords()).toContain('Approvals are unavailable');
+
+		await notify();
+		expect(central.approvalCalls).toHaveLength(3);
+		expect(card(allowDeclineId)).toBeNull();
+		expect(statusWords()).toContain('Approvals are unavailable');
+		await notify();
+		expect(card(allowDeclineId)).toBeNull();
+
+		failing = false;
+		await notify();
+		expect(central.approvalCalls).toHaveLength(5);
+		expect(card(allowDeclineId)).not.toBeNull();
+		expect(statusWords()).not.toContain('Approvals are unavailable');
+	});
+});
+
+it('keeps automatically recovered approvals through a failed notice until an explicit Refresh fails', async () => {
+	const lifecycle = signedInPersonLink.lifecycle;
+	if (!lifecycle) throw new Error('Missing link lifecycle');
+	let listings = 0;
+	let failing = false;
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		list: () => {
+			listings++;
+			if (listings === 1) return { kind: 'close' };
+			return failing ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined;
+		},
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	const ports = {
+		...central.ports,
+		lifecycle: { ...lifecycle, isVisible: () => true, random: () => 0.5 },
+	};
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+	try {
+		await withApprovalNotices({ ...central, ports }, undefined, async (notify) => {
+			expect(statusWords()).toContain('Approvals are unavailable');
+			expect(card(allowDeclineId)).toBeNull();
+			expect(listings).toBe(1);
+			await React.act(async () => {
+				await vi.advanceTimersByTimeAsync(5000);
+			});
+			vi.useRealTimers();
+			await React.act(async () => {
+				await vi.dynamicImportSettled();
+			});
+			await vi.waitFor(() => expect(card(allowDeclineId)).not.toBeNull());
+			expect(listings).toBe(2);
+
+			failing = true;
+			await notify();
+			expect(listings).toBe(3);
+			expect(card(allowDeclineId)).not.toBeNull();
+			expect(statusWords()).not.toContain('Approvals are unavailable');
+
+			await click(pageButton('Refresh'));
+			expect(card(allowDeclineId)).toBeNull();
+			expect(statusWords()).toContain('Approvals are unavailable');
+			await notify();
+			expect(listings).toBe(5);
+			expect(card(allowDeclineId)).toBeNull();
+			expect(statusWords()).toContain('Approvals are unavailable');
+
+			failing = false;
+			await click(pageButton('Refresh'));
+			expect(listings).toBe(6);
+			expect(card(allowDeclineId)).not.toBeNull();
+			expect(statusWords()).not.toContain('Approvals are unavailable');
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it.each(['person', 'portal'])(
 	'keeps a focused %s approval through a failed notice until permission loss',
 	async (source) => {
