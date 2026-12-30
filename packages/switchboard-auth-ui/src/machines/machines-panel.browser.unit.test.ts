@@ -451,6 +451,44 @@ it.each(sizes)(
 	},
 );
 
+it('refits readable topology nodes into the canvas when resized from 1280px desktop to 390px phone without remounting', async (): Promise<void> => {
+	await page.viewport(1280, 800);
+	const studio: OrganizationMachineSummary = {
+		...desktop,
+		machineId: 'studio',
+		enrollmentId: 'enr-studio',
+		label: 'Studio',
+	};
+	panel({
+		view: { kind: 'ready', machines: [desktop, studio], knownWorkspaces: [] },
+		renderTopologyMap,
+		onRevoke: vi.fn(),
+		onToggleWorkspaceAllowance: vi.fn(),
+	});
+	const tabs = page.getByRole('tablist', { name: 'Machines view' });
+	await userEvent.click(tabs.getByRole('tab', { name: 'Map' }));
+	const graph = page.getByRole('region', { name: 'Machines topology map' });
+	await expect.element(graph.getByText(desktop.label, { exact: true })).toBeVisible();
+
+	function countReadableNodesInCanvas(): number {
+		const canvas = document.querySelector('[data-sb-topology-canvas]');
+		if (canvas === null) return 0;
+		const canvasRect = canvas.getBoundingClientRect();
+		let readable = 0;
+		for (const node of canvas.querySelectorAll('.react-flow__node')) {
+			const rect = node.getBoundingClientRect();
+			const width = Math.min(rect.right, canvasRect.right) - Math.max(rect.left, canvasRect.left);
+			const height = Math.min(rect.bottom, canvasRect.bottom) - Math.max(rect.top, canvasRect.top);
+			if (width >= 100 && height >= 40) readable += 1;
+		}
+		return readable;
+	}
+
+	await expect.poll(countReadableNodesInCanvas).toBeGreaterThanOrEqual(2);
+	await page.viewport(390, 844);
+	await expect.poll(countReadableNodesInCanvas).toBeGreaterThanOrEqual(2);
+});
+
 async function armPicker(): Promise<void> {
 	await userEvent.click(button('Revoke selected machine'));
 	await expect.element(dialog()).not.toBeInTheDocument();

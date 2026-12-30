@@ -1041,4 +1041,77 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			}),
 		);
 	});
+
+	it.each([
+		{ width: 640, height: 800, expectIconsHidden: true },
+		{ width: 768, height: 800, expectIconsHidden: true },
+		{ width: 844, height: 390, expectIconsHidden: true },
+		{ width: 1100, height: 800, expectIconsHidden: true },
+		{ width: 1280, height: 800, expectIconsHidden: true },
+		{ width: 1440, height: 900, expectIconsHidden: true },
+		{ width: 390, height: 844, expectIconsHidden: false },
+	])(
+		'keeps Inbox 12, @Mentions 12, and All 125 content rectangles disjoint at $width × $height',
+		async ({ width, height, expectIconsHidden }) => {
+			await page.viewport(width, height);
+			const manyThreads: BoardThreadView[] = Array.from({ length: 125 }, (_unused, index) => ({
+				...(index < 12 ? releaseThread : archivedThread),
+				threadId: `thread-count-${String(index)}`,
+				title: `Thread ${String(index)}`,
+			}));
+			const manyMentions: BoardInboxItemView[] = Array.from({ length: 12 }, (_unused, index) => ({
+				...unreadItem,
+				postId: `post-count-${String(index)}`,
+				threadId: `thread-count-${String(index)}`,
+			}));
+			mountInBrowser(
+				createElement(PanelHarness, {
+					onReplyOnBoard: vi.fn(),
+					onNudge: vi.fn(),
+					threads: manyThreads,
+					inbox: manyMentions,
+				}),
+			);
+			await expect.element(segment('Inbox')).toHaveTextContent('Inbox 12');
+			await expect.element(segment('@Mentions')).toHaveTextContent('@Mentions 12');
+			await expect.element(segment('All')).toHaveTextContent('All 125');
+			await document.fonts.ready;
+
+			const bar = page.getByRole('tablist', { name: 'Board view' }).element();
+			const triggers = [...bar.querySelectorAll('button[data-boards-segment]')];
+			expect(triggers).toHaveLength(3);
+			const visibleContentRects: { readonly label: string; readonly rect: DOMRect }[] = [];
+			for (const trigger of triggers) {
+				expect(trigger.scrollWidth, trigger.textContent).toBeLessThanOrEqual(trigger.clientWidth);
+				const svg = trigger.querySelector('svg');
+				expect(svg, trigger.textContent).not.toBeNull();
+				if (svg === null) throw new Error(`Missing icon svg in ${trigger.textContent}`);
+				const svgStyle = getComputedStyle(svg);
+				if (expectIconsHidden) {
+					expect(svgStyle.display, trigger.textContent).toBe('none');
+				} else {
+					expect(svgStyle.display, trigger.textContent).not.toBe('none');
+					visibleContentRects.push({
+						label: `${trigger.textContent} svg`,
+						rect: svg.getBoundingClientRect(),
+					});
+				}
+				const span = trigger.querySelector(':scope > span');
+				if (span === null) throw new Error(`Missing label span in ${trigger.textContent}`);
+				visibleContentRects.push({
+					label: trigger.textContent ?? '',
+					rect: span.getBoundingClientRect(),
+				});
+			}
+			for (let index = 1; index < visibleContentRects.length; index += 1) {
+				const previous = visibleContentRects[index - 1];
+				const current = visibleContentRects[index];
+				if (previous === undefined || current === undefined) continue;
+				expect(
+					current.rect.left - previous.rect.right,
+					`${previous.label} -> ${current.label} at ${String(width)}px`,
+				).toBeGreaterThanOrEqual(4);
+			}
+		},
+	);
 });

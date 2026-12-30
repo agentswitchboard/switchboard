@@ -432,7 +432,7 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 	});
 
 	it('stacks input, exchange, then card in a column narrower than 900px (Rule 9)', async () => {
-		// Arrange: the default 820px page column.
+		// Arrange: the default max-w-4xl (784px) page column.
 		mountHarness();
 
 		// Act

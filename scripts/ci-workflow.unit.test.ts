@@ -167,7 +167,7 @@ describe('Switchboard CI workflow topology', () => {
 		expect(workflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
 	});
 
-	it('runs validation with background integration tests and an unconditional wait-all', async () => {
+	it('waits for source folder limits and integration tests in validation', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
 		expect(workflow).not.toMatch(/^\s+validation-(?:static|unit|integration):/mu);
 		const validation = sliceJobSection(workflow, 'validation', 'build-workspace');
@@ -182,6 +182,21 @@ describe('Switchboard CI workflow topology', () => {
 			access(path.join(process.cwd(), '.github/actions/setup-python-workspace/action.yml')),
 		).rejects.toThrow();
 		expect(validation).not.toContain('python:test:host');
+		const checkout = extractStepBlocks(validation)[0];
+		expect(checkout).toContain('uses: actions/checkout@');
+		expect(checkout).toContain('persist-credentials: false');
+		expect(checkout).toContain('fetch-depth: 0\n');
+		expect(requireNamedStep(validation, 'Test source sizes CLI').trim()).toBe(
+			'- name: Test source sizes CLI\n        run: node scripts/verify-source-sizes-cli.ts',
+		);
+		const folderCheck = requireNamedStep(validation, 'Enforce source folder limits');
+		expect(folderCheck).toContain('        background: true\n');
+		expect(folderCheck).toContain(
+			"        env:\n          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}\n",
+		);
+		expect(folderCheck).toContain(
+			'        run: node scripts/check-source-sizes.ts ${BASE_SHA:+"$BASE_SHA"}\n',
+		);
 
 		expect(requireNamedStep(validation, 'Validate flake quarantine').trim()).toBe(
 			'- name: Validate flake quarantine\n        run: node scripts/validate-flake-quarantine.ts',
@@ -198,7 +213,9 @@ describe('Switchboard CI workflow topology', () => {
 			'- name: Set up Node workspace',
 			'- name: Validate flake quarantine',
 			'- name: Test cache pruning CLI',
+			'- name: Test source sizes CLI',
 			'- name: Quality checks',
+			'- name: Enforce source folder limits',
 			'- name: Integration tests',
 			'- name: Unit tests',
 			'- wait-all:',

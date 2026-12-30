@@ -84,10 +84,24 @@ describe('ShortcutHint primitive', () => {
 			'alt',
 			'enter',
 		]);
-		const pathSignatures = svgs.map((svg) =>
-			[...svg.querySelectorAll('path')].map((path) => path.getAttribute('d')).join('|'),
-		);
-		expect(new Set(pathSignatures).size).toBe(4);
+		const expectedPathsByGlyph = {
+			mod: 'M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3',
+			shift:
+				'M9 19a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-6a1 1 0 0 1 1-1h3.293a.707.707 0 0 0 .5-1.207l-7.086-7.086a1 1 0 0 0-1.414 0l-7.086 7.086a.707.707 0 0 0 .5 1.207H8a1 1 0 0 1 1 1z',
+			alt: 'M14 3h7M3 3h5.28a1 1 0 0 1 .948.684l5.544 16.632a1 1 0 0 0 .949.684H21',
+			enter: 'M20 4v7a4 4 0 0 1-4 4H4M9 10l-5 5 5 5',
+		} as const;
+		expect(
+			svgs.map((svg) => ({
+				glyph: svg.getAttribute('data-shortcut-glyph'),
+				d: svg.querySelector('path')?.getAttribute('d'),
+			})),
+		).toEqual([
+			{ glyph: 'mod', d: expectedPathsByGlyph.mod },
+			{ glyph: 'shift', d: expectedPathsByGlyph.shift },
+			{ glyph: 'alt', d: expectedPathsByGlyph.alt },
+			{ glyph: 'enter', d: expectedPathsByGlyph.enter },
+		]);
 		for (const svg of svgs) {
 			expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
 			expect(classTokens(svg)).toContain('size-shortcut-icon');
@@ -300,5 +314,23 @@ describe('Button shortcut integration', () => {
 		expect(
 			screen.getByRole('button', { name: 'Empty' }).querySelector('[data-slot="shortcut-hint"]'),
 		).toBeNull();
+	});
+
+	it('exempts only data-shortcut-glyph SVGs from Button size-4 icon normalization', () => {
+		render(
+			createElement(
+				Button,
+				{ type: 'button', shortcut: [{ kind: 'mod' }, { kind: 'enter' }] },
+				createElement('svg', { className: 'size-3.5', 'data-testid': 'action-icon' }),
+				'Save',
+			),
+		);
+		const button = screen.getByRole('button', { name: 'Save' });
+		expect(classTokens(button)).toContain('[&_svg:not([data-shortcut-glyph])]:size-4');
+		expect(classTokens(button)).not.toContain("[&_svg:not([class*='size-'])]:size-4");
+		expect(
+			button.querySelector('[data-testid="action-icon"]')?.hasAttribute('data-shortcut-glyph'),
+		).toBe(false);
+		expect(button.querySelectorAll('svg[data-shortcut-glyph]')).toHaveLength(2);
 	});
 });
