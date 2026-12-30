@@ -22,6 +22,7 @@ import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-p
 import {
 	decidePersonFleetIssuance,
 	type PersonFleetAuthorizationSnapshot,
+	type PersonFleetIssuanceRefusal,
 } from '#sign-in-core/organizations/person-fleet-issuance';
 import { decidePersonFleetRelease } from '#sign-in-core/response-release/person-fleet-release';
 
@@ -102,9 +103,32 @@ export function issueSlidingPersonCliClaims(props: {
 		loadedPolicyDigest: fleetPermissionPolicyDigest,
 		permissionsForRole: fleetPermissionsForRole,
 	});
-	if (issuance.kind === 'refused')
-		throw new APIError('BAD_REQUEST', { error: 'invalid_grant', message: issuance.reason });
+	if (issuance.kind === 'refused') throw personCliIssuanceRefusalError(issuance.reason);
 	return { claims: issuance.claims, loginExpiresAtMs };
+}
+
+/**
+ * Ended authority refuses the login. A policy, role or window this build cannot sign is a fault
+ * between deployments, never the person's sign-out: the CLI keeps its credential and asks again.
+ */
+function personCliIssuanceRefusalError(reason: PersonFleetIssuanceRefusal): APIError {
+	switch (reason) {
+		case 'no-session':
+		case 'session-expired':
+		case 'no-organization':
+		case 'no-membership':
+		case 'subject-missing':
+		case 'subject-inactive':
+		case 'organization-fence-missing':
+		case 'organization-inactive':
+			return new APIError('BAD_REQUEST', { error: 'invalid_grant', message: reason });
+		case 'policy-mismatch':
+		case 'unknown-role':
+		case 'invalid-window':
+			return refreshTemporarilyUnavailableError();
+		default:
+			return reason satisfies never;
+	}
 }
 
 interface PersonCliSigningProps {

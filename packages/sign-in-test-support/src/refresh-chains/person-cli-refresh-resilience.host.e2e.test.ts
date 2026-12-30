@@ -3,7 +3,7 @@ import {
 	organizationAuthorizationRevisions as organizationFence,
 	user,
 } from '@agent-collaboration/sign-in-core';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 import {
@@ -297,6 +297,57 @@ it('C4 refuses while the person is unverified or the organization is stopped, wi
 
 	await refreshed(mac, mac.refreshToken);
 });
+
+it.each(['the previous permission policy', 'a role this build does not know'] as const)(
+	'answers a refresh and a replay under %s as retryable, without using the token',
+	async (skew) => {
+		const { database } = host.fixture.harness;
+		const active = await host.signIn('loopback');
+		const replayed = await host.signIn('device-code');
+		const successor = await refreshed(replayed, replayed.refreshToken);
+		const isOrganization = eq(organizationFence.id, host.organizationId);
+		const isMembership = and(
+			eq(member.organizationId, host.organizationId),
+			eq(member.userId, active.personId),
+		);
+		const [fence] = await database.select().from(organizationFence).where(isOrganization);
+		const [membership] = await database.select().from(member).where(isMembership);
+		if (fence === undefined || membership === undefined)
+			throw new Error('The owner has no organization to skew');
+		const readStored = async (): Promise<readonly unknown[]> =>
+			Promise.all(
+				[active, replayed].flatMap((mac) => [
+					host.storedLogin(mac.loginId),
+					host.storedChain(mac.loginId),
+				]),
+			);
+		const before = await readStored();
+
+		try {
+			if (skew === 'the previous permission policy')
+				await database
+					.update(organizationFence)
+					.set({ permissionPolicyDigest: 'e'.repeat(64) })
+					.where(isOrganization);
+			else await database.update(member).set({ role: 'unknown-role' }).where(isMembership);
+
+			for (const mac of [active, replayed])
+				expect(await host.client.refresh(mac, mac.refreshToken)).toEqual(retryableCliAnswer);
+			expect(await readStored()).toEqual(before);
+		} finally {
+			await database
+				.update(organizationFence)
+				.set({ permissionPolicyDigest: fence.permissionPolicyDigest })
+				.where(isOrganization);
+			await database.update(member).set({ role: membership.role }).where(isMembership);
+		}
+
+		await refreshed(active, active.refreshToken);
+		expect((await refreshed(replayed, replayed.refreshToken)).refreshToken).toBe(
+			successor.refreshToken,
+		);
+	},
+);
 
 it('C4 signs out one Mac through the revocation endpoint with machine login off', async () => {
 	const signedOut = await host.signIn('loopback');
