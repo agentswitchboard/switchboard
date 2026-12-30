@@ -260,11 +260,16 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 						await row(third.enrollmentId).waitFor();
 						await a.goto(issuer + '/machines');
 						const remoteRow = (id: string): Locator => a.locator('[data-machine-row="' + id + '"]');
-						await remoteRow(first.enrollmentId)
-							.getByRole('button', { name: 'Design', exact: true })
-							.click();
+						const workspace = remoteRow(first.enrollmentId).getByRole('listitem', {
+							name: 'Design',
+							exact: true,
+						});
+						await workspace.getByRole('button', { name: 'Grant access' }).click();
+						expect(allowed).toBe(false);
+						await workspace.getByRole('button', { name: 'Confirm grant' }).click();
 						await row(first.enrollmentId)
-							.locator('button[aria-label="Design"][aria-pressed="true"]')
+							.getByRole('listitem', { name: 'Design', exact: true })
+							.getByText('Granted', { exact: true })
 							.waitFor();
 						await a.getByRole('button', { name: 'Load more', exact: true }).click();
 						async function openRevoke(target: Locator): Promise<void> {

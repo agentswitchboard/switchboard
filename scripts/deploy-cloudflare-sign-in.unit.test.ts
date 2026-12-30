@@ -291,6 +291,7 @@ it('resolves relative main and d1 migrations_dir across top-level and envs while
 		// Top-level comment with https://ignored.example.invalid
 		"name": "agent-sign-in-private",
 		"main": "dist/index.js",
+ "assets":{"directory":"./dist/public","html_handling":"none"},
 		/* Multi-line comment */
 		"d1_databases": [
 			{
@@ -314,6 +315,7 @@ it('resolves relative main and d1 migrations_dir across top-level and envs while
 			},
 			"production": {
 				"main": "/already/absolute/index.js",
+ "assets":{"directory":"/already/absolute/public"},
 				"d1_databases": [
 					{
 						"binding": "DB",
@@ -327,6 +329,11 @@ it('resolves relative main and d1 migrations_dir across top-level and envs while
 
 	const resolved = JSON.parse(resolveExternalWranglerConfig(rawJsonc, packageDir));
 	expect(resolved.main).toBe(path.join(packageDir, 'dist/index.js'));
+	expect(resolved.assets).toEqual({
+		directory: path.join(packageDir, 'dist/public'),
+		html_handling: 'none',
+	});
+	expect(resolved.env.production.assets.directory).toBe('/already/absolute/public');
 	expect(resolved.d1_databases[0].migrations_dir).toBe(
 		path.join(fakeRepoRoot, 'packages/sign-in-core/drizzle'),
 	);

@@ -1,4 +1,5 @@
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
@@ -165,16 +166,25 @@ function RetryAction({
 				(row) => row.workspaceId === workspaceId,
 			);
 			if (!workspace || workspace.state === nextState) return null;
+			const granting = nextState === 'active';
 			return (
-				<Button
-					type="button"
+				<ArmedActionButton
+					key={`${enrollmentId}:${workspaceId}:${nextState}`}
+					label="Retry"
+					armedLabel={granting ? 'Confirm grant' : 'Confirm withdraw'}
+					pendingLabel={granting ? 'Granting…' : 'Withdrawing…'}
+					confirmedLabel={granting ? 'Granted' : 'Withdrawn'}
 					variant="secondary"
+					armedVariant={granting ? 'default' : 'destructive'}
+					tone={granting ? 'positive' : 'destructive'}
 					size="sm"
-					onClick={(): void => onToggleWorkspaceAllowance({ enrollmentId, workspaceId, nextState })}
-				>
-					<RefreshCwIcon className="size-3.5" aria-hidden="true" />
-					Retry
-				</Button>
+					phoneHitbox
+					icon={<RefreshCwIcon className="size-3.5" aria-hidden="true" />}
+					{...(armDelayMs === undefined ? {} : { armDelayMs })}
+					onConfirm={(): void =>
+						onToggleWorkspaceAllowance({ enrollmentId, workspaceId, nextState })
+					}
+				/>
 			);
 		}
 		default:

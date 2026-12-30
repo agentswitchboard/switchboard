@@ -7,6 +7,7 @@ import type {
 import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { useSuspenseQuery } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import {
 	useMemo,
@@ -31,11 +32,7 @@ import {
 	signedInPersonLink,
 	LiveSwitchboardShell,
 } from '#sign-in-core/pages/islands/live-switchboard-shell';
-import {
-	listWorkspacesDirectory,
-	type OrganizationAdminLink,
-	type OrganizationAdminPorts,
-} from '#sign-in-core/pages/islands/organization-admin-calls';
+import { type OrganizationAdminPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { canJoinWorkspacesAsOwnerForState } from '#sign-in-core/pages/islands/organization-admin-shell-capabilities';
 import {
 	OrganizationWorkspacesTabs,
@@ -47,18 +44,22 @@ import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-isla
 import { lookupWorkspaceMemberCandidate } from '#sign-in-core/pages/islands/workspace-member-candidate-lookup';
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 
+import { boardsDirectoryQuery } from './boards-directory-query';
 import {
 	buildCleanedCreateWorkspaceUrl,
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
-import { createIslandStore, noSnapshot } from './island-subscriptions';
+import { noSnapshot } from './island-subscriptions';
 import type { OrganizationAdminProps } from './organization-admin';
 import {
 	createPersonLinkStore,
+	type PersonLinkStore,
 	PersonLinkStoreProvider,
 	usePersonLinkStore,
 } from './person-link-store';
+import { RouteDataBoundary } from './route-data-boundary';
+import { RouteTransitionSkeleton } from './route-transition-skeleton';
 import { RouteSearch } from './signed-in-route-search';
 const viewerSessionSchema = z.object({
 	user: z.object({ id: z.string().min(1) }).optional(),
@@ -110,29 +111,39 @@ function ManageLoading(): ReactElement {
 	);
 }
 
-type BoardsDirectory =
-	| { readonly kind: 'listed'; readonly workspaces: readonly OrganizationWorkspace[] }
-	| Exclude<Awaited<ReturnType<typeof listWorkspacesDirectory>>, { kind: 'listed' }>;
-
-/** Apply the same visibility rule as Manage, without requesting the audit log. */
-async function listBoardsDirectory(
-	link: OrganizationAdminLink,
-	owner: boolean,
-): Promise<BoardsDirectory> {
-	const directory = await listWorkspacesDirectory({
-		link,
-		confirmSecondFactor: async () => false,
-		nextId: signedInPersonLink.nextId,
-	});
-	if (directory.kind !== 'listed') return directory;
-	return {
-		kind: 'listed',
-		workspaces: directory.entries
-			.filter((entry) => owner || entry.callerMembership !== 'notMember')
-			.map((entry) => entry.workspace),
-	};
+function BoardsDirectoryRead({
+	store,
+	owner,
+	publish,
+}: {
+	readonly store: PersonLinkStore;
+	readonly owner: boolean;
+	readonly publish: (
+		items: readonly OrganizationWorkspace[],
+		meta: { readonly complete: boolean; readonly hiddenWorkspaceIds: ReadonlySet<string> },
+	) => void;
+}): ReactElement {
+	const { data } = useSuspenseQuery(
+		boardsDirectoryQuery(store, owner, signedInPersonLink.nextId),
+		store.queryClient,
+	);
+	const onReady = useCallback(
+		(element: HTMLSpanElement | null): void => {
+			if (element && store.isActive() && data.kind === 'listed')
+				publish(data.workspaces, { complete: true, hiddenWorkspaceIds: new Set() });
+		},
+		[store, data, publish],
+	);
+	if (data.kind !== 'listed')
+		return (
+			<span>
+				{data.kind === 'refused'
+					? 'Switchboard could not load this information. Refresh to try again.'
+					: 'Workspaces are unavailable. Refresh to try again.'}
+			</span>
+		);
+	return <span ref={onReady} />;
 }
-
 function OrganizationAdminShellRoute(props: ComponentProps<typeof WorkspaceRoute>): ReactElement {
 	const shared = usePersonLinkStore();
 	const [store] = useState(
@@ -298,7 +309,6 @@ function WorkspaceRoute(props: {
 	const [manageOpened, setManageOpened] = useState(
 		state.navigation === undefined || initialSubTab === 'manage' || createSheetOpen,
 	);
-	const [directory] = useState(() => createIslandStore(''));
 
 	const store = usePersonLinkStore();
 	const { redirectToSigningKeys } = props;
@@ -306,75 +316,29 @@ function WorkspaceRoute(props: {
 		? routeSearch.tab === 'signing-keys'
 		: typeof window !== 'undefined' &&
 			new URLSearchParams(window.location.search).get('tab') === 'signing-keys';
-	const subscribeBoards = useCallback(
-		(notify: () => void) => {
-			const unsubscribe = directory.subscribe(notify);
-			if (legacySigningKeys) {
-				if (redirectToSigningKeys) redirectToSigningKeys();
-				else location.assign(signingKeysDestination);
-				return unsubscribe;
-			}
-			if (initialDraft && readCreateWorkspaceDraftFromSearch(window.location.search) !== null) {
-				if (routeSearch)
-					routeSearch.replace({
-						createWorkspace: undefined,
-						createWorkspaceDescription: undefined,
-					});
-				else
-					window.history.replaceState(
-						window.history.state,
-						'',
-						buildCleanedCreateWorkspaceUrl(window.location),
-					);
-			}
-			if (activeSubTab !== 'boards' || boardWorkspaces !== null || !store) return unsubscribe;
-			let active = true;
-			void listBoardsDirectory(store.link, owner)
-				.catch((): BoardsDirectory => ({ kind: 'unavailable' }))
-				.then((result) => {
-					if (!active || !store.isActive()) return;
-					switch (result.kind) {
-						case 'listed':
-							handleWorkspacesChanged(result.workspaces, {
-								complete: true,
-								hiddenWorkspaceIds: new Set(),
-							});
-							break;
-						case 'refused':
-							directory.publish(
-								'Switchboard could not load this information. Refresh to try again.',
-							);
-							break;
-						case 'unavailable':
-							directory.publish('Workspaces are unavailable. Refresh to try again.');
-							break;
-						default:
-							result satisfies never;
-					}
+	const subscribeBoards = useCallback(() => {
+		const unsubscribe = (): void => undefined;
+		if (legacySigningKeys) {
+			if (redirectToSigningKeys) redirectToSigningKeys();
+			else location.assign(signingKeysDestination);
+			return unsubscribe;
+		}
+		if (initialDraft && readCreateWorkspaceDraftFromSearch(window.location.search) !== null) {
+			if (routeSearch)
+				routeSearch.replace({
+					createWorkspace: undefined,
+					createWorkspaceDescription: undefined,
 				});
-			return (): void => {
-				active = false;
-				unsubscribe();
-			};
-		},
-		[
-			activeSubTab,
-			boardWorkspaces,
-			store,
-			owner,
-			handleWorkspacesChanged,
-			initialDraft,
-			routeSearch,
-			directory,
-			legacySigningKeys,
-			redirectToSigningKeys,
-		],
-	);
-	const directoryStatus = useSyncExternalStore(
-		subscribeBoards,
-		directory.getSnapshot,
-		directory.getSnapshot,
-	);
+			else
+				window.history.replaceState(
+					window.history.state,
+					'',
+					buildCleanedCreateWorkspaceUrl(window.location),
+				);
+		}
+		return unsubscribe;
+	}, [initialDraft, routeSearch, legacySigningKeys, redirectToSigningKeys]);
+	useSyncExternalStore(subscribeBoards, noSnapshot, noSnapshot);
 	const handleSubTabChange = useCallback(
 		(tab: WorkspacesSubTab): void => {
 			if (routeSearch) routeSearch.replace({ tab: tab === 'boards' ? undefined : tab });
@@ -425,11 +389,7 @@ function WorkspaceRoute(props: {
 					/>
 				</Suspense>
 			</ChunkErrorBoundary>
-		) : (
-			<div id="status" role="status" className="sr-only">
-				{directoryStatus}
-			</div>
-		);
+		) : null;
 	if (legacySigningKeys) return <></>;
 	return state.navigation === undefined ? (
 		<CeremonyFrame wide>{admin}</CeremonyFrame>
@@ -444,6 +404,20 @@ function WorkspaceRoute(props: {
 			statusElementId="shell-status"
 			fullBleed={activeSubTab === 'boards'}
 		>
+			<div
+				id={manageOpened || activeSubTab === 'manage' ? undefined : 'status'}
+				role="status"
+				className="sr-only"
+			>
+				{activeSubTab === 'boards' && !createSheetOpen && boardWorkspaces === null && store ? (
+					<RouteDataBoundary
+						pending={<RouteTransitionSkeleton label="Loading Boards &amp; Inbox…" />}
+						renderFailure={() => <span>Workspaces are unavailable. Refresh to try again.</span>}
+					>
+						<BoardsDirectoryRead store={store} owner={owner} publish={handleWorkspacesChanged} />
+					</RouteDataBoundary>
+				) : null}
+			</div>
 			{activeSubTab === 'manage' ? (
 				<AgentPageLocation
 					page="workspaces"

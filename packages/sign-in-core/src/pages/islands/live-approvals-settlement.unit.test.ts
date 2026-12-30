@@ -85,7 +85,7 @@ it.each<{
 		await vi.waitFor(() => {
 			expect(statusWords()).toBe(unreadAfterDecisionNotice(outcome));
 		});
-		expect(central.calls.at(-1)).toStrictEqual({
+		expect(central.approvalCalls.at(-1)).toStrictEqual({
 			call: 'readPersonApproval',
 			body: { requestId: allowDeclineId },
 		});
@@ -158,7 +158,7 @@ it.each(['unavailable', 'notVisible'])(
 		const waiting = { call: 'listPersonApprovals', body: { filter: 'waiting', limit: 100 } };
 
 		expect(
-			central.calls.map((sent) =>
+			central.approvalCalls.map((sent) =>
 				sent.call === 'decidePersonApproval' ? { call: sent.call } : sent,
 			),
 		).toStrictEqual([

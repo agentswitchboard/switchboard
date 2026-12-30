@@ -105,5 +105,6 @@ export interface SignInPlatform {
 	readonly deadlines: SignInDeadlines;
 	readonly ids: SignInIdSource;
 	readonly runAtomically: AtomicRunner;
+	readonly runReadBatch?: AtomicRunner;
 	readonly log: (observation: SignInObservation) => void;
 }

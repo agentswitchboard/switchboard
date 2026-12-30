@@ -32,6 +32,7 @@ export interface ArmedActionButtonProps {
 	readonly armedVariant?: ButtonProps['variant'];
 	/** The confirmed look: `positive` (check), `neutral` (cross, secondary) or `destructive` (cross, red). */
 	readonly tone?: 'positive' | 'neutral' | 'destructive';
+	readonly phoneHitbox?: ButtonProps['phoneHitbox'];
 	readonly size?: ButtonProps['size'];
 	readonly icon?: ReactNode;
 	readonly armedIcon?: ReactNode;
@@ -85,6 +86,7 @@ export function ArmedActionButton(props: ArmedActionButtonProps): ReactElement {
 			tone={props.tone ?? 'positive'}
 			confirmedLabel={props.confirmedLabel}
 			variant={showArmed ? (props.armedVariant ?? variant) : variant}
+			phoneHitbox={props.phoneHitbox ?? false}
 			size={props.size ?? 'sm'}
 			disabled={disabled || pending}
 			aria-label={phase === 'arming' ? props.label : undefined}

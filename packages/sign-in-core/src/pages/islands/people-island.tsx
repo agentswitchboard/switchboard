@@ -3,10 +3,7 @@ import '#sign-in-core/pages/islands/zod-without-jit';
 import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
 import { useState, type ReactElement } from 'react';
 
-import type {
-	OrganizationPeopleListRequest,
-	OrganizationPersonLookupRequest,
-} from '#sign-in-core/contracts/organization-membership';
+import type { OrganizationPersonLookupRequest } from '#sign-in-core/contracts/organization-membership';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import { browserAuthClient } from '#sign-in-core/pages/islands/browser-auth-client';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
@@ -29,6 +26,7 @@ import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 
 import { loadedScopeLabel } from './agent-surface/agent-local-search';
+import { fetchPeopleList } from './people-list-query';
 
 async function postPeopleChange(path: string, body: unknown): Promise<PeopleChangeOutcome> {
 	const response = await fetch(path, {
@@ -42,17 +40,7 @@ async function postPeopleChange(path: string, body: unknown): Promise<PeopleChan
 }
 
 const organizationPeopleTransport: OrganizationPeopleTransport = {
-	list: async (request: OrganizationPeopleListRequest): Promise<unknown> => {
-		let reply: unknown;
-		await browserAuthClient.$fetch<unknown>('/organization/people-list', {
-			method: 'GET',
-			query: request,
-			onResponse: async ({ response }): Promise<void> => {
-				reply = await response.clone().json();
-			},
-		});
-		return reply;
-	},
+	list: fetchPeopleList,
 	lookup: async (request: OrganizationPersonLookupRequest): Promise<unknown> => {
 		let reply: unknown;
 		await browserAuthClient.$fetch<unknown>('/organization/person-membership', {

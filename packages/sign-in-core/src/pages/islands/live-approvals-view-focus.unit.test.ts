@@ -91,6 +91,8 @@ function inboxCentral(props: {
 }): ReturnType<typeof scriptedCentral> {
 	return scriptedCentral({
 		reply: (sent: SentCall): ScriptedReply => {
+			if (sent.call === 'listOrganizationWorkspaces')
+				return { kind: 'answer', body: { workspaces: [], next: null } };
 			if (sent.call === 'listOrganizationMachines')
 				return { kind: 'answer', body: { machines: [], next: null } };
 			if (sent.call === 'mcpPerson') return noPortalApprovals(sent);
@@ -185,6 +187,8 @@ function sessionCentral(
 			if (sent.call === 'readPersonApproval')
 				return { kind: 'answer', body: { kind: 'notVisible' } };
 			if (sent.call === 'listPersonApprovals') return { kind: 'answer', body: listedPage(false) };
+			if (sent.call === 'listOrganizationWorkspaces')
+				return { kind: 'answer', body: { workspaces: [], next: null } };
 			if (sent.call === 'listOrganizationMachines')
 				return { kind: 'answer', body: { machines: [], next: null } };
 			if (sent.call === 'mcpPerson') return noPortalApprovals(sent);
@@ -551,6 +555,10 @@ describe('LiveApprovalsView: the focused panel never waits on the inbox', () => 
 		const heldListing = Promise.withResolvers<undefined>();
 		const central = scriptedCentral({
 			reply: (sent: SentCall): ScriptedReply => {
+				if (sent.call === 'listOrganizationWorkspaces')
+					return { kind: 'answer', body: { workspaces: [], next: null } };
+				if (sent.call === 'listOrganizationMachines')
+					return { kind: 'answer', body: { machines: [], next: null } };
 				if (sent.call === 'personSessionApproval')
 					return { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } };
 				if (sent.call === 'mcpPerson') return noPortalApprovals(sent);
@@ -596,6 +604,10 @@ describe('LiveApprovalsView: the focused request follows its direct read (D118)'
 		let reads = 0;
 		const central = scriptedCentral({
 			reply: (sent: SentCall): ScriptedReply => {
+				if (sent.call === 'listOrganizationWorkspaces')
+					return { kind: 'answer', body: { workspaces: [], next: null } };
+				if (sent.call === 'listOrganizationMachines')
+					return { kind: 'answer', body: { machines: [], next: null } };
 				if (sent.call === 'personSessionApproval')
 					return { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } };
 				if (sent.call === 'listPersonApprovals')
@@ -735,6 +747,10 @@ describe('LiveApprovalsView: the focused request follows its direct read (D118)'
 			let movedOn = false;
 			const central = scriptedCentral({
 				reply: (sent: SentCall): ScriptedReply => {
+					if (sent.call === 'listOrganizationWorkspaces')
+						return { kind: 'answer', body: { workspaces: [], next: null } };
+					if (sent.call === 'listOrganizationMachines')
+						return { kind: 'answer', body: { machines: [], next: null } };
 					if (sent.call === 'personSessionApproval')
 						return {
 							kind: 'answer',

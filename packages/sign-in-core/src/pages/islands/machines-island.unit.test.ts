@@ -13,7 +13,8 @@ import {
 	type PublishedAgentLocation,
 } from './agent-surface/use-agent-location';
 import { usePublishedValue } from './island-subscriptions';
-import { SignedInAppShell } from './live-switchboard-shell';
+import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
+import * as directoryQueries from './machine-directory-queries';
 import { renderMachinesIsland } from './machines-island';
 import {
 	scriptedCentral,
@@ -92,7 +93,11 @@ afterEach(async () => {
 	history.replaceState(null, '', '/');
 });
 
-async function mount(central: ScriptedCentral, id = organizationId): Promise<void> {
+async function mount(
+	central: ScriptedCentral,
+	id = organizationId,
+	onCaughtError?: (error: unknown) => void,
+): Promise<void> {
 	notifyManager.setScheduler(queueMicrotask);
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	const activeOrganization = {
@@ -113,7 +118,10 @@ async function mount(central: ScriptedCentral, id = organizationId): Promise<voi
 	});
 	const store = createPersonLinkStore({ organizationId: id, ports: central.ports });
 	stores.push(store);
-	root ??= createRoot(document.body.appendChild(document.createElement('div')));
+	root ??= createRoot(
+		document.body.appendChild(document.createElement('div')),
+		onCaughtError ? { onCaughtError } : {},
+	);
 	await act(async () =>
 		root?.render(
 			createElement(
@@ -258,6 +266,23 @@ it('retires pending pages when the organization changes', async () => {
 	expect(document.body.textContent).not.toContain('Laptop');
 });
 
+async function confirmStudioAccess(): Promise<void> {
+	const action = element(
+		'[aria-label="Studio"] [data-machine-workspace-row][aria-label="Design"] button',
+		HTMLButtonElement,
+	);
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	await act(async () => action.click());
+	await act(async () => action.click());
+	expect(action.dataset.sbConfirmPhase).toBe('arming');
+	await act(async () => {
+		vi.advanceTimersByTime(180);
+	});
+	expect(action.textContent).toContain('Confirm grant');
+	vi.useRealTimers();
+	await act(async () => action.click());
+}
+
 it('locks both refresh controls without spinning during an allowance update', async () => {
 	const pending = Promise.withResolvers<void>();
 	const central = scriptedCentral({
@@ -274,9 +299,7 @@ it('locks both refresh controls without spinning during an allowance update', as
 			call === 'setMachineWorkspaceAllowance' ? pending.promise : undefined,
 	});
 	await mount(central);
-	await act(async () =>
-		element('[aria-label="Studio"] button[aria-label="Design"]', HTMLButtonElement).click(),
-	);
+	await confirmStudioAccess();
 	const controls = Array.from(
 		document.querySelectorAll<HTMLButtonElement>('[data-sb-top-bar] button'),
 	).filter((button) => button.textContent === 'Refresh');
@@ -314,10 +337,11 @@ it('deduplicates enrollments and reconciles a toggle and revoke without losing t
 	await click('Load more');
 	expect(document.querySelectorAll('[data-machine-row]')).toHaveLength(2);
 	expect(document.body.textContent).not.toContain('Duplicate');
-	const toggle = element('[aria-label="Studio"] button[aria-label="Design"]', HTMLButtonElement);
-	await act(async () => toggle.click());
+	await confirmStudioAccess();
 	expect(central.sent.at(-1)?.body).toMatchObject({ machineId, workspaceId, state: 'active' });
-	expect(toggle.getAttribute('aria-pressed')).toBe('true');
+	expect(
+		element('[aria-label="Studio"] [data-machine-workspace-row]', HTMLElement).textContent,
+	).toContain('Granted');
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
 	const revoke = element('[aria-label="Studio"] [data-sb-confirm-phase]', HTMLButtonElement);
 	await act(async () => revoke.click());
@@ -542,6 +566,64 @@ it('keeps loaded machine rows and shows the failure when Load more returns a cen
 	);
 });
 
+it.each(['listOrganizationMachines', 'listOrganizationWorkspaces'] as const)(
+	'keeps a failed Refresh of %s unavailable across background faults until a successful read',
+	async (resource) => {
+		let failing = false;
+		const central = scriptedCentral({
+			reply: ({ call }) => {
+				if (failing && call === resource)
+					return { kind: 'refuse', reason: { kind: 'centralFault' } };
+				return { kind: 'answer', body: call === 'listOrganizationMachines' ? first : catalog };
+			},
+		});
+		await mount(central);
+		const store = stores.at(-1);
+		if (!store) throw new Error('Missing machine store');
+		const background = async (): Promise<void> =>
+			act(async () => {
+				await store.queryClient.invalidateQueries(
+					{ predicate: ({ queryKey }) => queryKey[3] === resource },
+					{ cancelRefetch: false },
+				);
+			});
+		const reads = (): number => central.sent.filter(({ call }) => call === resource).length;
+		const rowSelector = '[data-machine-row]';
+		const toggleSelector = '[data-machine-workspace-row][aria-label="Design"] button';
+		function expectUnavailable(): void {
+			if (resource === 'listOrganizationMachines') {
+				expect(document.querySelector(rowSelector)).toBeNull();
+				expect(readLocation()?.visibleItems).toEqual([]);
+				expect(document.body.textContent).toContain('Machines could not be loaded');
+			} else {
+				expect(document.querySelector(rowSelector)?.textContent).toContain('Studio');
+				expect(document.querySelector(toggleSelector)).toBeNull();
+			}
+		}
+
+		expect(document.querySelector(rowSelector)?.textContent).toContain('Studio');
+		expect(document.querySelector(toggleSelector)).not.toBeNull();
+		failing = true;
+		await click('Refresh');
+		expect(reads()).toBe(2);
+		expectUnavailable();
+
+		await background();
+		expect(reads()).toBe(3);
+		expectUnavailable();
+		await background();
+		expect(reads()).toBe(4);
+		expectUnavailable();
+
+		failing = false;
+		await background();
+		expect(reads()).toBe(5);
+		expect(document.querySelector(rowSelector)?.textContent).toContain('Studio');
+		expect(document.querySelector(toggleSelector)).not.toBeNull();
+		expect(document.body.textContent).not.toContain('Machines could not be loaded');
+	},
+);
+
 it('hides machine rows when Refresh fails after a successful read', async () => {
 	let failedCall: 'listOrganizationMachines' | 'listOrganizationWorkspaces' | undefined;
 	const central = scriptedCentral({
@@ -552,7 +634,9 @@ it('hides machine rows when Refresh fails after a successful read', async () => 
 	});
 	await mount(central);
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
-	expect(document.querySelector('button[aria-label="Design"]')).not.toBeNull();
+	expect(
+		document.querySelector('[data-machine-workspace-row][aria-label="Design"] button'),
+	).not.toBeNull();
 
 	failedCall = 'listOrganizationMachines';
 	await click('Refresh');
@@ -565,7 +649,9 @@ it('hides machine rows when Refresh fails after a successful read', async () => 
 	failedCall = 'listOrganizationWorkspaces';
 	await click('Retry');
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
-	expect(document.querySelector('button[aria-label="Design"]')).toBeNull();
+	expect(
+		document.querySelector('[data-machine-workspace-row][aria-label="Design"] button'),
+	).toBeNull();
 });
 
 it.each([{ kind: 'notPermitted' }, { kind: 'authorityLapsed', cause: 'expired' }] as const)(
@@ -671,13 +757,129 @@ it('keeps workspace switches after a background workspace fault until access is 
 				{ cancelRefetch: false },
 			);
 		});
-	const toggle = element('button[aria-label="Design"]', HTMLButtonElement);
+	const toggle = element(
+		'[data-machine-workspace-row][aria-label="Design"] button',
+		HTMLButtonElement,
+	);
 	failure = 'centralFault';
 	await refresh();
-	expect.soft(document.querySelector('button[aria-label="Design"]')).toBe(toggle);
+	expect
+		.soft(document.querySelector('[data-machine-workspace-row][aria-label="Design"] button'))
+		.toBe(toggle);
 	failure = 'notPermitted';
 	await refresh();
-	expect(document.querySelector('button[aria-label="Design"]')).toBeNull();
+	expect(
+		document.querySelector('[data-machine-workspace-row][aria-label="Design"] button'),
+	).toBeNull();
 	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
 	expect(central.sent.filter((sent) => sent.call === 'listOrganizationWorkspaces')).toHaveLength(3);
+});
+
+function expectOwnerFailure(message: string): void {
+	expect(document.querySelector('[data-machine-row]')).toBeNull();
+	expect(document.body.textContent).toContain(message);
+	expect(document.body.textContent).not.toContain('Read-only access');
+	expect(
+		[...document.querySelectorAll('h2')].some((heading) => heading.textContent === 'Machines'),
+	).toBe(false);
+	expect(
+		document.querySelector('[data-sb-top-bar="desktop"] button:has(.lucide-refresh-cw)'),
+	).not.toBeNull();
+}
+it.each(['authorityLapsed', 'notPermitted'] as const)(
+	'preserves the Machines screen on %s and observes recovery without a click',
+	async (reason) => {
+		const lifecycle = signedInPersonLink.lifecycle;
+		if (!lifecycle) throw new Error('Missing link lifecycle');
+		let denied = false;
+		const central = scriptedCentral({
+			reply: ({ call }) => {
+				if (denied)
+					return {
+						kind: 'refuse',
+						reason:
+							reason === 'notPermitted'
+								? { kind: 'notPermitted' }
+								: { kind: 'authorityLapsed', cause: 'expired' },
+					};
+				return { kind: 'answer', body: call === 'listOrganizationMachines' ? first : catalog };
+			},
+		});
+		const caught = vi.fn();
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+		await mount(
+			{
+				...central,
+				ports: {
+					...central.ports,
+					lifecycle: { ...lifecycle, isVisible: () => true, random: () => 0.5 },
+				},
+			},
+			organizationId,
+			caught,
+		);
+		const current = stores.at(-1);
+		if (!current) throw new Error('Missing machine store');
+		expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+		denied = true;
+		await act(async () => {
+			await current.queryClient.invalidateQueries(
+				{ predicate: (query) => query.queryKey[3] === 'listOrganizationMachines' },
+				{ cancelRefetch: false },
+			);
+		});
+		expect(caught.mock.calls.some(([error]) => error instanceof TypeError)).toBe(false);
+		expectOwnerFailure(
+			reason === 'notPermitted'
+				? 'You do not have permission to view machines.'
+				: 'Machines could not be loaded right now. Try again.',
+		);
+		if (reason === 'notPermitted') {
+			expect(document.body.textContent).not.toContain('Machines could not be loaded');
+			return;
+		}
+		denied = false;
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(5000);
+		});
+		expect(current.getSnapshot().status).toBe('open');
+		expect(central.linksOpened()).toBeGreaterThan(1);
+		expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+		expect(document.body.textContent).not.toContain('Machines could not be loaded');
+	},
+);
+
+it('keeps owner authority and host controls after an unexpected inventory error and retries from the panel', async () => {
+	const central = scriptedCentral({
+		reply: ({ call }) => ({
+			kind: 'answer',
+			body: call === 'listOrganizationMachines' ? first : catalog,
+		}),
+	});
+	const original = directoryQueries.machinesInventoryQuery;
+	const failure = new Error('Inventory decoding failed');
+	let fail = true;
+	const spy = vi
+		.spyOn(directoryQueries, 'machinesInventoryQuery')
+		.mockImplementation((store, nextId) => {
+			const options = original(store, nextId);
+			return {
+				...options,
+				queryFn: async (context) => {
+					if (fail) throw failure;
+					return options.queryFn(context);
+				},
+			};
+		});
+	try {
+		const caught = vi.fn();
+		await mount(central, organizationId, caught);
+		expect(caught.mock.calls.some(([error]) => error === failure)).toBe(true);
+		expectOwnerFailure('Machines could not be loaded right now. Try again.');
+		fail = false;
+		await click('Retry');
+		expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
+	} finally {
+		spy.mockRestore();
+	}
 });

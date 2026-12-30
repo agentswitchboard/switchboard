@@ -433,6 +433,8 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 	const central = scriptedCentral({
 		reply: ({ call }) => {
 			switch (call) {
+				case 'listOrganizationMachines':
+					return { kind: 'answer', body: { machines: [], next: null } };
 				case 'listPersonApprovals':
 					return { kind: 'answer', body: { kind: 'page', items: [], next: null } };
 				case 'personSessionApproval':
@@ -518,6 +520,7 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 			).toEqual(['waiting']),
 		);
 		await app.router.navigate({ to: '/organization-admin' });
+		await vi.dynamicImportSettled();
 		await vi.waitFor(() =>
 			expect(central.sent.map((item) => item.call)).toContain('fetchPersonInbox'),
 		);
@@ -531,6 +534,7 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 		);
 		if (!(manage instanceof HTMLElement)) throw new Error('Missing Manage tab');
 		manage.click();
+		await vi.dynamicImportSettled();
 		await vi.waitFor(() =>
 			expect(document.querySelector('#workspaces')?.textContent).toContain('Lab'),
 		);

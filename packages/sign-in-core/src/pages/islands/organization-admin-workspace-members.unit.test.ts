@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
+import { act } from 'react';
+import { expect, it, vi } from 'vitest';
 
 import {
 	createdAtMillis,
@@ -77,6 +78,10 @@ async function renderAdmin(
 			workspaceJoinRequestPort: members.joinRequestPort,
 		},
 		canJoinWorkspacesAsOwner,
+	});
+	// Wait for the directory codecs loaded by the real link before looking for the member control.
+	await act(async () => {
+		await vi.dynamicImportSettled();
 	});
 }
 

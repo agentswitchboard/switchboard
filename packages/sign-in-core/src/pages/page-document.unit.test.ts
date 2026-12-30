@@ -211,6 +211,7 @@ it.each([
 			`/api/fleet/organizations/${organizationId}/ws/web-token`,
 			{
 				method: 'POST',
+				priority: 'high',
 				redirect: 'manual',
 				credentials: 'same-origin',
 				headers: { 'content-type': 'application/json' },
@@ -262,6 +263,14 @@ it.each(routes)(
 			state.kind === 'signed-in-app'
 				? signedInPageModulePreloads[state.navigation.page]
 				: signInRouteModulePreloads[state.kind === 'device-approval' ? 'device' : 'ceremony'];
+		expect(page.querySelector('[data-sb-static-shell]') !== null).toBe(
+			state.kind === 'signed-in-app',
+		);
+		expect(page.querySelector('link[rel="stylesheet"]')?.getAttribute('fetchpriority')).toBe(
+			'high',
+		);
+		expect(page.querySelector('script[type="module"]')?.getAttribute('fetchpriority')).toBe('high');
+		expect(links[0]?.getAttribute('fetchpriority')).toBe('high');
 		expect(links.map((link) => link.getAttribute('href'))).toEqual(expected);
 		const stylesheet = page.querySelector('link[rel="stylesheet"]');
 		for (const link of links) {

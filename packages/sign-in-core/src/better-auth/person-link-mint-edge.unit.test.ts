@@ -129,6 +129,7 @@ function mintEdge(allowGuard = false): {
 		fleetCalls: () => fleetCalls,
 		mint: async ({ client, headers, body }) =>
 			respondToPersonLinkMint({
+				secret: 'test-only-provider-secret-'.repeat(3),
 				request: new Request(
 					`${issuer}/api/fleet/organizations/${organizationId}/ws/${client}-token`,
 					{ method: 'POST', headers, body, duplex: 'half' },

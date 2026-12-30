@@ -31,3 +31,5 @@ export function createD1AtomicRunner(
 		}
 	};
 }
+
+export const createD1ReadBatchRunner = createD1AtomicRunner;

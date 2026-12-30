@@ -389,6 +389,7 @@ export async function startNodeAuthProofHost(props: {
 			store: {
 				...decorated,
 				authorizations: {
+					...decorated.authorizations,
 					// The coherent read returns first; only then does the probe act.
 					async readPersonFleetSnapshot(personId, sessionId, organizationId) {
 						const snapshot = await decorated.authorizations.readPersonFleetSnapshot(

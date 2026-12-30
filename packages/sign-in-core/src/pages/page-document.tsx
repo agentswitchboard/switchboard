@@ -78,8 +78,43 @@ export function pageAssetResponse(
 	});
 }
 
+interface PageAssetCache {
+	readonly match: (request: Request) => Promise<Response | undefined>;
+	readonly put: (request: Request, response: Response) => Promise<unknown>;
+}
+function isPageAssetCache(cache: unknown): cache is PageAssetCache {
+	return (
+		typeof cache === 'object' &&
+		cache !== null &&
+		'match' in cache &&
+		typeof cache.match === 'function' &&
+		'put' in cache &&
+		typeof cache.put === 'function'
+	);
+}
+export async function serveCachedPageAsset(
+	request: Request,
+	cache: unknown,
+	waitUntil: (work: Promise<unknown>) => void,
+): Promise<Response | null> {
+	const url = new URL(request.url);
+	if (!pageAssets.has(url.pathname) || !['GET', 'HEAD'].includes(request.method)) return null;
+	if (!isPageAssetCache(cache)) return pageAssetResponse(request);
+	// Share only fingerprinted public bytes. A HEAD miss must never populate an empty GET.
+	const key = new Request(url.origin + url.pathname);
+	try {
+		const hit = await cache.match(key);
+		if (hit) return request.method === 'HEAD' ? new Response(null, { headers: hit.headers }) : hit;
+		const asset = pageAssetResponse(key);
+		if (asset) waitUntil(cache.put(key, asset.clone()).catch(() => undefined));
+		return request.method === 'HEAD' ? pageAssetResponse(request) : asset;
+	} catch {
+		return pageAssetResponse(request);
+	}
+}
+
 function pageIslandScript(entryPath: string): string {
-	return `<script type="module">import { mountSignInIslands } from ${JSON.stringify(entryPath)}; mountSignInIslands(document);</script>`;
+	return `<script type="module" fetchpriority="high">import { mountSignInIslands } from ${JSON.stringify(entryPath)}; mountSignInIslands(document);</script>`;
 }
 
 export const signInPagesIslandScript = pageIslandScript(signInPagesIslandPath);
@@ -145,7 +180,7 @@ export function personLinkPrebootScript(
  const {organizationId,url,path,protocols}=${settings};
  const mark=name=>globalThis.performance?.mark?.('sb:'+name);
  mark('preboot-token-start');
- const tokenResponsePromise=fetch(path,{method:'POST',redirect:'manual',credentials:'same-origin',headers:{'content-type':'application/json'},body:'{}'});
+ const tokenResponsePromise=fetch(path,{method:'POST',priority:'high',redirect:'manual',credentials:'same-origin',headers:{'content-type':'application/json'},body:'{}'});
  let socket,timer,aborted=false;
  const events=[];
  const buffer=event=>{if(event.type==='open')mark('ws-open');events.push(event)};
@@ -259,6 +294,12 @@ export function pageDocument(props: {
 		'content-security-policy',
 		pageContentSecurityPolicy(nonce, props.challenge, centralWebSocketOrigin),
 	);
+	const shell =
+		props.state.kind === 'signed-in-app'
+			? `<div data-sb-static-shell="" aria-hidden="true" class="flex min-h-dvh w-full flex-col bg-background text-foreground">
+ <div class="phone-top-bar-safe-area bg-rail"><div class="flex h-topbar items-center border-b border-wb-border"><div class="hidden w-rail-compact sm:flex"></div><span class="truncate px-4 text-sm font-semibold text-foreground">${escapeHtml(props.title)}</span></div></div>
+ <div class="flex min-w-0 flex-1"><div class="hidden w-rail-compact shrink-0 border-r border-wb-border bg-rail sm:flex"></div><div class="flex-1 space-y-3 p-4"><div class="h-5 w-1/3 rounded-md bg-muted/40"></div><div class="h-12 rounded-md bg-muted/40"></div><div class="h-12 rounded-md bg-muted/40"></div></div></div></div>`
+			: '';
 	const serializedState = escapeHtml(JSON.stringify(props.state));
 	const entryPath = props.entryPath ?? signInRouteEntryPaths[signInRouteBundleKey(props.state)];
 	const organizationId = personLinkPrebootOrganization(props.state);
@@ -281,9 +322,10 @@ export function pageDocument(props: {
 		// Start the token request before a blocking stylesheet can hold up the dial.
 		withNonce(preboot),
 		`<link rel="preload" as="font" type="font/woff2" href="${escapeHtml(interFontPath)}" crossorigin />`,
-		`<link rel="stylesheet" href="${escapeHtml(signInStylesheetPath)}" />`,
+		`<link rel="stylesheet" fetchpriority="high" href="${escapeHtml(signInStylesheetPath)}" />`,
 		...routeModulePreloads(props.state, props.entryPath).map(
-			(path) => `<link rel="modulepreload" nonce="${nonce}" href="${escapeHtml(path)}" />`,
+			(path) =>
+				`<link rel="modulepreload" nonce="${nonce}"${path === entryPath || path.includes('-island-') ? ' fetchpriority="high"' : ''} href="${escapeHtml(path)}" />`,
 		),
 		props.state.kind === 'signed-in-app' ||
 		props.state.kind === 'organization-admin' ||
@@ -293,7 +335,7 @@ export function pageDocument(props: {
 		preconnect,
 		'</head>',
 		'<body class="bg-background text-foreground antialiased">',
-		`<div id="switchboard-root" ${signInIslandAttribute}="" data-island-state="${serializedState}"></div>`,
+		`<div id="switchboard-root" ${signInIslandAttribute}="" data-island-state="${serializedState}">${shell}</div>`,
 		'<noscript>Enable JavaScript to use Switchboard.</noscript>',
 		withNonce(pageIslandScript(entryPath) + (props.scripts ?? '')),
 		'</body>',

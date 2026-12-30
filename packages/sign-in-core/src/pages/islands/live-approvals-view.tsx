@@ -1,7 +1,5 @@
 /** @jsxImportSource react */
-import { formatShortId } from '@agent-collaboration/switchboard-auth-ui/admin';
 import {
-	isRawUuid,
 	composerApprovalSummaryItems,
 	ApprovalsWorkbenchPanel,
 	ApprovalsWorkbenchStatus,
@@ -11,19 +9,22 @@ import {
 	type M2DecideCallRequest,
 	type PendingMachineLoginRow,
 } from '@agent-collaboration/switchboard-auth-ui/approval-workbench';
-import type { OrganizationMachineSummary } from '@agent-collaboration/switchboard-auth-ui/machines';
 import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import {
 	createWorkbenchLayoutStore,
 	defaultWorkbenchPaneSplit,
 } from '@agent-collaboration/switchboard-ui/shell';
-import { useQuery } from '@tanstack/react-query';
+import {
+	useQuery,
+	useSuspenseQuery,
+	usePrefetchQuery,
+	type UseQueryResult,
+} from '@tanstack/react-query';
 import {
 	Suspense,
 	useMemo,
 	useSyncExternalStore,
 	useState,
-	useRef,
 	useCallback,
 	type ComponentProps,
 	type ReactNode,
@@ -41,7 +42,7 @@ import { browserLocalStorage } from '#sign-in-core/pages/islands/live-compose-nu
 import {
 	sessionApprovalsUnavailable,
 	sessionDecisionConfirmationWords,
-	useLiveSessionApprovals,
+	type useLiveSessionApprovals,
 	type SessionActionFocusState,
 	type SessionApprovalFactors,
 } from '#sign-in-core/pages/islands/live-session-approvals';
@@ -58,10 +59,8 @@ import {
 	shownApprovalViews,
 	submitPersonApprovalDecision,
 	type FocusedApprovalRead,
-	type PersonApprovalSettlement,
 } from '#sign-in-core/pages/islands/person-approvals-calls';
 import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
-import { approvalDeadlineTickIntervalMs } from '#sign-in-core/second-factors/second-factor-step-up';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { loadedScopeLabel } from './agent-surface/agent-local-search';
@@ -70,8 +69,9 @@ import {
 	decisionOutcomeWords,
 	unreadAfterDecisionNotice,
 } from './approval-decision-notices';
-import { personApprovalsListQuery } from './approval-list-queries';
-import { useApprovalStepUpFreshness } from './approval-step-up-freshness';
+import { focusedApprovalQuery } from './approval-directory-queries';
+import { useApprovalFeeds } from './approval-inbox-feeds';
+import { personApprovalsListQuery, type LoadedPersonApprovals } from './approval-list-queries';
 import {
 	agentFilterChange,
 	agentSelection,
@@ -81,12 +81,15 @@ import {
 } from './approvals-agent-location';
 import { markStartup } from './browser-person-link';
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
-import { createIslandStore } from './island-subscriptions';
-import { useLiveMcpToolApprovals } from './live-mcp-tool-approvals';
 import { createPortalArgumentsReader } from './live-mcp-tool-arguments';
 import { mapMcpToolApprovalToRecord, type ApprovalViewer } from './mcp-tool-approval-records';
 import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
-import { createPersonLinkStore, usePersonLinkStore } from './person-link-store';
+import {
+	createPersonLinkStore,
+	usePersonLinkStore,
+	type PersonLinkStore,
+} from './person-link-store';
+import { RouteDataBoundary } from './route-data-boundary';
 
 const FocusedApprovalPanel = lazyChunk(async () => ({
 	default: await import('./focused-approval-panel').then(
@@ -133,12 +136,6 @@ type CentralApprovalsState =
 	| { readonly kind: 'not-permitted' }
 	| { readonly kind: 'unavailable' };
 
-/** The operation ID a request's decision was sent with, kept until central answers it. */
-interface RetainedDecision {
-	readonly answerKey: string;
-	readonly operationId: string;
-}
-
 const unavailableWords = 'Approvals are unavailable right now. Refresh to try again.';
 const historyUnavailableWords = 'Older approval history could not be loaded right now.';
 export const moreWaitingWords =
@@ -161,22 +158,8 @@ function combineFocus(
 		) ?? 'absent'
 	);
 }
-const noopSubscribe = (): (() => void) => () => undefined;
 
 export { decisionOutcomeWords, unreadAfterDecisionNotice };
-
-function buildMachineLabelMap(
-	machines: readonly OrganizationMachineSummary[],
-): ReadonlyMap<string, string> {
-	const labels = new Map<string, string>();
-	for (const { machineId, enrollmentId, label } of machines) {
-		if (label.trim().length === 0 || label === formatShortId(machineId) || isRawUuid(label))
-			continue;
-		labels.set(machineId, label);
-		labels.set(enrollmentId, label);
-	}
-	return labels;
-}
 
 function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySet<string> {
 	const next = new Set(set);
@@ -206,149 +189,143 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		() => shared ?? createPersonLinkStore({ organizationId, ports: personLink }),
 		[shared, organizationId, personLink],
 	);
-	const { queryClient, checked } = connection;
-	const { sessionGeneration } = connection.getSnapshot();
-	const now = props.now ?? Date.now;
-	const stepUpLapsedGeneration = useSyncExternalStore(
-		shared ? shared.subscribe : noopSubscribe,
-		() => shared?.getSnapshot().stepUpLapsedGeneration ?? 0,
-		() => 0,
-	);
-	const ticker = useMemo(
-		() =>
-			createIslandStore(now(), (publish) => {
-				const timer = window.setInterval(() => publish(now()), approvalDeadlineTickIntervalMs);
-				const onVisibility = (): void => {
-					if (document.visibilityState === 'visible') publish(now());
-				};
-				document.addEventListener('visibilitychange', onVisibility);
-				return (): void => {
-					window.clearInterval(timer);
-					document.removeEventListener('visibilitychange', onVisibility);
-				};
-			}),
-		[now],
-	);
-	const deadlineTick = useSyncExternalStore(
-		ticker.subscribe,
-		ticker.getSnapshot,
-		ticker.getSnapshot,
-	);
-	const [activeStatusFilter, setStatusFilter] = useState<'waiting' | 'all' | 'terminal'>(
-		focusedApprovalId ? 'all' : 'waiting',
-	);
-	const listOptions = (filter: 'waiting' | 'all'): ReturnType<typeof personApprovalsListQuery> =>
-		personApprovalsListQuery(connection, filter);
-	/** Reads the focused ID as a live approval on this organization's link; a visible one leads. */
-	const {
-		refetch: refetchFocused,
-		data: focusedResult,
-		error: focusedError,
-	} = useQuery(
-		{
-			queryKey: centralQueryKey(sessionGeneration, organizationId, 'readPersonApproval', {
-				requestId: focusedApprovalId,
-				shape: 'focus',
-			}),
-			enabled: focusedApprovalId !== undefined && props.sessionJoinApprovalPort === undefined,
-			staleTime: 15_000,
-			queryFn: async () => {
-				if (!focusedApprovalId) throw new Error('Missing focused approval');
-				const result = await readPersonApprovalView({
-					link: checked,
-					requestId: focusedApprovalId,
-				});
-				if (result.kind === 'unavailable') throw new Error('Approval unavailable');
-				return result;
-			},
+	const lifetime = useCallback(
+		() => () => {
+			if (!shared) connection.close();
 		},
-		queryClient,
+		[connection, shared],
 	);
-	const waiting = useQuery(listOptions('waiting'), queryClient);
+	useSyncExternalStore(
+		lifetime,
+		() => null,
+		() => null,
+	);
+	return (
+		<>
+			{focusedApprovalId !== undefined && props.sessionJoinApprovalPort === undefined ? (
+				<FocusFirst connection={connection} requestId={focusedApprovalId} />
+			) : null}
+			<ApprovalsWithFocus {...props} connection={connection} />
+		</>
+	);
+}
+function ApprovalsWithFocus(
+	props: LiveApprovalsViewProps & { readonly connection: PersonLinkStore },
+): ReactElement {
+	const { focusedApprovalId, connection } = props;
+	const focus = useQuery(
+		{
+			...focusedApprovalQuery(connection, focusedApprovalId),
+			enabled: focusedApprovalId !== undefined && props.sessionJoinApprovalPort === undefined,
+		},
+		connection.queryClient,
+	);
+	// Register Waiting before the independent feeds so reconnect catches it up before history.
+	usePrefetchQuery(personApprovalsListQuery(connection, 'waiting'), connection.queryClient);
+	const feeds = useApprovalFeeds({ ...props, connection, focus });
+	const inbox = { ...props, connection, feeds };
+	return (
+		<RouteDataBoundary
+			pending={<WaitingPendingFallback {...inbox} />}
+			renderFailure={() => <WaitingRecoveryFallback {...inbox} />}
+		>
+			<WaitingApprovals {...inbox} />
+		</RouteDataBoundary>
+	);
+}
+function FocusFirst({
+	connection,
+	requestId,
+}: {
+	readonly connection: PersonLinkStore;
+	readonly requestId: string;
+}): null {
+	usePrefetchQuery(focusedApprovalQuery(connection, requestId), connection.queryClient);
+	return null;
+}
+interface InboxProps extends LiveApprovalsViewProps {
+	readonly feeds: ReturnType<typeof useApprovalFeeds>;
+	readonly connection: PersonLinkStore;
+}
+function WaitingApprovals(props: InboxProps): ReactElement {
+	const waiting = useSuspenseQuery(
+		personApprovalsListQuery(props.connection, 'waiting'),
+		props.connection.queryClient,
+	);
+	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'ready' }} />;
+}
+// Keep device requests and the independent session and portal sources usable during a failed read.
+function WaitingPendingFallback(props: InboxProps): ReactElement {
+	const waiting = useQuery(
+		{ ...personApprovalsListQuery(props.connection, 'waiting'), enabled: false },
+		props.connection.queryClient,
+	);
+	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'pending' }} />;
+}
+function WaitingRecoveryFallback(props: InboxProps): ReactElement {
+	// Reconnect refetches active reads. Mounting after a failed initial read must not retry it.
+	const waiting = useQuery(
+		{
+			...personApprovalsListQuery(props.connection, 'waiting'),
+			refetchOnMount: false,
+			retryOnMount: false,
+		},
+		props.connection.queryClient,
+	);
+	if (waiting.data !== undefined)
+		return (
+			<ApprovalSources {...props} waiting={{ ...waiting, kind: 'ready', data: waiting.data }} />
+		);
+	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'failed' }} />;
+}
+function ApprovalSources(
+	props: InboxProps & {
+		readonly waiting: (
+			| { readonly kind: 'ready'; readonly data: LoadedPersonApprovals }
+			| { readonly kind: 'pending' | 'failed' }
+		) &
+			Pick<
+				UseQueryResult<LoadedPersonApprovals>,
+				'data' | 'refetch' | 'error' | 'isError' | 'isSuccess' | 'isFetching'
+			>;
+	},
+): ReactElement {
+	const { organizationId, personLink, focusedApprovalId, connection, waiting } = props;
+	const {
+		queryClient,
+		sessionGeneration,
+		deadlineTick,
+		setStatusFilter,
+		listOptions,
+		refetchFocused,
+		focusedResult,
+		focusedError,
+		setHistoryRequested,
+		setExplicitHistoryRefreshFailed,
+		historyEnabled,
+		settlements,
+		setSettlements,
+		notice,
+		setNotice,
+		busyRequestIds,
+		setBusyRequestIds,
+		linkRef,
+		focusRefreshToken,
+		setFocusRefreshToken,
+		failedFocusId,
+		setFailedFocusId,
+		retainedDecisions,
+		loadedFor,
+		freshness,
+		sessionApprovals,
+		reloadSessions,
+		closeSessions,
+		portal,
+		history,
+		personHistoryFailed,
+	} = props.feeds;
 	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
 	if (waiting.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
-	// `⌘K` can load the history to search it while the queue stays on Waiting.
-	const [historyRequested, setHistoryRequested] = useState(false);
-	const [explicitHistoryRefreshFailed, setExplicitHistoryRefreshFailed] = useState(false);
-	const [personHistoryHadError, setPersonHistoryHadError] = useState(false);
-	const historyEnabled = activeStatusFilter !== 'waiting' || historyRequested;
-	// Keep the local confirmation visible when the waiting-only refresh omits it.
-	// Other tabs have no local settlement and simply remove the row.
-	const [settlements, setSettlements] = useState<
-		ReadonlyMap<string, PersonApprovalSettlement & { readonly savedView?: WireApprovalRequestView }>
-	>(new Map());
-	const [notice, setNotice] = useState<string | null>(null);
-	const [busyRequestIds, setBusyRequestIds] = useState<ReadonlySet<string>>(new Set());
-	const linkRef = useRef<OrganizationAdminLink | null>(null);
-	// The focused request as central answered a direct read of it: the authority over any listing
-	// row for the same request (`view: null` when it is not visible).
-
-	// Bumped by Refresh, so the focused panel reads its request from central again too.
-	const [focusRefreshToken, setFocusRefreshToken] = useState(0);
-	const [failedFocusId, setFailedFocusId] = useState<string | null>(null);
-	if (failedFocusId !== null && (failedFocusId !== focusedApprovalId || !focusedError))
-		setFailedFocusId(null);
-
-	const retainedDecisions = useRef(new Map<string, RetainedDecision>());
-	// Another organization or link starts over: its approvals load afresh, with no notice and no
-	// decision in flight. Reset while rendering, so the first paint already shows the reset state.
-	const [loadedFor, setLoadedFor] = useState({ organizationId, personLink });
-	if (loadedFor.organizationId !== organizationId || loadedFor.personLink !== personLink) {
-		setLoadedFor({ organizationId, personLink });
-		setStatusFilter(focusedApprovalId ? 'all' : 'waiting');
-		setHistoryRequested(false);
-		setFailedFocusId(null);
-		setExplicitHistoryRefreshFailed(false);
-		setPersonHistoryHadError(false);
-		setExplicitRefreshFailed(false);
-		setNotice(null);
-		setBusyRequestIds(new Set());
-		setSettlements(new Map());
-	}
-
-	const freshness = useApprovalStepUpFreshness({
-		scopeKey: organizationId,
-		initialRemainingMs:
-			props.initialStepUpAnchorMs === undefined ? undefined : props.initialStepUpRemainingMs,
-		initialAnchorMs: props.initialStepUpAnchorMs ?? 0,
-		deadlineTickMs: deadlineTick,
-		stepUpLapsedGeneration,
-		hasPasskeyConfirmation: props.sessionApprovalFactors?.confirmPasskey !== undefined,
-		now,
-	});
-	const sessionApprovals = useLiveSessionApprovals({
-		onApprovalStepUpLapsed: freshness.markStepUpLapsed,
-		onApprovalStepUpRenewed: freshness.markStepUpRenewed,
-		scope: loadedFor,
-		store: connection,
-		linkRef,
-		deadlineTick,
-		...(focusedApprovalId === undefined ? {} : { focusedApprovalId }),
-		factorsAvailable: props.sessionApprovalFactors !== undefined,
-		...(props.sessionApprovalFactors?.confirmPasskey === undefined
-			? {}
-			: { confirmPasskey: props.sessionApprovalFactors.confirmPasskey }),
-	});
-	const { reload: reloadSessions, close: closeSessions } = sessionApprovals;
-
-	const portal = useLiveMcpToolApprovals({
-		store: connection,
-		linkRef,
-		nextId: personLink.nextId,
-		historyEnabled,
-		focusedApprovalId,
-	});
-	// Reconnect visits queries in registration order. A failed history read can close the link.
-	const history = useQuery({ ...listOptions('all'), enabled: historyEnabled }, queryClient);
-	if (history.isSuccess && explicitHistoryRefreshFailed) setExplicitHistoryRefreshFailed(false);
-	// A retry without cached rows is pending again until Central answers.
-	if (historyEnabled && history.isError && !history.data && !personHistoryHadError)
-		setPersonHistoryHadError(true);
-	if (history.isSuccess && personHistoryHadError) setPersonHistoryHadError(false);
-	const personHistoryFailed =
-		historyEnabled &&
-		((!history.data && (history.isError || personHistoryHadError)) ||
-			(history.isError && explicitHistoryRefreshFailed));
 	const central = useMemo((): CentralApprovalsState => {
 		if (waiting.isError && (!waiting.data || explicitRefreshFailed)) {
 			const failure = waiting.error;
@@ -361,7 +338,8 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 						: 'unavailable',
 			};
 		}
-		if (!waiting.data) return { kind: 'loading' };
+		if (waiting.kind !== 'ready' || waiting.data === undefined)
+			return { kind: waiting.kind === 'pending' ? 'loading' : 'unavailable' };
 		const historyPage = personHistoryFailed ? undefined : history.data;
 		const rows = new Map(waiting.data.views.map((view) => [view.requestId, view]));
 		for (const view of historyPage?.views ?? [])
@@ -378,6 +356,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		};
 	}, [
 		explicitRefreshFailed,
+		waiting.kind,
 		waiting.isError,
 		waiting.error,
 		waiting.data,
@@ -400,30 +379,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		},
 		[waiting.data, refreshing],
 	);
-	const needLabels =
-		sessionApprovals.approvals.length > 0 ||
-		portal.approvals.some((approval) => approval.caller.kind === 'machineSession') ||
-		(central.kind === 'loaded' &&
-			central.views.some((view) => 'machineId' in view && typeof view.machineId === 'string'));
-	const labels = useQuery(
-		{
-			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listOrganizationMachines', {
-				shape: 'approval-labels',
-			}),
-			enabled: needLabels,
-			staleTime: 15_000,
-			queryFn: async () => {
-				const inventory = await import('./person-machines-calls');
-				const page = await inventory.loadOrganizationMachinesPage({
-					link: checked,
-					nextId: personLink.nextId,
-				});
-				if (page.kind !== 'loaded') throw new Error('Machine labels unavailable');
-				return buildMachineLabelMap(page.machines);
-			},
-		},
-		queryClient,
-	);
+	const labels = props.feeds.labels;
 	const machineLabels = labels.data ?? emptyLabels;
 	const sessionRecords = useMemo(
 		() =>
@@ -441,22 +397,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		[sessionApprovals.approvals],
 	);
 	// A Portal approval names its workspace by ID alone. One list, shared with Machines, names all.
-	const workspaces = useQuery(
-		{
-			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listOrganizationWorkspaces', {
-				shape: 'options',
-				limit: 100,
-			}),
-			enabled: portal.approvals.some((row) => !sessionWorkspaceNames.has(row.workspaceId)),
-			staleTime: 15_000,
-			queryFn: async () =>
-				(await import('./person-machines-calls')).loadMachinesKnownWorkspaces({
-					link: checked,
-					nextId: personLink.nextId,
-				}),
-		},
-		queryClient,
-	);
+	const workspaces = props.feeds.workspaces;
 	const { viewer } = props;
 	const portalRecords = useMemo(() => {
 		const workspaceNames = new Map([
@@ -483,7 +424,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		};
 		linkRef.current = created;
 		return created;
-	}, [connection]);
+	}, [connection, linkRef]);
 	const attachInbox = useCallback(
 		(node: HTMLDivElement | null) => {
 			if (!node) return undefined;
@@ -491,12 +432,11 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 			retainedDecisions.current.clear();
 
 			return (): void => {
-				if (!shared) link.close();
 				if (linkRef.current === link) linkRef.current = null;
 				closeSessions(link);
 			};
 		},
-		[ensureLink, closeSessions, shared],
+		[ensureLink, closeSessions, linkRef, retainedDecisions],
 	);
 
 	const focusedRead = useMemo((): FocusedApprovalRead | null => {
@@ -548,6 +488,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		},
 		[
 			connection,
+			linkRef,
 			setFailedFocusId,
 			ensureLink,
 			refetchFocused,
@@ -793,7 +734,7 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		portal.reload();
 		if (workspaces.data) void workspaces.refetch();
 		if (historyEnabled) refreshPersonHistory();
-		if (needLabels) void labels.refetch();
+		void labels.refetch();
 	}
 	const refresh = <RefreshApprovals refreshing={refreshing} onRefresh={refreshApprovals} />;
 

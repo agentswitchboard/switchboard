@@ -17,6 +17,7 @@ import { createPasskeyCredentialStore } from '#sign-in-core/storage/passkey-cred
 import { createPersonFleetAuthorizationStore } from '#sign-in-core/storage/person-fleet-authorization-store';
 import { createPersonSessionStore } from '#sign-in-core/storage/person-session-store';
 import { createSecondFactorStore } from '#sign-in-core/storage/second-factor-store';
+import { createNavigationRecords } from '#sign-in-core/storage/signed-in-navigation-read-store';
 import { storeFailure } from '#sign-in-core/storage/store-query-results';
 import { createWorkspaceManagementAudit } from '#sign-in-core/storage/workspace-management-audit';
 import { createWorkspaceResourceStore } from '#sign-in-core/storage/workspace-resource-store';
@@ -45,9 +46,10 @@ export function createSignInStore(props: {
 	const bootstrap = createOwnerBootstrapStore(props);
 	const operatorTokens = createOperatorTokenAudit(props);
 	const linkedLogins = createLinkedLoginAudit(props);
-	const authorizations = createPersonFleetAuthorizationStore(props.openDatabase);
+	const authorizations = createPersonFleetAuthorizationStore(props);
 	const revisionDelivery = createAuthorizationRevisionDeliveryStore(props);
 	return {
+		navigation: createNavigationRecords(props),
 		revisionDelivery: {
 			readPending: closeStoreFailure(revisionDelivery.readPending),
 			readOrganization: closeStoreFailure(revisionDelivery.readOrganization),
@@ -63,6 +65,9 @@ export function createSignInStore(props: {
 			),
 		},
 		authorizations: {
+			readBrowserPersonFleetSnapshotByToken: closeStoreFailure(
+				authorizations.readBrowserPersonFleetSnapshotByToken,
+			),
 			readPersonFleetSnapshot: closeStoreFailure(authorizations.readPersonFleetSnapshot),
 		},
 		factors: createSecondFactorStore(props),

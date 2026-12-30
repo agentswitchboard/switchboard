@@ -10,7 +10,7 @@ import {
 	runAuthorizationRevisionBackfill,
 } from '@agent-collaboration/sign-in-core';
 import {
-	pageAssetResponse,
+	serveCachedPageAsset,
 	createProviderRequestState,
 	createSignInProvider,
 	createSignInHttpHandler,
@@ -193,7 +193,11 @@ export default {
 		bindings: AuthWorkerEnv,
 		context: Pick<ExecutionContext, 'waitUntil'>,
 	): Promise<Response> {
-		const asset = pageAssetResponse(request);
+		const asset = await serveCachedPageAsset(
+			request,
+			typeof caches !== 'undefined' && 'default' in caches ? caches.default : undefined,
+			(work) => context.waitUntil(work),
+		);
 		if (asset !== null) return asset;
 		const observation = observeRequest(request);
 		let response: Response;
