@@ -195,7 +195,7 @@ export default {
 	): Promise<Response> {
 		const asset = await serveCachedPageAsset(
 			request,
-			typeof caches === 'undefined' ? undefined : caches.default,
+			typeof caches !== 'undefined' && 'default' in caches ? caches.default : undefined,
 			(work) => context.waitUntil(work),
 		);
 		if (asset !== null) return asset;

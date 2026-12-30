@@ -163,13 +163,12 @@ await build({
 								roots.add('device-island');
 								roots.add('signed-in-app-island');
 							} else if (
-								(roots.has('workspace-boards-tab') && !roots.has('approvals-island')) ||
-								roots.has('organization-admin-island') ||
-								(roots.has('people-island') && roots.has('device-island') && roots.size === 2)
+								roots.size === 1 &&
+								(roots.has('organization-admin-island') || roots.has('workspace-boards-tab'))
 							) {
-								roots.clear();
-								roots.add('device-island');
-								roots.add('signed-in-app-island');
+								// Boards and its route frame share these helpers, outside the Security and People shell.
+								roots.add('organization-admin-island');
+								roots.add('workspace-boards-tab');
 							}
 						}
 						const names = [...roots].toSorted();

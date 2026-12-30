@@ -112,7 +112,7 @@ export function createAppRequestHandler(
 				);
 			const asset = await serveCachedPageAsset(
 				request,
-				typeof caches === 'undefined' ? undefined : caches.default,
+				typeof caches !== 'undefined' && 'default' in caches ? caches.default : undefined,
 				(work) => runtime.waitUntil?.(work),
 			);
 			if (asset !== null) return asset;

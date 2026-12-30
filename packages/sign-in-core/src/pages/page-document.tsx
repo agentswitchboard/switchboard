@@ -82,14 +82,24 @@ interface PageAssetCache {
 	readonly match: (request: Request) => Promise<Response | undefined>;
 	readonly put: (request: Request, response: Response) => Promise<unknown>;
 }
+function isPageAssetCache(cache: unknown): cache is PageAssetCache {
+	return (
+		typeof cache === 'object' &&
+		cache !== null &&
+		'match' in cache &&
+		typeof cache.match === 'function' &&
+		'put' in cache &&
+		typeof cache.put === 'function'
+	);
+}
 export async function serveCachedPageAsset(
 	request: Request,
-	cache: PageAssetCache | undefined,
+	cache: unknown,
 	waitUntil: (work: Promise<unknown>) => void,
 ): Promise<Response | null> {
 	const url = new URL(request.url);
 	if (!pageAssets.has(url.pathname) || !['GET', 'HEAD'].includes(request.method)) return null;
-	if (!cache) return pageAssetResponse(request);
+	if (!isPageAssetCache(cache)) return pageAssetResponse(request);
 	// Share only fingerprinted public bytes. A HEAD miss must never populate an empty GET.
 	const key = new Request(url.origin + url.pathname);
 	try {
