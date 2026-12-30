@@ -946,11 +946,11 @@ describe('Button icon sizing in a real browser', () => {
 		if (!(actionIcon instanceof SVGSVGElement)) throw new Error('Missing action icon');
 		const shortcutGlyphs = [...button.querySelectorAll('svg[data-shortcut-glyph]')];
 		expect(shortcutGlyphs).toHaveLength(2);
-		expect(Math.round(actionIcon.getBoundingClientRect().width)).toBe(14);
-		expect(Math.round(actionIcon.getBoundingClientRect().height)).toBe(14);
+		expect(actionIcon.getBoundingClientRect().width).toBe(14);
+		expect(actionIcon.getBoundingClientRect().height).toBe(14);
 		for (const glyph of shortcutGlyphs) {
-			expect(Math.round(glyph.getBoundingClientRect().width)).toBe(12);
-			expect(Math.round(glyph.getBoundingClientRect().height)).toBe(12);
+			expect(glyph.getBoundingClientRect().width).toBe(12);
+			expect(glyph.getBoundingClientRect().height).toBe(12);
 		}
 	});
 });

@@ -1063,17 +1063,17 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			for (const trigger of triggers) {
 				expect(trigger.scrollWidth, trigger.textContent).toBeLessThanOrEqual(trigger.clientWidth);
 				const svg = trigger.querySelector('svg');
-				if (svg !== null) {
-					const svgStyle = getComputedStyle(svg);
-					if (expectIconsHidden) {
-						expect(svgStyle.display, trigger.textContent).toBe('none');
-					} else {
-						expect(svgStyle.display, trigger.textContent).not.toBe('none');
-						visibleContentRects.push({
-							label: `${trigger.textContent} svg`,
-							rect: svg.getBoundingClientRect(),
-						});
-					}
+				expect(svg, trigger.textContent).not.toBeNull();
+				if (svg === null) throw new Error(`Missing icon svg in ${trigger.textContent}`);
+				const svgStyle = getComputedStyle(svg);
+				if (expectIconsHidden) {
+					expect(svgStyle.display, trigger.textContent).toBe('none');
+				} else {
+					expect(svgStyle.display, trigger.textContent).not.toBe('none');
+					visibleContentRects.push({
+						label: `${trigger.textContent} svg`,
+						rect: svg.getBoundingClientRect(),
+					});
 				}
 				const span = trigger.querySelector(':scope > span');
 				if (span === null) throw new Error(`Missing label span in ${trigger.textContent}`);
