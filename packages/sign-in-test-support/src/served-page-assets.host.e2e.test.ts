@@ -12,7 +12,9 @@ it('serves the sign-in stylesheet through the production host with panel tokens,
 		const response = await harness.auth('/sign-in');
 		expect(response.status).toBe(200);
 		const html = await response.text();
-		const stylesheetPath = /<link rel="stylesheet" href="([^"]+)"/u.exec(html)?.[1];
+		const stylesheetPath = /<link rel="stylesheet" fetchpriority="high" href="([^"]+)"/u.exec(
+			html,
+		)?.[1];
 		if (stylesheetPath === undefined) throw new Error('The served page has no stylesheet');
 		expect(stylesheetPath).toMatch(/^\/assets\/sign-in-[a-f0-9]+\.css$/u);
 		const stylesheet = await harness.auth(stylesheetPath);
@@ -67,7 +69,7 @@ it('mounts island pages through a nonce-carrying inline bootstrap that imports t
 		expect(html).not.toMatch(/<script[^>]*\bsrc="\/assets\/[^"]+\.js"/u);
 		const bootstraps = [
 			...html.matchAll(
-				/<script nonce="([a-f0-9]+)" type="module">import \{ mountSignInIslands \} from "(\/assets\/ceremony-island-[a-f0-9]{16}\.js)"; mountSignInIslands\(document\);<\/script>/gu,
+				/<script nonce="([a-f0-9]+)" type="module" fetchpriority="high">import \{ mountSignInIslands \} from "(\/assets\/ceremony-island-[a-f0-9]{16}\.js)"; mountSignInIslands\(document\);<\/script>/gu,
 			),
 		];
 		expect(bootstraps).toHaveLength(1);
