@@ -227,7 +227,7 @@ function ApprovalsWithFocus(
 	return (
 		<RouteDataBoundary
 			pending={<WaitingPendingFallback {...inbox} />}
-			renderFailure={(_error, retry) => <WaitingRecoveryFallback {...inbox} retry={retry} />}
+			renderFailure={() => <WaitingRecoveryFallback {...inbox} />}
 		>
 			<WaitingApprovals {...inbox} />
 		</RouteDataBoundary>
@@ -262,10 +262,7 @@ function WaitingPendingFallback(props: InboxProps): ReactElement {
 	);
 	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'pending' }} />;
 }
-function WaitingRecoveryFallback({
-	retry,
-	...props
-}: InboxProps & { readonly retry: () => void }): ReactElement {
+function WaitingRecoveryFallback(props: InboxProps): ReactElement {
 	// Reconnect refetches active reads. Mounting after a failed initial read must not retry it.
 	const waiting = useQuery(
 		{
@@ -277,13 +274,9 @@ function WaitingRecoveryFallback({
 	);
 	if (waiting.data !== undefined)
 		return (
-			<ApprovalSources
-				{...props}
-				waiting={{ ...waiting, kind: 'ready', data: waiting.data }}
-				retry={retry}
-			/>
+			<ApprovalSources {...props} waiting={{ ...waiting, kind: 'ready', data: waiting.data }} />
 		);
-	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'failed' }} retry={retry} />;
+	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'failed' }} />;
 }
 function ApprovalSources(
 	props: InboxProps & {
@@ -295,7 +288,6 @@ function ApprovalSources(
 				UseQueryResult<LoadedPersonApprovals>,
 				'data' | 'refetch' | 'error' | 'isError' | 'isSuccess' | 'isFetching'
 			>;
-		readonly retry?: () => void;
 	},
 ): ReactElement {
 	const { organizationId, personLink, focusedApprovalId, connection, waiting } = props;
@@ -735,10 +727,8 @@ function ApprovalSources(
 		setFocusRefreshToken((current) => current + 1);
 		setExplicitRefreshFailed(false);
 		void waiting.refetch().then((result) => {
-			if (connection.isActive() && linkRef.current === link) {
-				if (result.isError) setExplicitRefreshFailed(true);
-				else props.retry?.();
-			}
+			if (connection.isActive() && linkRef.current === link && result.isError)
+				setExplicitRefreshFailed(true);
 		});
 		reloadSessions();
 		portal.reload();

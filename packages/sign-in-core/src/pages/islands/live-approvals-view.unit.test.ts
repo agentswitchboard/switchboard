@@ -11,6 +11,7 @@ import {
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
 	organizationId,
+	agentSessionId,
 	allowDeclineId,
 	allowOptionId,
 	approvalId,
@@ -266,6 +267,170 @@ it.each([
 		if (badge) expect(counts.at(-1)).toBe(1);
 	},
 );
+
+async function renderRecoveredInbox(
+	heldDecision?: Promise<ScriptedReply>,
+): Promise<ReturnType<typeof standInCentral>> {
+	const lifecycle = signedInPersonLink.lifecycle;
+	if (!lifecycle) throw new Error('Missing link lifecycle');
+	let listings = 0;
+	const central = standInCentral({
+		views: [
+			waitingAllowDecline,
+			timedOutAllowDecline,
+			{
+				kind: 'providerQuestion',
+				requestId: approvalId,
+				sessionId: agentSessionId,
+				offer: {
+					prompt: 'Plan the release',
+					fields: [{ kind: 'text', fieldId: 1, label: 'Notes', description: null, required: true }],
+				},
+				state: { kind: 'waiting', status: 'pending' },
+				window: providerApprovalView.window,
+			},
+		],
+		list: (body) => {
+			if (body['filter'] !== 'waiting') return undefined;
+			listings++;
+			return listings === 1 ? { kind: 'close' } : undefined;
+		},
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+		...(heldDecision
+			? { decide: (): ScriptedReply => ({ kind: 'held', release: heldDecision }) }
+			: {}),
+	});
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+	try {
+		await renderLiveApprovals({
+			ports: {
+				...central.ports,
+				lifecycle: { ...lifecycle, isVisible: () => true, random: () => 0.5 },
+			},
+			pendingLogins: [],
+		});
+		expect(statusWords()).toContain('Approvals are unavailable');
+		expect(listings).toBe(1);
+		await React.act(async () => {
+			await vi.advanceTimersByTimeAsync(5000);
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	await vi.waitFor(() => expect(card(allowDeclineId)).not.toBeNull());
+	expect(listings).toBe(2);
+	expect(statusWords()).toBe('');
+	return central;
+}
+
+async function refreshRecoveredInbox(central: ReturnType<typeof standInCentral>): Promise<void> {
+	await click(pageButton('Refresh'));
+	expect(
+		central.approvalCalls.filter(
+			({ call, body }) => call === 'listPersonApprovals' && body['filter'] === 'waiting',
+		),
+	).toHaveLength(3);
+	expect(statusWords()).toBe('');
+	expect(pageButton('Refresh')?.disabled).toBe(false);
+}
+
+it('keeps a typed answer on the same question card when Refresh succeeds after reconnect', async () => {
+	const central = await renderRecoveredInbox();
+	const field = card(approvalId)?.querySelector('input');
+	if (!(field instanceof HTMLInputElement)) throw new Error('Missing provider question field');
+	await React.act(async () => {
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+			field,
+			'Use the Friday window',
+		);
+		field.dispatchEvent(new Event('input', { bubbles: true }));
+	});
+	expect(field.value).toBe('Use the Friday window');
+
+	await refreshRecoveredInbox(central);
+
+	const refreshed = card(approvalId)?.querySelector('input');
+	expect(refreshed?.value).toBe('Use the Friday window');
+	expect(refreshed).toBe(field);
+});
+
+it('keeps the Decided filter when Refresh succeeds after reconnect', async () => {
+	const central = await renderRecoveredInbox();
+	await chooseFilter('Status', 'Decided');
+	expect(shownStatus()).toBe('Decided 1');
+
+	await refreshRecoveredInbox(central);
+
+	expect(shownStatus()).toBe('Decided 1');
+	expect(card(endedAllowDeclineId)).not.toBeNull();
+	expect(card(allowDeclineId)).toBeNull();
+});
+
+it('keeps a decision locked on the same card through Refresh after reconnect and settles it once', async () => {
+	const release = Promise.withResolvers<ScriptedReply>();
+	const central = await renderRecoveredInbox(release.promise);
+	const allow = cardButton(allowDeclineId, 'Allow');
+	await click(allow);
+	expect(central.decisions()).toHaveLength(1);
+	expect(allow?.disabled).toBe(true);
+
+	await refreshRecoveredInbox(central);
+	const pending = cardButton(allowDeclineId, 'Allow');
+	expect(pending?.disabled).toBe(true);
+	central.views.set(allowDeclineId, decidedAllowDeclineView(allowDeclineId, allowOptionId));
+	await React.act(async () => {
+		release.resolve({
+			kind: 'answer',
+			body: {
+				kind: 'savedDecision',
+				decision: {
+					by: { kind: 'person', personId },
+					answer: { kind: 'approval', optionId: allowOptionId },
+				},
+			},
+		});
+		await release.promise;
+	});
+	await vi.waitFor(() =>
+		expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('decided'),
+	);
+	expect(central.decisions()).toHaveLength(1);
+	expect(pending).toBe(allow);
+});
+
+it('keeps All when Refresh succeeds after the filter was selected while unavailable', async () => {
+	let listings = 0;
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		list: (body) => {
+			if (body['filter'] !== 'waiting') return undefined;
+			listings++;
+			return listings === 1 ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined;
+		},
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(statusWords()).toContain('Approvals are unavailable');
+	await chooseFilter('Status', 'All');
+	expect(shownStatus()).toBe('All');
+	expect(listings).toBe(1);
+
+	await click(pageButton('Refresh'));
+
+	expect(listings).toBe(2);
+	expect(statusWords()).toBe('');
+	expect(shownStatus()).toBe('All 1');
+	expect(card(allowDeclineId)).not.toBeNull();
+});
 
 it('shows machine logins in Waiting and reports only Central requests to the shell', async () => {
 	// Arrange
