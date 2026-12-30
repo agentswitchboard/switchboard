@@ -17,8 +17,9 @@ import {
 	createSignInHttpHandler,
 	createSignInManagementBinding,
 	readSignInJwksResponse,
-	signInUnavailableResponse,
+	signInStartupUnavailableResponse,
 	type ComposerProxyTarget,
+	type StartupTokenClients,
 	type VaultOAuthCallbackClient,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { WorkerEntrypoint } from 'cloudflare:workers';
@@ -213,9 +214,15 @@ export default {
 		if (asset !== null) return asset;
 		const observation = observeRequest(request);
 		let response: Response;
+		let tokenClients: StartupTokenClients = {};
 		try {
+			const configuration = signInWorkerConfiguration(bindings);
+			const { ownerFleetCliClientId, machineLogin } = configuration.configuration;
+			tokenClients = { ownerFleetCliClientId, machineRouterClientId: machineLogin?.routerClientId };
 			if ((await ensurePersonCliLoginsAdopted(bindings)) !== 'ready')
-				return observation.finish(signInUnavailableResponse());
+				return observation.finish(
+					await signInStartupUnavailableResponse({ ...tokenClients, request }),
+				);
 			const composerProxy = optionalComposerProxyTarget(bindings);
 			const checkComposeRateLimit = resolveWorkerComposeRateLimit(bindings);
 			// Sign-in serves no WebSocket: people and machines dial central's own routes directly.
@@ -226,7 +233,7 @@ export default {
 					'url.route': observation.route,
 				},
 				async () =>
-					createSignInHttpHandler(signInWorkerConfiguration(bindings), {
+					createSignInHttpHandler(configuration, {
 						// A committed fence change drains after the response; a lost hint drains on the next Fleet call.
 						deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work),
 						vaultOAuthCallback: optionalVaultOAuthCallbackClient(bindings),
@@ -240,7 +247,7 @@ export default {
 				new Request(request, { headers: workerClientAddressHeaders(request.headers) }),
 			);
 		} catch {
-			response = signInUnavailableResponse();
+			response = await signInStartupUnavailableResponse({ ...tokenClients, request });
 		}
 		return observation.finish(response);
 	},

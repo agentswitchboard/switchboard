@@ -13,6 +13,7 @@ import {
 	exercisePersonCliLogin,
 	personCliLoginScenarioSchema,
 } from '#sign-in-test-support/refresh-chains/person-cli-login-storage-cases';
+import { exerciseRollingDeploy } from '#sign-in-test-support/refresh-chains/person-cli-rolling-deploy-case';
 import { exerciseUpgradedCliLogins } from '#sign-in-test-support/refresh-chains/person-cli-upgrade-case';
 import {
 	cliUpgradeSeedSchema,
@@ -96,6 +97,11 @@ export const storageCommandSchema = z.discriminatedUnion('kind', [
 		seed: cliUpgradeSeedSchema,
 	}),
 	z.strictObject({
+		kind: z.literal('exercise-rolling-deploy'),
+		overlap: z.enum(['before-adoption', 'after-adoption']),
+		seed: cliUpgradeSeedSchema,
+	}),
+	z.strictObject({
 		kind: z.literal('interrupt-loopback-exchange'),
 		interruption: z.enum(['adoption', 'browser-session-ended']),
 	}),
@@ -175,6 +181,8 @@ export async function executeStorageCommand(
 			return exerciseFailedCutover(context, command.seed);
 		case 'exercise-repeated-cutover':
 			return exerciseRepeatedCutover(context, command.seed);
+		case 'exercise-rolling-deploy':
+			return exerciseRollingDeploy(context, command.seed, command.overlap);
 		case 'interrupt-loopback-exchange':
 			return interruptLoopbackExchange(context, command.interruption);
 		case 'device-redemption-race':

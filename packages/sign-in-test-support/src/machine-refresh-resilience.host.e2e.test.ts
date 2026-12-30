@@ -364,7 +364,9 @@ it('V2 preserves the active token on clock, signing and atomic write failures', 
 it('V2 preserves the active token when the enrollment classification read fails', async (): Promise<void> => {
 	const original = await enrollMachine();
 	const before = await familyRows(original);
-	expect(before).toMatchObject([{ revoked: null }]);
+	expect(before).toMatchObject([
+		{ revoked: null, chainId: original.machine_client_id, legacyAdoptionState: null },
+	]);
 
 	// This host owns an isolated database. Restoring the table also restores its FK references.
 	await harness.database.run(sql`ALTER TABLE oauthClient RENAME TO oauthClient_probe_hidden`);

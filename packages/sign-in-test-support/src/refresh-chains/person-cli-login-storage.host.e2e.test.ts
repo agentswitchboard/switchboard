@@ -203,6 +203,47 @@ it.each(['better-sqlite3', 'd1-workerd'] as const)(
 	},
 );
 
+it.each(
+	(['better-sqlite3', 'd1-workerd'] as const).flatMap((leg) =>
+		(['before-adoption', 'after-adoption'] as const).map((overlap) => [overlap, leg] as const),
+	),
+)(
+	'C5 keeps a login the last release rotated during a rolling deploy, %s, on %s',
+	async (overlap, leg) => {
+		const host = await createStorageTestHost(leg, 'before-cli-logins');
+		try {
+			const seed = cliUpgradeSeedSchema.parse(
+				await host.runCommand({ kind: 'seed-cli-logins-0008' }),
+			);
+			await host.upgrade();
+			const adoptedFirst = overlap === 'after-adoption';
+			const waiting = { chain: null, state: 'pending' };
+
+			expect(await host.runCommand({ kind: 'exercise-rolling-deploy', seed, overlap })).toEqual({
+				firstAdoption: adoptedFirst ? adopts(4) : null,
+				written: {
+					used: adoptedFirst ? { chain: 'used', state: null } : waiting,
+					successor: waiting,
+					machine: waiting,
+				},
+				// Afterwards only the sign-out itself can adopt it, before it deletes the session.
+				adoption: adoptedFirst ? null : adopts(4),
+				signOut: 303,
+				sessionsLeft: 0,
+				afterSignOut: {
+					used: { chain: adoptedFirst ? 'used' : null, state: null },
+					successor: { chain: 'successor', state: null },
+					machine: { chain: 'enrollment', state: null },
+				},
+				refreshed: { organizationKept: true, loginOwnsToken: true },
+				minted: 'minted',
+			});
+		} finally {
+			await host.close();
+		}
+	},
+);
+
 it.each(['better-sqlite3', 'd1-workerd'] as const)(
 	'C2 leaves a loopback sign-in in progress alone when another start adopts older logins on %s',
 	async (leg) => {

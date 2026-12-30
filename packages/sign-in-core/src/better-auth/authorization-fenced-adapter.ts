@@ -4,6 +4,7 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 
 import { fencedPredicate } from '#sign-in-core/better-auth/authorization-fence-predicates';
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
+import { insertProviderRefreshToken } from '#sign-in-core/refresh-chains/provider-refresh-token';
 import {
 	createAuthorizationFenceMutations,
 	type CommittedFenceScope,
@@ -13,7 +14,8 @@ import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
 
 /**
  * Better Auth's stock Drizzle adapter, with every member, organization and session write
- * that moves an authorization fence routed through one fixed batch. Composed through the
+ * that moves an authorization fence routed through one fixed batch, and each refresh token
+ * the provider creates stored with the columns the provider doesn't know. Composed through the
  * public adapter factory: neither the stock adapter nor Better Auth is patched.
  */
 export function authorizationFencedAdapter(props: {
@@ -71,7 +73,9 @@ export function authorizationFencedAdapter(props: {
 							? await mutations.createMember(data)
 							: model === 'organization'
 								? await mutations.createOrganization(data)
-								: undefined;
+								: model === 'oauthRefreshToken'
+									? await insertProviderRefreshToken(props.openDatabase, data)
+									: undefined;
 					if (row === undefined) throw new Error(`Unrouted create: ${model}`);
 					return Object.assign({}, data, row);
 				},
@@ -102,7 +106,7 @@ export function authorizationFencedAdapter(props: {
 		const composed: DBAdapter = {
 			...stock,
 			create: (input) =>
-				input.model === 'member' || input.model === 'organization'
+				['member', 'organization', 'oauthRefreshToken'].includes(input.model)
 					? fenced.create(input)
 					: stock.create(input),
 			update: (input) => (input.model === 'member' ? fenced.update(input) : stock.update(input)),

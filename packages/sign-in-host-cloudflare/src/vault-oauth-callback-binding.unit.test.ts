@@ -18,7 +18,7 @@ vi.mock(import('#sign-in-host-cloudflare/refresh-chains/worker-person-cli-login-
 	ensurePersonCliLoginsAdopted: async () => 'ready' as const,
 }));
 vi.mock('#sign-in-host-cloudflare/worker-configuration', () => ({
-	signInWorkerConfiguration: () => ({}),
+	signInWorkerConfiguration: () => ({ configuration: {} }),
 }));
 
 const payload = {

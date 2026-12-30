@@ -228,10 +228,14 @@ export const oauthRefreshToken = sqliteTable(
 		/** The login or machine enrollment this token renews; null until its first owner adopts it. */
 		chainId: text('chain_id'),
 		/**
-		 * Set only by migration 0009, on tokens that were unused then: `pending` until the one-time
-		 * adoption has looked at them, `deferred` when it could not be sure of their organization.
+		 * `pending` on a token the version before 0009 wrote, until the login adoption has looked at
+		 * it; `deferred` when that could not be sure of its organization. That version may still write
+		 * while a deploy rolls out and does not know this column, so `pending` is the default, and
+		 * every insert since 0009 must say null.
 		 */
-		legacyAdoptionState: text('legacy_adoption_state', { enum: ['pending', 'deferred'] }),
+		legacyAdoptionState: text('legacy_adoption_state', {
+			enum: ['pending', 'deferred'],
+		}).default('pending'),
 	},
 	(table) => [
 		index('oauthRefreshToken_chain_id_idx').on(table.chainId),

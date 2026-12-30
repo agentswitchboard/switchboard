@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import type { AtomicStatement, SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-permission-policy-digest';
+import { backfillClearPersonCliLogins } from '#sign-in-core/refresh-chains/person-cli-login-backfill';
 import { backfillAuthorizationRevisions } from '#sign-in-core/storage/authorization-revision-backfill';
 import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
 import {
@@ -120,12 +121,18 @@ export function createAuthorizationFenceMutations(props: {
 	 * unfenced organization (no organization fence and no person pair) is backfilled: any partial
 	 * state means a retained row was lost, and r3 never resets one, so that still fails closed, as
 	 * does a failed backfill or a second failure.
+	 *
+	 * A session deletion the pending-login guard stopped first adopts those logins and tries again:
+	 * during a rolling deploy the earlier version can write one after this host's own adoption ran.
 	 */
 	async function commit(
 		statements: readonly [AtomicStatement, ...AtomicStatement[]],
 		organizationsToBackfill: () => Promise<readonly string[]>,
+		options: { readonly adoptPendingLogins: boolean } = { adoptPendingLogins: false },
 	): Promise<CommittedFenceBatch> {
-		const first = await platform.runAtomically(statements);
+		let first = await platform.runAtomically(statements);
+		if (first.kind === 'failed' && options.adoptPendingLogins && (await adoptPendingLogins()))
+			first = await platform.runAtomically(statements);
 		if (first.kind === 'committed') return { rows: first.rows, backfilledOrganizationIds: [] };
 		const organizationIds = await whollyUnfenced(await organizationsToBackfill());
 		const backfilled =
@@ -137,6 +144,22 @@ export function createAuthorizationFenceMutations(props: {
 		const retried = await platform.runAtomically(statements);
 		if (retried.kind === 'failed') throw new Error('Atomic native and fence mutation failed');
 		return { rows: retried.rows, backfilledOrganizationIds: organizationIds };
+	}
+	/** Whether any login was waiting; throws when it could not be adopted, so nothing is deleted. */
+	async function adoptPendingLogins(): Promise<boolean> {
+		const waiting = await database
+			.select({ id: oauthRefreshToken.id })
+			.from(oauthRefreshToken)
+			.where(awaitsLegacyAdoption)
+			.limit(1);
+		if (waiting.length === 0) return false;
+		const adopted = await backfillClearPersonCliLogins(
+			{ openDatabase: props.openDatabase, runAtomically: platform.runAtomically },
+			platform.clock.now(),
+		);
+		if (adopted.kind === 'store-unavailable')
+			throw new Error('Atomic native and fence mutation failed');
+		return true;
 	}
 	/** Organizations with neither an organization fence nor any person pair: they predate the
 	 * fence tables, since organization creation and the backfill write fences atomically. */
@@ -276,9 +299,9 @@ export function createAuthorizationFenceMutations(props: {
 			.returning();
 	}
 	/**
-	 * Aborts a session deletion while a command-line login from before 0009 may still depend on a
-	 * browser session: deleting the session would erase the only link its adoption can follow. The
-	 * adoption looks at every such token once, so afterwards this reads an empty index.
+	 * Aborts a session deletion while a command-line login the version before 0009 wrote may still
+	 * depend on a browser session: deleting the session would erase the only link its adoption can
+	 * follow. The adoption looks at every such token once, so afterwards this reads an empty index.
 	 */
 	function pendingAdoptionGuard(): AtomicStatement {
 		const now = platform.clock.now();
@@ -494,6 +517,7 @@ export function createAuthorizationFenceMutations(props: {
 						finalDelete,
 					],
 					async () => affectedOrganizations(model, predicate),
+					{ adoptPendingLogins: true },
 				);
 				return {
 					count: batch.rows.at(-1)?.length ?? 0,

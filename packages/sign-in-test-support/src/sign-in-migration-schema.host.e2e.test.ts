@@ -179,10 +179,10 @@ function assertApprovedOrganizationSchema(snapshot: SchemaReadback): void {
 	expect(
 		requireTable(snapshot, 'oauthRefreshToken')
 			.columns.slice(-2)
-			.map(({ name, type }) => ({ name, type })),
+			.map(({ name, type, defaultValue }) => ({ name, type, defaultValue })),
 	).toEqual([
-		{ name: 'chain_id', type: 'TEXT' },
-		{ name: 'legacy_adoption_state', type: 'TEXT' },
+		{ name: 'chain_id', type: 'TEXT', defaultValue: null },
+		{ name: 'legacy_adoption_state', type: 'TEXT', defaultValue: "'pending'" },
 	]);
 	expect(
 		snapshot.entries.find((entry) => entry.name === 'oauthRefreshToken_legacy_adoption_pending_idx')

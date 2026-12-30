@@ -1,4 +1,4 @@
-import { and, eq, exists, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, exists, gt, isNotNull, isNull, like, or, sql } from 'drizzle-orm';
 
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import type {
@@ -20,12 +20,13 @@ export interface PersonCliLoginBackfill {
 }
 
 /**
- * Gives command-line refresh tokens from before 0009 their own login, where the organization they
- * were approved for is certain: the one organization their session's device codes name, or the
- * person's only organization. It deletes nothing. It decides about each token once: one it skips
- * is deferred, and keeps depending on its browser session until its own next refresh, whatever
- * memberships change meanwhile. Tokens issued since 0009 are never looked at. A session that ended
- * before `nowMs` is never brought back, even while its row remains. A failed run changes nothing.
+ * Gives command-line refresh tokens the version before 0009 wrote their own login, where the
+ * organization they were approved for is certain: the one organization their session's device codes
+ * name, or the person's only organization. It deletes nothing. It decides about each token once:
+ * one it skips is deferred, and keeps depending on its browser session until its own next refresh,
+ * whatever memberships change meanwhile. Tokens this version issues are never looked at. A session
+ * that ended before `nowMs` is never brought back, even while its row remains. Machine tokens that
+ * version wrote during a rolling deploy join their enrollment's chain. A failed run changes nothing.
  */
 export async function backfillClearPersonCliLogins(
 	platform: Pick<SignInPlatform, 'runAtomically'> & {
@@ -64,6 +65,17 @@ export async function backfillClearPersonCliLogins(
 		sql`(select count(*) from ${member} where ${member.userId} = ${oauthRefreshToken.userId}) = 1`,
 		sql`not exists (select 1 from ${personCliDeviceCode} where ${redeemedBySession} and ${personCliDeviceCode.organizationId} <> ${onlyOrganization})`,
 	);
+	const machineChains = database
+		.update(oauthRefreshToken)
+		.set({ chainId: sql`${oauthRefreshToken.clientId}`, legacyAdoptionState: null })
+		.where(
+			and(
+				awaitsLegacyAdoption,
+				isNull(oauthRefreshToken.chainId),
+				like(oauthRefreshToken.referenceId, '%:%'),
+			),
+		)
+		.returning({ id: oauthRefreshToken.id });
 	const adopted = database
 		.insert(personCliLogin)
 		.select(
@@ -127,15 +139,36 @@ export async function backfillClearPersonCliLogins(
 			),
 		)
 		.returning({ id: oauthRefreshToken.id });
+	// A used token has nothing left to adopt, so it is not a login that was skipped.
+	const clearedNonDeferred = database
+		.update(oauthRefreshToken)
+		.set({ legacyAdoptionState: null })
+		.where(
+			and(
+				awaitsLegacyAdoption,
+				or(
+					isNotNull(oauthRefreshToken.revoked),
+					isNotNull(oauthRefreshToken.chainId),
+					isNotNull(oauthRefreshToken.referenceId),
+				),
+			),
+		)
+		.returning({ id: oauthRefreshToken.id });
 	const deferred = database
 		.update(oauthRefreshToken)
 		.set({ legacyAdoptionState: 'deferred' })
 		.where(awaitsLegacyAdoption)
 		.returning({ id: oauthRefreshToken.id });
-	const result = await platform.runAtomically([adopted, linked, deferred]);
+	const result = await platform.runAtomically([
+		machineChains,
+		adopted,
+		linked,
+		clearedNonDeferred,
+		deferred,
+	]);
 	return result.kind === 'failed'
 		? { kind: 'store-unavailable', reason: result.reason }
-		: availableStoreValue({ loginsAdopted: result.rows[1]?.length ?? 0 });
+		: availableStoreValue({ loginsAdopted: result.rows[2]?.length ?? 0 });
 }
 
 /**

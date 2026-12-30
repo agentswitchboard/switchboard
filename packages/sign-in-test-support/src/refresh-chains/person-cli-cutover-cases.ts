@@ -37,43 +37,50 @@ import {
 type StorageProvider = ReturnType<typeof acknowledgedProvider>;
 type StorageHandler = ReturnType<typeof createSignInHttpHandler>;
 
+interface NamedCredential {
+	readonly organizationId: string;
+	readonly loginId: string;
+	readonly accessToken: string;
+}
+
 interface Cutover {
 	readonly provider: StorageProvider;
 	readonly handler: StorageHandler;
 	readonly adopt: () => ReturnType<typeof runPersonCliLoginBackfill>;
 	readonly refresh: (cli: SeededCli) => Promise<CliAnswer>;
 	/** The organization and login a successful answer names. */
-	readonly named: (
-		cli: SeededCli,
-		answer: CliAnswer,
-	) => Promise<{ readonly organizationId: string; readonly loginId: string }>;
+	readonly named: (cli: SeededCli, answer: CliAnswer) => Promise<NamedCredential>;
+	/** The central ticket a refreshed login asks for next. */
+	readonly mint: (cli: SeededCli, credential: NamedCredential) => Promise<string>;
 	readonly storedToken: (cli: SeededCli) => Promise<unknown>;
 }
 
-async function openCutover(context: StorageCaseContext, seed: CliUpgradeSeed): Promise<Cutover> {
+export async function openCutover(
+	context: StorageCaseContext,
+	seed: CliUpgradeSeed,
+): Promise<Cutover> {
 	context.setTime(cliUpgradeAtMs);
 	const { platform, openDatabase } = context;
 	const provider = acknowledgedProvider(context, seed.soleOrganization.organizationId);
 	const handler = createSignInHttpHandler(provider);
 	const client = storageCliClient({ context, provider, handler });
 	const signingKeys = await storageSigningKeys(provider);
-	const addresses = Object.values(seededClis(seed)).map((cli) => cli.refreshRowId);
+	const macs = Object.values(seededClis(seed)).map((cli) => cli.key.x);
+	const macOf = async (cli: SeededCli): Promise<Parameters<PersonCliClient['mintLink']>[0]> => ({
+		address: `203.0.113.${1 + macs.indexOf(cli.key.x)}`,
+		key: await importPersonProofKey(platform.crypto, cli.key),
+	});
 	return {
 		provider,
 		handler,
 		adopt: () => runPersonCliLoginBackfill({ openDatabase, platform }),
-		refresh: async (cli) =>
-			client.refresh(
-				{
-					address: `203.0.113.${1 + addresses.indexOf(cli.refreshRowId)}`,
-					key: await importPersonProofKey(platform.crypto, cli.key),
-				},
-				cli.refreshToken,
-			),
+		refresh: async (cli) => client.refresh(await macOf(cli), cli.refreshToken),
+		mint: async (cli, { accessToken, organizationId }) =>
+			client.mintLink(await macOf(cli), { accessToken, organizationId, surface: 'cli' }),
 		async named(cli, answer) {
-			const key = await importPersonProofKey(platform.crypto, cli.key);
-			const { claims } = await client.readCredentials(answer, key, signingKeys);
-			return { organizationId: claims.organization_id, loginId: claims.sid };
+			const { key } = await macOf(cli);
+			const { accessToken, claims } = await client.readCredentials(answer, key, signingKeys);
+			return { organizationId: claims.organization_id, loginId: claims.sid, accessToken };
 		},
 		async storedToken(cli) {
 			const [row] = await openDatabase()
@@ -89,7 +96,7 @@ async function openCutover(context: StorageCaseContext, seed: CliUpgradeSeed): P
 	};
 }
 
-async function signOutBrowser(
+export async function signOutBrowser(
 	{ provider, handler }: Pick<Cutover, 'provider' | 'handler'>,
 	cookie: string,
 ): Promise<number> {
@@ -121,7 +128,7 @@ export async function exerciseFailedCutover(
 	const cutover = await openCutover(context, seed);
 	const { soleOrganization, signedOut, expiredSession } = seed;
 	const database = context.openDatabase();
-	// The first two writes happen before this one fails, so their rollback is part of the proof.
+	// The adoption's other writes happen before this one fails, so their rollback is part of the proof.
 	await database.run(sql`CREATE TRIGGER fail_cli_login_cutover
 		BEFORE UPDATE OF legacy_adoption_state ON oauthRefreshToken
 		WHEN NEW.legacy_adoption_state = 'deferred'

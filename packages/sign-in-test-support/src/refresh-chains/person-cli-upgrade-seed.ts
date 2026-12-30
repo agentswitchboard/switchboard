@@ -50,7 +50,7 @@ export const upgradedMachineAudience = 'https://central.example.invalid/machine'
 const refreshTokenExpiresAtMs = cliUpgradeAtMs + 23 * dayMs;
 
 // The two tables 0009 widens, as the last release left them.
-const refreshTokenAt0008 = sqliteTable('oauthRefreshToken', {
+export const refreshTokenAt0008 = sqliteTable('oauthRefreshToken', {
 	id: text('id').primaryKey(),
 	token: text('token').notNull(),
 	clientId: text('clientId').notNull(),
@@ -129,7 +129,7 @@ export const cliUpgradeSeedSchema = z.strictObject({
 });
 export type CliUpgradeSeed = z.infer<typeof cliUpgradeSeedSchema>;
 
-const refreshTokenDigest = (token: string): string =>
+export const refreshTokenDigest = (token: string): string =>
 	createHash('sha256').update(token).digest('base64url');
 
 type StorageProviderProps = ReturnType<typeof storageProviderProperties>;
