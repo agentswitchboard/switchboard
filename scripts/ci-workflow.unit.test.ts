@@ -197,6 +197,7 @@ describe('Switchboard CI workflow topology', () => {
 		).toEqual([
 			'- name: Set up Node workspace',
 			'- name: Validate flake quarantine',
+			'- name: Test cache pruning CLI',
 			'- name: Quality checks',
 			'- name: Integration tests',
 			'- name: Unit tests',
@@ -270,7 +271,7 @@ describe('Switchboard CI workflow topology', () => {
 
 	it('routes merge groups, full PRs, docs-only PRs and main pushes through the plan', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
-		expect(parseTopLevelJobIds(workflow)).toEqual([...ciLanes, 'check']);
+		expect(parseTopLevelJobIds(workflow)).toEqual([...ciLanes, 'check', 'prune-caches']);
 		expect(workflow).toContain(
 			'on:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\n  merge_group:\n    types: [checks_requested]\n\n',
 		);
@@ -294,51 +295,59 @@ describe('Switchboard CI workflow topology', () => {
 			expect(job).toContain(`\n    needs: ${needs}\n`);
 			expect(requireNamedStep(job, 'Set up Node workspace')).toContain("build: 'false'");
 		}
-		expect(sliceJobSection(workflow, 'check')).not.toMatch(/^      matrix:/mu);
-	});
-
-	it('archives the build with executable modes and exports the artifact name and checksum', async () => {
-		const workflow = await readRepositoryFile(ciWorkflowPath);
-		const build = sliceJobSection(workflow, 'build-workspace', 'e2e-host');
-		expect(workflow.match(/pnpm build/gu)).toHaveLength(1);
-		const compile = requireNamedStep(build, 'Build workspace');
-		expect(compile).toContain('run: pnpm build');
-		expect(compile).not.toContain('if:');
-		const archive = requireNamedStep(build, 'Package workspace build');
-		expect(build.indexOf(archive)).toBeGreaterThan(build.indexOf(compile));
-		expect(archive).not.toContain('if:');
-		expect(archive).toContain('id: package_build\n');
-		expect(extractRunBlockScript(archive).split('\n')).toEqual([
-			'set -euo pipefail',
-			'tar --zstd -cf "${RUNNER_TEMP}/workspace-build.tar.zst" \\',
-			'  packages/*/dist \\',
-			'  packages/oauth-approval-ui/__generated__ \\',
-			'  packages/sign-in-core/__generated__',
-			'build_sha512=$(sha512sum "${RUNNER_TEMP}/workspace-build.tar.zst" | awk \'{print $1}\')',
-			'printf \'build_sha512=%s\\n\' "$build_sha512" >> "${GITHUB_OUTPUT}"',
-		]);
-		const upload = requireNamedStep(build, 'Upload workspace build');
-		expect(build.indexOf(upload)).toBeGreaterThan(build.indexOf(archive));
-		expect(build).toContain(`    outputs:\n      artifact-name: ${artifactName}\n`);
-		expect(build).toContain(
-			'      build_sha512: ${{ steps.package_build.outputs.build_sha512 }}\n',
-		);
-		expect(upload).toContain('uses: actions/upload-artifact@');
-		expect(upload).not.toContain('if:');
-		expect(upload).toContain(`name: ${artifactName}\n`);
-		expect(upload).toContain('if-no-files-found: error');
-		expect(upload).toContain('retention-days: 1\n');
-		expect(upload).toContain('path: ${{ runner.temp }}/workspace-build.tar.zst\n');
-		expect(upload).toContain('compression-level: 0\n');
+		expect(sliceJobSection(workflow, 'check', 'prune-caches')).not.toMatch(/^      matrix:/mu);
 	});
 
 	it.each([
-		['e2e-host', 'e2e-main-smoke', 'Run E2E shard'],
-		['e2e-main-smoke', 'check', 'Run main smoke'],
+		[ciWorkflowPath, 'e2e-host'],
+		[nightlyWorkflowPath, 'e2e-host-node'],
 	])(
-		'%s verifies the archive before extraction and checks the CLI is executable before tests',
-		async (lane, nextLane, testName) => {
-			const workflow = await readRepositoryFile(ciWorkflowPath);
+		'%s archives the build once with executable modes and exports the artifact name and checksum',
+		async (file: string, nextJob: string) => {
+			const workflow = await readRepositoryFile(file);
+			const build = sliceJobSection(workflow, 'build-workspace', nextJob);
+			expect(requireNamedStep(build, 'Set up Node workspace')).toContain("build: 'false'");
+			expect(workflow.match(/pnpm build/gu)).toHaveLength(1);
+			const compile = requireNamedStep(build, 'Build workspace');
+			expect(compile).toContain('run: pnpm build');
+			expect(compile).not.toContain('if:');
+			const archive = requireNamedStep(build, 'Package workspace build');
+			expect(build.indexOf(archive)).toBeGreaterThan(build.indexOf(compile));
+			expect(archive).not.toContain('if:');
+			expect(archive).toContain('id: package_build\n');
+			expect(extractRunBlockScript(archive).split('\n')).toEqual([
+				'set -euo pipefail',
+				'tar --zstd -cf "${RUNNER_TEMP}/workspace-build.tar.zst" \\',
+				'  packages/*/dist \\',
+				'  packages/oauth-approval-ui/__generated__ \\',
+				'  packages/sign-in-core/__generated__',
+				'build_sha512=$(sha512sum "${RUNNER_TEMP}/workspace-build.tar.zst" | awk \'{print $1}\')',
+				'printf \'build_sha512=%s\\n\' "$build_sha512" >> "${GITHUB_OUTPUT}"',
+			]);
+			const upload = requireNamedStep(build, 'Upload workspace build');
+			expect(build.indexOf(upload)).toBeGreaterThan(build.indexOf(archive));
+			expect(build).toContain(`    outputs:\n      artifact-name: ${artifactName}\n`);
+			expect(build).toContain(
+				'      build_sha512: ${{ steps.package_build.outputs.build_sha512 }}\n',
+			);
+			expect(upload).toContain('uses: actions/upload-artifact@');
+			expect(upload).not.toContain('if:');
+			expect(upload).toContain(`name: ${artifactName}\n`);
+			expect(upload).toContain('if-no-files-found: error');
+			expect(upload).toContain('retention-days: 1\n');
+			expect(upload).toContain('path: ${{ runner.temp }}/workspace-build.tar.zst\n');
+			expect(upload).toContain('compression-level: 0\n');
+		},
+	);
+
+	it.each([
+		[ciWorkflowPath, 'e2e-host', 'e2e-main-smoke', 'Run E2E shard'],
+		[nightlyWorkflowPath, 'e2e-host-node', undefined, 'Run Node/SQLite E2E shard'],
+		[ciWorkflowPath, 'e2e-main-smoke', 'check', 'Run main smoke'],
+	])(
+		'%s %s verifies the archive before extraction and checks the CLI is executable before tests',
+		async (file, lane, nextLane, testName) => {
+			const workflow = await readRepositoryFile(file);
 			const job = sliceJobSection(workflow, lane, nextLane);
 			expect(job).toContain(
 				'PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright',
@@ -420,6 +429,52 @@ describe('Switchboard CI workflow topology', () => {
 			expect(step).toContain('path: ${{ steps.pnpm-store.outputs.path }}');
 			expect(step).toContain(`key: ${storeKey}\n`);
 		}
+	});
+
+	it('limits cache deletion to a serialized main push job downstream of check', async () => {
+		const workflow = await readRepositoryFile(ciWorkflowPath);
+		const build = sliceJobSection(workflow, 'build-workspace', 'e2e-host');
+		expect(build).toContain('pnpm_cache_key: ${{ steps.cache_keys.outputs.pnpm_cache_key }}\n');
+		const keys = requireNamedStep(build, 'Export pnpm cache key');
+		expect(keys).toContain('id: cache_keys');
+		expect(keys).toContain(
+			"PNPM_CACHE_KEY: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}\n",
+		);
+		expect(keys).toContain('echo "pnpm_cache_key=$PNPM_CACHE_KEY" >> "$GITHUB_OUTPUT"');
+		expect(build).toContain(
+			'playwright_cache_key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell\n',
+		);
+		const prune = sliceJobSection(workflow, 'prune-caches');
+		expect(workflow).toContain('\npermissions:\n  contents: read\n\n');
+		expect(workflow.match(/permissions:/gu)).toHaveLength(2);
+		expect(workflow.match(/actions:\s*write/gu)).toHaveLength(1);
+		expect(prune).toContain('    name: Prune superseded main caches\n');
+		expect(prune).toContain('    needs: [build-workspace, check]\n');
+		expect(prune).toContain(
+			`    if: always() && ${mainPush} && needs.build-workspace.result == 'success'\n`,
+		);
+		expect(prune).toContain(
+			'    permissions:\n      contents: read\n      actions: write\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n',
+		);
+		expect(prune).toContain(
+			'    concurrency:\n      group: prune-main-caches\n      cancel-in-progress: false\n',
+		);
+		expect(prune).not.toContain('continue-on-error');
+		const steps = extractStepBlocks(prune);
+		expect(steps).toHaveLength(3);
+		expect(steps[0]).toContain('uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262');
+		expect(steps[0]).toContain('persist-credentials: false');
+		expect(steps[1]).toContain('uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020');
+		expect(steps[1]).toContain('node-version: 24.7.0');
+		expect(steps[2]?.trimEnd().split('\n').slice(1)).toEqual([
+			'        env:',
+			'          GH_TOKEN: ${{ github.token }}',
+			'          GITHUB_REPOSITORY: ${{ github.repository }}',
+			'          GITHUB_RUN_ID: ${{ github.run_id }}',
+			'          ACTIVE_PNPM_CACHE_KEY: ${{ needs.build-workspace.outputs.pnpm_cache_key }}',
+			'          ACTIVE_PLAYWRIGHT_CACHE_KEY: ${{ needs.build-workspace.outputs.playwright_cache_key }}',
+			'        run: node scripts/prune-main-caches.ts',
+		]);
 	});
 
 	it('warms and saves Chromium once on a main push cache miss', async () => {
@@ -512,7 +567,7 @@ describe('Switchboard CI workflow topology', () => {
 
 	it('rejects failure and cancellation everywhere and permits only event-specific skips', async () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
-		const aggregate = sliceJobSection(workflow, 'check');
+		const aggregate = sliceJobSection(workflow, 'check', 'prune-caches');
 
 		expect(aggregate).toContain('name: check');
 		expect(aggregate).toContain('\n    if: always()\n');
@@ -591,7 +646,7 @@ describe('Switchboard CI workflow topology', () => {
 		'checks every lane outcome for $event with docs_only="$docsOnly"',
 		async ({ event, docsOnly, required }) => {
 			const workflow = await readRepositoryFile(ciWorkflowPath);
-			const script = extractRunBlockScript(sliceJobSection(workflow, 'check'));
+			const script = extractRunBlockScript(sliceJobSection(workflow, 'check', 'prune-caches'));
 			const skipCases = [
 				...script.matchAll(/^  ([a-z_:|]+)\) allowed_skips='([a-z0-9 -]+)' ;;/gmu),
 			];
@@ -632,8 +687,12 @@ describe('Switchboard CI workflow topology', () => {
 		expect(workflow).toMatch(
 			/^concurrency:\n  group: nightly-node-parity\n  cancel-in-progress: false\n/mu,
 		);
-		expect(parseTopLevelJobIds(workflow)).toEqual(['e2e-host-node']);
+		expect(parseTopLevelJobIds(workflow)).toEqual(['build-workspace', 'e2e-host-node']);
+		expect(workflow).toContain('permissions:\n  contents: read\n\n');
+		expect(workflow).not.toMatch(/write|continue-on-error/u);
 		const node = sliceJobSection(workflow, 'e2e-host-node');
+		expect(node).toContain('\n    needs: build-workspace\n');
+		expect(node).toContain('SIGN_IN_PAIR_CENTRAL_BIN: ${{ vars.SIGN_IN_PAIR_CENTRAL_BIN }}');
 		expect(node).toContain('    name: E2E (node ${{ matrix.shard }}/3)');
 		expect(node).toContain('      fail-fast: false');
 		expect(extractMatrixKeys(node)).toEqual(['shard']);
@@ -649,7 +708,6 @@ describe('Switchboard CI workflow topology', () => {
 		const joined = requireNamedStep(node, 'Verify joined self-hosted staging');
 		expect(joined).toContain("if: matrix.shard == 1 && env.SIGN_IN_PAIR_CENTRAL_BIN != ''");
 		expect(joined).toContain('run: pnpm verify:self-hosted:staging');
-		assertE2eWaitSteps(node, 'e2e-host-node');
 		assertArtifactStep(node, {
 			name: 'Upload shard timing report',
 			condition: 'always()',
@@ -675,12 +733,19 @@ describe('Switchboard CI workflow topology', () => {
 		const workflows = await Promise.all(
 			workflowFiles
 				.filter((fileName) => /\.ya?ml$/u.test(fileName))
-				.map(async (fileName): Promise<string> =>
-					readRepositoryFile(`.github/workflows/${fileName}`),
-				),
+				.map(async (fileName: string) => ({
+					fileName,
+					workflow: await readRepositoryFile(`.github/workflows/${fileName}`),
+				})),
 		);
 		expect(workflows.length).toBeGreaterThan(0);
-		for (const workflow of workflows) {
+		for (const { fileName, workflow } of workflows) {
+			expect(workflow).not.toMatch(/actions\/cache@/iu);
+			if (fileName !== 'ci.yml') {
+				expect(workflow).not.toMatch(
+					/actions:\s*write|actions\/cache\/save@|save-pnpm-cache:|restore-build|Restore workspace build|node[\d.]+-workspace-build-/iu,
+				);
+			}
 			expect(workflow).not.toMatch(/\b(?:id-token|contents):\s*write\b/u);
 			expect(workflow).not.toMatch(/\bpublish(?:ing)?\b|(?:uses|run):[^\n]*release/iu);
 		}
@@ -696,14 +761,16 @@ it('measures both hosts daily and retains only performance JSON with read-only p
 	expect(workflow).not.toMatch(/write|id-token|continue-on-error|publish|release/iu);
 	const job = sliceJobSection(workflow, 'page-performance');
 	assertE2eWaitSteps(job, 'page-performance');
+	expect(requireNamedStep(job, 'Set up Node workspace')).toContain("build: 'false'");
+	assertChromiumCache(requireNamedStep(job, 'Restore Chromium'), 'restore');
 	const parity = sliceJobSection(await readRepositoryFile(nightlyWorkflowPath), 'e2e-host-node');
-	for (const name of [
-		'Restore Chromium',
-		'Install Chromium for Playwright',
-		'Restore workspace build',
-		'Build workspace',
-	])
+	for (const name of ['Restore Chromium', 'Install Chromium for Playwright'])
 		expect(requireNamedStep(job, name)).toBe(requireNamedStep(parity, name));
+	expect(job.match(/pnpm build/gu)).toHaveLength(1);
+	expect(requireNamedStep(job, 'Build workspace').trim()).toBe(
+		'- name: Build workspace\n        run: pnpm build',
+	);
+	expect(job.indexOf('run: pnpm build')).toBeLessThan(job.indexOf('- wait: chromium'));
 	const upload = requireNamedStep(job, 'Upload performance reports');
 	expect(upload).toContain('if: always()');
 	expect(upload).toContain('name: nightly-page-performance-report');
