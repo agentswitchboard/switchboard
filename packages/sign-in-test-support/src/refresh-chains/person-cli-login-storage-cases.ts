@@ -1,7 +1,11 @@
 import {
+	member,
 	oauthRefreshToken,
+	organizationAuthorizationRevisions as organizationFence,
 	personCliLogin,
+	personOrganizationAuthorizationRevisions as personFence,
 	trustedSignInClientAddressHeader,
+	user,
 	type AtomicStatementGroup,
 	type PersonProofKey,
 } from '@agent-collaboration/sign-in-core';
@@ -10,8 +14,8 @@ import {
 	readSignInJwksResponse,
 	type SignInProviderProps,
 } from '@agent-collaboration/sign-in-core/better-auth';
-import { eq } from 'drizzle-orm';
-import { createLocalJWKSet } from 'jose';
+import { and, eq } from 'drizzle-orm';
+import { base64url, createLocalJWKSet } from 'jose';
 import { z } from 'zod';
 
 import {
@@ -37,6 +41,13 @@ export const personCliLoginScenarioSchema = z.enum([
 	'release-store-unavailable',
 	'release-deadline-before-read',
 	'release-deadline-after-read',
+	'release-policy-changed',
+	'release-role-unknown',
+	'release-person-unverified',
+	'release-member-removed',
+	'release-person-deactivated',
+	'release-organization-stopped',
+	'release-organization-deleted',
 ]);
 export type PersonCliLoginScenario = z.infer<typeof personCliLoginScenarioSchema>;
 
@@ -90,10 +101,19 @@ interface SignedInCli {
 	readonly read: (answer: CliAnswer) => Promise<CliCredentials>;
 }
 
-async function signInCli(context: StorageCaseContext): Promise<SignedInCli> {
-	const approved = await approvePersonCliDevice(context);
+/** One address per scenario: request limits count by address, and outlive a storage reset. */
+function scenarioAddress(scenario: PersonCliLoginScenario): string {
+	return `198.51.100.${1 + personCliLoginScenarioSchema.options.indexOf(scenario)}`;
+}
+
+async function signInCli(
+	context: StorageCaseContext,
+	scenario: PersonCliLoginScenario,
+): Promise<SignedInCli> {
+	const address = scenarioAddress(scenario);
+	const approved = await approvePersonCliDevice(context, address);
 	const client = storageCliClient({ context, provider: approved.props });
-	const mac = { address: '192.0.2.10', key: approved.key };
+	const mac = { address, key: approved.key };
 	const issued = await client.token(mac, {
 		grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
 		device_code: approved.deviceCode,
@@ -135,7 +155,7 @@ async function readStoredChain(context: StorageCaseContext): Promise<StoredChain
  * The replay's clock is ahead, so a slide that wrote either row would leave a later expiry.
  */
 async function useSuccessorBeforeSlide(context: StorageCaseContext): Promise<unknown> {
-	const { client, mac, first, read } = await signInCli(context);
+	const { client, mac, first, read } = await signInCli(context, 'successor-used-before-slide');
 	const signedInAt = context.platform.clock.now();
 	const successor = await read(await client.refresh(mac, first.refreshToken));
 	context.setTime(signedInAt + hourMs);
@@ -174,15 +194,18 @@ async function useSuccessorBeforeSlide(context: StorageCaseContext): Promise<unk
 }
 
 /**
- * Two refreshes of one token are both about to commit. With `legacy` the token is from before 0009
+ * Two refreshes of one token are both about to commit. In the legacy race the token is from before 0009
  * and has no login yet, so each refresh also prepared a login of its own.
  */
-async function raceRotation(context: StorageCaseContext, legacy: boolean): Promise<unknown> {
-	const { client, mac, first, read } = await signInCli(context);
+async function raceRotation(
+	context: StorageCaseContext,
+	scenario: 'rotation-race' | 'legacy-adoption-race',
+): Promise<unknown> {
+	const { client, mac, first, read } = await signInCli(context, scenario);
 	const database = context.openDatabase();
 	const [login] = await database.select().from(personCliLogin);
 	if (login === undefined) throw new Error('The CLI sign-in stored no login');
-	if (legacy) {
+	if (scenario === 'legacy-adoption-race') {
 		await database
 			.update(oauthRefreshToken)
 			.set({ chainId: null, sessionId: login.approvingSessionId });
@@ -217,15 +240,86 @@ async function raceRotation(context: StorageCaseContext, legacy: boolean): Promi
 	};
 }
 
-/** The rotation commits, and then the release fence cannot let its answer go. */
+type ReleaseFault = Extract<PersonCliLoginScenario, `release-${string}`>;
+
+/**
+ * Takes one of the person's authorities away, for the faults that are about authority. The result
+ * puts it back.
+ */
+async function changeAuthority(
+	context: StorageCaseContext,
+	fault: ReleaseFault,
+): Promise<() => Promise<unknown>> {
+	const database = context.openDatabase();
+	const [login] = await database.select().from(personCliLogin);
+	if (login === undefined) throw new Error('The CLI sign-in stored no login');
+	const isPerson = eq(user.id, login.userId);
+	const isOrganization = eq(organizationFence.id, login.organizationId);
+	const isMembership = and(
+		eq(member.userId, login.userId),
+		eq(member.organizationId, login.organizationId),
+	);
+	const isSubject = and(
+		eq(personFence.personId, login.userId),
+		eq(personFence.organizationId, login.organizationId),
+	);
+	const [membership] = await database.select().from(member).where(isMembership);
+	const [fence] = await database.select().from(organizationFence).where(isOrganization);
+	if (membership === undefined || fence === undefined)
+		throw new Error('The CLI login has no membership to change');
+	switch (fault) {
+		case 'release-store-unavailable':
+		case 'release-deadline-before-read':
+		case 'release-deadline-after-read':
+			return async () => undefined;
+		case 'release-policy-changed':
+		case 'release-organization-stopped':
+		case 'release-organization-deleted':
+			await database
+				.update(organizationFence)
+				.set(
+					fault === 'release-policy-changed'
+						? { permissionPolicyDigest: 'e'.repeat(64) }
+						: { state: fault === 'release-organization-stopped' ? 'stopped' : 'deleted' },
+				)
+				.where(isOrganization);
+			return async () => database.update(organizationFence).set(fence).where(isOrganization);
+		case 'release-role-unknown':
+			await database.update(member).set({ role: 'unknown-role' }).where(isMembership);
+			return async () => database.update(member).set(membership).where(isMembership);
+		case 'release-member-removed':
+			await database.delete(member).where(isMembership);
+			return async () => database.insert(member).values(membership);
+		case 'release-person-unverified':
+			await database.update(user).set({ emailVerified: false }).where(isPerson);
+			return async () => database.update(user).set({ emailVerified: true }).where(isPerson);
+		case 'release-person-deactivated':
+			await database.update(personFence).set({ state: 'inactive' }).where(isSubject);
+			return async () => database.update(personFence).set({ state: 'active' }).where(isSubject);
+		default:
+			return fault satisfies never;
+	}
+}
+
+/** The digest a refresh token is stored under, computed apart from the provider. */
+async function storedDigest(refreshToken: string): Promise<string> {
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(refreshToken));
+	return base64url.encode(new Uint8Array(digest));
+}
+
+/**
+ * The rotation commits, and then the release fence cannot let its answer go. Authority changes
+ * only when the fence reads it, so nothing before the signature could have seen the change.
+ */
 async function failReleaseAfterRotation(
 	context: StorageCaseContext,
-	fault: Extract<PersonCliLoginScenario, `release-${string}`>,
+	fault: ReleaseFault,
 ): Promise<unknown> {
-	const { provider, client, mac, first, read } = await signInCli(context);
+	const { provider, client, mac, first, read } = await signInCli(context, fault);
 	const { authorizations } = context.store;
 	const passDeadline = (): void => context.setTime(context.platform.clock.now() + 301_000);
-	let activityReads = 0;
+	let authorityReads = 0;
+	let restoreAuthority = async (): Promise<unknown> => undefined;
 	const faulted = storageCliClient({
 		context,
 		provider: {
@@ -234,13 +328,14 @@ async function failReleaseAfterRotation(
 				...context.store,
 				authorizations: {
 					...authorizations,
-					async readPersonCliLoginActivity(...identity) {
-						activityReads += 1;
+					async readCliOrSessionPersonFleetSnapshot(...identity) {
+						authorityReads += 1;
 						if (fault === 'release-store-unavailable')
 							return { kind: 'store-unavailable', reason: 'database-error' };
-						const activity = await authorizations.readPersonCliLoginActivity(...identity);
+						restoreAuthority = await changeAuthority(context, fault);
+						const snapshot = await authorizations.readCliOrSessionPersonFleetSnapshot(...identity);
 						if (fault === 'release-deadline-after-read') passDeadline();
-						return activity;
+						return snapshot;
 					},
 				},
 			},
@@ -253,13 +348,17 @@ async function failReleaseAfterRotation(
 	const withheld = await faulted.refresh(mac, first.refreshToken);
 	context.beforeAtomic(null);
 	const committed = await readStoredChain(context);
+	await restoreAuthority();
 	const retried = await read(await client.refresh(mac, first.refreshToken));
 	const afterRetry = await readStoredChain(context);
 	return {
 		withheld,
-		activityReads,
+		authorityReads,
 		tokensCommitted: committed.refreshTokens.length,
 		retriedSameLogin: retried.claims.sid === first.claims.sid,
+		retriedCommittedSuccessor:
+			(await storedDigest(retried.refreshToken)) ===
+			committed.refreshTokens.find((row) => row.revoked === null)?.token,
 		tokensAfterRetry: afterRetry.refreshTokens.length,
 	};
 }
@@ -272,12 +371,18 @@ export async function exercisePersonCliLogin(
 		case 'successor-used-before-slide':
 			return useSuccessorBeforeSlide(context);
 		case 'rotation-race':
-			return raceRotation(context, false);
 		case 'legacy-adoption-race':
-			return raceRotation(context, true);
+			return raceRotation(context, scenario);
 		case 'release-store-unavailable':
 		case 'release-deadline-before-read':
 		case 'release-deadline-after-read':
+		case 'release-policy-changed':
+		case 'release-role-unknown':
+		case 'release-person-unverified':
+		case 'release-member-removed':
+		case 'release-person-deactivated':
+		case 'release-organization-stopped':
+		case 'release-organization-deleted':
 			return failReleaseAfterRotation(context, scenario);
 	}
 	return scenario satisfies never;

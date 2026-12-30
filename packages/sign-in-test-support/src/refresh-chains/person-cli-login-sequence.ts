@@ -80,7 +80,8 @@ export const cliLoginOutcomes = [
 	'refusedCliTicketWithoutAuthority',
 	'refusedGatewayTicketWithoutAuthority',
 ] as const;
-export type CliLoginCoverage = ReachTracker<(typeof cliLoginOutcomes)[number]>;
+type CliLoginOutcome = (typeof cliLoginOutcomes)[number];
+export type CliLoginCoverage = ReachTracker<CliLoginOutcome>;
 
 export const macNames = ['laptop', 'desktop'] as const;
 export type MacName = (typeof macNames)[number];
@@ -255,61 +256,64 @@ function withFault<TResult>(
 	}
 }
 
-function markRefresh(
+/** What an answer proves once it is found right, read before the answer changes the login. */
+function refreshOutcomes(
 	state: CliLoginSequence,
 	name: MacName,
 	attempt: CliRefreshAttempt,
 	expected: CliRefreshExpectation,
-): void {
-	const { coverage } = state;
+): readonly CliLoginOutcome[] {
 	const { login, rotatedAtMs, previousIssuedAtMs } = state.macs[name];
 	const nowMs = state.host.nowMs();
 	const isCurrent = attempt.token === currentCliToken(login);
 	switch (expected.kind) {
 		case 'issue-new':
-			coverage.mark('rotated');
-			if (state.browser === 'signed-out') coverage.mark('refreshedAfterBrowserSignOut');
-			if (state.browserOrganization === 'changed')
-				coverage.mark('refreshedAfterOrganizationSwitch');
-			if (state.oneEnded) coverage.mark('siblingRefreshedAfterOtherEnded');
-			return;
+			return [
+				'rotated',
+				...whenOutcome(state.browser === 'signed-out', 'refreshedAfterBrowserSignOut'),
+				...whenOutcome(state.browserOrganization === 'changed', 'refreshedAfterOrganizationSwitch'),
+				...whenOutcome(state.oneEnded, 'siblingRefreshedAfterOtherEnded'),
+			];
 		case 'issue-same': {
 			const asleepMs = nowMs - rotatedAtMs;
-			if (asleepMs <= hourMs) coverage.mark('replayedWithinAnHour');
-			if (asleepMs >= 12 * hourMs) coverage.mark('replayedAfterTwelveHours');
-			// A token never lives past thirty days from its issue unless its own login slid it, and a
-			// used token is never slid again.
-			if (nowMs >= previousIssuedAtMs + cliLoginLifetimeMs && asleepMs >= cliLoginLifetimeMs)
-				coverage.mark('replayedPastPredecessorExpiry');
-			if (state.browser === 'signed-out') coverage.mark('replayedAfterBrowserSignOut');
-			if (state.browserOrganization === 'changed') coverage.mark('replayedAfterOrganizationSwitch');
-			return;
+			return [
+				...whenOutcome(asleepMs <= hourMs, 'replayedWithinAnHour'),
+				...whenOutcome(asleepMs >= 12 * hourMs, 'replayedAfterTwelveHours'),
+				// A token never lives past thirty days from its issue unless its own login slid it, and a
+				// used token is never slid again.
+				...whenOutcome(
+					nowMs >= previousIssuedAtMs + cliLoginLifetimeMs && asleepMs >= cliLoginLifetimeMs,
+					'replayedPastPredecessorExpiry',
+				),
+				...whenOutcome(state.browser === 'signed-out', 'replayedAfterBrowserSignOut'),
+				...whenOutcome(state.browserOrganization === 'changed', 'replayedAfterOrganizationSwitch'),
+			];
 		}
 		case 'retry':
 			// The policy alone would explain this answer, so it is no witness for a stored or signing fault.
-			if (!state.authority.policyCurrent) return;
+			if (!state.authority.policyCurrent) return [];
 			if (attempt.fault === 'cannot-sign')
-				coverage.mark(isCurrent ? 'retriedUnsignedRotation' : 'retriedUnsignedReplay');
-			else if (isCurrent) coverage.mark('retriedRotation');
-			else if (
-				attempt.token === previousCliToken(login) &&
+				return [isCurrent ? 'retriedUnsignedRotation' : 'retriedUnsignedReplay'];
+			if (isCurrent) return ['retriedRotation'];
+			return attempt.token === previousCliToken(login) &&
 				attempt.holdsLoginKey &&
 				cliLoginIsLive(login, nowMs)
-			)
-				coverage.mark('retriedReplay');
-			else coverage.mark('retriedReuse');
-			return;
+				? ['retriedReplay']
+				: ['retriedReuse'];
 		case 'ends-login':
-			if (attempt.token !== previousCliToken(login)) coverage.mark('endedByUsedToken');
-			else if (!attempt.holdsLoginKey) coverage.mark('endedByWrongKeyReplay');
-			else coverage.mark('endedByReplayPastSuccessorExpiry');
-			return;
+			if (attempt.token !== previousCliToken(login)) return ['endedByUsedToken'];
+			return [attempt.holdsLoginKey ? 'endedByReplayPastSuccessorExpiry' : 'endedByWrongKeyReplay'];
 		case 'refused':
-			if (expected.error === 'invalid_dpop_proof') coverage.mark('refusedWrongKeyActive');
-			else if (!login.tokens.includes(attempt.token)) coverage.mark('refusedUnknownToken');
-			else if (login.ended) return;
-			else if (!cliLoginIsLive(login, nowMs)) coverage.mark('refusedIdleLogin');
+			if (expected.error === 'invalid_dpop_proof') return ['refusedWrongKeyActive'];
+			if (!login.tokens.includes(attempt.token)) return ['refusedUnknownToken'];
+			return whenOutcome(!login.ended && !cliLoginIsLive(login, nowMs), 'refusedIdleLogin');
+		default:
+			return expected satisfies never;
 	}
+}
+
+function whenOutcome(holds: boolean, outcome: CliLoginOutcome): readonly CliLoginOutcome[] {
+	return holds ? [outcome] : [];
 }
 
 /** Records an answer the model says must carry credentials for exactly this login. */
@@ -366,8 +370,18 @@ export async function present(
 			{ address: mac.address, key: attempt.holdsLoginKey ? mac.key : state.foreignKey },
 			attempt.token,
 		);
-	const answer = await withFault(state, attempt.fault, send);
-	markRefresh(state, name, attempt, expected);
+	const outcomes = refreshOutcomes(state, name, attempt, expected);
+	await requireExpectedAnswer(state, name, expected, await withFault(state, attempt.fault, send));
+	for (const outcome of outcomes) state.coverage.mark(outcome);
+}
+
+/** Checks an answer against the model, then moves the model as that answer moves the login. */
+async function requireExpectedAnswer(
+	state: CliLoginSequence,
+	name: MacName,
+	expected: CliRefreshExpectation,
+	answer: CliAnswer,
+): Promise<void> {
 	switch (expected.kind) {
 		case 'issue-new':
 		case 'issue-same':
@@ -557,10 +571,11 @@ export async function requireStoredLogins(state: CliLoginSequence): Promise<void
 		for (const token of login.tokens) {
 			const row = chain.find((candidate) => candidate.token === refreshTokenDigest(token));
 			const isCurrent = token === currentCliToken(login);
-			expect(row?.revoked === null, `${name} has one usable token`).toBe(isCurrent);
-			if (isCurrent) expect(row?.expiresAt.getTime()).toBe(login.expiresAtMs);
+			if (row === undefined) throw new Error(`${name} has a refresh token that is not stored`);
+			expect(row.revoked === null, `${name} has one usable token`).toBe(isCurrent);
+			if (isCurrent) expect(row.expiresAt.getTime()).toBe(login.expiresAtMs);
 			// Only the token before the current one can still be answered; older records are erased.
-			expect(row?.rotationReplayResponse !== null, `${name} replay record`).toBe(
+			expect(row.rotationReplayResponse !== null, `${name} replay record`).toBe(
 				token === previousCliToken(login),
 			);
 		}

@@ -99,12 +99,19 @@ export async function exerciseUpgradedCliLogins(
 		keys.set(name, key);
 		return { address: `192.0.2.${10 + Object.keys(clis).indexOf(name)}`, key };
 	};
-	const mintWithReleasedToken = async (name: SeededCliName): Promise<string> =>
-		client.mintLink(await macFor(name), {
-			accessToken: clis[name].accessToken,
-			organizationId: clis[name].organizationId,
-			surface: 'tui-gateway',
-		});
+	/** Both tickets a token the last release issued can still ask for. */
+	const mintWithReleasedToken = async (
+		name: SeededCliName,
+	): Promise<{ readonly cli: string; readonly tuiGateway: string }> => {
+		const mac = await macFor(name);
+		const mint = (surface: 'cli' | 'tui-gateway'): Promise<string> =>
+			client.mintLink(mac, {
+				accessToken: clis[name].accessToken,
+				organizationId: clis[name].organizationId,
+				surface,
+			});
+		return { cli: await mint('cli'), tuiGateway: await mint('tui-gateway') };
+	};
 	const refresh = async (name: SeededCliName): Promise<CliAnswer> =>
 		client.refresh(await macFor(name), clis[name].refreshToken);
 	/** What a successful refresh keeps from the seeded login, and how far it slid. */

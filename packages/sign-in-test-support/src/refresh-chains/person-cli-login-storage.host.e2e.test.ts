@@ -38,18 +38,31 @@ it.each(['better-sqlite3', 'd1-workerd'] as const)(
 					namesStoredLogin: [true, true],
 					organizationKept: [true, true],
 				});
-			for (const [scenario, activityReads] of [
-				['release-store-unavailable', 1],
-				['release-deadline-before-read', 0],
-				['release-deadline-after-read', 1],
+			// F6 and R5: the rotation committed, so whatever withheld its answer, a retry that is
+			// allowed again returns that same successor.
+			const signedOut = refusedCliAnswer('invalid_grant');
+			for (const [scenario, withheld, authorityReads] of [
+				['release-store-unavailable', retryableCliAnswer, 1],
+				['release-deadline-before-read', retryableCliAnswer, 0],
+				['release-deadline-after-read', retryableCliAnswer, 1],
+				['release-policy-changed', retryableCliAnswer, 1],
+				['release-role-unknown', retryableCliAnswer, 1],
+				['release-person-unverified', signedOut, 1],
+				['release-member-removed', signedOut, 1],
+				['release-person-deactivated', signedOut, 1],
+				['release-organization-stopped', signedOut, 1],
+				['release-organization-deleted', signedOut, 1],
 			] as const)
-				expect(await host.runCommand({ kind: 'person-cli-login', scenario }), scenario).toEqual({
-					withheld: retryableCliAnswer,
-					activityReads,
-					tokensCommitted: 2,
-					retriedSameLogin: true,
-					tokensAfterRetry: 2,
-				});
+				expect
+					.soft(await host.runCommand({ kind: 'person-cli-login', scenario }), scenario)
+					.toEqual({
+						withheld,
+						authorityReads,
+						tokensCommitted: 2,
+						retriedSameLogin: true,
+						retriedCommittedSuccessor: true,
+						tokensAfterRetry: 2,
+					});
 		} finally {
 			await host.close();
 		}
@@ -85,12 +98,12 @@ it.each(['better-sqlite3', 'd1-workerd'] as const)(
 				browserAnswers: [200, 303, 303],
 				browserSessionsLeft: 0,
 				inFlight: {
-					soleOrganization: 'minted',
-					firstMac: 'minted',
-					secondMac: 'minted',
-					beforeRevocation: 'minted',
+					soleOrganization: { cli: 'minted', tuiGateway: 'minted' },
+					firstMac: { cli: 'minted', tuiGateway: 'minted' },
+					secondMac: { cli: 'minted', tuiGateway: 'minted' },
+					beforeRevocation: { cli: 'minted', tuiGateway: 'minted' },
 					revocation: 200,
-					afterRevocation: '401 session-required',
+					afterRevocation: { cli: '401 session-required', tuiGateway: '401 session-required' },
 					afterRevocationSessionsLeft: 1,
 				},
 				// Its browser session was still live, so its refresh names the organization and adopts it.

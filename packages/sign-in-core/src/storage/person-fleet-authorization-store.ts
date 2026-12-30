@@ -70,12 +70,6 @@ export interface PersonFleetAuthorizationRecords {
 		organizationId: OrganizationId,
 		dpopJkt?: string,
 	) => Promise<SignInStoreResult<PersonFleetAuthorizationSnapshot | null>>;
-	/** Whether the login a `sid` names may act for the organization; `unmatched` names no login. */
-	readonly readPersonCliLoginActivity: (
-		personId: string,
-		sid: string,
-		organizationId: string,
-	) => Promise<SignInStoreResult<'active' | 'inactive' | 'unmatched'>>;
 }
 
 const authorityRowShape = {
@@ -373,16 +367,6 @@ export function createPersonFleetAuthorizationStore(props: {
 			if (login.value.kind === 'unmatched')
 				return readPersonFleetSnapshot(personId, sid, organizationId);
 			return availableStoreValue(login.value.kind === 'live' ? login.value.snapshot : null);
-		},
-		async readPersonCliLoginActivity(personId, sid, organizationId) {
-			const login = await lookUpCliLogin(cliLoginNamed(personId, sid), organizationId);
-			if (login.kind === 'store-unavailable') return login;
-			if (login.value.kind === 'unmatched') return availableStoreValue('unmatched');
-			return availableStoreValue(
-				login.value.kind === 'live' && login.value.snapshot.memberRole !== null
-					? 'active'
-					: 'inactive',
-			);
 		},
 		async readBrowserPersonFleetSnapshotByToken(token, organizationId) {
 			const now = new Date(props.platform.clock.now());

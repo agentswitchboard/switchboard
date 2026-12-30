@@ -596,8 +596,17 @@ function modelRelease(releaseCase: ReleaseCase): ModelDecision {
 			tokenGrant !== 'client_credentials' &&
 			releaseCase.audience === 'central-admin' &&
 			releaseCase.client === 'owner-fleet-cli';
-		if ((releaseCase.refresh !== 'absent' || tokenGrant === 'person-refresh') && !refreshAdmitted)
-			return refuse('invalid_grant', tokenGrant === 'person-refresh' ? 'step-7-refresh' : 'step-7');
+		if (tokenGrant === 'person-refresh' && !refreshAdmitted)
+			return refuse(
+				'invalid_grant',
+				releaseCase.client === 'owner-fleet-cli'
+					? 'step-7-refresh-audience-only'
+					: releaseCase.audience === 'central-admin'
+						? 'step-7-refresh-client-only'
+						: 'step-7-refresh-both',
+			);
+		if (releaseCase.refresh !== 'absent' && !refreshAdmitted)
+			return refuse('invalid_grant', 'step-7');
 		// The issuer and the lifetime need no clock, so they refuse before one is read.
 		if (releaseCase.timing !== 'passed' && !claimsTimingIsValid(releaseCase.timing))
 			return refuse(invalidFor(tokenGrant), 'step-8');
@@ -886,7 +895,9 @@ const everyStepAndRule = [
 	'rule-1-refusal',
 	'rule-1-refresh',
 	'step-6-refresh',
-	'step-7-refresh',
+	'step-7-refresh-audience-only',
+	'step-7-refresh-client-only',
+	'step-7-refresh-both',
 	'step-8-refresh',
 	'step-16-refresh',
 	'step-16-unavailable',
@@ -906,8 +917,8 @@ it('the token-kind dispatch decides every generated grant, audience, client and 
 		async (testCase) => {
 			const releaseCase = drawReleaseCase(testCase);
 			const expected = modelRelease(releaseCase);
-			for (const label of expected.reached) reached.add(label);
 			expect(await observeRelease(releaseCase)).toEqual(expected.outcome);
+			for (const label of expected.reached) reached.add(label);
 		},
 		{ testCases: 10_000, derandomize: true, database: hegel.Database.disabled },
 	);

@@ -102,7 +102,11 @@ export interface ApprovedDevice {
 }
 
 /** A real CLI device start and approval, ready for its first poll. */
-export async function approvePersonCliDevice(context: StorageCaseContext): Promise<ApprovedDevice> {
+/** `address` keeps a caller with many approvals inside each address's own request limits. */
+export async function approvePersonCliDevice(
+	context: StorageCaseContext,
+	address?: string,
+): Promise<ApprovedDevice> {
 	await resetStorageCase(context);
 	// Align the storage clock with the controlled native provider clock on both hosts.
 	context.setTime(initialSignInTestTime);
@@ -121,7 +125,14 @@ export async function approvePersonCliDevice(context: StorageCaseContext): Promi
 		confirmation: 'app',
 	});
 	const handler = createSignInHttpHandler(props);
-	const browserHeaders = { cookie, origin: issuer, 'content-type': 'application/json' };
+	const addressHeaders =
+		address === undefined ? {} : { [trustedSignInClientAddressHeader]: address };
+	const browserHeaders = {
+		...addressHeaders,
+		cookie,
+		origin: issuer,
+		'content-type': 'application/json',
+	};
 	const bootstrap = await handler(
 		new Request(issuer + '/api/auth/owner/bootstrap', {
 			method: 'POST',
@@ -134,7 +145,7 @@ export async function approvePersonCliDevice(context: StorageCaseContext): Promi
 	const start = await handler(
 		new Request(issuer + '/api/auth/device/code', {
 			method: 'POST',
-			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			headers: { ...addressHeaders, 'content-type': 'application/x-www-form-urlencoded' },
 			body: new URLSearchParams({
 				client_id,
 				organization_id: organizationId,

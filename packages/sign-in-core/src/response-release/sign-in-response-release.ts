@@ -12,6 +12,7 @@ import {
 	type PersonFleetReleaseRefusal,
 } from '#sign-in-core/response-release/person-fleet-release';
 import { tokenTemporarilyUnavailableResponse } from '#sign-in-core/response-release/private-response';
+import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 export const accessTokenReleaseClaimsSchema = z.looseObject({
 	iss: z.string(),
@@ -34,7 +35,7 @@ export type ReleasedTokenGrant =
 	| 'person-refresh'
 	| 'introspection'
 	| 'none';
-/** `unavailable` means the store could not answer, which says nothing about the person. */
+/** `unavailable` is a store or deployment fault, which says nothing about the person. */
 export type PersonFleetReleaseAuthority = 'active' | 'inactive' | 'unavailable';
 
 export interface IssuedPersonSession {
@@ -62,11 +63,14 @@ export interface SignInResponseReleasePorts {
 		sessionId: string,
 		organizationId: string,
 	) => Promise<boolean>;
-	/** `sid` names a CLI login, or a browser session for every other person-fleet token. */
+	/**
+	 * Whether this token could still be issued now. `sid` names a CLI login, or a browser session
+	 * for every other person-fleet token.
+	 */
 	readonly checkPersonFleetReleaseAuthority: (
 		personId: string,
 		sid: string,
-		organizationId: string,
+		organizationId: OrganizationId,
 	) => Promise<PersonFleetReleaseAuthority>;
 	readonly deleteSession: (sessionId: string) => Promise<void>;
 	readonly cleanupUnboundPerson: (personId: string) => Promise<void>;

@@ -48,6 +48,32 @@ export type PersonFleetIssuance =
 	| { readonly kind: 'refused'; readonly reason: PersonFleetIssuanceRefusal };
 
 /**
+ * Ended authority is final for this login or session. A policy, role or window this build cannot
+ * sign is a fault between deployments, and says nothing about the person.
+ */
+export function personFleetRefusalCause(
+	reason: PersonFleetIssuanceRefusal,
+): 'authority-ended' | 'deployment-fault' {
+	switch (reason) {
+		case 'no-session':
+		case 'session-expired':
+		case 'no-organization':
+		case 'no-membership':
+		case 'subject-missing':
+		case 'subject-inactive':
+		case 'organization-fence-missing':
+		case 'organization-inactive':
+			return 'authority-ended';
+		case 'policy-mismatch':
+		case 'unknown-role':
+		case 'invalid-window':
+			return 'deployment-fault';
+		default:
+			return reason satisfies never;
+	}
+}
+
+/**
  * Pure: decides from facts captured once. `snapshotAt` (S) was sampled before the read was
  * dispatched; the deadline is the earlier of session expiry and S + L and is never recomputed from a later clock.
  */

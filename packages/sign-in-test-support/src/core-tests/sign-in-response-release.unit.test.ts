@@ -359,10 +359,13 @@ describe('outer response release of a person-fleet token', () => {
 		const body = z.record(z.string(), z.unknown()).parse(await response.json());
 		return Response.json({ ...body, refresh_token: 'refresh-credential' });
 	}
-	async function release(response: Response): Promise<Response> {
+	async function release(
+		response: Response,
+		tokenGrant: 'person' | 'person-refresh' = 'person',
+	): Promise<Response> {
 		return releaseSignInResponse({
 			response,
-			tokenGrant: 'person',
+			tokenGrant,
 			issuedSessions: [],
 			createdUserIds: [],
 			ports: ports({ centralAdminAudience: adminAudience }),
@@ -434,11 +437,18 @@ describe('outer response release of a person-fleet token', () => {
 	])(
 		'refuses a refresh credential ($conjunct): $name, releasing no credential',
 		async ({ changes }) => {
-			const refused = await release(await withRefresh(await personFleetResponse(changes)));
-			const body: unknown = await refused.json();
-			expect(refused.status).toBe(400);
-			expect(body).toEqual({ error: 'invalid_grant' });
-			expectNoIssuedCredentials(body);
+			const signed = await personFleetResponse(changes);
+			// A refresh is held to the same client and audience even when no new credential comes back.
+			for (const refused of [
+				await release(await withRefresh(signed.clone())),
+				await release(await withRefresh(signed.clone()), 'person-refresh'),
+				await release(signed, 'person-refresh'),
+			]) {
+				const body: unknown = await refused.json();
+				expect(refused.status).toBe(400);
+				expect(body).toEqual({ error: 'invalid_grant' });
+				expectNoIssuedCredentials(body);
+			}
 		},
 	);
 
