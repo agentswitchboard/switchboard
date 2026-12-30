@@ -50,6 +50,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up Node workspace
         uses: ./.github/actions/setup-agent-vm
@@ -125,8 +126,18 @@ jobs:
           }
           NODE
 
+      - name: Test source sizes CLI
+        run: node scripts/verify-source-sizes-cli.ts
+
       - name: Quality checks
         run: pnpm check
+
+      - name: Enforce source folder limits
+        id: source-folder-limits
+        background: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
+        run: node scripts/check-source-sizes.ts ${BASE_SHA:+"$BASE_SHA"}
 
       - name: Integration tests
         id: integration-tests
