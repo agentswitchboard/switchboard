@@ -50,6 +50,11 @@ export default defineConfig({
 					test: /[/\\]src[/\\]shell[/\\]workbench-layout-store\.ts$/u,
 					minSize: 0,
 				},
+				{
+					name: 'shortcut-hint',
+					test: /[/\\]src[/\\]primitives[/\\]shortcut-hint\.tsx$/u,
+					minSize: 0,
+				},
 			],
 		},
 	},

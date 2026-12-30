@@ -156,12 +156,17 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 		return value;
 	}
 
-	it('pins the canonical Agent Studio surface ramp and never the retired #282c34 surface', () => {
-		expect(readToken('--sb-bg-rail')).toBe('#191b1f');
-		expect(readToken('--sb-bg-canvas')).toBe('#1c2026');
-		expect(readToken('--sb-bg-surface')).toBe('#20242a');
-		expect(readToken('--sb-bg-elevated')).toBe('#242932');
-		expect(readToken('--sb-bg-input')).toBe('#14181e');
+	it('pins the canonical Soft Blue Focus surface ramp and never the retired #282c34 surface', () => {
+		expect(readToken('--sb-bg-rail')).toBe('#15171a');
+		expect(readToken('--sb-bg-canvas')).toBe('#15171a');
+		expect(readToken('--sb-bg-surface')).toBe('#252a34');
+		expect(readToken('--sb-bg-elevated')).toBe('#2c323d');
+		expect(readToken('--sb-control-hover')).toBe('#363d4a');
+		expect(readToken('--sb-control-active')).toBe('#3e4656');
+		expect(readToken('--sb-bg-input')).toBe('#101319');
+		expect(readToken('--sb-text-faint')).toBe('#9aa3b2');
+		expect(readToken('--sb-border-subtle')).toBe('rgba(185, 200, 228, 0.065)');
+		expect(readToken('--sb-border-default')).toBe('rgba(185, 200, 228, 0.105)');
 		expect(readToken('--sb-primary')).toBe('#409cff');
 		expect(readToken('--sb-primary-foreground')).toBe('#0b111a');
 		expect(readToken('--sb-primary-solid')).toBe('#2563eb');
@@ -169,13 +174,22 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 		expect(css.toLowerCase()).not.toContain('#282c34');
 	});
 
-	it('pins the Workbench "Darker list" ramp (Rule 11)', () => {
-		expect(readToken('--sb-wb-backdrop')).toBe('#0f1116');
-		expect(readToken('--sb-wb-list')).toBe('#1b1e26');
-		expect(readToken('--sb-wb-pane')).toBe('#1e222b');
-		expect(readToken('--sb-wb-raised')).toBe('#272d38');
-		expect(readToken('--sb-wb-input')).toBe('#14171d');
-		expect(readToken('--sb-wb-hover')).toBe('#2e3541');
+	it('pins the Workbench "Soft Blue Focus" ramp and pixel-clean integer typography tokens', () => {
+		expect(readToken('--sb-wb-backdrop')).toBe('#0c0d10');
+		expect(readToken('--sb-wb-list')).toBe('#181a1e');
+		expect(readToken('--sb-wb-pane')).toBe('#1f232b');
+		expect(readToken('--sb-wb-raised')).toBe('#282d37');
+		expect(readToken('--sb-wb-input')).toBe('#11141a');
+		expect(readToken('--sb-wb-border')).toBe('rgba(185, 200, 228, 0.08)');
+		expect(readToken('--sb-wb-hover')).toBe('#313845');
+		expect(css).toContain('--text-xs: 12px;');
+		expect(css).toContain('--text-xs--line-height: 16px;');
+		expect(css).toContain('--text-sm: 13px;');
+		expect(css).toContain('--text-sm--line-height: 19px;');
+		expect(css).toContain('--text-base: 14px;');
+		expect(css).toContain('--text-base--line-height: 21px;');
+		expect(css).toContain('--spacing-workbench-tab-icon: 14px;');
+		expect(css).toContain('--spacing-shortcut-icon: 12px;');
 	});
 
 	it('centres a >=44px x 44px phone hit target on every .sb-phone-hitbox rule and keeps the chip row 44px tall', () => {
@@ -200,6 +214,14 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 
 	it('computes WCAG contrast correctly for the reference pair (white on black is 21:1)', () => {
 		expect(contrastRatio([255, 255, 255], [0, 0, 0])).toBeCloseTo(21, 5);
+	});
+
+	it('keeps control hover and active surfaces visibly distinct above elevated/popover backgrounds', () => {
+		const elevated = parseColor(readToken('--sb-bg-elevated')).rgb;
+		const hover = parseColor(readToken('--sb-control-hover')).rgb;
+		const active = parseColor(readToken('--sb-control-active')).rgb;
+		expect(contrastRatio(hover, elevated)).toBeGreaterThanOrEqual(1.15);
+		expect(contrastRatio(active, hover)).toBeGreaterThanOrEqual(1.1);
 	});
 
 	it.each(TEXT_CONTRAST_PAIRS)(
@@ -351,6 +373,11 @@ describe('SwitchboardShell primitive', () => {
 		]);
 		expect(within(requireTopBarRight(container)).getByText('Page action')).toBeTruthy();
 
+		const trigger = screen.getByRole('button', { name: /^Ask Switchboard…\s*⌘K$/u });
+		expect(trigger.querySelector('[data-slot="shortcut-hint"]')?.getAttribute('data-variant')).toBe(
+			'surface',
+		);
+
 		rerender(
 			createElement(SwitchboardShell, {
 				...baseProps,
@@ -380,13 +407,13 @@ describe('SwitchboardShell primitive', () => {
 			label: 'default',
 			fullBleed: undefined,
 			wideContent: undefined,
-			maxWidth: 'max-w-simple-col',
+			maxWidth: 'max-w-4xl',
 		},
 		{
 			label: 'fullBleed off',
 			fullBleed: false,
 			wideContent: undefined,
-			maxWidth: 'max-w-simple-col',
+			maxWidth: 'max-w-4xl',
 		},
 		{ label: 'wideContent', fullBleed: undefined, wideContent: true, maxWidth: 'max-w-7xl' },
 		{
@@ -777,8 +804,11 @@ describe('Design-system props that replace consumer className restyles', () => {
 		expect(renderedSheetClasses('lg')).toEqual(expect.arrayContaining(['max-w-md', 'sm:max-w-lg']));
 	});
 
-	it('lays TabsList out as two full-width columns by default, inline per tab, or fitted to its tabs', () => {
-		function renderTabsList(label: string, layout: 'inline' | 'fit' | undefined): void {
+	it('lays TabsList out as two full-width columns by default, inline per tab, fitted, or concentric workbench', () => {
+		function renderTabsList(
+			label: string,
+			layout: 'inline' | 'fit' | 'workbench' | undefined,
+		): void {
 			render(
 				createElement(
 					Tabs,
@@ -795,6 +825,7 @@ describe('Design-system props that replace consumer className restyles', () => {
 		renderTabsList('Default tabs', undefined);
 		renderTabsList('Inline tabs', 'inline');
 		renderTabsList('Fit tabs', 'fit');
+		renderTabsList('Workbench tabs', 'workbench');
 
 		const defaultList = classesOf(screen.getByRole('tablist', { name: 'Default tabs' }));
 		expect(defaultList).toEqual(expect.arrayContaining(['w-full', 'grid-cols-2']));
@@ -810,6 +841,10 @@ describe('Design-system props that replace consumer className restyles', () => {
 		expect(fit).toEqual(expect.arrayContaining(['w-fit', 'shrink-0', 'grid-cols-2']));
 		expect(fit).not.toContain('w-full');
 		expect(fit).not.toContain('grid-flow-col');
+
+		const workbench = classesOf(screen.getByRole('tablist', { name: 'Workbench tabs' }));
+		expect(workbench).toContain('rounded-md');
+		expect(workbench).not.toContain('rounded-lg');
 	});
 
 	it('draws the bordered, tinted right half of a split button for DropdownMenuTrigger variant="positive-split"', () => {

@@ -510,7 +510,7 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 		props.onEnrollMachine !== undefined && !(view.kind === 'ready' && view.machines.length === 0);
 	const showsPanelControls = showsViewSwitch || showsRefresh || showsEnroll;
 	return (
-		<section className="flex min-w-0 flex-col gap-4 wrap-anywhere">
+		<section className="flex w-full min-w-0 flex-col gap-4 wrap-anywhere">
 			{pageTitleFromHost && !showsPanelControls ? null : (
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					{pageTitleFromHost ? null : (

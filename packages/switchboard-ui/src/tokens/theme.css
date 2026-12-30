@@ -31,7 +31,7 @@
 [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]) [data-sb-topbar-signals] {
 	flex: 1 1 0%;
 	justify-content: flex-end;
-	padding-left: 0.5rem;
+	padding-left: 0.375rem;
 }
 
 [data-sb-topbar-signals] > [data-sb-topbar-chip] {
@@ -55,15 +55,60 @@
 }
 
 @utility topbar-chip {
-	@apply inline-flex h-topbar-chip min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-semibold whitespace-nowrap transition outline-none hover:brightness-115 focus-visible:ring-2 focus-visible:ring-ring;
+	@apply inline-flex h-topbar-chip min-w-0 shrink-0 items-center gap-1 rounded-full border px-1.5 font-semibold whitespace-nowrap transition outline-none hover:brightness-115 focus-visible:ring-2 focus-visible:ring-ring;
 }
 
 @utility topbar-command {
 	@apply flex h-trigger w-full min-w-0 items-center justify-between gap-2 rounded-md border pr-1.5 pl-3 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring;
 }
 
-@utility topbar-shortcut {
-	@apply shrink-0 rounded-sm border border-border-strong bg-elevated px-1.5 font-mono text-xs text-muted-foreground;
+@layer components {
+	[data-slot='shortcut-hint'] {
+		@apply inline-flex shrink-0 items-center gap-0.5 text-xs leading-none;
+	}
+
+	[data-slot='shortcut-hint'][data-desktop-only=''] {
+		@apply hidden sm:inline-flex;
+	}
+
+	[data-slot='shortcut-hint'][data-variant='surface'] {
+		@apply rounded-sm border border-border-strong bg-elevated px-1.5 py-0.5 font-mono text-muted-foreground;
+	}
+
+	[data-slot='shortcut-hint'][data-variant='on-solid'] {
+		@apply opacity-95;
+	}
+
+	[data-slot='shortcut-hint'][data-variant='on-subtle'] {
+		@apply text-faint-foreground;
+	}
+
+	[data-slot='shortcut-hint'] > span[aria-hidden='true'] {
+		display: contents;
+	}
+
+	[data-slot='shortcut-hint'] svg {
+		@apply shrink-0;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+}
+
+[data-slot='tabs-list'][data-layout='workbench'] {
+	container-type: inline-size;
+}
+
+@container (max-width: 280px) {
+	[data-slot='tabs-list'][data-layout='workbench'] .tabs-trigger {
+		@apply gap-1 px-1;
+
+		& svg {
+			display: none;
+		}
+	}
 }
 
 @utility tabs-underline-topbar {
@@ -81,9 +126,9 @@
 		@apply pointer-events-none shrink-0 size-3.5;
 	}
 	[data-slot='tabs-list'][data-layout='workbench'] & {
-		@apply min-w-0 flex-auto gap-1 px-2 text-sm sm:text-xs;
+		@apply min-w-0 flex-auto gap-1.5 px-1 text-sm sm:text-xs;
 		& svg {
-			@apply size-3;
+			@apply size-workbench-tab-icon;
 		}
 	}
 	[data-slot='tabs-list'][data-variant='underline'] & {
@@ -312,7 +357,7 @@
 @utility portal-step-box {
 	min-width: 0;
 	[data-portal-step]:not([data-portal-step='tool']) > & {
-		padding-bottom: 0.625rem;
+		padding-bottom: 0.375rem;
 	}
 	@container (min-width: 440px) {
 		height: 100%;
@@ -399,6 +444,13 @@
 	--font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
 	--font-heading: var(--font-sans);
 	--font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+	--text-xs: 12px;
+	--text-xs--line-height: 16px;
+	--text-sm: 13px;
+	--text-sm--line-height: 19px;
+	--text-base: 14px;
+	--text-base--line-height: 21px;
 
 	--color-harness: var(--sb-bg-harness);
 	--color-rail: var(--sb-bg-rail);
@@ -526,10 +578,11 @@
 	--spacing-agent-control: 26px;
 	--spacing-agent-control-icon: 14px;
 	--spacing-agent-spark: 20px;
+	--spacing-workbench-tab-icon: 14px;
+	--spacing-shortcut-icon: 12px;
 	--spacing-dock-island: 420px;
 	/* The 3px blue bar on a selected rail item or Workbench card's left edge. */
 	--spacing-selection-bar: 3px;
-	--container-simple-col: 820px;
 }
 
 :root,
@@ -550,26 +603,26 @@
 	--spacing-phone-tab-stack-gap: 14px;
 
 	--sb-bg-harness: #0f1115;
-	--sb-bg-rail: #191b1f;
-	--sb-bg-canvas: #1c2026;
-	--sb-bg-surface: #20242a;
-	--sb-bg-elevated: #242932;
-	--sb-bg-input: #14181e;
+	--sb-bg-rail: #15171a;
+	--sb-bg-canvas: #15171a;
+	--sb-bg-surface: #252a34;
+	--sb-bg-elevated: #2c323d;
+	--sb-bg-input: #101319;
 	--sb-bg-muted: #171a20;
 	--sb-bg-backdrop: rgba(8, 10, 14, 0.72);
 	--sb-bg-qr: #ffffff;
 
-	--sb-control-hover: #2b313b;
-	--sb-control-active: #343a44;
+	--sb-control-hover: #363d4a;
+	--sb-control-active: #3e4656;
 
-	--sb-border-subtle: rgba(255, 255, 255, 0.07);
-	--sb-border-default: rgba(255, 255, 255, 0.11);
+	--sb-border-subtle: rgba(185, 200, 228, 0.065);
+	--sb-border-default: rgba(185, 200, 228, 0.105);
 	--sb-border-strong: rgba(255, 255, 255, 0.18);
 	--sb-ring: #8f98a8;
 
 	--sb-text-primary: #f3f4f6;
 	--sb-text-secondary: #b8bcc4;
-	--sb-text-faint: #8d95a5;
+	--sb-text-faint: #9aa3b2;
 
 	--sb-primary: #409cff;
 	--sb-primary-foreground: #0b111a;
@@ -591,16 +644,16 @@
 	--sb-warning-solid: #b45309;
 	--sb-warning-foreground: #ffffff;
 
-	/* Workbench "Darker list" ramp: backdrop gap, list pane, reader/inspector panes, raised rows. */
-	--sb-wb-backdrop: #0f1116;
-	--sb-wb-list: #1b1e26;
-	--sb-wb-pane: #1e222b;
-	--sb-wb-raised: #272d38;
-	--sb-wb-input: #14171d;
-	--sb-wb-border: rgba(255, 255, 255, 0.08);
+	/* Workbench "Soft Blue Focus" ramp: backdrop gap, symmetrical list/inspector, center reader, raised rows. */
+	--sb-wb-backdrop: #0c0d10;
+	--sb-wb-list: #181a1e;
+	--sb-wb-pane: #1f232b;
+	--sb-wb-raised: #282d37;
+	--sb-wb-input: #11141a;
+	--sb-wb-border: rgba(185, 200, 228, 0.08);
 	--sb-wb-border-selected: rgba(64, 156, 255, 0.55);
 	--sb-wb-border-attention: rgba(251, 191, 36, 0.38);
-	--sb-wb-hover: #2e3541;
+	--sb-wb-hover: #313845;
 
 	/* Surfaces that float over the page (the floating agent, the dock overlay). */
 	--sb-float-border: rgba(255, 255, 255, 0.16);
@@ -868,9 +921,7 @@ html:has([data-sb-compose-minimized='true']),
 
 @media (min-width: 640px) and (max-width: 1024px) {
 	[data-sb-frame='switchboard-shell']
-		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]):not(
-			:has([data-workspaces-switch])
-		) {
+		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]) {
 		grid-template-columns: 56px minmax(0, 1fr) minmax(140px, 22vw) minmax(16px, auto);
 	}
 }
@@ -917,14 +968,18 @@ html:has([data-sb-compose-minimized='true']),
 	grid-row: 2;
 }
 
-/* Continue the reader through the main view's clearance above the fixed tabs. */
+/* Continue the reader or list through the main view's clearance above the fixed tabs. */
 [data-sb-main]:has([data-sb-workbench-tier='phone'] [data-wb-pane='reader']) {
 	background-color: var(--sb-wb-pane);
 }
 
+[data-sb-main]:has([data-sb-workbench-tier='phone'] [data-wb-pane='list']) {
+	background-color: var(--sb-wb-list);
+}
+
 /*
- * Rule 2: top-bar signal chips (`N approvals`, `Draft · <title>`) read at exactly 12px (`text-xs` is
- * 10.5px on the 14px root). Unlayered, so no text utility on the chip can override it.
+ * Rule 2: top-bar signal chips (`N approvals`, `Draft · <title>`) read at 12px with line-height 1.
+ * Unlayered, so no text utility on the chip can override it.
  */
 [data-sb-topbar-chip] {
 	font-size: 12px;

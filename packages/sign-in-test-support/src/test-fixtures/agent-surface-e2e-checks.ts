@@ -75,7 +75,7 @@ export async function checkBoardsPublication(page: Page, model: ScriptedModel): 
 	const desktop = viewport.width >= 640;
 	const tabs = page.getByRole('tablist', { name: 'Workspaces view' });
 	await tabs.waitFor();
-	expect(await tabs.evaluate((list) => Boolean(list.closest('[data-sb-topbar-right]')))).toBe(
+	expect(await tabs.evaluate((list) => Boolean(list.closest('[data-sb-topbar-title-slot]')))).toBe(
 		desktop,
 	);
 	expect(

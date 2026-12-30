@@ -264,8 +264,8 @@ function WorkspaceRoute(props: {
 
 	const [boardWorkspaces, setBoardWorkspaces] = useState<readonly BoardWorkspace[] | null>(null);
 	const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
-	const topbarRightSlot = useMemo(
-		() => <div ref={setTabSlot} data-workspaces-switch="" className="flex h-full items-stretch" />,
+	const topbarTitleSlot = useMemo(
+		() => <div ref={setTabSlot} data-workspaces-switch="" className="flex items-center" />,
 		[],
 	);
 	const [phoneTabSlot, setPhoneTabSlot] = useState<HTMLDivElement | null>(null);
@@ -397,7 +397,7 @@ function WorkspaceRoute(props: {
 		<LiveSwitchboardShell
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
-			topbarRightSlot={topbarRightSlot}
+			topbarTitleSlot={topbarTitleSlot}
 			phoneTopbarViewSlot={phoneTopbarViewSlot}
 			personLink={signedInPersonLink}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.

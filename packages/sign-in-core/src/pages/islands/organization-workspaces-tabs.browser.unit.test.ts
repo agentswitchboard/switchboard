@@ -254,7 +254,7 @@ afterEach(async () => {
 });
 
 describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
-	it('aligns the portaled Workspaces underline and triggers with the desktop shell', async (): Promise<void> => {
+	it('mounts the segmented Workspaces switcher inside topbarTitleSlot beside the page title', async (): Promise<void> => {
 		await page.viewport(1440, 900);
 		const state = signedInAppStateSchema.parse({
 			kind: 'signed-in-app',
@@ -283,26 +283,27 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			await expect.element(list).toBeVisible();
 			const element = list.element();
 			const bar = element.closest('[data-sb-top-bar="desktop"]');
+			const titleSlot = element.closest('[data-sb-topbar-title-slot]');
+			const pageTitle = bar?.querySelector('[data-sb-page-title]');
 			const indicator = element.querySelector('[data-slot="tabs-indicator"]');
-			if (!bar || !indicator) throw new Error('Missing desktop top bar or indicator');
+			if (!bar || !titleSlot || !pageTitle || !indicator)
+				throw new Error('Missing desktop top bar, title slot, page title, or indicator');
 			expect(
 				element.matches(
-					'[data-workspaces-switch] [data-slot="tabs-list"][data-placement="topbar"]',
+					'[data-sb-topbar-title-slot] [data-workspaces-switch] [data-slot="tabs-list"][data-variant="segmented"][data-layout="fit"]',
 				),
 			).toBe(true);
-			expect(getComputedStyle(element).borderBottomWidth).toBe('0px');
-			const bounds = bar.getBoundingClientRect();
-			expect(bounds.height).toBe(52);
-			const height = element.getBoundingClientRect().height;
-			expect(Math.abs(height - bounds.height)).toBeLessThanOrEqual(1);
+			expect(element.closest('[data-sb-topbar-right]')).toBeNull();
+			expect(pageTitle.nextElementSibling).toBe(titleSlot);
+			expect(indicator.classList.contains('tabs-sliding-indicator')).toBe(true);
 			const triggers = list.getByRole('tab').elements();
 			expect(triggers.map((trigger) => trigger.textContent)).toEqual(['Boards & Inbox', 'Manage']);
 			await expect.element(list.getByRole('tab', { name: 'Signing keys' })).not.toBeInTheDocument();
-			for (const trigger of triggers)
-				expect(Math.abs(trigger.getBoundingClientRect().height - height)).toBeLessThanOrEqual(1);
-			await expect
-				.poll(() => Math.abs(indicator.getBoundingClientRect().bottom - bounds.bottom))
-				.toBeLessThanOrEqual(1);
+			const titleRect = pageTitle.getBoundingClientRect();
+			const listRect = element.getBoundingClientRect();
+			expect(listRect.left).toBeGreaterThanOrEqual(titleRect.right);
+			expect(Math.abs(listRect.height - 28)).toBeLessThanOrEqual(1);
+			await expect.poll(() => indicator.getBoundingClientRect().width).toBeGreaterThan(0);
 		} finally {
 			root.unmount();
 			open.mockRestore();
@@ -361,7 +362,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
 		{ label: 'phone', viewport: PHONE_VIEWPORT },
 	])(
-		'titles the standalone page once with a full-width underline below it ($label)',
+		'titles the standalone page once with a segmented view switcher ($label)',
 		async ({ viewport }) => {
 			await page.viewport(viewport.width, viewport.height);
 			mountWorkspacesPage(boardCentral(), 'boards');
@@ -370,15 +371,9 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			await expect.element(heading).toBeVisible();
 			await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
 			expect(document.querySelectorAll('h1')).toHaveLength(1);
-			const headingBox = heading.element().getBoundingClientRect();
 			const tabsBox = page.getByRole('tablist', { name: 'Workspaces view' }).element();
-			const tabsRect = tabsBox.getBoundingClientRect();
-			const rowRect = tabsBox.parentElement?.getBoundingClientRect();
-			expect(tabsBox.getAttribute('data-underline-placement')).toBe('page');
-			expect(rowRect).toBeDefined();
-			expect(Math.abs((rowRect?.right ?? 0) - tabsRect.right)).toBeLessThanOrEqual(1);
-			expect(Math.abs((rowRect?.left ?? 0) - tabsRect.left)).toBeLessThanOrEqual(1);
-			expect(tabsRect.top).toBeGreaterThanOrEqual(headingBox.bottom);
+			expect(tabsBox.getAttribute('data-variant')).toBe('segmented');
+			expect(tabsBox.getAttribute('data-layout')).toBe('fit');
 			expect(document.documentElement.scrollWidth - window.innerWidth).toBeLessThanOrEqual(0);
 		},
 	);
@@ -538,7 +533,9 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		});
 		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
 		const tabList = page.getByRole('tablist', { name: 'Workspaces view' }).element();
-		expect(tabList.classList.contains('flex')).toBe(true);
+		expect(tabList.getAttribute('data-variant')).toBe('segmented');
+		expect(tabList.getAttribute('data-layout')).toBe('inline');
+		expect(tabList.classList.contains('inline-grid')).toBe(true);
 		expect(tabList.classList.contains('w-fit')).toBe(false);
 		const tabTops = ['Boards & Inbox', 'Manage', 'Portal'].map((name) =>
 			Math.round(page.getByRole('tab', { name }).element().getBoundingClientRect().top),
@@ -564,12 +561,14 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		expect(document.querySelector('[data-sb-view="boards-inbox"]')?.checkVisibility()).toBe(true);
 	});
 
-	it('keeps the two built-in tabs in a full-width page list when the host adds none', async () => {
+	it('keeps the two built-in tabs in a fitted segmented list when the host adds none', async () => {
 		mountWorkspacesPage(boardCentral(), 'boards');
 
 		await expect.element(page.getByRole('tab', { name: 'Manage' })).toBeVisible();
 		const tabList = page.getByRole('tablist', { name: 'Workspaces view' });
-		expect(tabList.element().classList.contains('w-full')).toBe(true);
+		expect(tabList.element().getAttribute('data-variant')).toBe('segmented');
+		expect(tabList.element().getAttribute('data-layout')).toBe('fit');
+		expect(tabList.element().classList.contains('w-fit')).toBe(true);
 		expect(tabList.getByRole('tab').elements()).toHaveLength(2);
 	});
 

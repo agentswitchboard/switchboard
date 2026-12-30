@@ -23,10 +23,10 @@ it('serves the sign-in stylesheet through the production host with panel tokens,
 		expect(stylesheet.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
 		expect(stylesheet.headers.get('x-content-type-options')).toBe('nosniff');
 		const css = await stylesheet.text();
-		// Canonical Switchboard palette tokens (D14 / V1).
-		expect(css).toContain('--sb-bg-rail:#191b1f');
-		expect(css).toContain('--sb-bg-canvas:#1c2026');
-		expect(css).toContain('--sb-bg-surface:#20242a');
+		// Canonical Switchboard palette tokens (D14 / V1 — Soft Blue Focus).
+		expect(css).toContain('--sb-bg-rail:#15171a');
+		expect(css).toContain('--sb-bg-canvas:#15171a');
+		expect(css).toContain('--sb-bg-surface:#252a34');
 		expect(css).toContain('.bg-primary');
 		expect(css).toContain('.rounded-md');
 		expect(css).not.toMatch(/@import\b|url\(["']?https?:/u);

@@ -19,6 +19,7 @@ import {
 import { flushSync } from 'react-dom';
 
 import { ChunkErrorBoundary, lazyChunk } from '../primitives/chunk-error-boundary';
+import { ShortcutHint, type ShortcutKeyToken } from '../primitives/shortcut-hint';
 import { BrandMark } from '../ui/brand-mark';
 import { Button, buttonVariants } from '../ui/button';
 import { IconTooltip } from '../ui/tooltip';
@@ -83,7 +84,7 @@ export interface SwitchboardShellProps {
 	 * Omit in live browser apps to use responsive CSS (desktop chrome from 640px).
 	 */
 	readonly isPhone?: boolean;
-	/** Widens a single-column page's content column (default 820px) for tables and the like. */
+	/** Widens a single-column page's content column (default max-w-4xl) for tables and the like. */
 	readonly wideContent?: boolean;
 	/**
 	 * Lets the page fill the whole main view edge to edge with no padding or maximum width (a
@@ -254,6 +255,11 @@ function AgentDraftChip(props: {
 	);
 }
 
+const COMMAND_BAR_SHORTCUT: readonly ShortcutKeyToken[] = [
+	{ kind: 'mod' },
+	{ kind: 'key', label: 'K' },
+];
+
 /** The centred `⌘K` trigger: resting "Ask Switchboard…", lit "Agent open · Esc to fold" (Rule 7). */
 function AgentCommandTrigger(props: {
 	readonly agentOpen: boolean;
@@ -285,7 +291,7 @@ function AgentCommandTrigger(props: {
 					{agentOpen ? 'Agent open · Esc to fold' : 'Ask Switchboard…'}
 				</span>
 			</span>
-			<kbd className="topbar-shortcut">⌘K</kbd>
+			<ShortcutHint keys={COMMAND_BAR_SHORTCUT} accessibleText />
 		</button>
 	);
 }
@@ -319,7 +325,7 @@ function DesktopTopBar(props: {
 				<OrganizationMark shell={shell} />
 			</div>
 			<div className="flex min-w-0 items-center">
-				<div data-sb-topbar-heading="" className="flex min-w-0 items-center gap-3 pl-4">
+				<div data-sb-topbar-heading="" className="flex min-w-0 items-center gap-2 pl-2.5">
 					<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
 						{props.activeLabel}
 					</span>
@@ -330,7 +336,7 @@ function DesktopTopBar(props: {
 					) : null}
 				</div>
 				{approvalsChipLabel !== null || showsDraftChip ? (
-					<div data-sb-topbar-signals="" className="ml-auto flex min-w-0 items-center gap-2 pr-3">
+					<div data-sb-topbar-signals="" className="ml-auto flex min-w-0 items-center gap-1 pr-1.5">
 						{approvalsChipLabel !== null ? (
 							<PendingApprovalsChip
 								pendingLabel={approvalsChipLabel}
@@ -684,7 +690,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 							? 'h-full min-h-0 max-w-none flex-1'
 							: props.wideContent === true
 								? 'max-w-7xl'
-								: 'max-w-simple-col',
+								: 'max-w-4xl',
 					)}
 				>
 					{props.banner ? (
