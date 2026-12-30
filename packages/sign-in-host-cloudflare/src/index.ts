@@ -95,7 +95,7 @@ export class AgentClientManagement extends WorkerEntrypoint<AuthWorkerEnv> {
 		});
 	}
 
-	/** The same adoption each isolate runs at its first request; a deploy may run it ahead of traffic. */
+	/** The same one-time adoption each isolate requires before serving; a deploy may run it first. */
 	async backfillPersonCliLogins(): ReturnType<typeof runPersonCliLoginBackfill> {
 		const configuration = signInWorkerConfiguration(this.env);
 		return runPersonCliLoginBackfill({
@@ -214,7 +214,8 @@ export default {
 		const observation = observeRequest(request);
 		let response: Response;
 		try {
-			await ensurePersonCliLoginsAdopted(bindings);
+			if ((await ensurePersonCliLoginsAdopted(bindings)) !== 'ready')
+				return observation.finish(signInUnavailableResponse());
 			const composerProxy = optionalComposerProxyTarget(bindings);
 			const checkComposeRateLimit = resolveWorkerComposeRateLimit(bindings);
 			// Sign-in serves no WebSocket: people and machines dial central's own routes directly.

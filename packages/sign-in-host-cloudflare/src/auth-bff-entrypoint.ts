@@ -57,7 +57,11 @@ export class AuthBff extends WorkerEntrypoint<AuthWorkerEnv> {
 		return workerSignInTracer.withSpan(
 			'sign-in.auth-bff.executeOrganizationAction',
 			{ 'url.route': '/auth-bff/executeOrganizationAction' },
-			() => workerBff(this.env, this.ctx).executeOrganizationAction(input),
+			async () => {
+				if ((await ensurePersonCliLoginsAdopted(this.env)) !== 'ready')
+					return { ok: false, refusal: { kind: 'unavailable' } };
+				return workerBff(this.env, this.ctx).executeOrganizationAction(input);
+			},
 		);
 	}
 	revokeSession(
@@ -68,7 +72,8 @@ export class AuthBff extends WorkerEntrypoint<AuthWorkerEnv> {
 			{ 'url.route': '/auth-bff/revokeSession' },
 			async () => {
 				// This ends browser sessions, which older command-line logins may still depend on.
-				await ensurePersonCliLoginsAdopted(this.env);
+				if ((await ensurePersonCliLoginsAdopted(this.env)) !== 'ready')
+					return { ok: false, refusal: { kind: 'unavailable' } };
 				return workerBff(this.env, this.ctx).revokeSession(input);
 			},
 		);

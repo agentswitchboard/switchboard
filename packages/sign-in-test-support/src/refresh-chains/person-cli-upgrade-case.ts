@@ -13,7 +13,7 @@ import {
 	machineTokenDecisionSchema,
 	machineTokenResponseSchema,
 } from '@agent-collaboration/sign-in-core/better-auth';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { CliAnswer } from '#sign-in-test-support/refresh-chains/person-cli-client';
@@ -44,7 +44,7 @@ type SeededCliName =
 	| 'expiredSession'
 	| 'explicitlyRevoked';
 
-function seededClis(seed: CliUpgradeSeed): Readonly<Record<SeededCliName, SeededCli>> {
+export function seededClis(seed: CliUpgradeSeed): Readonly<Record<SeededCliName, SeededCli>> {
 	return {
 		soleOrganization: seed.soleOrganization,
 		firstMac: seed.twoMacs.first,
@@ -58,11 +58,11 @@ function seededClis(seed: CliUpgradeSeed): Readonly<Record<SeededCliName, Seeded
 }
 
 /** Central takes each pending revision, which sign-in delivers before a mint or a machine decision. */
-function upgradedProvider(
+export function acknowledgedProvider(
 	context: StorageCaseContext,
-	seed: CliUpgradeSeed,
+	organizationId: string,
 ): ReturnType<typeof storageProviderProperties> {
-	const provider = storageProviderProperties(context, seed.soleOrganization.organizationId);
+	const provider = storageProviderProperties(context, organizationId);
 	return {
 		...provider,
 		platform: {
@@ -86,7 +86,7 @@ export async function exerciseUpgradedCliLogins(
 	const { platform } = context;
 	const database = context.openDatabase();
 	const clis = seededClis(seed);
-	const provider = upgradedProvider(context, seed);
+	const provider = acknowledgedProvider(context, seed.soleOrganization.organizationId);
 	const handler = createSignInHttpHandler(provider);
 	const client = storageCliClient({ context, provider, handler });
 	const signingKeys = await storageSigningKeys(provider);
@@ -230,16 +230,17 @@ export async function exerciseUpgradedCliLogins(
 		loopbackSeveralOrganizations,
 		afterBrowserSessionsEnded,
 		loginsForEndedSessions,
-		machineRepliesWithSeededSuccessor: await replayMachineToken(context, seed),
+		machine: await replayMachineToken(context, seed),
 	};
 }
 
+/** Opens the record the last release sealed, then uses the successor so that a new one is sealed. */
 async function replayMachineToken(
 	context: StorageCaseContext,
 	seed: CliUpgradeSeed,
-): Promise<boolean> {
+): Promise<unknown> {
 	const { machine } = seed;
-	const provider = upgradedProvider(context, seed);
+	const provider = acknowledgedProvider(context, seed.soleOrganization.organizationId);
 	const handler = createSignInHttpHandler({
 		...provider,
 		configuration: signInConfigurationSchema.parse({
@@ -269,21 +270,39 @@ async function replayMachineToken(
 			},
 		},
 	});
-	const response = await handler(
-		new Request(provider.configuration.issuer + '/api/auth/oauth2/token', {
-			method: 'POST',
-			headers: { 'content-type': 'application/x-www-form-urlencoded' },
-			body: new URLSearchParams({
-				grant_type: 'refresh_token',
-				client_id: machine.enrollmentId,
-				refresh_token: machine.usedRefreshToken,
-			}).toString(),
-		}),
-	);
-	if (!response.ok)
-		throw new Error(`Machine replay refused: ${response.status} ${await response.text()}`);
-	const answer = z
-		.object({ refresh_token: machineTokenResponseSchema.shape.refresh_token })
-		.parse(await response.json());
-	return answer.refresh_token === machine.successorRefreshToken;
+	const refresh = async (refreshToken: string): Promise<string> => {
+		const response = await handler(
+			new Request(provider.configuration.issuer + '/api/auth/oauth2/token', {
+				method: 'POST',
+				headers: { 'content-type': 'application/x-www-form-urlencoded' },
+				body: new URLSearchParams({
+					grant_type: 'refresh_token',
+					client_id: machine.enrollmentId,
+					refresh_token: refreshToken,
+				}).toString(),
+			}),
+		);
+		if (!response.ok)
+			throw new Error(`Machine refresh refused: ${response.status} ${await response.text()}`);
+		return z
+			.object({ refresh_token: machineTokenResponseSchema.shape.refresh_token })
+			.parse(await response.json()).refresh_token;
+	};
+	const replayed = await refresh(machine.usedRefreshToken);
+	const next = await refresh(replayed);
+	const records = await context
+		.openDatabase()
+		.select({ stored: oauthRefreshToken.rotationReplayResponse })
+		.from(oauthRefreshToken)
+		.where(
+			and(
+				eq(oauthRefreshToken.clientId, machine.enrollmentId),
+				isNotNull(oauthRefreshToken.rotationReplayResponse),
+			),
+		);
+	return {
+		releasedRecordOpened: replayed === machine.successorRefreshToken,
+		newRecordsSealed: records.map(({ stored }) => stored?.startsWith('v1:')),
+		newRecordOpened: (await refresh(replayed)) === next,
+	};
 }

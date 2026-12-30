@@ -1,7 +1,11 @@
-import { runPersonCliLoginBackfill } from '@agent-collaboration/sign-in-core';
-import { expect, it, vi } from 'vitest';
-
-import worker from '#sign-in-host-cloudflare/index';
+import {
+	organizationIdSchema,
+	personIdSchema,
+	runPersonCliLoginBackfill,
+	uuid7Schema,
+} from '@agent-collaboration/sign-in-core';
+import type { AuthBffService } from '@agent-collaboration/sign-in-core/better-auth';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 const events: string[] = [];
 
@@ -24,10 +28,27 @@ vi.mock(import('@agent-collaboration/sign-in-core/better-auth'), async (original
 		events.push('served');
 		return new Response(null, { status: 204 });
 	},
+	createAuthBffService: (): AuthBffService => ({
+		verifySession: unexpected,
+		readSignedInRouteContext: unexpected,
+		mintPersonLinkWebToken: unexpected,
+		revokeSession: async () => {
+			events.push('session revoked');
+			return {
+				ok: true,
+				endSessionProof: 'fixture-proof',
+				endSessionUrl: 'https://auth.example.invalid/end',
+			};
+		},
+		executeOrganizationAction: async () => {
+			events.push('organization changed');
+			return { ok: false, refusal: { kind: 'role-insufficient' } };
+		},
+	}),
 }));
 
 function unexpected(): never {
-	throw new Error('Unexpected storage or Central call');
+	throw new Error('Unexpected call');
 }
 const limit = { limit: async () => ({ success: true }) };
 const bindings: AuthWorkerEnv = {
@@ -53,8 +74,12 @@ const bindings: AuthWorkerEnv = {
 	AUTH_SECRET: 'fixture',
 };
 
-it('adopts older CLI logins before an isolate serves, until one run succeeds', async () => {
+/** A new isolate: its modules load again, so no earlier run is remembered. */
+beforeEach(() => {
+	vi.resetModules();
+	events.length = 0;
 	vi.mocked(runPersonCliLoginBackfill)
+		.mockReset()
 		.mockImplementationOnce(async () => {
 			events.push('adoption failed');
 			return { kind: 'store-unavailable', reason: 'database-error' };
@@ -63,6 +88,10 @@ it('adopts older CLI logins before an isolate serves, until one run succeeds', a
 			events.push('adopted');
 			return { kind: 'available', value: { loginsAdopted: 1 } };
 		});
+});
+
+it('serves nothing until the older CLI logins are adopted, and adopts once per isolate', async () => {
+	const { default: worker } = await import('#sign-in-host-cloudflare/index');
 	const request = (): Promise<Response> =>
 		worker.fetch(new Request('https://auth.example.invalid/sign-in'), bindings, {
 			waitUntil: () => undefined,
@@ -72,7 +101,56 @@ it('adopts older CLI logins before an isolate serves, until one run succeeds', a
 		(response) => response.status,
 	);
 
-	// A failed run is not remembered as done, and never keeps a request from being served.
-	expect(statuses).toEqual([204, 204, 204]);
-	expect(events).toEqual(['adoption failed', 'served', 'adopted', 'served', 'served']);
+	expect(statuses).toEqual([503, 204, 204]);
+	expect(events).toEqual(['adoption failed', 'adopted', 'served', 'served']);
+});
+
+const fixtureId = '019f0000-0000-7000-8000-000000000002';
+const browserSession = {
+	sid: uuid7Schema.parse(fixtureId),
+	sub: personIdSchema.parse(fixtureId),
+};
+
+/** The service binding's two mutating calls, on the bindings a Worker gives them. */
+async function openAuthBff(): Promise<
+	Pick<AuthBffService, 'revokeSession' | 'executeOrganizationAction'>
+> {
+	const { AuthBff } = await import('#sign-in-host-cloudflare/index');
+	const worker = { env: bindings, ctx: { waitUntil: (): void => undefined } };
+	return {
+		revokeSession: (input) => AuthBff.prototype.revokeSession.call(worker, input),
+		executeOrganizationAction: (input) =>
+			AuthBff.prototype.executeOrganizationAction.call(worker, input),
+	};
+}
+
+const unavailable = { ok: false, refusal: { kind: 'unavailable' } };
+
+it('ends no browser session over the service binding until the older CLI logins are adopted', async () => {
+	const bff = await openAuthBff();
+	const revoke = (): ReturnType<typeof bff.revokeSession> =>
+		bff.revokeSession({
+			...browserSession,
+			postLogoutRedirectUri: 'https://app.example.invalid/',
+		});
+
+	expect(await revoke()).toEqual(unavailable);
+	expect(events).toEqual(['adoption failed']);
+	expect(await revoke()).toMatchObject({ ok: true });
+	expect(events).toEqual(['adoption failed', 'adopted', 'session revoked']);
+});
+
+it('changes no organization over the service binding until the older CLI logins are adopted', async () => {
+	const bff = await openAuthBff();
+	const change = (): ReturnType<typeof bff.executeOrganizationAction> =>
+		bff.executeOrganizationAction({
+			...browserSession,
+			action: { kind: 'set-active', organizationId: organizationIdSchema.parse(fixtureId) },
+		});
+
+	expect(await change()).toEqual(unavailable);
+	expect(events).toEqual(['adoption failed']);
+	// The service's own answer comes through once it is reached.
+	expect(await change()).toEqual({ ok: false, refusal: { kind: 'role-insufficient' } });
+	expect(events).toEqual(['adoption failed', 'adopted', 'organization changed']);
 });

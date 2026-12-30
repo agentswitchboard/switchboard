@@ -94,6 +94,8 @@ export interface ApprovedDevice {
 	readonly props: ReturnType<typeof storageProviderProperties>;
 	readonly personId: string;
 	readonly organizationId: string;
+	/** The approving browser's session. */
+	readonly cookie: string;
 	readonly deviceCode: string;
 	readonly key: PersonProofKey;
 	readonly jkt: string;
@@ -101,8 +103,10 @@ export interface ApprovedDevice {
 	readonly pollRequest: (address: string) => Promise<Request>;
 }
 
-/** A real CLI device start and approval, ready for its first poll. */
-/** `address` keeps a caller with many approvals inside each address's own request limits. */
+/**
+ * A real CLI device start and approval, ready for its first poll. `address` keeps a caller with
+ * many approvals inside each address's own request limits.
+ */
 export async function approvePersonCliDevice(
 	context: StorageCaseContext,
 	address?: string,
@@ -179,6 +183,7 @@ export async function approvePersonCliDevice(
 		props,
 		personId,
 		organizationId,
+		cookie,
 		deviceCode: device_code,
 		key,
 		jkt,

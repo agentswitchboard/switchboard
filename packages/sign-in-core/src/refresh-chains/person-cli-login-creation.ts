@@ -120,6 +120,7 @@ export async function redeemDeviceCodeIntoPersonCliLogin(
 					confirmation: sql`${JSON.stringify({ jkt: login.dpopJkt })}`.as('confirmation'),
 					scopes: sql`${JSON.stringify(refreshToken.scopes)}`.as('scopes'),
 					chainId: sql`${login.id}`.as('chain_id'),
+					legacyAdoptionState: sql`null`.as('legacy_adoption_state'),
 				})
 				.from(personCliLogin)
 				.where(eq(personCliLogin.id, login.id)),

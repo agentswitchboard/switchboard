@@ -355,6 +355,9 @@ async function failReleaseAfterRotation(
 		withheld,
 		authorityReads,
 		tokensCommitted: committed.refreshTokens.length,
+		replayRecordSealed: committed.refreshTokens.some((row) =>
+			row.rotationReplayResponse?.startsWith('v1:'),
+		),
 		retriedSameLogin: retried.claims.sid === first.claims.sid,
 		retriedCommittedSuccessor:
 			(await storedDigest(retried.refreshToken)) ===

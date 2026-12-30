@@ -213,7 +213,8 @@ async function decidePersonCliRefresh(
 	const replay: ActiveSuccessorReplay = keyMatches
 		? await readActiveSuccessorReplay({
 				openDatabase: props.openDatabase,
-				decryptReplay: (stored) => decryptRefreshReplay(props.secret, stored),
+				decryptReplay: (stored) =>
+					decryptRefreshReplay(props.platform.crypto, props.secret, stored, 'person-cli'),
 				predecessor: row,
 				holder: { kind: 'person-cli', dpopJkt },
 				nowMs,
@@ -324,7 +325,7 @@ async function rotateActiveToken(presented: PresentedRefresh): Promise<PersonCli
 		predecessorId: predecessor.id,
 		successorId,
 		successorDigest: await provider.hashToken(refreshToken, 'refresh_token'),
-		encryptedReplay: await encryptRefreshReplay(props.secret, {
+		encryptedReplay: await encryptRefreshReplay(props.platform.crypto, props.secret, {
 			kind: 'person-cli',
 			chainId: uuid7Schema.parse(chainId),
 			successorId,

@@ -251,11 +251,16 @@ export async function startNodeSignInHost(props: {
 		platform: configuration.platform,
 	});
 	// Command-line logins from before 0009 stop depending on a browser session before any request
-	// can end one; a row this misses is adopted at its own next refresh.
-	await runPersonCliLoginBackfill({
+	// can end one. Serving after a failed run could lose such a login for good, so don't start.
+	const adopted = await runPersonCliLoginBackfill({
 		openDatabase: configuration.openDatabase,
 		platform: configuration.platform,
 	});
+	if (adopted.kind === 'store-unavailable') {
+		opened.database.close();
+		await logging.close();
+		return { kind: 'unavailable', reason: 'database-error' };
+	}
 	// After-response drain hints are owned here, so close() waits for them before the database.
 	const deferredWork = new Set<Promise<unknown>>();
 	function deferAfterResponse(work: Promise<unknown>): void {

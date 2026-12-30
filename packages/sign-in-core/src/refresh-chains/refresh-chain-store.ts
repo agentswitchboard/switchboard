@@ -230,6 +230,7 @@ export async function commitAtomicRefreshRotation(
 			rotationReplayResponse: props.encryptedReplay,
 			rotationReplayExpiresAt: successorExpiresAt,
 			chainId,
+			legacyAdoptionState: null,
 		})
 		.where(
 			and(
@@ -292,6 +293,7 @@ export async function commitAtomicRefreshRotation(
 					confirmation: oauthRefreshToken.confirmation,
 					scopes: oauthRefreshToken.scopes,
 					chainId: sql<string>`${chainId}`.as('chain_id'),
+					legacyAdoptionState: sql<null>`null`.as('legacy_adoption_state'),
 				})
 				.from(oauthRefreshToken)
 				.where(retiredByThisWriter),

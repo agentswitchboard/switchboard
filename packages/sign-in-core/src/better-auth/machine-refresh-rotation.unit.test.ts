@@ -101,6 +101,7 @@ beforeEach(() => {
 		confirmation: null,
 		scopes: '["offline_access"]',
 		chainId: null,
+		legacyAdoptionState: null,
 	});
 });
 

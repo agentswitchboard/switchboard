@@ -19,8 +19,15 @@ CREATE INDEX `person_cli_login_approving_session_idx` ON `person_cli_login` (`us
 CREATE UNIQUE INDEX `person_cli_login_source_device_code_uidx` ON `person_cli_login` (`source_device_code_id`) WHERE `source_device_code_id` IS NOT NULL;--> statement-breakpoint
 ALTER TABLE `oauthRefreshToken` ADD COLUMN `chain_id` text;--> statement-breakpoint
 CREATE INDEX `oauthRefreshToken_chain_id_idx` ON `oauthRefreshToken` (`chain_id`);--> statement-breakpoint
+ALTER TABLE `oauthRefreshToken` ADD COLUMN `legacy_adoption_state` text;--> statement-breakpoint
+CREATE INDEX `oauthRefreshToken_legacy_adoption_pending_idx` ON `oauthRefreshToken` (`legacy_adoption_state`) WHERE `legacy_adoption_state` = 'pending';--> statement-breakpoint
 ALTER TABLE `personCliDeviceCode` ADD COLUMN `redeemed_cli_login_id` text;--> statement-breakpoint
 UPDATE `oauthRefreshToken`
 SET `chain_id` = `clientId`
 WHERE `chain_id` IS NULL
-  AND `referenceId` LIKE '%:%';
+  AND `referenceId` LIKE '%:%';--> statement-breakpoint
+UPDATE `oauthRefreshToken`
+SET `legacy_adoption_state` = 'pending'
+WHERE `chain_id` IS NULL
+  AND `referenceId` IS NULL
+  AND `revoked` IS NULL;

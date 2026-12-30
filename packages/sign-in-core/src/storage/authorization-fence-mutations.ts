@@ -7,7 +7,9 @@ import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-p
 import { backfillAuthorizationRevisions } from '#sign-in-core/storage/authorization-revision-backfill';
 import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
 import {
+	awaitsLegacyAdoption,
 	member,
+	oauthRefreshToken,
 	organization,
 	organizationAuthorizationRevisions as organizationFence,
 	personOrganizationAuthorizationRevisions as personFence,
@@ -273,6 +275,36 @@ export function createAuthorizationFenceMutations(props: {
 			)
 			.returning();
 	}
+	/**
+	 * Aborts a session deletion while a command-line login from before 0009 may still depend on a
+	 * browser session: deleting the session would erase the only link its adoption can follow. The
+	 * adoption looks at every such token once, so afterwards this reads an empty index.
+	 */
+	function pendingAdoptionGuard(): AtomicStatement {
+		const now = platform.clock.now();
+		return database
+			.insert(personFence)
+			.select(
+				database
+					.select({
+						id: sql<string>`${platform.ids.nextId()}`.as('id'),
+						organizationId: sql<string>`${oauthRefreshToken.id}`.as('organization_id'),
+						personId: sql<string>`${oauthRefreshToken.userId}`.as('person_id'),
+						// The same deliberate CHECK violation as the guard above.
+						revision: sql<number>`${0}`.as('revision'),
+						state: sql<'inactive'>`${'inactive'}`.as('state'),
+						acknowledgedRevision: sql<number>`${0}`.as('acknowledged_revision'),
+						acknowledgedAt: sql<null>`${null}`.as('acknowledged_at'),
+						nextAttemptAt: sql<number>`${now}`.as('next_attempt_at'),
+						createdAt: sql<number>`${now}`.as('created_at'),
+						updatedAt: sql<number>`${now}`.as('updated_at'),
+					})
+					.from(oauthRefreshToken)
+					.where(awaitsLegacyAdoption)
+					.limit(1),
+			)
+			.returning();
+	}
 	function bumpTargets(model: FencedModel, predicate: SQL | undefined): AtomicStatement {
 		if (model === 'session')
 			return database
@@ -458,6 +490,7 @@ export function createAuthorizationFenceMutations(props: {
 							)
 							.returning(),
 						bumpTargets(model, predicate),
+						pendingAdoptionGuard(),
 						finalDelete,
 					],
 					async () => affectedOrganizations(model, predicate),

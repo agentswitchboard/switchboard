@@ -458,7 +458,9 @@ it('V5a answers a retry with the unused successor after hours asleep and past th
 	// The first use of the successor proves it arrived, so the older record of it is erased later.
 	await successfulTokens(await refresh(next));
 	const spent = (await familyRows(original)).filter((row) => row.rotationReplayResponse !== null);
-	expect(spent).toHaveLength(1);
+	expect(spent.map((row) => row.rotationReplayResponse)).toEqual([
+		expect.stringMatching(/^v1:[\w-]+$/u),
+	]);
 });
 
 it('V5a ends the family once the unused successor itself has expired', async (): Promise<void> => {

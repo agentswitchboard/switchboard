@@ -6,6 +6,7 @@ import type {
 	SignInStoreResult,
 } from '#sign-in-core/storage/models/sign-in-database';
 import {
+	awaitsLegacyAdoption,
 	member,
 	oauthRefreshToken,
 	personCliDeviceCode,
@@ -21,9 +22,10 @@ export interface PersonCliLoginBackfill {
 /**
  * Gives command-line refresh tokens from before 0009 their own login, where the organization they
  * were approved for is certain: the one organization their session's device codes name, or the
- * person's only organization. It deletes nothing, and a row it skips keeps depending on its
- * browser session until its next refresh. A session that ended before `nowMs` is never brought
- * back, even while its row remains. Reruns and concurrent runs add nothing.
+ * person's only organization. It deletes nothing. It decides about each token once: one it skips
+ * is deferred, and keeps depending on its browser session until its own next refresh, whatever
+ * memberships change meanwhile. Tokens issued since 0009 are never looked at. A session that ended
+ * before `nowMs` is never brought back, even while its row remains. A failed run changes nothing.
  */
 export async function backfillClearPersonCliLogins(
 	platform: Pick<SignInPlatform, 'runAtomically'> & {
@@ -96,6 +98,7 @@ export async function backfillClearPersonCliLogins(
 				)
 				.where(
 					and(
+						awaitsLegacyAdoption,
 						isNull(oauthRefreshToken.revoked),
 						isNull(oauthRefreshToken.chainId),
 						isNull(oauthRefreshToken.referenceId),
@@ -110,9 +113,10 @@ export async function backfillClearPersonCliLogins(
 		.returning({ id: personCliLogin.id });
 	const linked = database
 		.update(oauthRefreshToken)
-		.set({ chainId: sql`${oauthRefreshToken.id}` })
+		.set({ chainId: sql`${oauthRefreshToken.id}`, legacyAdoptionState: null })
 		.where(
 			and(
+				awaitsLegacyAdoption,
 				isNull(oauthRefreshToken.chainId),
 				exists(
 					database
@@ -123,7 +127,12 @@ export async function backfillClearPersonCliLogins(
 			),
 		)
 		.returning({ id: oauthRefreshToken.id });
-	const result = await platform.runAtomically([adopted, linked]);
+	const deferred = database
+		.update(oauthRefreshToken)
+		.set({ legacyAdoptionState: 'deferred' })
+		.where(awaitsLegacyAdoption)
+		.returning({ id: oauthRefreshToken.id });
+	const result = await platform.runAtomically([adopted, linked, deferred]);
 	return result.kind === 'failed'
 		? { kind: 'store-unavailable', reason: result.reason }
 		: availableStoreValue({ loginsAdopted: result.rows[1]?.length ?? 0 });

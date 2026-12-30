@@ -227,15 +227,26 @@ export const oauthRefreshToken = sqliteTable(
 		scopes: text('scopes').notNull(),
 		/** The login or machine enrollment this token renews; null until its first owner adopts it. */
 		chainId: text('chain_id'),
+		/**
+		 * Set only by migration 0009, on tokens that were unused then: `pending` until the one-time
+		 * adoption has looked at them, `deferred` when it could not be sure of their organization.
+		 */
+		legacyAdoptionState: text('legacy_adoption_state', { enum: ['pending', 'deferred'] }),
 	},
 	(table) => [
 		index('oauthRefreshToken_chain_id_idx').on(table.chainId),
+		index('oauthRefreshToken_legacy_adoption_pending_idx')
+			.on(table.legacyAdoptionState)
+			.where(sql`${table.legacyAdoptionState} = 'pending'`),
 		index('oauthRefreshToken_clientId_idx').on(table.clientId),
 		index('oauthRefreshToken_sessionId_idx').on(table.sessionId),
 		index('oauthRefreshToken_userId_idx').on(table.userId),
 		index('oauthRefreshToken_authorizationCodeId_idx').on(table.authorizationCodeId),
 	],
 );
+
+/** Written as a literal: SQLite uses the partial index only when the query repeats its condition. */
+export const awaitsLegacyAdoption = sql`${oauthRefreshToken.legacyAdoptionState} = 'pending'`;
 
 export const oauthAccessToken = sqliteTable(
 	'oauthAccessToken',

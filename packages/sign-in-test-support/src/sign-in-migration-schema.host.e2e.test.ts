@@ -176,6 +176,20 @@ function assertApprovedOrganizationSchema(snapshot: SchemaReadback): void {
 			partial: 0,
 		},
 	]);
+	expect(
+		requireTable(snapshot, 'oauthRefreshToken')
+			.columns.slice(-2)
+			.map(({ name, type }) => ({ name, type })),
+	).toEqual([
+		{ name: 'chain_id', type: 'TEXT' },
+		{ name: 'legacy_adoption_state', type: 'TEXT' },
+	]);
+	expect(
+		snapshot.entries.find((entry) => entry.name === 'oauthRefreshToken_legacy_adoption_pending_idx')
+			?.sql,
+	).toBe(
+		"CREATE INDEX `oauthRefreshToken_legacy_adoption_pending_idx` ON `oauthRefreshToken` (`legacy_adoption_state`) WHERE `legacy_adoption_state` = 'pending'",
+	);
 	const device = requireTable(snapshot, 'deviceCode');
 	expect(device.columns.map((column) => column.name)).toEqual([
 		'id',

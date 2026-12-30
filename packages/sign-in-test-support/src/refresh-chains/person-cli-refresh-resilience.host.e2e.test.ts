@@ -116,7 +116,9 @@ it('C1 still answers a lost rotation after the presented token itself has expire
 	expect((await requireRefreshRow(mac, lost.refreshToken)).expiresAt.getTime()).toBe(
 		dayMarkSixtyTwo,
 	);
-	expect((await requireRefreshRow(mac, mac.refreshToken)).rotationReplayResponse).not.toBeNull();
+	expect((await requireRefreshRow(mac, mac.refreshToken)).rotationReplayResponse).toMatch(
+		/^v1:[\w-]+$/u,
+	);
 
 	// Using the successor proves it arrived, so the older record of it is erased.
 	await refreshed(mac, retried.refreshToken);

@@ -164,7 +164,7 @@ export async function handleAtomicMachineRefresh(
 		});
 		const successorId = login.platform.ids.nextId();
 		const successorDigest = await provider.hashToken(refreshToken, 'refresh_token');
-		const encryptedReplay = await encryptRefreshReplay(login.secret, {
+		const encryptedReplay = await encryptRefreshReplay(login.platform.crypto, login.secret, {
 			kind: 'machine',
 			chainId: metadata.enrollmentId,
 			successorId,
@@ -232,7 +232,8 @@ async function decideMachineRefresh(
 		};
 	const replay = await readActiveSuccessorReplay({
 		openDatabase: login.openDatabase,
-		decryptReplay: (stored) => decryptRefreshReplay(login.secret, stored),
+		decryptReplay: (stored) =>
+			decryptRefreshReplay(login.platform.crypto, login.secret, stored, 'machine'),
 		predecessor: presented,
 		holder: { ...metadata, kind: 'machine' },
 		nowMs,

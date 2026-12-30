@@ -30,6 +30,10 @@ it('hashes the canonical UTF-8 bytes', async (): Promise<void> => {
 	);
 });
 
+function unexpected(): never {
+	throw new Error('A digest needs no key');
+}
+
 it('the canonical-JSON digest goes through the host crypto, digesting exactly the canonical text (V2)', async () => {
 	// Arrange: a host crypto that records what it is asked to digest.
 	const digested: string[] = [];
@@ -43,8 +47,10 @@ it('the canonical-JSON digest goes through the host crypto, digesting exactly th
 			generateKey: async (algorithm, extractable, usages) =>
 				globalThis.crypto.subtle.generateKey(algorithm, extractable, usages),
 			exportKey: async (format, key) => globalThis.crypto.subtle.exportKey(format, key),
-			importKey: async (format, keyData, algorithm, extractable, usages) =>
-				globalThis.crypto.subtle.importKey(format, keyData, algorithm, extractable, usages),
+			importKey: unexpected,
+			deriveKey: unexpected,
+			encrypt: unexpected,
+			decrypt: unexpected,
 			sign: async (algorithm, key, data) => globalThis.crypto.subtle.sign(algorithm, key, data),
 		},
 	};

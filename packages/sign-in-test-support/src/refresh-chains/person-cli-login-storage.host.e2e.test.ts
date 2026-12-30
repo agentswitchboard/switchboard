@@ -59,6 +59,7 @@ it.each(['better-sqlite3', 'd1-workerd'] as const)(
 						withheld,
 						authorityReads,
 						tokensCommitted: 2,
+						replayRecordSealed: true,
 						retriedSameLogin: true,
 						retriedCommittedSuccessor: true,
 						tokensAfterRetry: 2,
@@ -121,7 +122,113 @@ it.each(['better-sqlite3', 'd1-workerd'] as const)(
 					expiredSession: refusedCliAnswer('invalid_grant'),
 				},
 				loginsForEndedSessions: 0,
-				machineRepliesWithSeededSuccessor: true,
+				// The last release's record still opens; the next rotation seals its own the new way.
+				machine: {
+					releasedRecordOpened: true,
+					newRecordsSealed: [true],
+					newRecordOpened: true,
+				},
+			});
+		} finally {
+			await host.close();
+		}
+	},
+);
+
+const adopts = (loginsAdopted: number): unknown => ({
+	kind: 'available',
+	value: { loginsAdopted },
+});
+
+it.each(['better-sqlite3', 'd1-workerd'] as const)(
+	'C5 keeps an older login whose adoption failed once before its browser signed out on %s',
+	async (leg) => {
+		const host = await createStorageTestHost(leg, 'before-cli-logins');
+		try {
+			const seed = cliUpgradeSeedSchema.parse(
+				await host.runCommand({ kind: 'seed-cli-logins-0008' }),
+			);
+			await host.upgrade();
+
+			expect(await host.runCommand({ kind: 'exercise-failed-cutover', seed })).toEqual({
+				failed: { kind: 'store-unavailable', reason: 'database-error' },
+				loginsAfterFailure: 0,
+				refusedSignOut: 503,
+				afterRefusal: {
+					sessions: 1,
+					token: { namesItsSession: 1, chainId: null, legacyAdoptionState: 'pending' },
+				},
+				recovered: adopts(4),
+				signOut: 303,
+				sessionsAfterSignOut: 0,
+				refreshed: { organizationKept: true, loginOwnsToken: true },
+				alreadyEnded: [refusedCliAnswer('invalid_grant'), refusedCliAnswer('invalid_grant')],
+			});
+		} finally {
+			await host.close();
+		}
+	},
+);
+
+it.each(['better-sqlite3', 'd1-workerd'] as const)(
+	'C5 never decides again about a login the cutover skipped, whatever memberships change, on %s',
+	async (leg) => {
+		const host = await createStorageTestHost(leg, 'before-cli-logins');
+		try {
+			const seed = cliUpgradeSeedSchema.parse(
+				await host.runCommand({ kind: 'seed-cli-logins-0008' }),
+			);
+			await host.upgrade();
+			const skipped = { namesItsSession: 1, chainId: null, legacyAdoptionState: 'deferred' };
+
+			expect(await host.runCommand({ kind: 'exercise-repeated-cutover', seed })).toEqual({
+				first: adopts(4),
+				skipped: [skipped, skipped],
+				repeated: adopts(0),
+				stillSkipped: [skipped, skipped],
+				withoutSelection: {
+					...refusedCliAnswer('invalid_grant'),
+					body: { error: 'invalid_grant', message: 'no-organization' },
+				},
+				afterRefusal: skipped,
+				withSelection: {
+					selectedOrganization: true,
+					storedOrganization: true,
+					token: { namesItsSession: 1, chainId: expect.any(String), legacyAdoptionState: null },
+				},
+			});
+		} finally {
+			await host.close();
+		}
+	},
+);
+
+it.each(['better-sqlite3', 'd1-workerd'] as const)(
+	'C2 leaves a loopback sign-in in progress alone when another start adopts older logins on %s',
+	async (leg) => {
+		const host = await createStorageTestHost(leg);
+		try {
+			const unbound = [{ chainId: null, legacyAdoptionState: null }];
+			expect(
+				await host.runCommand({ kind: 'interrupt-loopback-exchange', interruption: 'adoption' }),
+			).toEqual({
+				held: { unbound, adoption: adopts(0) },
+				loginNamed: [true],
+				signOut: 303,
+				sessionsLeft: 0,
+				sameLogin: true,
+				minted: 'minted',
+			});
+			// A browser that really signed out meanwhile still gets no login.
+			expect(
+				await host.runCommand({
+					kind: 'interrupt-loopback-exchange',
+					interruption: 'browser-session-ended',
+				}),
+			).toEqual({
+				held: { unbound, adoption: null },
+				answer: refusedCliAnswer('invalid_grant'),
+				logins: 0,
 			});
 		} finally {
 			await host.close();
