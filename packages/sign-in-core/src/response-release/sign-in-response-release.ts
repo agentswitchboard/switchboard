@@ -7,7 +7,11 @@ import {
 	type WorkspaceResource,
 } from '#sign-in-core/agent-clients/workspace-resource';
 import type { FirstPartyWebClientConfig } from '#sign-in-core/contracts/deployment-configuration';
-import { decidePersonFleetRelease } from '#sign-in-core/response-release/person-fleet-release';
+import {
+	decidePersonFleetRelease,
+	type PersonFleetReleaseRefusal,
+} from '#sign-in-core/response-release/person-fleet-release';
+import { tokenTemporarilyUnavailableResponse } from '#sign-in-core/response-release/private-response';
 
 export const accessTokenReleaseClaimsSchema = z.looseObject({
 	iss: z.string(),
@@ -22,6 +26,16 @@ export const accessTokenReleaseClaimsSchema = z.looseObject({
 	workspace_id: z.string().optional(),
 });
 export type AccessTokenReleaseClaims = z.infer<typeof accessTokenReleaseClaimsSchema>;
+
+/** What a token response was asked for; a person's refresh is told apart so a fault stays retryable. */
+export type ReleasedTokenGrant =
+	| 'client_credentials'
+	| 'person'
+	| 'person-refresh'
+	| 'introspection'
+	| 'none';
+/** `unavailable` means the store could not answer, which says nothing about the person. */
+export type PersonFleetReleaseAuthority = 'active' | 'inactive' | 'unavailable';
 
 export interface IssuedPersonSession {
 	readonly personId: string;
@@ -48,6 +62,12 @@ export interface SignInResponseReleasePorts {
 		sessionId: string,
 		organizationId: string,
 	) => Promise<boolean>;
+	/** `sid` names a CLI login, or a browser session for every other person-fleet token. */
+	readonly checkPersonFleetReleaseAuthority: (
+		personId: string,
+		sid: string,
+		organizationId: string,
+	) => Promise<PersonFleetReleaseAuthority>;
 	readonly deleteSession: (sessionId: string) => Promise<void>;
 	readonly cleanupUnboundPerson: (personId: string) => Promise<void>;
 }
@@ -55,7 +75,7 @@ export interface SignInResponseReleasePorts {
 /** This is the outermost fence, after the real provider's insert/sign/inspection and before response release. */
 export async function releaseSignInResponse(props: {
 	readonly response: Response;
-	readonly tokenGrant: 'client_credentials' | 'person' | 'introspection' | 'none';
+	readonly tokenGrant: ReleasedTokenGrant;
 	readonly issuedSessions: readonly IssuedPersonSession[];
 	readonly createdUserIds: readonly string[];
 	readonly ports: SignInResponseReleasePorts;
@@ -73,6 +93,18 @@ export async function releaseSignInResponse(props: {
 			{ error },
 			{ status: error === 'not-allowed' ? 403 : 400, headers: { 'cache-control': 'no-store' } },
 		);
+	}
+	/** Only a refused person ends a refresh; an elapsed deadline or an unread store is retryable. */
+	async function refusePersonFleet(
+		reason: PersonFleetReleaseRefusal | 'authority-inactive' | 'authority-unavailable',
+	): Promise<Response> {
+		const retryable =
+			reason === 'snapshot-elapsed' ||
+			reason === 'native-expired' ||
+			reason === 'authority-unavailable';
+		return props.tokenGrant === 'person-refresh' && retryable
+			? tokenTemporarilyUnavailableResponse()
+			: refuse('invalid_grant');
 	}
 	try {
 		const sessionsActive = await Promise.all(
@@ -115,14 +147,17 @@ export async function releaseSignInResponse(props: {
 		const body = z
 			.object({ access_token: z.string(), refresh_token: z.unknown().optional() })
 			.safeParse(await props.response.clone().json());
+		// A success nobody can read is this service's fault, never evidence against the person.
+		if (!body.success && props.tokenGrant === 'person-refresh')
+			return tokenTemporarilyUnavailableResponse();
 		if (!body.success)
 			return refuse(props.tokenGrant === 'client_credentials' ? 'invalid_client' : 'invalid_grant');
 		const claims = props.ports.inspectSignedToken(body.data.access_token);
 		// A refresh credential leaves only with a person-fleet token for the admin audience issued
 		// to the fleet CLI; the person-fleet release below then requires its key binding.
 		if (
-			body.data.refresh_token !== undefined &&
-			(props.tokenGrant !== 'person' ||
+			(body.data.refresh_token !== undefined || props.tokenGrant === 'person-refresh') &&
+			((props.tokenGrant !== 'person' && props.tokenGrant !== 'person-refresh') ||
 				claims.aud !== props.ports.centralAdminAudience ||
 				claims.client_id !== props.ports.ownerFleetCliClientId)
 		)
@@ -130,11 +165,14 @@ export async function releaseSignInResponse(props: {
 		const invalid = props.tokenGrant === 'client_credentials' ? 'invalid_client' : 'invalid_grant';
 		if (
 			claims.iss !== props.ports.issuer ||
-			claims.exp <= Math.floor(props.ports.now() / 1000) ||
 			claims.exp - claims.iat > props.ports.accessTokenSeconds ||
 			claims.exp <= claims.iat
 		)
 			return refuse(invalid);
+		if (claims.exp <= Math.floor(props.ports.now() / 1000))
+			return props.tokenGrant === 'person-refresh'
+				? tokenTemporarilyUnavailableResponse()
+				: refuse(invalid);
 		if (props.tokenGrant === 'client_credentials') {
 			if (
 				Object.hasOwn(claims, 'sid') ||
@@ -200,23 +238,21 @@ export async function releaseSignInResponse(props: {
 					signedClaims: claims,
 					now: props.ports.now(),
 				});
-				if (
-					release.kind === 'refused' ||
-					release.personId !== claims.sub ||
-					!(await props.ports.isPersonOrganizationSessionActive(
-						release.personId,
-						release.sessionId,
-						release.organizationId,
-					))
-				)
-					return refuse('invalid_grant');
+				if (release.kind === 'refused') return refusePersonFleet(release.reason);
+				if (release.personId !== claims.sub) return refuse('invalid_grant');
+				const authority = await props.ports.checkPersonFleetReleaseAuthority(
+					release.personId,
+					release.sessionId,
+					release.organizationId,
+				);
+				if (authority !== 'active') return refusePersonFleet(`authority-${authority}`);
 				// The membership read awaited; a signed deadline may have passed meanwhile. Decide
 				// the deadlines again on a fresh clock sample, right before release.
-				if (
-					decidePersonFleetRelease({ signedClaims: claims, now: props.ports.now() }).kind ===
-					'refused'
-				)
-					return refuse('invalid_grant');
+				const finalRelease = decidePersonFleetRelease({
+					signedClaims: claims,
+					now: props.ports.now(),
+				});
+				if (finalRelease.kind === 'refused') return refusePersonFleet(finalRelease.reason);
 				return props.response;
 			}
 			if (
@@ -235,6 +271,7 @@ export async function releaseSignInResponse(props: {
 	} catch {
 		if (props.tokenGrant === 'introspection')
 			return Response.json({ active: false }, { headers: { 'cache-control': 'no-store' } });
+		if (props.tokenGrant === 'person-refresh') return tokenTemporarilyUnavailableResponse();
 		return refuse(props.tokenGrant === 'client_credentials' ? 'invalid_client' : 'invalid_grant');
 	}
 }

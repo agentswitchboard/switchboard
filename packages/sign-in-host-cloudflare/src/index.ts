@@ -8,6 +8,7 @@ import {
 	type OrganizationRosterBackfill,
 	type OrganizationRosterCompleteness,
 	runAuthorizationRevisionBackfill,
+	runPersonCliLoginBackfill,
 } from '@agent-collaboration/sign-in-core';
 import {
 	serveCachedPageAsset,
@@ -22,6 +23,7 @@ import {
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
+import { ensurePersonCliLoginsAdopted } from '#sign-in-host-cloudflare/refresh-chains/worker-person-cli-login-backfill';
 import { workerClientAddressHeaders } from '#sign-in-host-cloudflare/worker-client-address';
 import { resolveWorkerComposeRateLimit } from '#sign-in-host-cloudflare/worker-compose-rate-limit';
 import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
@@ -92,6 +94,16 @@ export class AgentClientManagement extends WorkerEntrypoint<AuthWorkerEnv> {
 			platform: configuration.platform,
 		});
 	}
+
+	/** The same adoption each isolate runs at its first request; a deploy may run it ahead of traffic. */
+	async backfillPersonCliLogins(): ReturnType<typeof runPersonCliLoginBackfill> {
+		const configuration = signInWorkerConfiguration(this.env);
+		return runPersonCliLoginBackfill({
+			openDatabase: configuration.openDatabase,
+			platform: configuration.platform,
+		});
+	}
+
 	async humanCheckStatus(): ReturnType<
 		ReturnType<typeof createSignInManagementBinding>['humanCheckStatus']
 	> {
@@ -202,6 +214,7 @@ export default {
 		const observation = observeRequest(request);
 		let response: Response;
 		try {
+			await ensurePersonCliLoginsAdopted(bindings);
 			const composerProxy = optionalComposerProxyTarget(bindings);
 			const checkComposeRateLimit = resolveWorkerComposeRateLimit(bindings);
 			// Sign-in serves no WebSocket: people and machines dial central's own routes directly.

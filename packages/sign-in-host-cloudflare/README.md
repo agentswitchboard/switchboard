@@ -50,4 +50,6 @@ pnpm exec tsx scripts/deploy-cloudflare-sign-in.ts \
 pnpm verify:sign-in:deployed --origin https://auth.staging.example.invalid
 ```
 
+**Command-line login adoption.** After migration 0009, each isolate's first request gives older command-line refresh tokens their own login (see sign-in-core's README). `backfillPersonCliLogins()` on the `AgentClientManagement` entrypoint runs the same step ahead of traffic; it has no HTTP route, and a second call adds nothing.
+
 **Undeployed, owner decision pending: authorization-revision backfill.** Right after each deploy of the sign-in Worker, call `backfillAuthorizationRevisions()` once on the `AgentClientManagement` entrypoint through its service binding. It has no HTTP route. It gives organizations and memberships that predate the revision tables their fences, and a second call adds nothing. There is no cron: a fenced write on rows that predate the tables backfills their organization and retries once (see sign-in-core's README).

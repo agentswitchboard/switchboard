@@ -52,6 +52,14 @@ export const signInObservationSchema = z
 			reason: z.enum(['database-error', 'migration-incomplete', 'row-unparseable']),
 		}),
 		z.strictObject({
+			kind: z.literal('person-cli-login-backfill-complete'),
+			loginsAdopted: z.number().int().nonnegative(),
+		}),
+		z.strictObject({
+			kind: z.literal('person-cli-login-backfill-unavailable'),
+			reason: z.enum(['database-error', 'migration-incomplete', 'row-unparseable']),
+		}),
+		z.strictObject({
 			kind: z.literal('captcha-refused'),
 			action: turnstileActionSchema,
 			reason: captchaRefusalReasonSchema,

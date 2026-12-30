@@ -5,6 +5,15 @@ import {
 import { z } from 'zod';
 
 import {
+	exercisePersonCliLogin,
+	personCliLoginScenarioSchema,
+} from '#sign-in-test-support/refresh-chains/person-cli-login-storage-cases';
+import { exerciseUpgradedCliLogins } from '#sign-in-test-support/refresh-chains/person-cli-upgrade-case';
+import {
+	cliUpgradeSeedSchema,
+	seedCliLoginsAt0008,
+} from '#sign-in-test-support/refresh-chains/person-cli-upgrade-seed';
+import {
 	seedBaselineUpgrade,
 	readBaselineUpgrade,
 	readUpgradeAdditions,
@@ -39,7 +48,10 @@ import {
 	readStampAfterRestart,
 	stampRestartStateSchema,
 } from '#sign-in-test-support/storage-cases/organization-stamp-restart';
-import { racePersonCliDeviceRedemption } from '#sign-in-test-support/storage-cases/person-cli-device-redemption-race';
+import {
+	failPersonCliDeviceRedemption,
+	racePersonCliDeviceRedemption,
+} from '#sign-in-test-support/storage-cases/person-cli-device-redemption-race';
 import {
 	seedClientsBeforeDeviceLogin,
 	readDeviceLoginClients,
@@ -64,6 +76,16 @@ export const storageCommandSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('case'), name: z.string() }),
 	z.strictObject({ kind: z.literal('device-code-constraints') }),
 	z.strictObject({ kind: z.literal('person-cli-device-redemption-race') }),
+	z.strictObject({ kind: z.literal('person-cli-device-redemption-outage') }),
+	z.strictObject({
+		kind: z.literal('person-cli-login'),
+		scenario: personCliLoginScenarioSchema,
+	}),
+	z.strictObject({ kind: z.literal('seed-cli-logins-0008') }),
+	z.strictObject({
+		kind: z.literal('exercise-upgraded-cli-logins'),
+		seed: cliUpgradeSeedSchema,
+	}),
 	z.strictObject({ kind: z.literal('seed-baseline') }),
 	z.strictObject({ kind: z.literal('read-upgrade') }),
 	z.strictObject({
@@ -128,6 +150,14 @@ export async function executeStorageCommand(
 			return readBaselineUpgrade(context);
 		case 'person-cli-device-redemption-race':
 			return racePersonCliDeviceRedemption(context);
+		case 'person-cli-device-redemption-outage':
+			return failPersonCliDeviceRedemption(context);
+		case 'person-cli-login':
+			return exercisePersonCliLogin(context, command.scenario);
+		case 'seed-cli-logins-0008':
+			return seedCliLoginsAt0008(context);
+		case 'exercise-upgraded-cli-logins':
+			return exerciseUpgradedCliLogins(context, command.seed);
 		case 'device-redemption-race':
 			return raceNativeDeviceRedemption(context, command.schedule);
 		case 'seed-device-code-0004':

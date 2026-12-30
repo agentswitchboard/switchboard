@@ -1,16 +1,19 @@
 import {
 	createPersonProofKey,
+	oauthRefreshToken,
 	personCliDeviceCode,
+	personCliLogin,
 	personProofKeyThumbprint,
 	signTokenEndpointProof,
 	trustedSignInClientAddressHeader,
+	type PersonProofKey,
 	type SignInDatabase,
 } from '@agent-collaboration/sign-in-core';
 import {
 	createSignInHttpHandler,
 	readSignInJwksResponse,
 } from '@agent-collaboration/sign-in-core/better-auth';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
 
@@ -82,11 +85,24 @@ interface RaceObservation {
 	readonly validPairs: number;
 	readonly invalidGrants: number;
 	readonly finalStatus: string | null;
+	readonly logins: number;
+	readonly refreshTokens: number;
+	readonly loginNamedByCode: boolean;
 }
 
-export async function racePersonCliDeviceRedemption(
-	context: StorageCaseContext,
-): Promise<RaceObservation> {
+export interface ApprovedDevice {
+	readonly props: ReturnType<typeof storageProviderProperties>;
+	readonly personId: string;
+	readonly organizationId: string;
+	readonly deviceCode: string;
+	readonly key: PersonProofKey;
+	readonly jkt: string;
+	/** One poll with a fresh proof from the CLI's key. */
+	readonly pollRequest: (address: string) => Promise<Request>;
+}
+
+/** A real CLI device start and approval, ready for its first poll. */
+export async function approvePersonCliDevice(context: StorageCaseContext): Promise<ApprovedDevice> {
 	await resetStorageCase(context);
 	// Align the storage clock with the controlled native provider clock on both hosts.
 	context.setTime(initialSignInTestTime);
@@ -148,31 +164,25 @@ export async function racePersonCliDeviceRedemption(
 	const key = await createPersonProofKey(crypto);
 	const jkt = await personProofKeyThumbprint(crypto, key);
 	const htu = issuer + '/api/auth/oauth2/token';
-	const barrier = redemptionBarrier(contenders);
-	const polls = Array.from({ length: contenders }, async (_, position): Promise<Response> => {
-		let arrived = false;
-		const pollHandler = createSignInHttpHandler({
-			...props,
-			openDatabase: () =>
-				holdApprovedRead(context.openDatabase(), device_code, async () => {
-					if (arrived) throw new Error('A poll reached the read barrier twice');
-					arrived = true;
-					await barrier.entered();
-				}),
-		});
-		const dpop = await signTokenEndpointProof(crypto, {
-			key,
-			htu,
-			requestId: ids.nextId(),
-			issuedAtSeconds: Math.floor(clock.now() / 1000),
-		});
-		return pollHandler(
+	return {
+		props,
+		personId,
+		organizationId,
+		deviceCode: device_code,
+		key,
+		jkt,
+		pollRequest: async (address) =>
 			new Request(htu, {
 				method: 'POST',
 				headers: {
-					[trustedSignInClientAddressHeader]: '192.0.2.' + String(position + 1),
+					[trustedSignInClientAddressHeader]: address,
 					'content-type': 'application/x-www-form-urlencoded',
-					dpop,
+					dpop: await signTokenEndpointProof(crypto, {
+						key,
+						htu,
+						requestId: ids.nextId(),
+						issuedAtSeconds: Math.floor(clock.now() / 1000),
+					}),
 				},
 				body: new URLSearchParams({
 					client_id,
@@ -181,7 +191,98 @@ export async function racePersonCliDeviceRedemption(
 					grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
 				}).toString(),
 			}),
-		);
+	};
+}
+
+interface RedemptionRows {
+	readonly codeStatus: string | null;
+	readonly logins: number;
+	readonly refreshTokens: number;
+}
+
+async function readRedemptionRows(
+	context: StorageCaseContext,
+	deviceCode: string,
+): Promise<RedemptionRows> {
+	const database = context.openDatabase();
+	const [codes, logins, refreshTokens] = await Promise.all([
+		database
+			.select({ status: personCliDeviceCode.status })
+			.from(personCliDeviceCode)
+			.where(eq(personCliDeviceCode.deviceCode, deviceCode)),
+		database.select({ id: personCliLogin.id }).from(personCliLogin),
+		database.select({ id: oauthRefreshToken.id }).from(oauthRefreshToken),
+	]);
+	return {
+		codeStatus: codes[0]?.status ?? null,
+		logins: logins.length,
+		refreshTokens: refreshTokens.length,
+	};
+}
+
+/** The login's own insert fails inside the real batch; nothing of the redemption may stay. */
+export async function failPersonCliDeviceRedemption(context: StorageCaseContext): Promise<{
+	readonly failed: {
+		readonly status: number;
+		readonly retryAfter: string | null;
+		readonly body: unknown;
+	};
+	readonly afterFailure: RedemptionRows;
+	readonly retriedStatus: number;
+	readonly afterRetry: RedemptionRows;
+}> {
+	const { props, deviceCode, pollRequest } = await approvePersonCliDevice(context);
+	const handler = createSignInHttpHandler(props);
+	const database = context.openDatabase();
+	await database.run(sql`CREATE TRIGGER fail_person_cli_login_insert
+		BEFORE INSERT ON person_cli_login
+		BEGIN SELECT RAISE(ABORT, 'forced login insert failure'); END`);
+	let failed: Response;
+	try {
+		failed = await handler(await pollRequest('192.0.2.1'));
+	} finally {
+		await database.run(sql`DROP TRIGGER fail_person_cli_login_insert`);
+	}
+	const afterFailure = await readRedemptionRows(context, deviceCode);
+	// The device protocol paces polls, so the retry waits out its interval.
+	context.setTime(context.platform.clock.now() + 11_000);
+	const retried = await handler(await pollRequest('192.0.2.1'));
+	return {
+		failed: {
+			status: failed.status,
+			retryAfter: failed.headers.get('retry-after'),
+			body: await failed.json(),
+		},
+		afterFailure,
+		retriedStatus: retried.status,
+		afterRetry: await readRedemptionRows(context, deviceCode),
+	};
+}
+
+export async function racePersonCliDeviceRedemption(
+	context: StorageCaseContext,
+): Promise<RaceObservation> {
+	const { props, personId, organizationId, deviceCode, jkt, pollRequest } =
+		await approvePersonCliDevice(context);
+	const {
+		issuer,
+		ownerFleetCliClientId: client_id,
+		centralAdminAudience: resource,
+	} = props.configuration;
+	const { clock } = context.platform;
+	const barrier = redemptionBarrier(contenders);
+	const polls = Array.from({ length: contenders }, async (_, position): Promise<Response> => {
+		let arrived = false;
+		const pollHandler = createSignInHttpHandler({
+			...props,
+			openDatabase: () =>
+				holdApprovedRead(context.openDatabase(), deviceCode, async () => {
+					if (arrived) throw new Error('A poll reached the read barrier twice');
+					arrived = true;
+					await barrier.entered();
+				}),
+		});
+		return pollHandler(await pollRequest('192.0.2.' + String(position + 1)));
 	});
 	try {
 		const premature = Promise.race(polls).then((response) => {
@@ -221,11 +322,13 @@ export async function racePersonCliDeviceRedemption(
 					: 'unexpected';
 			}),
 		);
-		const [row] = await context
+		const rows = await readRedemptionRows(context, deviceCode);
+		const named = await context
 			.openDatabase()
-			.select({ status: personCliDeviceCode.status })
-			.from(personCliDeviceCode)
-			.where(eq(personCliDeviceCode.deviceCode, device_code));
+			.select({ id: personCliLogin.id })
+			.from(personCliLogin)
+			.innerJoin(personCliDeviceCode, eq(personCliDeviceCode.redeemedCliLoginId, personCliLogin.id))
+			.innerJoin(oauthRefreshToken, eq(oauthRefreshToken.chainId, personCliLogin.id));
 		return {
 			readArrivals: barrier.count(),
 			statuses: responses
@@ -233,7 +336,10 @@ export async function racePersonCliDeviceRedemption(
 				.toSorted((left, right) => left - right),
 			validPairs: outcomes.filter((value) => value === 'valid').length,
 			invalidGrants: outcomes.filter((value) => value === 'invalid_grant').length,
-			finalStatus: row?.status ?? null,
+			finalStatus: rows.codeStatus,
+			logins: rows.logins,
+			refreshTokens: rows.refreshTokens,
+			loginNamedByCode: named.length === 1,
 		};
 	} finally {
 		barrier.releaseAll();

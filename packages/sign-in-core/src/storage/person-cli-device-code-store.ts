@@ -130,22 +130,3 @@ export async function recordPersonCliDevicePoll(
 		})
 		.where(and(eq(codes.id, props.id), eq(codes.status, 'pending')));
 }
-export async function redeemPersonCliDeviceCodeAtomically(
-	props: DeviceWrite & { readonly clientId: string },
-): Promise<DeviceRecord | null> {
-	const now = new Date(props.now);
-	const [row] = await props
-		.openDatabase()
-		.update(codes)
-		.set({ status: 'redeemed', updatedAt: now })
-		.where(
-			and(
-				eq(codes.id, props.id),
-				eq(codes.clientId, props.clientId),
-				eq(codes.status, 'approved'),
-				gt(codes.expiresAt, now),
-			),
-		)
-		.returning();
-	return row ?? null;
-}

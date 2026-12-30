@@ -11,6 +11,7 @@ import {
 	isStagingVerificationTailnetIssuer,
 	parseStagingVerificationSecret,
 	runAuthorizationRevisionBackfill,
+	runPersonCliLoginBackfill,
 	signInConfigurationSchema,
 	type SignInClock,
 	type SignInDeadlines,
@@ -246,6 +247,12 @@ export async function startNodeSignInHost(props: {
 	// Rows that predate the fence tables get their fences before the first request; if this
 	// fails, fenced writes for those rows keep failing closed and the next start retries.
 	await runAuthorizationRevisionBackfill({
+		openDatabase: configuration.openDatabase,
+		platform: configuration.platform,
+	});
+	// Command-line logins from before 0009 stop depending on a browser session before any request
+	// can end one; a row this misses is adopted at its own next refresh.
+	await runPersonCliLoginBackfill({
 		openDatabase: configuration.openDatabase,
 		platform: configuration.platform,
 	});

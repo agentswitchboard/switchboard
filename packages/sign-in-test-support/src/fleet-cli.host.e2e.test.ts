@@ -1,4 +1,5 @@
 import {
+	personCliLogin,
 	personProofKeyThumbprint,
 	personOrganizationAuthorizationRevisions as personFence,
 	session as sessionTable,
@@ -154,7 +155,7 @@ it("fleet CLI: with Keychain custody each fresh store instance (a later CLI run'
 	}
 });
 
-it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the credential usable; after native sign-out the refresh is invalid_grant with no credential', async () => {
+it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the credential usable; native sign-out ends the browser session and not the CLI login', async () => {
 	// Arrange
 	const fixture = await setupFleetCli();
 	const { harness, target, io } = fixture;
@@ -164,7 +165,18 @@ it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the c
 		const held = await store.load();
 		if (held === null) throw new Error('No credential held');
 		const personId = z.string().parse(decodeJwt(session.accessToken).sub);
-		const sid = z.string().parse(decodeJwt(session.accessToken).sid);
+		const loginId = z.string().parse(decodeJwt(session.accessToken).sid);
+		const [login] = await harness.database
+			.select({ approvingSessionId: personCliLogin.approvingSessionId })
+			.from(personCliLogin)
+			.where(eq(personCliLogin.id, loginId));
+		const approvingSessionId = z.string().parse(login?.approvingSessionId);
+		const readApprovingSession = (): Promise<{ readonly id: string }[]> =>
+			harness.database
+				.select({ id: sessionTable.id })
+				.from(sessionTable)
+				.where(eq(sessionTable.id, approvingSessionId));
+		const sessionBeforeSignOut = await readApprovingSession();
 		// Act: the latest unconsumed refresh credential, with a different key.
 		const wrongKey = await rawRefresh({
 			fixture,
@@ -182,10 +194,7 @@ it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the c
 			headers: { 'content-type': 'application/json', cookie: fixture.cookie },
 			body: JSON.stringify({ kind: 'native', path: 'sign-out', body: {} }),
 		});
-		const sessionRows = await harness.database
-			.select({ id: sessionTable.id })
-			.from(sessionTable)
-			.where(eq(sessionTable.id, sid));
+		const sessionAfterSignOut = await readApprovingSession();
 		const signedOut = await rawRefresh({
 			fixture,
 			key: rotated.key,
@@ -197,28 +206,33 @@ it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the c
 		expectNoIssuedCredentials(wrongKey.body);
 		expect(rightKey).not.toBeNull();
 		expect(signOut.status).toBe(200);
-		expect(sessionRows).toEqual([]);
+		expect(sessionBeforeSignOut).toEqual([{ id: approvingSessionId }]);
+		expect(sessionAfterSignOut).toEqual([]);
 		expect(await ownerPairRevision(fixture, personId)).toBe((revisionBeforeSignOut ?? 0) + 1);
-		expect(signedOut.status).toBe(400);
-		expect(signedOut.body).toMatchObject({ error: 'invalid_grant' });
-		expectNoIssuedCredentials(signedOut.body);
+		expect(signedOut.status).toBe(200);
+		const continued = z.object({ access_token: z.string() }).parse(signedOut.body);
+		expect(decodeJwt(continued.access_token).sid).toBe(loginId);
 	} finally {
 		await harness.close();
 	}
 });
 
-it('fleet CLI snapshot probe: once the session row is gone the refresh is invalid_grant with no credential, and the CLI clears its store', async () => {
-	// A narrower probe than native sign-out: the row is deleted directly, so only the
-	// issuance snapshot's session read is exercised.
+it('fleet CLI: once its login is revoked the refresh is invalid_grant with no credential, and the CLI clears its store', async () => {
 	const fixture = await setupFleetCli();
 	const { harness, target, io } = fixture;
 	try {
 		const store = createMemoryProofKeyStore(webSignInCrypto);
-		const session = await signInFleetCli({ target, store, io });
+		await signInFleetCli({ target, store, io });
 		const held = await store.load();
 		if (held === null) throw new Error('No credential held');
-		const sid = z.string().parse(decodeJwt(session.accessToken).sid);
-		await harness.database.delete(sessionTable).where(eq(sessionTable.id, sid));
+		const revoked = await fetch(new URL('/api/auth/oauth2/revoke', harness.issuer), {
+			method: 'POST',
+			body: new URLSearchParams({
+				token: held.refreshToken,
+				client_id: target.ownerFleetCliClientId,
+			}),
+		});
+		expect(revoked.status).toBe(200);
 		const raw = await rawRefresh({ fixture, key: held.key, refreshToken: held.refreshToken });
 		expect(raw.status).toBe(400);
 		expect(raw.body).toMatchObject({ error: 'invalid_grant' });

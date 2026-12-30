@@ -72,6 +72,7 @@ function ports(changes: Partial<SignInResponseReleasePorts> = {}): SignInRespons
 				: null,
 		isPersonSessionActive: async () => true,
 		isPersonOrganizationSessionActive: async () => true,
+		checkPersonFleetReleaseAuthority: async () => 'active',
 		deleteSession: async () => {},
 		cleanupUnboundPerson: async () => {},
 		...changes,
@@ -473,6 +474,7 @@ describe('outer response release of a person-fleet token', () => {
 	async function releaseAcrossHeldMembershipRead(
 		changes: Readonly<Record<string, unknown>>,
 		readCompletesAt: number,
+		tokenGrant: 'person' | 'person-refresh' = 'person',
 	): Promise<{
 		readonly sent: Response;
 		readonly released: Response;
@@ -485,18 +487,18 @@ describe('outer response release of a person-fleet token', () => {
 		const deletedSessions: string[] = [];
 		const cleanedPersons: string[] = [];
 		const entered = Promise.withResolvers<void>();
-		const held = Promise.withResolvers<boolean>();
+		const held = Promise.withResolvers<'active'>();
 		const sent = await withRefresh(await personFleetResponse({ ...fleetCli, ...changes }));
 		const releasing = releaseSignInResponse({
 			response: sent,
-			tokenGrant: 'person',
+			tokenGrant,
 			// One session and one new person issued alongside, so the refusal's cleanup is visible.
 			issuedSessions: [{ personId: 'issued-person', sessionId: 'issued-session' }],
 			createdUserIds: ['created-person'],
 			ports: ports({
 				centralAdminAudience: adminAudience,
 				now: () => clock,
-				isPersonOrganizationSessionActive: async () => {
+				checkPersonFleetReleaseAuthority: async () => {
 					membershipReads += 1;
 					entered.resolve();
 					return held.promise;
@@ -511,7 +513,7 @@ describe('outer response release of a person-fleet token', () => {
 		});
 		await entered.promise;
 		clock = readCompletesAt;
-		held.resolve(true);
+		held.resolve('active');
 		return { sent, released: await releasing, membershipReads, deletedSessions, cleanedPersons };
 	}
 
@@ -544,6 +546,19 @@ describe('outer response release of a person-fleet token', () => {
 			// The refusal's existing cleanup contract, and no second membership read.
 			expect(membershipReads).toBe(1);
 			expect([deletedSessions, cleanedPersons]).toEqual([['issued-session'], ['created-person']]);
+		},
+	);
+
+	// A client that reads 400 as "signed out" would end a good login over a slow read.
+	it.each(deadlines)(
+		'answers a refresh whose read outlasts the $deadline deadline by whether the login itself ended',
+		async ({ at, changes, deadline }) => {
+			const { released } = await releaseAcrossHeldMembershipRead(changes, at, 'person-refresh');
+			expect([released.status, released.headers.get('retry-after'), await released.json()]).toEqual(
+				deadline === 'session'
+					? [400, null, { error: 'invalid_grant' }]
+					: [503, '5', { error: 'temporarily_unavailable' }],
+			);
 		},
 	);
 });

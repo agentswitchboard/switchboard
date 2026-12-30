@@ -8,9 +8,13 @@ import { Writable } from 'node:stream';
 import {
 	epochMillisecondsSchema,
 	member,
+	oauthClient,
+	oauthRefreshToken,
 	organization,
 	organizationAuthorizationRevisions,
+	personCliLogin,
 	personOrganizationAuthorizationRevisions,
+	session,
 	user,
 	runAuthorizationRevisionDrain,
 } from '@agent-collaboration/sign-in-core';
@@ -19,6 +23,7 @@ import {
 	createOrganizationRevisionDrainTarget,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
+import { eq } from 'drizzle-orm';
 import { afterAll, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -266,7 +271,7 @@ it('rejects malformed settings as a value before starting a listener', async () 
 	});
 });
 
-it('startup gives a store populated before the fence tables its fences before the listener serves', async () => {
+it('startup gives a populated store its fences and its older CLI login a row of its own before the listener serves', async () => {
 	// Arrange: a migrated store holding an organization and membership but no fences.
 	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-backfill-'));
 	await chmod(stateDirectory, 0o700);
@@ -297,6 +302,35 @@ it('startup gives a store populated before the fence tables its fences before th
 		userId: personId,
 		role: 'owner',
 		createdAt: seededAt,
+	});
+	// A command-line login from before 0009: its refresh token names only the browser session.
+	const sessionId = '019a3dce-2000-7000-8000-0000000000b4';
+	const refreshRowId = '019a3dce-2000-7000-8000-0000000000b5';
+	const nextDay = new Date(seededAt.getTime() + 24 * 60 * 60 * 1000);
+	await database.insert(session).values({
+		id: sessionId,
+		token: 'fixture-session-token',
+		userId: personId,
+		activeOrganizationId: organizationId,
+		createdAt: seededAt,
+		updatedAt: seededAt,
+		expiresAt: nextDay,
+	});
+	await database.insert(oauthClient).values({
+		id: '019a3dce-2000-7000-8000-0000000000b6',
+		clientId: 'owner-fleet-cli-local',
+		redirectUris: '[]',
+	});
+	await database.insert(oauthRefreshToken).values({
+		id: refreshRowId,
+		token: 'fixture-refresh-digest',
+		clientId: 'owner-fleet-cli-local',
+		sessionId,
+		userId: personId,
+		scopes: '["fleet:admin","offline_access"]',
+		confirmation: '{"jkt":"fixture-thumbprint"}',
+		createdAt: seededAt,
+		expiresAt: nextDay,
 	});
 	seeded.database.close();
 	const centralSocketPath = path.join(stateDirectory, 'central.sock');
@@ -355,6 +389,9 @@ it('startup gives a store populated before the fence tables its fences before th
 				.safeParse(JSON.parse(line)),
 		);
 		const kinds = events.flatMap((event) => (event.success ? [event.data.properties.kind] : []));
+		const listenerStarted = events.findIndex(
+			(event) => event.success && event.data.properties.kind === 'listener-started',
+		);
 		expect(kinds.indexOf('authorization-backfill-complete')).toBeGreaterThanOrEqual(0);
 		expect(kinds.indexOf('authorization-backfill-complete')).toBeLessThan(
 			kinds.indexOf('listener-started'),
@@ -368,7 +405,25 @@ it('startup gives a store populated before the fence tables its fences before th
 		).toEqual([
 			{ kind: 'authorization-backfill-complete', organizationFencesAdded: 1, personPairsAdded: 1 },
 		]);
+		expect(
+			events.flatMap((event, index) =>
+				event.success && event.data.properties.kind === 'person-cli-login-backfill-complete'
+					? [{ adopted: event.data.properties, beforeServing: index < listenerStarted }]
+					: [],
+			),
+		).toEqual([
+			{
+				adopted: { kind: 'person-cli-login-backfill-complete', loginsAdopted: 1 },
+				beforeServing: true,
+			},
+		]);
 		const fenced = started.host.configuration.openDatabase();
+		expect(
+			await fenced
+				.select({ loginId: personCliLogin.id, organizationId: personCliLogin.organizationId })
+				.from(personCliLogin)
+				.innerJoin(oauthRefreshToken, eq(oauthRefreshToken.chainId, personCliLogin.id)),
+		).toEqual([{ loginId: refreshRowId, organizationId }]);
 		expect(
 			await fenced
 				.select({

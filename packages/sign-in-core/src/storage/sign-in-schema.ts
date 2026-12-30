@@ -225,8 +225,11 @@ export const oauthRefreshToken = sqliteTable(
 		authTime: integer('authTime', { mode: 'timestamp_ms' }),
 		confirmation: text('confirmation'),
 		scopes: text('scopes').notNull(),
+		/** The login or machine enrollment this token renews; null until its first owner adopts it. */
+		chainId: text('chain_id'),
 	},
 	(table) => [
+		index('oauthRefreshToken_chain_id_idx').on(table.chainId),
 		index('oauthRefreshToken_clientId_idx').on(table.clientId),
 		index('oauthRefreshToken_sessionId_idx').on(table.sessionId),
 		index('oauthRefreshToken_userId_idx').on(table.userId),
@@ -372,6 +375,7 @@ export const personCliDeviceCode = sqliteTable(
 		pollingInterval: integer('pollingInterval').notNull(),
 		createdAt: integer('createdAt', { mode: 'timestamp_ms' }).notNull(),
 		updatedAt: integer('updatedAt', { mode: 'timestamp_ms' }).notNull(),
+		redeemedCliLoginId: text('redeemed_cli_login_id'),
 	},
 	(table) => [
 		uniqueIndex('personCliDeviceCode_deviceCode_uidx').on(table.deviceCode),
@@ -384,6 +388,44 @@ export const personCliDeviceCode = sqliteTable(
 	],
 );
 
+/**
+ * One approved command-line login: a person, one organization and one proof key. It outlives the
+ * browser session that approved it and owns the refresh chain whose tokens carry its ID.
+ */
+export const personCliLogin = sqliteTable(
+	'person_cli_login',
+	{
+		id: text('id').primaryKey().notNull(),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		clientId: text('client_id')
+			.notNull()
+			.references(() => oauthClient.clientId, { onDelete: 'cascade' }),
+		organizationId: text('organization_id').notNull(),
+		dpopJkt: text('dpop_jkt').notNull(),
+		secondFactorAt: integer('second_factor_at'),
+		secondFactorMethod: text('second_factor_method'),
+		approvingSessionId: text('approving_session_id'),
+		sourceDeviceCodeId: text('source_device_code_id'),
+		expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+		revokedAt: integer('revoked_at', { mode: 'timestamp_ms' }),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+		updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+	},
+	(table) => [
+		index('person_cli_login_user_org_idx').on(table.userId, table.organizationId),
+		index('person_cli_login_user_revoked_idx').on(table.userId, table.revokedAt),
+		index('person_cli_login_approving_session_idx').on(
+			table.userId,
+			table.approvingSessionId,
+			table.dpopJkt,
+		),
+		uniqueIndex('person_cli_login_source_device_code_uidx')
+			.on(table.sourceDeviceCodeId)
+			.where(sql`${table.sourceDeviceCodeId} is not null`),
+	],
+);
 export const organization = sqliteTable(
 	'organization',
 	{
@@ -675,6 +717,7 @@ export const signInSchema = {
 	passkey,
 	deviceCode,
 	personCliDeviceCode,
+	personCliLogin,
 	signInAudit,
 	organizationAuthorizationRevisions,
 	personOrganizationAuthorizationRevisions,

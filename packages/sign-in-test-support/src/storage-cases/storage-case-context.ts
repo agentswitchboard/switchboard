@@ -28,7 +28,9 @@ function hasPublicSqlBuilder(
 	return 'toSQL' in statement && typeof statement.toSQL === 'function';
 }
 
-function inspectBuiltStatement(statement: AtomicStatement): z.infer<typeof builtStatementSchema> {
+export function inspectBuiltStatement(
+	statement: AtomicStatement,
+): z.infer<typeof builtStatementSchema> {
 	if (!hasPublicSqlBuilder(statement))
 		throw new Error('Storage fixture needs a public Drizzle query builder');
 	const built: unknown = statement.toSQL();

@@ -31,6 +31,7 @@ it('preserves the release fence refusal after deleting an inactive issued sessio
 		readWorkspaceResource: async () => null,
 		isPersonSessionActive: async () => false,
 		isPersonOrganizationSessionActive: async () => false,
+		checkPersonFleetReleaseAuthority: async () => 'inactive',
 		deleteSession: async (sessionId: string): Promise<void> => {
 			storedSessions.delete(sessionId);
 		},

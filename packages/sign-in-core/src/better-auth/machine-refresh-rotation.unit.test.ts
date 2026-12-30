@@ -20,14 +20,16 @@ import {
 	machineTokenDecisionSchema,
 	unavailableMachineLoginDecisions,
 } from '#sign-in-core/machine-login/machine-login-contracts';
+import {
+	commitAtomicRefreshRotation,
+	readRefreshToken,
+	revokeRefreshChain,
+} from '#sign-in-core/refresh-chains/refresh-chain-store';
 import { readMachineEnrollmentClient } from '#sign-in-core/storage/machine-client-store';
 import {
-	commitMachineRefreshRotation,
-	invalidateMachineRefreshFamily,
 	machineRefreshClientIsEnabled,
-	machineRefreshResourceIsEnabled,
 	machineRefreshUserExists,
-	readMachineRefreshToken,
+	refreshResourceIsEnabled,
 } from '#sign-in-core/storage/machine-refresh-store';
 import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
 
@@ -42,11 +44,14 @@ vi.mock('#sign-in-core/storage/machine-client-store', () => ({
 vi.mock('#sign-in-core/storage/machine-refresh-store', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#sign-in-core/storage/machine-refresh-store')>()),
 	machineRefreshClientIsEnabled: vi.fn(),
-	machineRefreshResourceIsEnabled: vi.fn(),
+	refreshResourceIsEnabled: vi.fn(),
 	machineRefreshUserExists: vi.fn(),
-	readMachineRefreshToken: vi.fn(),
-	commitMachineRefreshRotation: vi.fn(),
-	invalidateMachineRefreshFamily: vi.fn(),
+}));
+vi.mock('#sign-in-core/refresh-chains/refresh-chain-store', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#sign-in-core/refresh-chains/refresh-chain-store')>()),
+	readRefreshToken: vi.fn(),
+	commitAtomicRefreshRotation: vi.fn(),
+	revokeRefreshChain: vi.fn(),
 }));
 
 const issuer = 'https://sign-in.example.invalid';
@@ -74,9 +79,9 @@ beforeEach(() => {
 		}),
 	);
 	vi.mocked(machineRefreshClientIsEnabled).mockResolvedValue(true);
-	vi.mocked(machineRefreshResourceIsEnabled).mockResolvedValue(true);
+	vi.mocked(refreshResourceIsEnabled).mockResolvedValue(true);
 	vi.mocked(machineRefreshUserExists).mockResolvedValue(true);
-	vi.mocked(readMachineRefreshToken).mockResolvedValue({
+	vi.mocked(readRefreshToken).mockResolvedValue({
 		id: clientId,
 		token: 'test-only-digest',
 		clientId,
@@ -95,6 +100,7 @@ beforeEach(() => {
 		authTime: null,
 		confirmation: null,
 		scopes: '["offline_access"]',
+		chainId: null,
 	});
 });
 
@@ -196,7 +202,7 @@ it('leaves a non-machine refresh to the provider without reading credentials', a
 	const response = await request();
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({ delegated: true });
-	expect(readMachineRefreshToken).not.toHaveBeenCalled();
+	expect(readRefreshToken).not.toHaveBeenCalled();
 });
 
 it('reports a signing failure without attempting rotation or family invalidation', async (): Promise<void> => {
@@ -207,8 +213,8 @@ it('reports a signing failure without attempting rotation or family invalidation
 	expect(response.headers.get('retry-after')).toBe('5');
 	expect(await response.json()).toMatchObject({ error: 'temporarily_unavailable' });
 	expect(signJWT).toHaveBeenCalledOnce();
-	expect(commitMachineRefreshRotation).not.toHaveBeenCalled();
-	expect(invalidateMachineRefreshFamily).not.toHaveBeenCalled();
+	expect(commitAtomicRefreshRotation).not.toHaveBeenCalled();
+	expect(revokeRefreshChain).not.toHaveBeenCalled();
 	expect(requestState.machineToken).toEqual({ kind: 'none' });
 });
 
@@ -226,6 +232,6 @@ it('validates a signed candidate after signing and before the database batch', a
 	expect(response.status).toBe(503);
 	expect(await response.json()).toMatchObject({ error: 'temporarily_unavailable' });
 	expect(signJWT).toHaveBeenCalledOnce();
-	expect(commitMachineRefreshRotation).not.toHaveBeenCalled();
+	expect(commitAtomicRefreshRotation).not.toHaveBeenCalled();
 	expect(requestState.machineToken).toEqual({ kind: 'none' });
 });

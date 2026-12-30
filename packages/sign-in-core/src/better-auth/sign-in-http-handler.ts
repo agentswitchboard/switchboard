@@ -109,6 +109,7 @@ import { organizationReadResponse } from '#sign-in-core/response-release/organiz
 import {
 	privateResponseHeaders,
 	signInUnavailableResponse,
+	tokenTemporarilyUnavailableResponse,
 } from '#sign-in-core/response-release/private-response';
 import { isPublicSignInRoute } from '#sign-in-core/response-release/sign-in-request-handler';
 import {
@@ -204,6 +205,7 @@ export function createSignInHttpHandler(
 		const persons = personSessionPorts(configuration.store.persons);
 		let passkeyAuditPending = false;
 		let machineToken = false;
+		let personCliRefresh = false;
 		try {
 			// Tier-1 staging only. Not offered, or reached under another origin, this path meets the
 			// same 404 as any unoffered route, counted as ordinary traffic.
@@ -565,6 +567,9 @@ export function createSignInHttpHandler(
 			const tokenClientId =
 				body?.get('client_id') ?? basicClientId(request.headers.get('authorization'));
 			const grant = body?.get('grant_type');
+			personCliRefresh =
+				grant?.trim() === 'refresh_token' &&
+				tokenClientId === configuration.configuration.ownerFleetCliClientId;
 			const personDevice =
 				grant === DEVICE_CODE_GRANT_TYPE &&
 				tokenClientId === configuration.configuration.ownerFleetCliClientId;
@@ -690,6 +695,7 @@ export function createSignInHttpHandler(
 				]);
 			if (matchMcpSessionMintPath(new URL(incomingRequest.url).pathname) !== null)
 				return mcpSessionMintRefusalResponse({ kind: 'refuse', reason: 'sign-in-unavailable' });
+			if (personCliRefresh) return tokenTemporarilyUnavailableResponse();
 			return machineToken
 				? temporarilyUnavailableMachineTokenResponse()
 				: organizationReadResponse(incomingRequest, signInUnavailableResponse());

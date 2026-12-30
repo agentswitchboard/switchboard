@@ -143,17 +143,28 @@ export function createPersonMintPorts(props: PersonMintEdge): PersonLinkMintPort
 			return personId.success && sessionId.success
 				? {
 						kind: 'authenticated',
-						caller: { personId: personId.data, sessionId: sessionId.data },
+						caller: {
+							personId: personId.data,
+							sessionId: sessionId.data,
+							dpopJkt: claims.data.cnf.jkt,
+						},
 						organizationId: claims.data.organization_id,
 					}
 				: { kind: 'refused' };
 		},
 		async readAuthorizationSnapshot(caller, organizationId) {
-			return props.store.authorizations.readPersonFleetSnapshot(
-				caller.personId,
-				caller.sessionId,
-				organizationId,
-			);
+			return caller.dpopJkt === undefined
+				? props.store.authorizations.readPersonFleetSnapshot(
+						caller.personId,
+						caller.sessionId,
+						organizationId,
+					)
+				: props.store.authorizations.readCliOrSessionPersonFleetSnapshot(
+						caller.personId,
+						caller.sessionId,
+						organizationId,
+						caller.dpopJkt,
+					);
 		},
 	};
 }

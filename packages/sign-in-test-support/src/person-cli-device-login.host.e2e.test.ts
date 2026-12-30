@@ -251,7 +251,10 @@ async function checkIssuedCredentials(
 	expect(second.refresh_token === first.refresh_token).toBe(false);
 	const keys = await publicKeys(harness);
 	const jkt = await personProofKeyThumbprint(io.crypto, flow.key);
-	const sid = uuid7Schema.parse((await flow.read())?.approverSessionId);
+	// The credential names its own login, never the browser session that approved it.
+	const redeemed = await flow.read();
+	const sid = uuid7Schema.parse(redeemed?.redeemedCliLoginId);
+	expect(sid).not.toBe(redeemed?.approverSessionId);
 	await Promise.all(
 		[first, second].map(async (token) => {
 			const verified = await jwtVerify(token.access_token, keys, {
@@ -269,12 +272,14 @@ async function checkIssuedCredentials(
 				sid,
 			});
 			if (loopbackClaims !== undefined) {
-				// Same owner, session and controlled clock. Only the token ID and CLI key differ.
+				// Same owner and controlled clock. Only the token ID, CLI key and login differ.
 				expect(verified.payload).toStrictEqual({
 					...loopbackClaims,
 					jti: expect.any(String),
 					cnf: { jkt },
+					sid,
 				});
+				expect(sid).not.toBe(loopbackClaims.sid);
 				expect(verified.payload.jti).not.toBe(loopbackClaims.jti);
 			}
 		}),

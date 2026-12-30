@@ -122,6 +122,22 @@ export async function releaseProviderRequest(
 					organizationId,
 				),
 			),
+		checkPersonFleetReleaseAuthority: async (personId, sid, organizationId) => {
+			const login = await configuration.store.authorizations.readPersonCliLoginActivity(
+				personId,
+				sid,
+				organizationId,
+			);
+			if (login.kind === 'store-unavailable') return 'unavailable';
+			if (login.value !== 'unmatched') return login.value;
+			const session = await configuration.store.persons.isPersonOrganizationSessionActive(
+				personId,
+				sid,
+				organizationId,
+			);
+			if (session.kind === 'store-unavailable') return 'unavailable';
+			return session.value ? 'active' : 'inactive';
+		},
 		deleteSession: async (sessionId) => {
 			recordCommittedFences(state, await persons.deleteSession(sessionId));
 		},

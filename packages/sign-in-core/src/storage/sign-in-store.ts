@@ -69,6 +69,11 @@ export function createSignInStore(props: {
 				authorizations.readBrowserPersonFleetSnapshotByToken,
 			),
 			readPersonFleetSnapshot: closeStoreFailure(authorizations.readPersonFleetSnapshot),
+			readPersonCliLoginSnapshot: closeStoreFailure(authorizations.readPersonCliLoginSnapshot),
+			readCliOrSessionPersonFleetSnapshot: closeStoreFailure(
+				authorizations.readCliOrSessionPersonFleetSnapshot,
+			),
+			readPersonCliLoginActivity: closeStoreFailure(authorizations.readPersonCliLoginActivity),
 		},
 		factors: createSecondFactorStore(props),
 		passkeys: createPasskeyCredentialStore(props),

@@ -12,7 +12,8 @@ import { expect, it } from 'vitest';
 // R33 / S8: the token-kind dispatch family. Every generated combination of grant, audience,
 // client, refresh credential, body, claims, agent, resource, sessions and one throwing port is
 // decided by releaseSignInResponse and by an independent model of the Program Design's 20-step
-// table and its two rules. The model follows today's code (f3b2b88b); it never imports it.
+// table and its two rules; it never imports the code. A person's refresh takes the person steps
+// with one more rule: only a refused person ends it, and any other failure is a retryable 503.
 
 const issuer = 'https://sign-in.invalid';
 const toolPortalOrigin = 'https://portal.invalid';
@@ -30,15 +31,17 @@ const personSessionSubject = '019a3dce-2000-7000-8000-0000000000a2';
 const accessTokenSeconds = 300;
 /** The injected clock's first sample, in milliseconds. */
 const firstClockSample = 1_800_000_000_000;
-const snapshotValidUntil = firstClockSample + 200_000;
+/** The clock once an awaited authority read has returned. */
+const clockAfterRead = firstClockSample + 190_000;
 
-const grants = ['client_credentials', 'person', 'introspection', 'none'] as const;
+const grants = ['client_credentials', 'person', 'person-refresh', 'introspection', 'none'] as const;
 type Grant = (typeof grants)[number];
 type ThrowingPort =
 	| 'none'
 	| 'isPersonSessionActive'
 	| 'now'
 	| 'isPersonOrganizationSessionActive'
+	| 'checkPersonFleetReleaseAuthority'
 	| 'inspectSignedToken'
 	| 'readAgent'
 	| 'readWorkspaceResource'
@@ -80,7 +83,15 @@ type ResourceState =
 	| 'other-workspace';
 /** The person-fleet decision on its two clock samples. "Names another person" can't be built:
  * the decision's person is parsed from the same claims' `sub`. */
-type PersonFleetDecision = 'released' | 'refused' | 'released-then-refused';
+const personFleetDecisions = [
+	'released',
+	'profile-invalid',
+	'snapshot-elapsed',
+	'session-elapsed',
+	'released-then-snapshot-elapsed',
+	'released-then-session-elapsed',
+] as const;
+type PersonFleetDecision = (typeof personFleetDecisions)[number];
 
 interface ReleaseCase {
 	readonly grant: Grant;
@@ -103,6 +114,7 @@ interface ReleaseCase {
 	readonly resource: ResourceState;
 	readonly personFleet: PersonFleetDecision;
 	readonly organizationSessionActive: boolean;
+	readonly authority: 'active' | 'inactive' | 'unavailable';
 	/** One entry per session issued in this request: whether it is still active. */
 	readonly sessions: readonly boolean[];
 	readonly createdPeople: number;
@@ -111,7 +123,12 @@ interface ReleaseCase {
 
 type Answer =
 	| { readonly kind: 'pass-through' }
-	| { readonly kind: 'json'; readonly status: number; readonly body: unknown };
+	| {
+			readonly kind: 'json';
+			readonly status: number;
+			readonly body: unknown;
+			readonly retryAfter: string | null;
+	  };
 type Outcome =
 	| {
 			readonly kind: 'resolved';
@@ -149,6 +166,7 @@ function drawReleaseCase(testCase: hegel.TestCase): ReleaseCase {
 	// Each grant's own valid path is the likely draw, so its deepest steps are reached; every
 	// other audience, client and sid choice stays reachable.
 	const agentGrant = grant === 'client_credentials';
+	const refreshGrant = grant === 'person-refresh';
 	return {
 		grant,
 		upstreamOk: mostly(testCase, true, [false]),
@@ -175,14 +193,18 @@ function drawReleaseCase(testCase: hegel.TestCase): ReleaseCase {
 		refresh: testCase.draw(generators.sampledFrom(['absent', 'absent', 'string', 'null'] as const)),
 		audience: agentGrant
 			? mostly<Audience>(testCase, 'workspace', ['central-admin', 'management', 'other'])
-			: testCase.draw(
-					generators.sampledFrom(['workspace', 'central-admin', 'management', 'other'] as const),
-				),
+			: refreshGrant
+				? mostly<Audience>(testCase, 'central-admin', ['workspace', 'management', 'other'])
+				: testCase.draw(
+						generators.sampledFrom(['workspace', 'central-admin', 'management', 'other'] as const),
+					),
 		client: agentGrant
 			? mostly<Client>(testCase, 'agent', ['owner-fleet-cli', 'other-person-client'])
-			: testCase.draw(
-					generators.sampledFrom(['agent', 'owner-fleet-cli', 'other-person-client'] as const),
-				),
+			: refreshGrant
+				? mostly<Client>(testCase, 'owner-fleet-cli', ['agent', 'other-person-client'])
+				: testCase.draw(
+						generators.sampledFrom(['agent', 'owner-fleet-cli', 'other-person-client'] as const),
+					),
 		timing: mostly<ClaimsTiming>(testCase, 'valid', [
 			'wrong-issuer',
 			'passed',
@@ -192,7 +214,7 @@ function drawReleaseCase(testCase: hegel.TestCase): ReleaseCase {
 		sidPresent: mostly(testCase, !agentGrant, [agentGrant]),
 		organizationPresent: mostly(testCase, true, [false]),
 		workspacePresent: mostly(testCase, true, [false]),
-		subjectIsClient: mostly(testCase, true, [false]),
+		subjectIsClient: mostly(testCase, !refreshGrant, [refreshGrant]),
 		resourceRequested: mostly(testCase, true, [false]),
 		agent: mostly<AgentState>(testCase, 'valid', [
 			'missing',
@@ -209,17 +231,20 @@ function drawReleaseCase(testCase: hegel.TestCase): ReleaseCase {
 			'other-organization',
 			'other-workspace',
 		]),
-		personFleet: mostly<PersonFleetDecision>(testCase, 'released', [
-			'refused',
-			'released-then-refused',
-		]),
+		personFleet: mostly<PersonFleetDecision>(
+			testCase,
+			'released',
+			personFleetDecisions.filter((decision) => decision !== 'released'),
+		),
 		organizationSessionActive: mostly(testCase, true, [false]),
+		authority: mostly<ReleaseCase['authority']>(testCase, 'active', ['inactive', 'unavailable']),
 		sessions,
 		createdPeople: testCase.draw(generators.integers({ minValue: 0, maxValue: 1 })),
 		throwingPort: mostly<ThrowingPort>(testCase, 'none', [
 			'isPersonSessionActive',
 			'now',
 			'isPersonOrganizationSessionActive',
+			'checkPersonFleetReleaseAuthority',
 			'inspectSignedToken',
 			'readAgent',
 			'readWorkspaceResource',
@@ -263,7 +288,15 @@ function answer(result: Answer, step: string): ModelDecision {
 
 /** Introspection's `{"active": false}`, with no cleanup. */
 function inactive(step: string): ModelDecision {
-	return answer({ kind: 'json', status: 200, body: { active: false } }, step);
+	return answer({ kind: 'json', status: 200, body: { active: false }, retryAfter: null }, step);
+}
+
+/** A refresh this service could not finish: nothing is cleaned up and the client asks again. */
+function retryLater(step: string): ModelDecision {
+	return answer(
+		{ kind: 'json', status: 503, body: { error: 'temporarily_unavailable' }, retryAfter: '5' },
+		step,
+	);
 }
 
 /** The upstream response, unchanged. */
@@ -272,7 +305,7 @@ function passThrough(step: string): ModelDecision {
 }
 
 type Refusal = 'invalid_client' | 'invalid_target' | 'invalid_grant' | 'not-allowed';
-type TokenGrant = Extract<Grant, 'client_credentials' | 'person'>;
+type TokenGrant = Extract<Grant, 'client_credentials' | 'person' | 'person-refresh'>;
 
 /** A refusal's status: 403 for not-allowed, 400 for the OAuth errors. */
 function refusalStatus(error: Refusal): 400 | 403 {
@@ -299,6 +332,7 @@ function rejectingCleanup(port: ThrowingPort): 'delete' | 'cleanup' | null {
 		case 'isPersonSessionActive':
 		case 'now':
 		case 'isPersonOrganizationSessionActive':
+		case 'checkPersonFleetReleaseAuthority':
 		case 'inspectSignedToken':
 		case 'readAgent':
 		case 'readWorkspaceResource':
@@ -314,6 +348,7 @@ function invalidFor(grant: TokenGrant | 'none'): Refusal {
 		case 'client_credentials':
 			return 'invalid_client';
 		case 'person':
+		case 'person-refresh':
 		case 'none':
 			return 'invalid_grant';
 		default:
@@ -418,7 +453,7 @@ function modelRelease(releaseCase: ReleaseCase): ModelDecision {
 		return {
 			outcome: {
 				kind: 'resolved',
-				answer: { kind: 'json', status: refusalStatus(error), body: { error } },
+				answer: { kind: 'json', status: refusalStatus(error), body: { error }, retryAfter: null },
 				deletedSessions: sessionIds,
 				cleanedPeople: people,
 			},
@@ -431,6 +466,8 @@ function modelRelease(releaseCase: ReleaseCase): ModelDecision {
 		switch (grant) {
 			case 'introspection':
 				return inactive('rule-1-introspection');
+			case 'person-refresh':
+				return retryLater('rule-1-refresh');
 			case 'client_credentials':
 			case 'person':
 			case 'none':
@@ -462,6 +499,7 @@ function modelRelease(releaseCase: ReleaseCase): ModelDecision {
 				kind: 'json',
 				status: 200,
 				body: { ...wellFormedIntrospectionBody(fields), checkedAt: firstClockSample },
+				retryAfter: null,
 			},
 			'step-4',
 		);
@@ -499,16 +537,25 @@ function modelRelease(releaseCase: ReleaseCase): ModelDecision {
 	// Steps 16-17: a person-fleet token for central's admin audience.
 	const releasePersonFleetToken = (): ModelDecision => {
 		const decision = releaseCase.personFleet;
+		const refreshing = grant === 'person-refresh';
+		const refuseRetryably = (step: string): ModelDecision =>
+			refreshing ? retryLater(`${step}-refresh`) : refuse('invalid_grant', step);
 		switch (decision) {
-			case 'refused':
+			case 'profile-invalid':
+			case 'session-elapsed':
 				return refuse('invalid_grant', 'step-16');
+			case 'snapshot-elapsed':
+				return refuseRetryably('step-16');
 			case 'released':
-			case 'released-then-refused':
-				if (throws('isPersonOrganizationSessionActive')) return thrownRead();
-				if (!releaseCase.organizationSessionActive) return refuse('invalid_grant', 'step-16');
-				// The fresh clock sample after the awaited membership read refuses the second time.
-				if (decision === 'released-then-refused') return refuse('invalid_grant', 'step-16');
-				return passThrough('step-17');
+			case 'released-then-snapshot-elapsed':
+			case 'released-then-session-elapsed':
+				if (throws('checkPersonFleetReleaseAuthority')) return thrownRead();
+				if (releaseCase.authority === 'inactive') return refuse('invalid_grant', 'step-16');
+				if (releaseCase.authority === 'unavailable') return refuseRetryably('step-16-unavailable');
+				// The fresh clock sample after the awaited authority read refuses the second time.
+				if (decision === 'released-then-snapshot-elapsed') return refuseRetryably('step-16-late');
+				if (decision === 'released-then-session-elapsed') return refuse('invalid_grant', 'step-16');
+				return passThrough(refreshing ? 'step-17-refresh' : 'step-17');
 			default:
 				return decision satisfies never;
 		}
@@ -541,20 +588,28 @@ function modelRelease(releaseCase: ReleaseCase): ModelDecision {
 	const releaseToken = (tokenGrant: TokenGrant): ModelDecision => {
 		if (!releaseCase.upstreamOk) return passThrough('step-5');
 		if (!tokenBodyIsWellFormed(releaseCase.tokenBody))
-			return refuse(invalidFor(tokenGrant), 'step-6');
+			return tokenGrant === 'person-refresh'
+				? retryLater('step-6-refresh')
+				: refuse(invalidFor(tokenGrant), 'step-6');
 		if (throws('inspectSignedToken')) return thrownRead();
 		const refreshAdmitted =
-			tokenGrant === 'person' &&
+			tokenGrant !== 'client_credentials' &&
 			releaseCase.audience === 'central-admin' &&
 			releaseCase.client === 'owner-fleet-cli';
-		if (releaseCase.refresh !== 'absent' && !refreshAdmitted)
-			return refuse('invalid_grant', 'step-7');
+		if ((releaseCase.refresh !== 'absent' || tokenGrant === 'person-refresh') && !refreshAdmitted)
+			return refuse('invalid_grant', tokenGrant === 'person-refresh' ? 'step-7-refresh' : 'step-7');
+		// The issuer and the lifetime need no clock, so they refuse before one is read.
+		if (releaseCase.timing !== 'passed' && !claimsTimingIsValid(releaseCase.timing))
+			return refuse(invalidFor(tokenGrant), 'step-8');
 		if (throws('now')) return thrownRead();
+		if (releaseCase.timing === 'passed' && tokenGrant === 'person-refresh')
+			return retryLater('step-8-refresh');
 		if (!claimsTimingIsValid(releaseCase.timing)) return refuse(invalidFor(tokenGrant), 'step-8');
 		switch (tokenGrant) {
 			case 'client_credentials':
 				return releaseAgentToken();
 			case 'person':
+			case 'person-refresh':
 				return releasePersonToken();
 			default:
 				return tokenGrant satisfies never;
@@ -573,6 +628,7 @@ function modelRelease(releaseCase: ReleaseCase): ModelDecision {
 			return passThrough('step-5');
 		case 'client_credentials':
 		case 'person':
+		case 'person-refresh':
 			return releaseToken(grant);
 		default:
 			return grant satisfies never;
@@ -598,10 +654,36 @@ const claimTimes: Readonly<Record<ClaimsTiming, { readonly iat: number; readonly
 	'not-after-issued': { iat: 1_800_000_100, exp: 1_800_000_100 },
 };
 
+/** Which signed deadline has passed: at the first clock sample, or only once the read returns. */
+function personFleetDeadlines(decision: PersonFleetDecision): {
+	readonly snapshotEndsAt: number;
+	readonly sessionEndsAt: number;
+} {
+	const live = { snapshotEndsAt: clockAfterRead + 1, sessionEndsAt: firstClockSample + 3_600_000 };
+	switch (decision) {
+		case 'released':
+		case 'profile-invalid':
+			return live;
+		case 'snapshot-elapsed':
+			return { ...live, snapshotEndsAt: firstClockSample };
+		case 'released-then-snapshot-elapsed':
+			return { ...live, snapshotEndsAt: clockAfterRead };
+		case 'session-elapsed':
+			return { ...live, sessionEndsAt: firstClockSample };
+		case 'released-then-session-elapsed':
+			return { ...live, sessionEndsAt: clockAfterRead };
+		default:
+			return decision satisfies never;
+	}
+}
+
 function signedClaimsFor(releaseCase: ReleaseCase): AccessTokenReleaseClaims {
 	const clientId = clientIds[releaseCase.client];
 	const subject = releaseCase.subjectIsClient ? clientId : personSubject;
-	const personFleet = releaseCase.grant === 'person' && releaseCase.audience === 'central-admin';
+	const personFleet =
+		(releaseCase.grant === 'person' || releaseCase.grant === 'person-refresh') &&
+		releaseCase.audience === 'central-admin';
+	const { snapshotEndsAt, sessionEndsAt } = personFleetDeadlines(releaseCase.personFleet);
 	return {
 		iss: releaseCase.timing === 'wrong-issuer' ? 'https://forged.invalid' : issuer,
 		sub: subject,
@@ -621,11 +703,13 @@ function signedClaimsFor(releaseCase: ReleaseCase): AccessTokenReleaseClaims {
 					organization_revision: 1,
 					permission_policy_digest: 'd'.repeat(64),
 					permissions: ['organization:view'],
-					session_expires_at_ms: firstClockSample + 3_600_000,
+					session_expires_at_ms: sessionEndsAt,
 					authorization_snapshot_at_ms: firstClockSample - 100_000,
-					authorization_snapshot_valid_until_ms: snapshotValidUntil,
+					authorization_snapshot_valid_until_ms: snapshotEndsAt,
 					// Without its key binding the profile is invalid, so the decision refuses.
-					...(releaseCase.personFleet === 'refused' ? {} : { cnf: { jkt: 'cli-key-thumbprint' } }),
+					...(releaseCase.personFleet === 'profile-invalid'
+						? {}
+						: { cnf: { jkt: 'cli-key-thumbprint' } }),
 				}
 			: {}),
 	};
@@ -755,9 +839,13 @@ async function observeRelease(releaseCase: ReleaseCase): Promise<Outcome> {
 		},
 		isPersonOrganizationSessionActive: async () => {
 			failIf('isPersonOrganizationSessionActive');
-			// The awaited read lets the snapshot deadline pass before the fresh clock sample.
-			if (releaseCase.personFleet === 'released-then-refused') currentTime = snapshotValidUntil;
 			return releaseCase.organizationSessionActive;
+		},
+		checkPersonFleetReleaseAuthority: async () => {
+			failIf('checkPersonFleetReleaseAuthority');
+			// The awaited read lets a signed deadline pass before the fresh clock sample.
+			currentTime = clockAfterRead;
+			return releaseCase.authority;
 		},
 		deleteSession: async (sessionId) => {
 			deletedSessions.push(sessionId);
@@ -780,7 +868,12 @@ async function observeRelease(releaseCase: ReleaseCase): Promise<Outcome> {
 		const releasedAnswer: Answer =
 			released === response
 				? { kind: 'pass-through' }
-				: { kind: 'json', status: released.status, body: await released.json() };
+				: {
+						kind: 'json',
+						status: released.status,
+						body: await released.json(),
+						retryAfter: released.headers.get('retry-after'),
+					};
 		return { kind: 'resolved', answer: releasedAnswer, deletedSessions, cleanedPeople };
 	} catch {
 		return { kind: 'rejected', deletedSessions, cleanedPeople };
@@ -791,6 +884,16 @@ const everyStepAndRule = [
 	...Array.from({ length: 20 }, (_, step) => `step-${step}`),
 	'rule-1-introspection',
 	'rule-1-refusal',
+	'rule-1-refresh',
+	'step-6-refresh',
+	'step-7-refresh',
+	'step-8-refresh',
+	'step-16-refresh',
+	'step-16-unavailable',
+	'step-16-unavailable-refresh',
+	'step-16-late',
+	'step-16-late-refresh',
+	'step-17-refresh',
 	'rule-2-delete-rejects',
 	'rule-2-cleanup-rejects',
 ] as const;
