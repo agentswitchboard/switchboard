@@ -224,7 +224,7 @@ export async function readActiveOrganization(browser: NavigationBrowser): Promis
 	return z.object({ organizationId: z.uuidv7().nullable() }).parse(rows[0]).organizationId;
 }
 
-export async function createNavigationMember(browser: NavigationBrowser): Promise<string> {
+export async function createNavigationMember(browser: NavigationSession): Promise<string> {
 	const { harness, organization, ownerCookie } = browser;
 	const invited = await peoplePost(
 		harness,

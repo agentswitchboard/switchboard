@@ -152,6 +152,11 @@ function useInventory(
 		},
 		store.queryClient,
 	);
+	const [explicitWorkspaceRefreshFailed, setExplicitWorkspaceRefreshFailed] = useState(false);
+	if (workspaces.isSuccess && explicitWorkspaceRefreshFailed)
+		setExplicitWorkspaceRefreshFailed(false);
+	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
+	if (inventory.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
 	const [operation, setOperation] = useState<MachinesOperationState>({ kind: 'idle' });
 	const refreshing =
 		(inventory.isFetching && !inventory.isFetchingNextPage) || workspaces.isFetching;
@@ -162,13 +167,14 @@ function useInventory(
 			? 'You do not have permission to view machines.'
 			: 'Machines could not be loaded right now. Try again.';
 	const view: MachinesViewState =
-		inventory.isError && (!inventory.isFetchNextPageError || !inventory.data)
+		inventory.isError &&
+		(!inventory.data || (explicitRefreshFailed && !inventory.isFetchNextPageError))
 			? { kind: 'unavailable', message: failure }
 			: inventory.data
 				? {
 						kind: 'ready',
 						machines: distinctEnrollments(inventory.data.pages.flatMap((page) => page.machines)),
-						knownWorkspaces: workspaces.isError ? [] : (workspaces.data ?? []),
+						knownWorkspaces: explicitWorkspaceRefreshFailed ? [] : (workspaces.data ?? []),
 						hasMore: inventory.hasNextPage,
 						loadingMore: inventory.isFetching,
 					}
@@ -184,8 +190,14 @@ function useInventory(
 					pageParams: previous.pageParams.slice(0, 1),
 				},
 		);
-		void inventory.refetch({ cancelRefetch: true });
-		void workspaces.refetch();
+		setExplicitRefreshFailed(false);
+		void inventory.refetch({ cancelRefetch: true }).then((result) => {
+			if (current() && result.isError) setExplicitRefreshFailed(true);
+		});
+		setExplicitWorkspaceRefreshFailed(false);
+		void workspaces.refetch().then((result) => {
+			if (current() && result.isError) setExplicitWorkspaceRefreshFailed(true);
+		});
 	}
 	async function loadMore(): Promise<void> {
 		if (!current() || !inventory.hasNextPage || inventory.isFetching || refreshing) return;

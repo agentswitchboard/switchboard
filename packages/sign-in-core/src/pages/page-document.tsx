@@ -141,7 +141,7 @@ export function personLinkPrebootScript(
 	}).replaceAll('<', '\\u003c');
 	// The deadline owns the socket until the consumer synchronously replaces the
 	// buffering listeners. Keep the original response readable for schema validation.
-	return `<script>if(globalThis.fetch){
+	return `<script>if(globalThis.fetch && !globalThis.document?.hidden){
  const {organizationId,url,path,protocols}=${settings};
  const mark=name=>globalThis.performance?.mark?.('sb:'+name);
  mark('preboot-token-start');
@@ -160,7 +160,7 @@ export function personLinkPrebootScript(
    if(response.status!==200)return 'invalid-answer';
    const answer=await response.clone().json();
    if(!answer||Object.keys(answer).length!==2||answer.url!==url||typeof answer.token!=='string'||!answer.token)return 'invalid-answer';
-   if(aborted)return null;
+   if(aborted||globalThis.document?.hidden)return null;
    try{
      mark('ws-dial-start');
      socket=new WebSocket(url,[protocols[0],protocols[1]+answer.token]);
@@ -269,10 +269,8 @@ export function pageDocument(props: {
 		preconnect = `<link rel="preconnect" href="${escapeHtml(httpOrigin)}" crossorigin />`;
 		preboot = personLinkPrebootScript(organizationId, centralWebSocketOrigin);
 	}
-	const allScripts = `${preboot}${pageIslandScript(entryPath)}${props.scripts ?? ''}`.replaceAll(
-		'<script',
-		`<script nonce="${nonce}"`,
-	);
+	const withNonce = (scripts: string): string =>
+		scripts.replaceAll('<script', `<script nonce="${nonce}"`);
 	const html = [
 		'<!doctype html>',
 		'<html lang="en" class="dark">',
@@ -280,6 +278,8 @@ export function pageDocument(props: {
 		'<meta charset="utf-8" />',
 		'<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />',
 		`<title>${escapeHtml(props.title)}</title>`,
+		// Start the token request before a blocking stylesheet can hold up the dial.
+		withNonce(preboot),
 		`<link rel="preload" as="font" type="font/woff2" href="${escapeHtml(interFontPath)}" crossorigin />`,
 		`<link rel="stylesheet" href="${escapeHtml(signInStylesheetPath)}" />`,
 		...routeModulePreloads(props.state, props.entryPath).map(
@@ -295,7 +295,7 @@ export function pageDocument(props: {
 		'<body class="bg-background text-foreground antialiased">',
 		`<div id="switchboard-root" ${signInIslandAttribute}="" data-island-state="${serializedState}"></div>`,
 		'<noscript>Enable JavaScript to use Switchboard.</noscript>',
-		allScripts,
+		withNonce(pageIslandScript(entryPath) + (props.scripts ?? '')),
 		'</body>',
 		'</html>',
 	].join('');

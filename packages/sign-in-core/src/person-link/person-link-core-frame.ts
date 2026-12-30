@@ -66,6 +66,36 @@ const replyEnvelopeSchema = z.strictObject({
 		z.strictObject({ kind: z.literal('refused'), reason: linkCallRefusalSchema }),
 	]),
 });
+
+export const liveTopicSchema = z.enum(['approvals', 'machines']);
+export type LiveTopic = z.infer<typeof liveTopicSchema>;
+const topics = z.array(liveTopicSchema);
+export const subscribeChangesEnvelopeSchema = z.strictObject({
+	kind: z.literal('subscribeChanges'),
+	topics,
+});
+export const changesSubscribedEnvelopeSchema = z.strictObject({
+	kind: z.literal('changesSubscribed'),
+	topics,
+});
+export const centralChangedEnvelopeSchema = z.strictObject({
+	kind: z.literal('centralChanged'),
+	topics,
+});
+export type SubscribeChangesEnvelope = z.infer<typeof subscribeChangesEnvelopeSchema>;
+export type ChangesSubscribedEnvelope = z.infer<typeof changesSubscribedEnvelopeSchema>;
+export type CentralChangedEnvelope = z.infer<typeof centralChangedEnvelopeSchema>;
+export function encodeSubscribeChangesFrame(requested: readonly LiveTopic[]): string {
+	return JSON.stringify(
+		subscribeChangesEnvelopeSchema.parse({ kind: 'subscribeChanges', topics: requested }),
+	);
+}
+export const incomingBrowserFrameSchema = z.discriminatedUnion('kind', [
+	replyEnvelopeSchema,
+	changesSubscribedEnvelopeSchema,
+	centralChangedEnvelopeSchema,
+]);
+
 export type PersonLinkCallFrame = z.input<typeof callEnvelopeSchema>;
 export type PersonLinkReplyFrame = z.output<typeof replyEnvelopeSchema>;
 
@@ -134,9 +164,17 @@ export function decodeReplyFrame<Name extends PersonLinkCallName>(
 	}
 	const reply = replyEnvelopeSchema.safeParse(frame);
 	if (!reply.success) return { kind: 'protocol-violation', detail: 'reply frame shape' };
-	if (reply.data.correlationId !== props.correlationId)
+	return decodeCorrelatedReply(props, reply.data, codec);
+}
+
+export function decodeCorrelatedReply<Name extends PersonLinkCallName>(
+	props: { readonly call: Name; readonly correlationId: string; readonly organizationId: string },
+	frame: PersonLinkReplyFrame,
+	codec: CallCodec<Name>,
+): PersonLinkCallOutcome<Name> {
+	if (frame.correlationId !== props.correlationId)
 		return { kind: 'protocol-violation', detail: 'reply correlation' };
-	const result = reply.data.result;
+	const result = frame.result;
 	if (result.kind === 'refused') return { kind: 'refused', reason: result.reason };
 	if (result.reply.call !== props.call || result.reply.envelope.target !== props.organizationId)
 		return { kind: 'protocol-violation', detail: 'reply names another call or organization' };

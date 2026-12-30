@@ -1,15 +1,25 @@
 // @vitest-environment jsdom
+import { QueryObserver } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { StrictMode, createElement } from 'react';
+import { act, StrictMode, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { switchboardSignOutPath } from '#sign-in-core/contracts/sign-in-navigation';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 import { createWorkspaceMembershipClient } from '#sign-in-core/person-link/workspace-membership-client';
+import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import { personApprovalsListQuery } from './approval-list-queries';
 import { openBrowserPersonLink } from './browser-person-link';
+import {
+	chooseFilter,
+	renderLiveApprovals,
+	standInCentral,
+	useLiveApprovalsRoot,
+	waitingAllowDecline,
+} from './live-approvals-test-harness';
 import { signedInPersonLink } from './live-switchboard-shell';
 import {
 	organizationId,
@@ -757,4 +767,746 @@ it('does not lapse approval freshness on an already-renewed generation shortcut'
 	} finally {
 		store.close();
 	}
+});
+
+interface KeeperSocket {
+	readonly sent: readonly string[];
+	readonly readyState: number;
+	receive(text: string): void;
+	dispatchEvent(event: Event): boolean;
+}
+function keeperHarness(
+	randomSample: number = 0.5,
+	beforeMint?: () => Promise<Response | undefined>,
+): {
+	readonly store: ReturnType<typeof createPersonLinkStore>;
+	readonly stop: () => void;
+	readonly sockets: readonly KeeperSocket[];
+	readonly acknowledge: (index: number) => Promise<KeeperSocket>;
+	readonly wake: () => void;
+	readonly setVisible: (visible: boolean) => void;
+	readonly tick: (ms?: number) => Promise<void>;
+} {
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+	let visible = true;
+	let wake = (): void => {};
+	const stop = vi.fn();
+	const after = signedInPersonLink.lifecycle?.after;
+	if (!after) throw new Error('Missing browser lifecycle');
+	class Socket extends EventTarget {
+		readonly sent: string[] = [];
+		readyState = 1;
+		send(text: string): void {
+			this.sent.push(text);
+		}
+		close(): void {
+			this.readyState = 3;
+		}
+		receive(text: string): void {
+			this.dispatchEvent(new MessageEvent('message', { data: text }));
+		}
+	}
+	const sockets: Socket[] = [];
+	const store = createPersonLinkStore({
+		organizationId,
+		ports: {
+			lifecycle: {
+				isVisible: () => visible,
+				random: () => randomSample,
+				after,
+				listen: (handler) => {
+					wake = handler;
+					return stop;
+				},
+			},
+			nextId: () => firstOperationId,
+			openPersonLink: (_, canDial) =>
+				openBrowserPersonLink({
+					organizationId,
+					ports: {
+						isVisible: canDial ?? (() => visible),
+						fetch: async () =>
+							(await beforeMint?.()) ??
+							Response.json({
+								token: 'local',
+								url: 'ws://127.0.0.1:9/v1/organizations/' + organizationId + '/ws/web',
+							}),
+						WebSocket: class extends Socket {
+							constructor() {
+								super();
+								sockets.push(this);
+								queueMicrotask(() => this.dispatchEvent(new Event('open')));
+							}
+						},
+					},
+				}),
+		},
+	});
+	const tick = async (ms = 0): Promise<void> => {
+		await vi.advanceTimersByTimeAsync(ms);
+	};
+	async function acknowledge(index: number): Promise<Socket> {
+		await tick();
+		const socket = sockets[index];
+		if (!socket) throw new Error('Missing dial');
+		expect(socket.sent).toEqual([
+			JSON.stringify({ kind: 'subscribeChanges', topics: ['approvals', 'machines'] }),
+		]);
+		socket.receive(
+			JSON.stringify({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] }),
+		);
+		await tick();
+		return socket;
+	}
+
+	return {
+		store,
+		stop,
+		sockets,
+		acknowledge,
+		wake: () => wake(),
+		tick,
+		setVisible: (next) => {
+			visible = next;
+			wake();
+		},
+	};
+}
+
+it.each(
+	[
+		{ sample: 0.005, first: 10, second: 2010, third: 4020, fourth: 8040, capped: 15075 },
+		{ sample: 0.99999, first: 1999, second: 3999, third: 7999, fourth: 15999, capped: 29999 },
+	].flatMap((timing) => [false, true].map((notice) => ({ ...timing, notice }))),
+)(
+	'backs off across repeated history catch-up drops and resets after keepalive or wake (random $sample, notice $notice)',
+	async ({ sample, first, second, third, fourth, capped, notice }) => {
+		const { store, sockets, acknowledge, tick, wake } = keeperHarness(sample);
+		store.preconnect();
+		let socket = await acknowledge(0);
+		const history = new QueryObserver(store.queryClient, personApprovalsListQuery(store, 'all'));
+		const stop = history.subscribe(() => {});
+
+		async function dropOnHistoryAndReconnect(waitMs: number): Promise<void> {
+			await vi.dynamicImportSettled();
+			expect(socket.sent).toHaveLength(2);
+			expect(JSON.parse(socket.sent[1] ?? '')).toMatchObject({
+				kind: 'callCentral',
+				request: { call: 'listPersonApprovals', envelope: { body: { filter: 'all' } } },
+			});
+			if (notice) {
+				// A notice joins the in-flight history read. Its follow-up must wait for the keeper.
+				socket.receive(JSON.stringify({ kind: 'centralChanged', topics: ['approvals'] }));
+				await tick();
+			}
+			const count = sockets.length;
+			socket.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+			await tick(waitMs - 1);
+			expect(sockets).toHaveLength(count);
+			await tick(1);
+			expect(sockets).toHaveLength(count + 1);
+			socket = await acknowledge(count);
+		}
+
+		try {
+			await dropOnHistoryAndReconnect(first);
+			await dropOnHistoryAndReconnect(second);
+			await dropOnHistoryAndReconnect(third);
+			await dropOnHistoryAndReconnect(fourth);
+			await dropOnHistoryAndReconnect(capped);
+			await dropOnHistoryAndReconnect(capped);
+
+			// The next connection answers history and stays up through its first keepalive.
+			await vi.dynamicImportSettled();
+			socket.receive(
+				JSON.stringify({
+					kind: 'centralCallReply',
+					correlationId: firstOperationId,
+					result: {
+						kind: 'answered',
+						reply: {
+							call: 'listPersonApprovals',
+							envelope: { target: organizationId, body: { kind: 'page', items: [], next: null } },
+						},
+					},
+				}),
+			);
+			await tick(45_000);
+			expect(history.getCurrentResult().isSuccess).toBe(true);
+			expect(socket.sent.at(-1)).toBe('ping');
+			socket.receive('pong');
+			await tick();
+			socket.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+			await tick(first - 1);
+			expect(sockets).toHaveLength(7);
+			await tick(1);
+			socket = await acknowledge(7);
+			await dropOnHistoryAndReconnect(second);
+			// An online event interrupts a pending retry and restarts the sequence.
+			socket.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+			await tick(1);
+			expect(store.getSnapshot().status).toBe('reconnecting');
+			wake();
+			socket = await acknowledge(9);
+			await dropOnHistoryAndReconnect(first);
+		} finally {
+			stop();
+			store.close();
+		}
+	},
+);
+
+it('subscribes once per opening, checks visibility and catches up after missed pong and hidden close', async () => {
+	const { store, sockets, acknowledge, stop, wake, setVisible, tick } = keeperHarness();
+	const { sessionGeneration } = store.getSnapshot();
+	const counts = [0, 0];
+	const stops = (['listPersonApprovals', 'listOrganizationMachines'] as const).map((call, i) => {
+		const observer = new QueryObserver(store.queryClient, {
+			queryKey: centralQueryKey(sessionGeneration, organizationId, call, {}),
+			queryFn: async () => {
+				counts[i] = (counts[i] ?? 0) + 1;
+				return counts[i];
+			},
+		});
+		return observer.subscribe(() => {});
+	});
+	try {
+		store.preconnect();
+		const first = await acknowledge(0);
+		expect(counts).toEqual([1, 1]);
+		await tick(44999);
+		expect(first.sent).toHaveLength(1);
+		await tick(1);
+		expect(first.sent.at(-1)).toBe('ping');
+		first.receive('pong');
+		await tick(5000);
+		expect(first.readyState).toBe(1);
+		setVisible(false);
+		first.receive(JSON.stringify({ kind: 'centralChanged', topics: ['approvals'] }));
+		await tick(90000);
+		expect(first.sent).toHaveLength(2);
+		expect(counts).toEqual([1, 1]);
+		setVisible(true);
+		await tick();
+		expect(first.sent).toHaveLength(3);
+		expect(counts).toEqual([1, 1]);
+		await tick(4999);
+		expect(first.readyState).toBe(1);
+		await tick(1);
+		expect(first.readyState).toBe(3);
+		expect(counts).toEqual([1, 1]);
+		await tick(999);
+		expect(sockets).toHaveLength(1);
+		await tick(1);
+		const second = await acknowledge(1);
+		expect(counts).toEqual([2, 2]);
+		setVisible(false);
+		second.dispatchEvent(new CloseEvent('close', { code: 4104 }));
+		await tick(60000);
+		expect(sockets).toHaveLength(2);
+		setVisible(true);
+		const third = await acknowledge(2);
+		expect(counts).toEqual([3, 3]);
+		wake();
+		expect(third.sent.at(-1)).toBe('ping');
+	} finally {
+		for (const unsubscribe of stops) unsubscribe();
+		store.close();
+	}
+	expect(stop).toHaveBeenCalledTimes(1);
+	await tick(60000);
+	expect(sockets).toHaveLength(3);
+});
+
+it('flushes hidden notices only after wake pong and ignores ordinary keepalive pongs', async () => {
+	const { store, setVisible, acknowledge, tick } = keeperHarness();
+	const read = vi.fn(async () => 'fresh');
+	const key = centralQueryKey(
+		store.getSnapshot().sessionGeneration,
+		organizationId,
+		'listOrganizationMachines',
+		{},
+	);
+	const observer = new QueryObserver(store.queryClient, {
+		queryKey: key,
+		initialData: 'cached',
+		staleTime: 15000,
+		queryFn: read,
+	});
+	const stop = observer.subscribe(() => {});
+	try {
+		store.preconnect();
+		const socket = await acknowledge(0);
+		setVisible(false);
+		socket.receive(JSON.stringify({ kind: 'centralChanged', topics: ['machines'] }));
+		await tick();
+		setVisible(true);
+		await tick();
+		expect(socket.sent.at(-1)).toBe('ping');
+		expect(read).not.toHaveBeenCalled();
+		socket.receive('pong');
+		await tick();
+		expect(read).toHaveBeenCalledTimes(1);
+		expect(observer.getCurrentResult().data).toBe('fresh');
+		await tick(45000);
+		expect(socket.sent).toHaveLength(3);
+		socket.receive('pong');
+		await tick();
+		expect(read).toHaveBeenCalledTimes(1);
+	} finally {
+		stop();
+		store.close();
+	}
+});
+it('a notice confirms a wake ping, catches up other lists once and preserves the notice read', async () => {
+	const { store, setVisible, acknowledge, tick, sockets } = keeperHarness();
+	const key = centralQueryKey(
+		store.getSnapshot().sessionGeneration,
+		organizationId,
+		'listPersonApprovals',
+		{},
+	);
+	const reply = Promise.withResolvers<string>();
+	const aborted = vi.fn();
+	const read = vi.fn(({ signal }: { signal: AbortSignal }) => {
+		signal.addEventListener('abort', aborted);
+		return reply.promise;
+	});
+	const observer = new QueryObserver(store.queryClient, {
+		queryKey: key,
+		initialData: 'old',
+		staleTime: 15000,
+		queryFn: read,
+	});
+	const stop = observer.subscribe(() => {});
+	// Keep this list stale after success so a second catch-up would be observable.
+	const machines = vi.fn(async () => 'updated machines');
+	const inventory = new QueryObserver(store.queryClient, {
+		queryKey: centralQueryKey(
+			store.getSnapshot().sessionGeneration,
+			organizationId,
+			'listOrganizationMachines',
+			{},
+		),
+		initialData: 'old machines',
+		refetchOnMount: false,
+		staleTime: 0,
+		queryFn: machines,
+	});
+	const stopInventory = inventory.subscribe(() => {});
+	try {
+		store.preconnect();
+		const socket = await acknowledge(0);
+		setVisible(false);
+		await tick(16000);
+		setVisible(true);
+		expect(socket.sent.at(-1)).toBe('ping');
+		expect(read).not.toHaveBeenCalled();
+		expect(machines).not.toHaveBeenCalled();
+		socket.receive(JSON.stringify({ kind: 'centralChanged', topics: ['approvals'] }));
+		await tick(5001);
+		expect(socket.readyState).toBe(1);
+		expect(sockets).toHaveLength(1);
+		expect(machines).toHaveBeenCalledTimes(1);
+		expect(inventory.getCurrentResult().data).toBe('updated machines');
+		expect(read).toHaveBeenCalledTimes(1);
+		socket.receive('pong');
+		await tick();
+		expect(machines).toHaveBeenCalledTimes(1);
+		expect(aborted).not.toHaveBeenCalled();
+		reply.resolve('updated');
+		await tick();
+		expect(store.queryClient.getQueryData(key)).toBe('updated');
+		expect(read).toHaveBeenCalledTimes(1);
+	} finally {
+		stopInventory();
+		stop();
+		store.close();
+	}
+});
+
+it('only catches up active stale or failed reads in this session and organization after wake pong', async () => {
+	const { store, setVisible, acknowledge, tick, wake } = keeperHarness();
+	const { sessionGeneration } = store.getSnapshot();
+	const stale = vi.fn(async () => 'current');
+	const failed = vi.fn(async () => 'recovered').mockRejectedValueOnce(new Error('unavailable'));
+	const other = vi.fn(async () => 'other');
+	const key = centralQueryKey(sessionGeneration, organizationId, 'listOrganizationMachines', {});
+	const failedKey = centralQueryKey(sessionGeneration, organizationId, 'listPersonApprovals', {});
+	const observers = [
+		new QueryObserver(store.queryClient, {
+			queryKey: key,
+			initialData: 'old',
+			staleTime: 15000,
+			queryFn: stale,
+		}),
+		new QueryObserver(store.queryClient, {
+			queryKey: failedKey,
+			staleTime: 15000,
+			queryFn: failed,
+		}),
+		...[
+			centralQueryKey(sessionGeneration + 1, organizationId, 'listOrganizationMachines', {}),
+			centralQueryKey(
+				sessionGeneration,
+				organizationIdSchema.parse(firstOperationId),
+				'listOrganizationMachines',
+				{},
+			),
+			['sign-in', sessionGeneration, 'logins'],
+		].map(
+			(queryKey) =>
+				new QueryObserver(store.queryClient, {
+					queryKey,
+					initialData: 'other',
+					staleTime: 15000,
+					queryFn: other,
+				}),
+		),
+	];
+	store.preconnect();
+	const socket = await acknowledge(0);
+	const stops = observers.map((o) => o.subscribe(() => {}));
+	try {
+		await tick();
+		expect(store.queryClient.getQueryState(failedKey)?.status).toBe('error');
+		setVisible(false);
+		await tick(16000);
+		setVisible(true);
+		await tick();
+		expect(socket.sent.at(-1)).toBe('ping');
+		expect(stale).not.toHaveBeenCalled();
+		expect(failed).toHaveBeenCalledTimes(1);
+		socket.receive('pong');
+		await tick();
+		expect(stale).toHaveBeenCalledTimes(1);
+		expect(failed).toHaveBeenCalledTimes(2);
+		expect(store.queryClient.getQueryData(failedKey)).toBe('recovered');
+		wake();
+		socket.receive('pong');
+		await tick();
+		expect(stale).toHaveBeenCalledTimes(1);
+		expect(failed).toHaveBeenCalledTimes(2);
+		expect(other).not.toHaveBeenCalled();
+	} finally {
+		for (const stop of stops) stop();
+		store.close();
+	}
+});
+
+it('invalidates a five-second-old inactive list on resubscription and reads it only on remount', async () => {
+	const { store, setVisible, acknowledge, tick } = keeperHarness();
+	const key = centralQueryKey(
+		store.getSnapshot().sessionGeneration,
+		organizationId,
+		'listOrganizationMachines',
+		{},
+	);
+	const read = vi.fn(async () => 'fresh');
+	const observer = new QueryObserver(store.queryClient, {
+		queryKey: key,
+		staleTime: 15000,
+		queryFn: read,
+		initialData: 'cached',
+	});
+	const stop = observer.subscribe(() => {});
+	try {
+		store.preconnect();
+		const first = await acknowledge(0);
+		setVisible(false);
+		stop();
+		first.dispatchEvent(new CloseEvent('close', { code: 4104 }));
+		await tick(5000);
+		expect(store.queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+		setVisible(true);
+		await acknowledge(1);
+		expect(store.queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+		expect(read).not.toHaveBeenCalled();
+		const unmount = observer.subscribe(() => {});
+		await tick();
+		expect(read).toHaveBeenCalledTimes(1);
+		expect(observer.getCurrentResult().data).toBe('fresh');
+		unmount();
+	} finally {
+		store.close();
+	}
+});
+
+function answerKeeperCall(socket: KeeperSocket, call: string, body: object): void {
+	socket.receive(
+		JSON.stringify({
+			kind: 'centralCallReply',
+			correlationId: firstOperationId,
+			result: { kind: 'answered', reply: { call, envelope: { target: organizationId, body } } },
+		}),
+	);
+}
+
+it.each(['failed mint', 'hidden during mint', 'hidden on entry'])(
+	'recovers the first active list after %s',
+	async (scenario) => {
+		const first = Promise.withResolvers<Response | undefined>();
+		const mint = vi
+			.fn(async (): Promise<Response | undefined> => undefined)
+			.mockReturnValueOnce(first.promise);
+		if (scenario === 'hidden on entry')
+			mint.mockResolvedValueOnce(new Response(null, { status: 503 }));
+		const { store, tick, acknowledge, setVisible } = keeperHarness(0.5, mint);
+		if (scenario === 'hidden on entry') setVisible(false);
+		const observer = new QueryObserver(store.queryClient, personApprovalsListQuery(store, 'all'));
+		const stop = observer.subscribe(() => {});
+		try {
+			await tick();
+			if (scenario === 'hidden on entry') {
+				expect(mint).not.toHaveBeenCalled();
+				setVisible(true);
+				await tick();
+			}
+			expect(mint).toHaveBeenCalledTimes(1);
+			if (scenario === 'hidden during mint') setVisible(false);
+			first.resolve(
+				scenario === 'hidden during mint' ? undefined : new Response(null, { status: 503 }),
+			);
+			await tick();
+			expect(observer.getCurrentResult().status).toBe('error');
+			if (scenario === 'hidden on entry') {
+				const refresh = observer.refetch();
+				await tick();
+				expect(mint).toHaveBeenCalledTimes(2);
+				expect((await refresh).isError).toBe(true);
+			}
+			if (scenario === 'hidden during mint') setVisible(true);
+			else await tick(scenario === 'hidden on entry' ? 3000 : 1000);
+			const socket = await acknowledge(0);
+			await vi.dynamicImportSettled();
+			expect(store.getSnapshot().connectionGeneration).toBe(1);
+			expect(socket.sent).toHaveLength(2);
+			answerKeeperCall(socket, 'listPersonApprovals', { kind: 'page', items: [], next: null });
+			await tick();
+			expect(observer.getCurrentResult().isSuccess).toBe(true);
+			expect(socket.sent).toHaveLength(2);
+		} finally {
+			stop();
+			store.close();
+		}
+	},
+);
+
+it.each(['subscribed', 'minting', 'awaiting acknowledgement', 'hidden with a waiting read'])(
+	'retries a confirmed write on a fresh token when the keeper is %s during confirmation',
+	async (phase) => {
+		const minting = Promise.withResolvers<Response | undefined>();
+		const mint = vi
+			.fn(async (): Promise<Response | undefined> => undefined)
+			.mockResolvedValueOnce(undefined);
+		if (phase === 'minting') mint.mockReturnValueOnce(minting.promise);
+		const { store, tick, sockets, acknowledge, setVisible } = keeperHarness(0.5, mint);
+		const confirmation = Promise.withResolvers<boolean>();
+		const confirm = vi.fn(() => confirmation.promise);
+		try {
+			const result = store.call(create, confirm);
+			const original = await acknowledge(0);
+			await vi.dynamicImportSettled();
+			answerKeeperCall(original, create.call, secondFactorRequired);
+			await tick();
+			expect(confirm).toHaveBeenCalledTimes(1);
+			original.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+			await tick(1000);
+			if (phase === 'subscribed' || phase === 'hidden with a waiting read') await acknowledge(1);
+			if (phase === 'hidden with a waiting read') {
+				setVisible(false);
+				void store.sendOnce(audit);
+				await tick();
+			}
+			expect(mint).toHaveBeenCalledTimes(2);
+			confirmation.resolve(true);
+			await tick();
+			minting.resolve(undefined);
+			await tick();
+			expect(mint).toHaveBeenCalledTimes(3);
+			expect(sockets[1]?.readyState).toBe(3);
+			expect(sockets[1]?.sent.length).toBeLessThanOrEqual(1);
+			const fresh = await acknowledge(2);
+			await vi.dynamicImportSettled();
+			expect(JSON.parse(fresh.sent[1] ?? '')).toMatchObject({
+				request: { call: create.call, envelope: { body: create.body } },
+			});
+			answerKeeperCall(fresh, create.call, {
+				result: 'created',
+				workspace: workspace(firstOperationId, 'Lab'),
+			});
+			expect(await result).toMatchObject({ kind: 'answered', answer: { result: 'created' } });
+			expect(fresh.sent).toHaveLength(2);
+		} finally {
+			store.close();
+		}
+	},
+);
+
+it('finishes a write joining a reconnect even if the tab hides during mint', async () => {
+	const minting = Promise.withResolvers<Response | undefined>();
+	const { store, tick, acknowledge, setVisible } = keeperHarness(
+		0.5,
+		vi.fn(() => minting.promise).mockResolvedValueOnce(undefined),
+	);
+	try {
+		store.preconnect();
+		const original = await acknowledge(0);
+		original.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+		await tick(1000);
+		const write = store.sendOnce(create);
+		setVisible(false);
+		await tick();
+		minting.resolve(undefined);
+		const socket = await acknowledge(1);
+		await vi.dynamicImportSettled();
+		expect(socket.sent).toHaveLength(2);
+		answerKeeperCall(socket, create.call, {
+			result: 'created',
+			workspace: workspace(firstOperationId, 'Lab'),
+		});
+		expect(await write).toMatchObject({ kind: 'answered', answer: { result: 'created' } });
+	} finally {
+		store.close();
+	}
+});
+
+it('recovers an active Central error outside the live topics on a first opening', async () => {
+	const { store, tick, acknowledge } = keeperHarness();
+	const key = centralQueryKey(
+		store.getSnapshot().sessionGeneration,
+		organizationId,
+		audit.call,
+		audit.body,
+	);
+	const read = vi.fn(async () => 'recovered').mockRejectedValueOnce(new Error('Unavailable'));
+	const observer = new QueryObserver(store.queryClient, { queryKey: key, queryFn: read });
+	const stop = observer.subscribe(() => {});
+	try {
+		await tick();
+		expect(observer.getCurrentResult().isError).toBe(true);
+		store.preconnect();
+		await acknowledge(0);
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(observer.getCurrentResult().data).toBe('recovered');
+	} finally {
+		stop();
+		store.close();
+	}
+});
+
+it('leaves a failed history read with its in-flight topic while other Central errors recover', async () => {
+	const { store, tick, acknowledge } = keeperHarness();
+	const { sessionGeneration } = store.getSnapshot();
+	const held = Promise.withResolvers<string>();
+	const history = vi
+		.fn(async () => 'history')
+		.mockRejectedValueOnce(new Error('History unavailable'));
+	const auditRead = vi
+		.fn(async () => 'records')
+		.mockRejectedValueOnce(new Error('Audit unavailable'));
+	const observers = [
+		new QueryObserver(store.queryClient, {
+			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listPersonApprovals', {
+				filter: 'waiting',
+			}),
+			initialData: 'waiting',
+			staleTime: Infinity,
+			queryFn: () => held.promise,
+		}),
+		new QueryObserver(store.queryClient, {
+			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listPersonApprovals', {
+				filter: 'all',
+			}),
+			initialData: 'old',
+			staleTime: Infinity,
+			queryFn: history,
+		}),
+		new QueryObserver(store.queryClient, {
+			queryKey: centralQueryKey(sessionGeneration, organizationId, audit.call, audit.body),
+			initialData: 'old',
+			staleTime: Infinity,
+			queryFn: auditRead,
+		}),
+	];
+	const stops = observers.map((observer) => observer.subscribe(() => {}));
+	try {
+		store.preconnect();
+		const first = await acknowledge(0);
+		first.receive(JSON.stringify({ kind: 'centralChanged', topics: ['approvals'] }));
+		await observers[2]?.refetch();
+		await tick();
+		expect(history).toHaveBeenCalledTimes(1);
+		first.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+		await tick(1000);
+		await acknowledge(1);
+		expect(auditRead).toHaveBeenCalledTimes(2);
+		expect(history).toHaveBeenCalledTimes(1);
+		held.resolve('current');
+		await tick();
+		expect(history).toHaveBeenCalledTimes(2);
+		expect(observers[1]?.getCurrentResult().data).toBe('history');
+	} finally {
+		for (const stop of stops) stop();
+		store.close();
+	}
+});
+
+describe('Approvals recovery', () => {
+	useLiveApprovalsRoot();
+	it('sends waiting queues before history on each reconnect and respects backoff', async () => {
+		const calls: string[] = [];
+		const central = standInCentral({
+			views: [waitingAllowDecline],
+			list: (body) => {
+				calls.push('person-' + String(body['filter']));
+				return body['filter'] === 'all' ? { kind: 'close' } : undefined;
+			},
+			sessionApproval: () => {
+				calls.push('sessions');
+				return { kind: 'answer', body: { result: 'page', approvals: [], next: null } };
+			},
+			portal: (body) => {
+				calls.push('tool-' + String(body['filter']));
+				return undefined;
+			},
+		});
+		const lifecycle = signedInPersonLink.lifecycle;
+		if (!lifecycle) throw new Error('Missing browser lifecycle');
+		const openPersonLink = vi.fn(central.ports.openPersonLink);
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+		await renderLiveApprovals({
+			pendingLogins: [],
+			ports: {
+				...central.ports,
+				openPersonLink,
+				lifecycle: { ...lifecycle, isVisible: () => true, random: () => 0.5 },
+			},
+		});
+		expect(calls).toEqual(['person-waiting', 'sessions', 'tool-waiting']);
+		await chooseFilter('Status', 'All');
+		expect(calls).toContain('person-all');
+		async function reconnect(delay: number, prior: number): Promise<void> {
+			calls.length = 0;
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(delay - 1);
+			});
+			expect(openPersonLink).toHaveBeenCalledTimes(prior);
+			expect(calls).toEqual([]);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1);
+			});
+			expect(openPersonLink).toHaveBeenCalledTimes(prior + 1);
+			expect(calls).toEqual([
+				'person-waiting',
+				'sessions',
+				'tool-waiting',
+				'tool-all',
+				'person-all',
+			]);
+		}
+		await reconnect(1000, 1);
+		await reconnect(3000, 2);
+		await reconnect(6000, 3);
+	});
 });

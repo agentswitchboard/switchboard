@@ -115,31 +115,189 @@ it('closes silent dials and gives up after one recovery mint', async () => {
 	expect(vi.getTimerCount()).toBe(0);
 });
 
-it('clears deadlines on frames and closes a silent read once, ignoring late replies', async () => {
+it('keeps the single reader idle beyond a call deadline', async () => {
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 	const { ports } = scriptedPorts([minted('first')]);
-	const opening = openBrowserPersonLink({ organizationId, ports: { ...ports, readTimeoutMs: 40 } });
+	const opening = openBrowserPersonLink({ organizationId, ports });
 	const socket = await socketNumber(0);
 	socket.open();
 	const connection = await opening;
-	if (connection.kind !== 'open') throw new Error('The link did not open');
-	expect(vi.getTimerCount()).toBe(0);
-	const answered = connection.socket.next();
-	vi.advanceTimersByTime(39);
-	socket.receive('reply');
-	expect(await answered).toEqual({ kind: 'text', text: 'reply' });
-	expect(vi.getTimerCount()).toBe(0);
-	const stalled = connection.socket.next();
-	vi.advanceTimersByTime(39);
+	if (connection.kind !== 'open') throw new Error('Missing socket');
+	const waiting = connection.socket.next();
+	vi.advanceTimersByTime(45_000);
 	expect(socket.closedWith).toEqual([]);
-	vi.advanceTimersByTime(1);
-	expect(socket.closedWith).toEqual([4000]);
-	expect(await stalled).toEqual({ kind: 'closed', code: 1006 });
-	expect(connection.isOpen()).toBe(false);
-	socket.receive('late');
-	socket.closeFromCentral(4000);
-	expect(await connection.socket.next()).toEqual({ kind: 'closed', code: 1006 });
+	socket.receive('ping');
+	expect(await waiting).toEqual({ kind: 'text', text: 'ping' });
+	connection.close();
+});
+
+const subscription = JSON.stringify({
+	kind: 'subscribeChanges',
+	topics: ['approvals', 'machines'],
+});
+const acknowledged = JSON.stringify({
+	kind: 'changesSubscribed',
+	topics: ['approvals', 'machines'],
+});
+const waitingRequest = { call: 'listPersonApprovals', body: { filter: 'waiting' } } as const;
+function answerFrame(correlationId: string, next: string | null = null): string {
+	return JSON.stringify({
+		kind: 'centralCallReply',
+		correlationId,
+		result: {
+			kind: 'answered',
+			reply: {
+				call: waitingRequest.call,
+				envelope: { target: organizationId, body: { kind: 'page', items: [], next } },
+			},
+		},
+	});
+}
+async function sentCalls(socket: ScriptedWebSocket, count: number): Promise<void> {
+	await vi.dynamicImportSettled();
+	expect(socket.sent).toHaveLength(count + 1);
+}
+const ids = [
+	'019a3dce-2000-7000-8000-0000000000a2',
+	'019a3dce-2000-7000-8000-0000000000a3',
+	'019a3dce-2000-7000-8000-0000000000a4',
+] as const;
+async function parallelLink(onPong?: () => void): Promise<{
+	link: ReturnType<typeof createOrganizationAdminLink>;
+	socket: ScriptedWebSocket;
+	first: ReturnType<ReturnType<typeof createOrganizationAdminLink>['sendOnce']>;
+}> {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	const { ports } = scriptedPorts([minted('first')]);
+	let index = 0;
+	const link = createOrganizationAdminLink({
+		...(onPong ? { onPong } : {}),
+		organizationId: organizationIdSchema.parse(organizationId),
+		ports: {
+			nextId: () => ids[index++] ?? ids[0],
+			openPersonLink: () => openBrowserPersonLink({ organizationId, ports }),
+		},
+	});
+	const first = link.sendOnce(waitingRequest);
+	const socket = await socketNumber(0);
+	socket.open();
+	await socket.firstSend.promise;
+	expect(socket.sent).toEqual([subscription]);
+	socket.receive(acknowledged);
+	await sentCalls(socket, 1);
+	return { link, socket, first };
+}
+
+it('accepts a server ping and a correlated reply as separate signs of life', async () => {
+	const alive = vi.fn<() => void>();
+	const { link, socket, first } = await parallelLink(alive);
+	link.ping();
+	socket.receive('ping');
+	await vi.advanceTimersByTimeAsync(5001);
+	expect(socket.sent.slice(-2)).toEqual(['ping', 'pong']);
+	expect(alive).toHaveBeenCalledTimes(1);
+	link.ping();
+	socket.receive(answerFrame(ids[0]));
+	expect(await first).toMatchObject({ kind: 'answered' });
+	await vi.advanceTimersByTimeAsync(5001);
+	expect(alive).toHaveBeenCalledTimes(2);
+	expect(socket.closedWith).toEqual([]);
+	link.close();
+});
+
+it('matches three different list cursors to their callers when all replies arrive in reverse', async () => {
+	const { link, socket, first } = await parallelLink();
+	const second = link.sendOnce(waitingRequest);
+	const third = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 3);
+	const cursors = [ids[1], ids[2], ids[0]] as const;
+	socket.receive(answerFrame(ids[2], cursors[2]));
+	socket.receive(answerFrame(ids[1], cursors[1]));
+	socket.receive(answerFrame(ids[0], cursors[0]));
+	expect(await Promise.all([first, second, third])).toEqual(
+		cursors.map((next) => ({ kind: 'answered', answer: { kind: 'page', items: [], next } })),
+	);
+	link.close();
+});
+
+it('keeps the independent history read when waiting permission is refused', async () => {
+	const { link, socket, first } = await parallelLink();
+	const history = link.sendOnce({ call: 'listPersonApprovals', body: { filter: 'all' } });
+	await sentCalls(socket, 2);
+	const newer = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 3);
+	socket.receive(
+		JSON.stringify({
+			kind: 'centralCallReply',
+			correlationId: ids[2],
+			result: { kind: 'refused', reason: { kind: 'notPermitted' } },
+		}),
+	);
+	expect(await newer).toEqual({ kind: 'link-refused', reason: { kind: 'notPermitted' } });
+	socket.receive(answerFrame(ids[0]));
+	socket.receive(answerFrame(ids[1], ids[2]));
+	expect(await first).toEqual({ kind: 'unavailable' });
+	expect(await history).toEqual({
+		kind: 'answered',
+		answer: { kind: 'page', items: [], next: ids[2] },
+	});
+	link.close();
+});
+it('discards an older waiting list answer after a newer notPermitted refusal', async () => {
+	const { link, socket, first } = await parallelLink();
+	const newer = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 2);
+	socket.receive(
+		JSON.stringify({
+			kind: 'centralCallReply',
+			correlationId: ids[1],
+			result: { kind: 'refused', reason: { kind: 'notPermitted' } },
+		}),
+	);
+	expect(await newer).toEqual({ kind: 'link-refused', reason: { kind: 'notPermitted' } });
+	socket.receive(answerFrame(ids[0], ids[2]));
+	expect(await first).toEqual({ kind: 'unavailable' });
+	const retry = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 3);
+	socket.receive(answerFrame(ids[2]));
+	expect(await retry).toEqual({
+		kind: 'answered',
+		answer: { kind: 'page', items: [], next: null },
+	});
+	link.close();
+});
+
+it('correlates simultaneous reads in reverse order and fails both remaining reads on drop', async () => {
+	const { link, socket, first } = await parallelLink();
+	const second = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 2);
+	socket.receive(answerFrame(ids[1]));
+	expect(await second).toMatchObject({ kind: 'answered', answer: { items: [] } });
+	const third = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 3);
+	socket.closeFromCentral(4104);
+	expect(await Promise.all([first, third])).toEqual([
+		{ kind: 'unavailable' },
+		{ kind: 'unavailable' },
+	]);
 	expect(vi.getTimerCount()).toBe(0);
+	link.close();
+});
+it('times out only one call and ignores its late answer while its sibling survives pong', async () => {
+	const { link, socket, first } = await parallelLink();
+	vi.advanceTimersByTime(6000);
+	const second = link.sendOnce(waitingRequest);
+	await sentCalls(socket, 2);
+	vi.advanceTimersByTime(9000);
+	expect(await first).toEqual({ kind: 'unavailable' });
+	expect(socket.sent.at(-1)).toBe('ping');
+	socket.receive('pong');
+	socket.receive(answerFrame(ids[0]));
+	await vi.advanceTimersByTimeAsync(5000);
+	socket.receive(answerFrame(ids[1]));
+	expect(await second).toMatchObject({ kind: 'answered' });
+	expect(socket.closedWith).toEqual([]);
+	link.close();
 });
 
 it('retires a timed-out connection even if close throws, then sends the next call on a fresh link', async () => {
@@ -158,17 +316,23 @@ it('retires a timed-out connection even if close throws, then sends the next cal
 	const stalled = await socketNumber(0);
 	stalled.open();
 	await stalled.firstSend.promise;
+	stalled.receive(acknowledged);
+	await sentCalls(stalled, 1);
 	const close = vi.spyOn(stalled, 'close').mockImplementation(() => {
 		throw new Error('Socket already closed');
 	});
 	vi.advanceTimersByTime(15_000);
-	expect(close).toHaveBeenCalledExactlyOnceWith(4000);
+	expect(stalled.sent.at(-1)).toBe('ping');
+	vi.advanceTimersByTime(5000);
+	expect(close).toHaveBeenCalledExactlyOnceWith(1000);
 	expect(await first).toEqual({ kind: 'unavailable' });
 	expect(mints).toHaveLength(1);
 	const second = link.sendOnce(request);
 	const fresh = await socketNumber(1);
 	fresh.open();
 	await fresh.firstSend.promise;
+	fresh.receive(acknowledged);
+	await sentCalls(fresh, 1);
 	const answer = { kind: 'page', items: [], next: null };
 	fresh.receive(
 		JSON.stringify({
@@ -225,7 +389,7 @@ it('queues text frames in order, then delivers the close code to every later rea
 	// Act
 	connection.socket.send('call');
 	socket.receive('first');
-	socket.receive(new ArrayBuffer(1));
+
 	socket.receive('second');
 	const waiting = connection.socket.next();
 	const reads = [await waiting, await connection.socket.next()];
@@ -585,4 +749,133 @@ it('aborts a mismatched organization before making a fresh request', async () =>
 	expect((await result).kind).toBe('open');
 	expect(early.closedWith).toEqual([1000]);
 	expect(mints).toHaveLength(1);
+});
+
+it.each([
+	new ArrayBuffer(1),
+	'bad JSON',
+	JSON.stringify({ kind: 'centralChanged', topics: ['machines'], machineId: 'invalid' }),
+	acknowledged,
+	answerFrame(ids[0], 'invalid-cursor'),
+	answerFrame(ids[2]),
+])('drops a malformed or uncorrelated frame', async (frame) => {
+	const alive = vi.fn<() => void>();
+	const { link, socket, first } = await parallelLink(alive);
+	link.ping();
+	socket.receive(frame);
+	expect(await first).toEqual({ kind: 'unavailable' });
+	expect(alive).not.toHaveBeenCalled();
+	expect(socket.closedWith).toEqual([1000]);
+	link.close();
+});
+
+it('routes preboot notices in arrival order before releasing the first read', async () => {
+	const { adopt } = startPreboot(minted('early'));
+	const socket = await socketNumber(0);
+	socket.open();
+	socket.receive(JSON.stringify({ kind: 'centralChanged', topics: ['machines'] }));
+	socket.receive(JSON.stringify({ kind: 'centralChanged', topics: ['approvals'] }));
+	const seen: string[] = [];
+	const link = createOrganizationAdminLink({
+		organizationId: organizationIdSchema.parse(organizationId),
+		ports: { nextId: () => ids[0], openPersonLink: adopt },
+		onCentralChanged: (topics) => seen.push(...topics),
+	});
+	const call = link.sendOnce(waitingRequest);
+	await socket.firstSend.promise;
+	await sentCalls(socket, 0);
+	expect(seen).toEqual(['machines', 'approvals']);
+	socket.receive(acknowledged);
+	await sentCalls(socket, 1);
+	socket.receive(answerFrame(ids[0]));
+	expect(await call).toMatchObject({ kind: 'answered' });
+	link.close();
+});
+it('drains both old reads once, then moves a queued read to the renewed link', async () => {
+	const { ports } = scriptedPorts([minted('old'), minted('renewed')]);
+	let index = 0;
+	const link = createOrganizationAdminLink({
+		organizationId: organizationIdSchema.parse(organizationId),
+		ports: {
+			nextId: () => ids[index++] ?? ids[0],
+			openPersonLink: () => openBrowserPersonLink({ organizationId, ports }),
+		},
+	});
+	const first = link.sendOnce(waitingRequest),
+		second = link.sendOnce(waitingRequest);
+	const old = await socketNumber(0);
+	old.open();
+	await old.firstSend.promise;
+	old.receive(acknowledged);
+	await sentCalls(old, 2);
+	const renewal = link.renewLinkForGeneration(1);
+	const repeated = link.renewLinkForGeneration(1);
+	const third = link.sendOnce(waitingRequest);
+	old.receive(answerFrame(ids[1]));
+	expect(await second).toMatchObject({ kind: 'answered' });
+	expect(old.closedWith).toEqual([]);
+	old.receive(answerFrame(ids[0]));
+	expect(await first).toMatchObject({ kind: 'answered' });
+	await Promise.all([renewal, repeated]);
+	expect(old.closedWith).toEqual([1000]);
+	const fresh = await socketNumber(1);
+	fresh.open();
+	await fresh.firstSend.promise;
+	fresh.receive(acknowledged);
+	await sentCalls(fresh, 1);
+	fresh.receive(answerFrame(ids[2]));
+	expect(await third).toMatchObject({ kind: 'answered' });
+	expect(link.connectionGeneration()).toBe(2);
+	link.close();
+});
+
+it('discards an older session list reply after a newer read was refused for step-up', async () => {
+	const { ports } = scriptedPorts([minted('test')]);
+	let index = 0;
+	const link = createOrganizationAdminLink({
+		organizationId: organizationIdSchema.parse(organizationId),
+		ports: {
+			nextId: () => ids[index++] ?? ids[0],
+			openPersonLink: () => openBrowserPersonLink({ organizationId, ports }),
+		},
+	});
+	const request = {
+		call: 'personSessionApproval',
+		body: {
+			operation: 'listMyMachineSessionApprovals',
+			workspaceId: null,
+			kind: null,
+			after: null,
+			limit: 50,
+		},
+	} as const;
+	const first = link.sendOnce(request);
+	const socket = await socketNumber(0);
+	socket.open();
+	await socket.firstSend.promise;
+	socket.receive(acknowledged);
+	await sentCalls(socket, 1);
+	const second = link.sendOnce(request);
+	await sentCalls(socket, 2);
+	function reply(correlationId: string, body: unknown): void {
+		socket.receive(
+			JSON.stringify({
+				kind: 'centralCallReply',
+				correlationId,
+				result: {
+					kind: 'answered',
+					reply: { call: request.call, envelope: { target: organizationId, body } },
+				},
+			}),
+		);
+	}
+	const refused = {
+		result: 'refused',
+		reason: { kind: 'secondFactorRequired', withinSeconds: 300 },
+	};
+	reply(ids[1], refused);
+	expect(await second).toEqual({ kind: 'answered', answer: refused });
+	reply(ids[0], { result: 'page', approvals: [], next: null });
+	expect(await first).toEqual({ kind: 'unavailable' });
+	link.close();
 });

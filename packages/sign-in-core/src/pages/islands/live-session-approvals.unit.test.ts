@@ -72,9 +72,9 @@ it('shows approvals before machine labels arrive and updates the same row after 
 		listMachines: () => ({ kind: 'held', release: machines.promise }),
 	});
 	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
-	expect(central.calls.map(({ call }) => call)).toEqual([
-		'listPersonApprovals',
+	expect(central.calls.map(({ call }) => call).toSorted()).toEqual([
 		'listOrganizationMachines',
+		'listPersonApprovals',
 	]);
 	expect(central.sessionCalls).toHaveLength(1);
 
@@ -82,7 +82,7 @@ it('shows approvals before machine labels arrive and updates the same row after 
 		await vi.dynamicImportSettled();
 	});
 	expect(central.calls).toHaveLength(2);
-	expect(central.calls.at(-1)).toMatchObject({
+	expect(central.calls.find((item) => item.call === 'listOrganizationMachines')).toMatchObject({
 		call: 'listOrganizationMachines',
 		body: { limit: 50, stateFilter: 'all' },
 	});

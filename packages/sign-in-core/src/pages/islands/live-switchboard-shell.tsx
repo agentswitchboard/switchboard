@@ -125,15 +125,7 @@ interface ShellProps {
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
-	/**
-	 * The Approvals page's own count of Central's waiting approvals, with the decisions just made
-	 * there. Left out on other pages, and until either list has answered.
-	 */
-	readonly centralWaiting?: { readonly count: number; readonly incomplete: boolean };
-	/**
-	 * Present when the document may open Central's person link: the badge then counts on every page,
-	 * with this read for the machine logins. Absent, only the page's own count shows.
-	 */
+	/** Present when this document's CSP allows the Central link. */
 	readonly readPendingLoginCount?: (signal: AbortSignal) => Promise<number>;
 	/**
 	 * The banner's element ID (default `status`). A page whose own content owns `id="status"`
@@ -170,7 +162,6 @@ const slotFields: readonly (keyof RouteShellSlots)[] = [
 	'knownWorkspaces',
 	'knownPasskeys',
 	'passkeyPorts',
-	'centralWaiting',
 	'statusElementId',
 	'fullBleed',
 	'personLink',
@@ -238,11 +229,15 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const [observedApprovals, setObservedApprovals] = useState<WaitingApprovalCount>({
 		kind: 'unknown',
 	});
-	const countsOwnApprovals = navigation.page === '/approvals';
 	const canApproveMachines = navigation.showMachines === true;
+	// Let a deep link mount its direct read first. The badge then joins the page's list queries.
+	const waitingForFocus =
+		navigation.focusedApprovalId !== undefined &&
+		store !== null &&
+		slots?.navigation !== navigation;
 	const subscribeWaitingApprovals = useCallback((): (() => void) => {
 		if (
-			countsOwnApprovals ||
+			waitingForFocus ||
 			readPendingLoginCount === undefined ||
 			sharedStore?.getSnapshot().organizationId !== activeOrganizationId
 		)
@@ -254,7 +249,11 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 				if (!active) return;
 				stop = observeWaitingApprovals({
 					store: sharedStore,
-					...(canApproveMachines ? { readPendingLoginCount } : {}),
+					...(canApproveMachines
+						? navigation.pendingDevices === undefined
+							? { readPendingLoginCount }
+							: { pendingLoginCount: navigation.pendingDevices.length }
+						: {}),
 					onCount: (next): void =>
 						setObservedApprovals((current) =>
 							sameWaitingApprovalCount(current, next) ? current : next,
@@ -268,7 +267,8 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 			stop?.();
 		};
 	}, [
-		countsOwnApprovals,
+		waitingForFocus,
+		navigation.pendingDevices,
 		canApproveMachines,
 		readPendingLoginCount,
 		sharedStore,
@@ -277,15 +277,9 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	useSyncExternalStore(subscribeWaitingApprovals, noSnapshot, noSnapshot);
 	const pendingLogins = navigation.pendingDevices?.length;
 	const waitingApprovals: WaitingApprovalCount =
-		props.centralWaiting !== undefined
-			? {
-					kind: 'counted',
-					count: props.centralWaiting.count + (pendingLogins ?? 0),
-					incomplete: props.centralWaiting.incomplete,
-				}
-			: observedApprovals.kind === 'unknown' && pendingLogins !== undefined
-				? { kind: 'counted', count: pendingLogins, incomplete: true }
-				: observedApprovals;
+		observedApprovals.kind === 'unknown' && pendingLogins !== undefined
+			? { kind: 'counted', count: pendingLogins, incomplete: true }
+			: observedApprovals;
 	const [composeState, setComposeState] = useState<ShellComposeState>('closed');
 	const [signOutError, setSignOutError] = useState<string | null>(null);
 	const switchingRef = useRef(false);

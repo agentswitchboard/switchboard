@@ -49,7 +49,7 @@ export type PersonFleetIssuance =
 
 /**
  * Pure: decides from facts captured once. `snapshotAt` (S) was sampled before the read was
- * dispatched; the deadline is S + L and is never recomputed from a later clock.
+ * dispatched; the deadline is the earlier of session expiry and S + L and is never recomputed from a later clock.
  */
 export function decidePersonFleetIssuance(props: {
 	readonly snapshot: PersonFleetAuthorizationSnapshot | null;
@@ -62,6 +62,7 @@ export function decidePersonFleetIssuance(props: {
 	if (
 		!Number.isSafeInteger(props.tokenLifetimeMilliseconds) ||
 		props.tokenLifetimeMilliseconds <= 0 ||
+		!Number.isSafeInteger(snapshotAt + props.tokenLifetimeMilliseconds) ||
 		props.tokenLifetimeMilliseconds > personFleetSnapshotWindowMaximumMilliseconds
 	)
 		return refused('invalid-window');
@@ -90,7 +91,10 @@ export function decidePersonFleetIssuance(props: {
 		permissions: [...permissions].toSorted(),
 		session_expires_at_ms: snapshot.sessionExpiresAt,
 		authorization_snapshot_at_ms: snapshotAt,
-		authorization_snapshot_valid_until_ms: snapshotAt + props.tokenLifetimeMilliseconds,
+		authorization_snapshot_valid_until_ms: Math.min(
+			snapshotAt + props.tokenLifetimeMilliseconds,
+			snapshot.sessionExpiresAt,
+		),
 		// The original confirmation time, never S: a new token is not a fresh factor.
 		...(second_factor_at === undefined ? {} : { second_factor_at }),
 		...(second_factor_method === undefined ? {} : { second_factor_method }),

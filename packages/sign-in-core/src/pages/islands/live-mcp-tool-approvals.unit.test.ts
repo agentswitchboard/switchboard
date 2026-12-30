@@ -271,7 +271,7 @@ it.each([
 		(): ScriptedReply => answer({ result: 'toolArguments', arguments: { kind: 'expired' } }),
 		'Arguments expired and are no longer available.',
 	],
-])('keeps approval shut and Decline open while the arguments %s', async (state, read, words) => {
+])('keeps approval shut and Decline open while the arguments %s', async (_state, read, words) => {
 	const central = portalCentral([shared], {
 		readMcpToolArguments: read,
 		decideMcpToolApproval: () =>
@@ -281,8 +281,6 @@ it.each([
 	expect(card(shared.approvalId)?.textContent).toContain(words);
 	expect(cardButton(shared.approvalId, 'Approve once')?.disabled).toBe(true);
 	expect(cardButton(shared.approvalId, 'Decline')?.disabled).toBe(false);
-	// The person link answers in order: a decision during a held read waits its turn there.
-	if (state === 'load') return;
 	await click(cardButton(shared.approvalId, 'Decline'));
 	expect(sentTo(central, 'decideMcpToolApproval')).toMatchObject([{ decision: 'decline' }]);
 	expect(cardStatus(shared.approvalId)).toBe('declined');
@@ -308,7 +306,7 @@ it('sends Decline ahead of the parts that are still to come', async () => {
 	await render(central);
 	expect(card(shared.approvalId)?.textContent).toContain('Loading full arguments…');
 	await click(cardButton(shared.approvalId, 'Decline'));
-	expect(sentTo(central, 'decideMcpToolApproval')).toHaveLength(0);
+	expect(sentTo(central, 'decideMcpToolApproval')).toHaveLength(1);
 	await React.act(async () => secondPart.resolve(part(4, 8)));
 	await settle();
 	expect(cardStatus(shared.approvalId)).toBe('declined');

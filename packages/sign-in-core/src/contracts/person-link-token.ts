@@ -21,6 +21,7 @@ import {
 export const personLinkTokenType = 'at+jwt';
 /** Each token lives exactly this long; central refuses a lifetime over 60 seconds. */
 export const personLinkTokenLifetimeSeconds = 60;
+export const personWebLinkSnapshotWindowMaximumMilliseconds = 3_600_000;
 
 /**
  * Each mint has a distinct profile. The gateway shares the CLI audience and socket route.
@@ -73,10 +74,17 @@ export const personLinkTokenClaimsSchema = z
 		(claims) => claims.exp - claims.iat === personLinkTokenLifetimeSeconds,
 		'The person-link token expires exactly 60 seconds after its issue',
 	)
-	.refine(
-		authorizationSnapshotWindowHolds,
-		'The snapshot deadline must follow S by at most the person token lifetime',
-	);
+	.refine((claims): boolean => {
+		if (claims.token_profile !== personLinkTokenProfiles.web)
+			return authorizationSnapshotWindowHolds(claims);
+		const duration =
+			claims.authorization_snapshot_valid_until_ms - claims.authorization_snapshot_at_ms;
+		return (
+			duration > 0 &&
+			duration <= personWebLinkSnapshotWindowMaximumMilliseconds &&
+			claims.authorization_snapshot_valid_until_ms <= claims.session_expires_at_ms
+		);
+	}, 'Invalid authorization window for the link profile');
 export type PersonLinkTokenClaims = z.infer<typeof personLinkTokenClaimsSchema>;
 
 /** Sign-in's narrower local policy over central's decoder, which takes optional nullable factors. */

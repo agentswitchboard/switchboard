@@ -24,7 +24,7 @@ import type {
 	SessionActionApprovalRecord,
 } from '#sign-in-core/person-link/session-approvals-wire';
 
-import { sessionApprovalsListQuery } from './approval-list-queries';
+import { isSessionApprovalExpired, sessionApprovalsListQuery } from './approval-list-queries';
 import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
 import type { PersonLinkStore } from './person-link-store';
 import { passkeyNotCompletedWords } from './step-up-notices';
@@ -260,9 +260,14 @@ export function useLiveSessionApprovals(props: {
 		store.queryClient,
 	);
 	const sessions = useInfiniteQuery(listOptions, store.queryClient);
+	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
+	if (sessions.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
 	const listing = useMemo((): SessionApprovalsState => {
 		// A failed continuation leaves the earlier pages valid and offers Load more again.
-		if (sessions.isError && (!sessions.isFetchNextPageError || !sessions.data)) {
+		if (
+			sessions.isError &&
+			(!sessions.data || (explicitRefreshFailed && !sessions.isFetchNextPageError))
+		) {
 			const failure = sessions.error;
 			if (
 				failure instanceof PersonLinkQueryFailure &&
@@ -282,7 +287,13 @@ export function useLiveSessionApprovals(props: {
 		const first = pages?.[0];
 		if (!first || !pages) return { kind: 'loading' };
 		return pages.slice(1).reduce<SessionApprovalsState>(mergeSessionPage, first);
-	}, [sessions.isError, sessions.isFetchNextPageError, sessions.error, sessions.data]);
+	}, [
+		explicitRefreshFailed,
+		sessions.isError,
+		sessions.isFetchNextPageError,
+		sessions.error,
+		sessions.data,
+	]);
 	const focusedRead = useMemo((): FocusedSessionApprovalState => {
 		if (!focusedApprovalId) return { kind: 'idle' };
 		if (focus.data)
@@ -324,6 +335,7 @@ export function useLiveSessionApprovals(props: {
 
 	if (loadedFor !== scope) {
 		setLoadedFor(scope);
+		setExplicitRefreshFailed(false);
 
 		setPageNotice(null);
 		setNotice(null);
@@ -350,7 +362,9 @@ export function useLiveSessionApprovals(props: {
 	function retryFocused(): void {
 		if (focusedApprovalId !== undefined) void focus.refetch();
 	}
-	function reload(): void {
+	function reload(explicit = true): void {
+		const link = linkRef.current;
+		if (explicit) setExplicitRefreshFailed(false);
 		if (focus.isFetching)
 			void store.queryClient.cancelQueries({ queryKey: focusKey }, { silent: true });
 		retryFocused();
@@ -363,7 +377,10 @@ export function useLiveSessionApprovals(props: {
 					pageParams: previous.pageParams.slice(0, 1),
 				},
 		);
-		void sessions.refetch({ cancelRefetch: true });
+		void sessions.refetch({ cancelRefetch: true }).then((result) => {
+			if (explicit && store.isActive() && linkRef.current === link && result.isError)
+				setExplicitRefreshFailed(true);
+		});
 	}
 	const mergedApprovals = useMemo(
 		() => mergeFocusedApproval(listing, focusedRead, focusedApprovalId),
@@ -392,7 +409,12 @@ export function useLiveSessionApprovals(props: {
 					props.machineLabels?.get(approval.machineId) ??
 					props.machineLabels?.get(approval.enrollmentId) ??
 					approval.machineId,
-				status: approval.state === 'pending' ? 'waiting' : approval.state,
+				status:
+					approval.state === 'pending'
+						? isSessionApprovalExpired(approval.expiresAt, deadlineTick)
+							? 'expired'
+							: 'waiting'
+						: approval.state,
 				subject: approval.subject,
 				expiresLabel: formatApprovalDeadline(approval.expiresAt, deadlineTick),
 				decidedAt: approval.decidedAt,
@@ -491,7 +513,7 @@ export function useLiveSessionApprovals(props: {
 				if (outcome.reason === 'secondFactorRequired') props.onApprovalStepUpLapsed?.();
 				setNotice(refusalWords[outcome.reason]);
 				if (outcome.reason !== 'secondFactorRequired' && outcome.reason !== 'operationConflict') {
-					reload();
+					reload(false);
 				}
 				break;
 			case 'unavailable':

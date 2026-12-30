@@ -1,5 +1,11 @@
+import { hashKey } from '@tanstack/react-query';
+
 import type { DirectoryKeyRange } from '#sign-in-core/pages/islands/workspace-members-view-model';
-import { callBrowserPersonLink } from '#sign-in-core/person-link/browser-person-link-codecs';
+import {
+	browserCodecs,
+	routeBrowserFrames,
+	type ScheduleLinkTimer,
+} from '#sign-in-core/person-link/browser-person-link-codecs';
 import {
 	type AuditRecord,
 	type LinkCallRefusal,
@@ -8,9 +14,9 @@ import {
 	type PersonLinkCallAnswer,
 	type PersonLinkCallBody,
 	type PersonLinkCallName,
-	type PersonLinkCallOutcome,
 	type PersonLinkSocket,
 } from '#sign-in-core/person-link/person-link-calls';
+import type { LiveTopic } from '#sign-in-core/person-link/person-link-core-frame';
 import type {
 	WorkspaceJoinRequestPort,
 	WorkspaceMembershipPort,
@@ -22,6 +28,8 @@ export type PersonLinkConnection =
 	| {
 			readonly kind: 'open';
 			readonly socket: PersonLinkSocket;
+			/** Browser streams can receive notices and have independent call deadlines. */
+			readonly after?: ScheduleLinkTimer;
 			/** False once either side closed it: the next call opens a new link instead. */
 			readonly isOpen: () => boolean;
 			readonly onClose?: (listener: () => void) => void;
@@ -33,7 +41,16 @@ export type PersonLinkConnection =
 
 /** What a page needs to call central over the person link, injected so tests script central. */
 export interface PersonLinkCallPorts {
-	readonly openPersonLink: (organizationId: OrganizationId) => Promise<PersonLinkConnection>;
+	readonly lifecycle?: {
+		readonly isVisible: () => boolean;
+		readonly listen: (wake: () => void) => () => void;
+		readonly after: ScheduleLinkTimer;
+		readonly random: () => number;
+	};
+	readonly openPersonLink: (
+		organizationId: OrganizationId,
+		canDial?: () => boolean,
+	) => Promise<PersonLinkConnection>;
 	/** A fresh UUIDv7: each call's correlation ID and each operation ID a call body carries. */
 	readonly nextId: () => string;
 }
@@ -77,10 +94,7 @@ export type OrganizationAdminCallOutcome<Name extends PersonLinkCallName> =
 export type ConfirmSecondFactor = (actionLabel?: string) => Promise<boolean>;
 
 /**
- * The page's calls to central over one person link at a time. Central answers a link's calls in
- * order, so calls queue here and never overlap on a socket. A link that closed, or whose reply
- * broke the protocol, is dropped and the next call opens a new one; a call that got no answer is
- * never resent on its own.
+ * Reads share a connection. Writes and renewals run in order. No unanswered call is replayed.
  */
 export interface OrganizationAdminLink {
 	readonly connectionGeneration: () => number;
@@ -128,118 +142,276 @@ export interface StepUpRequest {
 	readonly request?: OrganizationAdminCall<PersonLinkCallName>;
 }
 export type OrganizationAdminTransport = OrganizationAdminLink & {
+	readonly renewLinkAfterConfirmation: () => Promise<void>;
 	readonly preconnect: () => void;
+	readonly ping: () => void;
+	readonly pause: () => void;
 };
 export type LinkState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'signed-out' | 'closed';
 
+// Pagination, correlation and operation IDs do not change which list a refusal protects.
+export function protectedResource({ body }: OrganizationAdminCall<PersonLinkCallName>): object {
+	return Object.fromEntries(
+		Object.entries(body).filter(
+			([field, value]) =>
+				value !== null &&
+				['workspaceId', 'threadId', 'requestId', 'approvalId', 'filter', 'operation'].includes(
+					field,
+				),
+		),
+	);
+}
+
+function isParallelRead({ call, body }: OrganizationAdminCall<PersonLinkCallName>): boolean {
+	const operation = 'operation' in body ? body.operation : undefined;
+	switch (call) {
+		case 'listPersonApprovals':
+		case 'readPersonApproval':
+		case 'listOrganizationMachines':
+		case 'listOrganizationWorkspaces':
+		case 'lookupOrganizationWorkspace':
+		case 'readOrganizationChangeRecords':
+		case 'listWorkspaceThreads':
+		case 'listThreadPosts':
+		case 'fetchPersonInbox':
+			return true;
+		case 'personSessionApproval':
+			return operation === 'listMyMachineSessionApprovals' || operation === 'readSessionApproval';
+		case 'mcpPerson':
+			return (
+				operation === 'listMcpToolApprovals' ||
+				operation === 'readMcpToolApproval' ||
+				operation === 'readMcpToolArguments'
+			);
+		case 'workspaceMembership':
+			return operation === 'listMembers';
+		case 'workspaceJoinRequest':
+			return operation === 'listMyJoinRequests' || operation === 'listWorkspaceJoinRequests';
+		case 'organizationTicketSigningKeys':
+			return operation === 'list';
+		case 'createOrganizationWorkspace':
+		case 'decidePersonApproval':
+		case 'postToThread':
+		case 'revokeOrganizationMachineEnrollment':
+		case 'sendPersonDirectNudge':
+		case 'setMachineWorkspaceAllowance':
+			return false;
+		default:
+			return call satisfies never;
+	}
+}
+
 export function createOrganizationAdminLink(props: {
+	readonly onPong?: () => void;
+	readonly onCentralChanged?: (topics: readonly LiveTopic[]) => void;
+	readonly waitForVisibility?: () => Promise<void>;
+
 	readonly onStateChange?: (state: LinkState) => void;
 	readonly requestStepUp?: (request: StepUpRequest) => Promise<boolean>;
 	readonly organizationId: OrganizationId;
 	readonly ports: PersonLinkCallPorts;
 }): OrganizationAdminTransport {
-	let connection: Extract<PersonLinkConnection, { readonly kind: 'open' }> | null = null;
+	type Link = Extract<PersonLinkConnection, { kind: 'open' }>;
+	type Router = ReturnType<typeof routeBrowserFrames>;
+	let connection: Link | null = null;
+	let router: Router | null = null;
+	let opening: Promise<Router | null> | undefined;
 	let closed = false;
 	let signedOut = false;
 	let generation = 0;
-	let queueTail: Promise<unknown> = Promise.resolve();
-	function inOrder<TValue>(work: () => Promise<TValue>): Promise<TValue> {
-		const result = queueTail.then(work);
-		queueTail = result.catch((): void => {});
+	let mintEpoch = 0;
+	let connectionMintEpoch = 0;
+	let minFreshMintEpoch = 0;
+	let openingForWrite = false;
+	// An earlier read cannot restore a list after another call on it lost authority.
+	const pendingReads = new Set<{ readonly resource: string; revoked: boolean }>();
+	let writeQueue: Promise<unknown> = Promise.resolve();
+	let renewal: Promise<void> = Promise.resolve();
+	// Preserve request order through lazy codec loading (in particular the focused
+	// approval comes first). A read releases this barrier at send, never at reply.
+	let lastReadSent: Promise<void> = Promise.resolve();
+	const reads = new Set<Promise<unknown>>();
+	const visible = props.ports.lifecycle?.isVisible ?? (() => true);
+	function serialize<TValue>(work: () => Promise<TValue>): Promise<TValue> {
+		const result = writeQueue.then(work);
+		writeQueue = result.catch(() => undefined);
 		return result;
 	}
 	function dropLink(): void {
-		connection?.close();
+		const old = connection;
 		connection = null;
+		router?.close();
+		router = null;
+		old?.close();
 		if (!closed) props.onStateChange?.('reconnecting');
 	}
-	function renewLinkForGeneration(expectedGeneration: number): Promise<void> {
-		return inOrder(async (): Promise<void> => {
-			if (connection !== null && generation === expectedGeneration) dropLink();
-		});
+	function renewLinkForGeneration(expectedGeneration?: number): Promise<void> {
+		return renewWhen(() => expectedGeneration === undefined || generation === expectedGeneration);
 	}
-	async function currentLink(): Promise<PersonLinkSocket | null> {
-		if (connection !== null && !connection.isOpen()) dropLink();
-		if (connection === null) {
-			props.onStateChange?.('connecting');
-			const opened = await props.ports
-				.openPersonLink(props.organizationId)
-				.catch(() => ({ kind: 'not-opened' }) as const);
-			if (opened.kind !== 'open') {
-				if (!closed) {
-					signedOut = opened.kind === 'signed-out';
-					if (signedOut) closed = true;
-					props.onStateChange?.(signedOut ? 'signed-out' : 'idle');
-				}
-				return null;
+	function renewLinkAfterConfirmation(): Promise<void> {
+		// A keeper reconnect during the prompt may have a newer generation but an older token.
+		const requiredMintEpoch = ++mintEpoch;
+		minFreshMintEpoch = requiredMintEpoch;
+		return renewWhen(() => connectionMintEpoch < requiredMintEpoch);
+	}
+	function renewWhen(shouldDrop: () => boolean): Promise<void> {
+		const draining = [...reads];
+		renewal = serialize(async (): Promise<void> => {
+			await Promise.allSettled(draining);
+			if (connection && shouldDrop()) dropLink();
+		});
+		return renewal;
+	}
+	function canDial(): boolean {
+		return openingForWrite || visible();
+	}
+	async function openLink(): Promise<Router | null> {
+		if (closed || !canDial()) return null;
+		const attemptMintEpoch = mintEpoch;
+		props.onStateChange?.('connecting');
+		const opened = await props.ports
+			.openPersonLink(props.organizationId, canDial)
+			.catch(() => ({ kind: 'not-opened' }) as const);
+		if (opened.kind !== 'open') {
+			if (!closed) {
+				signedOut = opened.kind === 'signed-out';
+				closed = signedOut;
+				props.onStateChange?.(signedOut ? 'signed-out' : 'idle');
 			}
-			if (closed) {
-				opened.close();
-				return null;
-			}
-			connection = opened;
-			generation += 1;
-			props.onStateChange?.('open');
-			opened.onClose?.(() => {
-				if (!closed && connection === opened) props.onStateChange?.('reconnecting');
-			});
+			return null;
 		}
-		return connection.socket;
+		if (closed || !canDial()) {
+			opened.close();
+			if (!closed) props.onStateChange?.('idle');
+			return null;
+		}
+		if (attemptMintEpoch < minFreshMintEpoch) {
+			opened.close();
+			return openLink();
+		}
+		connectionMintEpoch = attemptMintEpoch;
+		connection = opened;
+		const onDrop = (): void => {
+			if (connection === opened) dropLink();
+		};
+		const current = routeBrowserFrames({
+			socket: opened.socket,
+			organizationId: props.organizationId,
+			after: opened.after,
+			isVisible: visible,
+			onChange: (topics) => props.onCentralChanged?.(topics),
+			onPong: () => props.onPong?.(),
+			onDrop,
+		});
+		if (connection !== opened) return null;
+		router = current;
+		const ready = await current.ready;
+		if (!closed && attemptMintEpoch < minFreshMintEpoch) {
+			if (connection === opened) dropLink();
+			return openLink();
+		}
+		if (!ready || closed || connection !== opened) return null;
+		generation++;
+		props.onStateChange?.('open');
+		return current;
+	}
+	function currentLink(allowHidden = false): Promise<Router | null> {
+		if (opening) {
+			if (allowHidden) openingForWrite = true;
+			return opening;
+		}
+		if (connection && !connection.isOpen()) dropLink();
+		if (router) return Promise.resolve(router);
+		openingForWrite = allowHidden;
+		opening = openLink().finally(() => {
+			openingForWrite = false;
+			opening = undefined;
+		});
+		return opening;
 	}
 	function sendOnce<Name extends PersonLinkCallName>(
 		request: OrganizationAdminCall<Name>,
 		shouldContinue?: () => boolean,
 		onGeneration?: (generation: number) => void,
 	): Promise<OrganizationAdminCallOutcome<Name>> {
-		return inOrder(async (): Promise<OrganizationAdminCallOutcome<Name>> => {
+		const read = isParallelRead(request);
+		// A read waiting for visibility has no frame on the old link to drain.
+		if (read && !closed && !visible() && props.waitForVisibility) {
+			if (shouldContinue?.() === false) return Promise.resolve({ kind: 'not-confirmed' });
+			return props.waitForVisibility().then(() => sendOnce(request, shouldContinue, onGeneration));
+		}
+		const previousSend = lastReadSent;
+		const dispatched = read ? Promise.withResolvers<void>() : undefined;
+		if (dispatched) lastReadSent = dispatched.promise;
+		async function send(): Promise<OrganizationAdminCallOutcome<Name>> {
 			if (closed) return signedOut ? { kind: 'signed-out' } : { kind: 'unavailable' };
-			// No longer wanted once its turn came, or once its link opened: not one frame is sent.
 			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
-			const socket = await currentLink();
-			if (socket === null || closed)
-				return signedOut ? { kind: 'signed-out' } : { kind: 'unavailable' };
-			onGeneration?.(generation);
-			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
-			let outcome: PersonLinkCallOutcome<Name>;
-			try {
-				outcome = await callBrowserPersonLink({
-					socket,
-					call: request.call,
-					correlationId: props.ports.nextId(),
-					organizationId: props.organizationId,
-					body: request.body,
-				});
-			} catch {
-				dropLink();
+			if (closed || (read && !visible())) return { kind: 'unavailable' };
+			const current = await currentLink(!read);
+			if (!current || closed) return signedOut ? { kind: 'signed-out' } : { kind: 'unavailable' };
+			const codec = await browserCodecs[request.call]().catch(() => undefined);
+			if (dispatched) await previousSend;
+			if (!codec || current !== router || closed || (read && !visible()))
 				return { kind: 'unavailable' };
+			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
+			onGeneration?.(generation);
+			const guard = {
+				resource: hashKey([request.call, protectedResource(request)]),
+				revoked: false,
+			};
+			function markRefused(): void {
+				for (const pending of pendingReads)
+					if (pending.resource === guard.resource) pending.revoked = true;
 			}
+			const reply = current.send(
+				{ ...request, correlationId: props.ports.nextId(), organizationId: props.organizationId },
+				codec,
+			);
+			dispatched?.resolve();
+			if (read) pendingReads.add(guard);
+			const outcome = await reply;
+			pendingReads.delete(guard);
 			if (closed) return { kind: 'unavailable' };
 			switch (outcome.kind) {
-				case 'answered':
-					return { kind: 'answered', answer: outcome.answer };
+				case 'answered': {
+					if ('result' in outcome.answer && outcome.answer.result === 'refused') {
+						if (
+							outcome.answer.reason.kind === 'secondFactorRequired' ||
+							outcome.answer.reason.kind === 'notPermitted'
+						)
+							markRefused();
+					} else if (guard.revoked) return { kind: 'unavailable' };
+					return outcome;
+				}
 				case 'refused':
-					// Only a lapsed authority ends the link; central closes it after saying so.
-					if (outcome.reason.kind === 'authorityLapsed') dropLink();
+					if (outcome.reason.kind === 'notPermitted') markRefused();
 					return { kind: 'link-refused', reason: outcome.reason };
 				case 'reconnect':
 				case 'protocol-violation':
-					dropLink();
 					return { kind: 'unavailable' };
 				default:
 					return outcome satisfies never;
 			}
-		});
+		}
+		if (!read) return serialize(send);
+		const result = renewal.then(send);
+		reads.add(result);
+		const settled = (): void => {
+			dispatched?.resolve();
+			reads.delete(result);
+		};
+		void result.then(settled, settled);
+		return result;
 	}
 	return {
+		ping: () => router?.ping(),
+		pause: () => router?.pause(),
 		preconnect: (): void => {
-			if (closed || connection !== null) return;
-			void inOrder(async (): Promise<void> => {
-				if (closed || connection !== null) return;
-				await currentLink();
-			}).catch(() => undefined);
+			if (!closed && visible() && !connection) void currentLink();
 		},
 		connectionGeneration: () => generation,
 		renewLinkForGeneration,
+		renewLinkAfterConfirmation,
 		call: async <Name extends PersonLinkCallName>(
 			request: OrganizationAdminCall<Name>,
 			confirmSecondFactor: ConfirmSecondFactor,
@@ -261,12 +433,12 @@ export function createOrganizationAdminLink(props: {
 				if (!confirmed) return { kind: 'not-confirmed' };
 			} else {
 				if (!(await confirmSecondFactor())) return { kind: 'not-confirmed' };
-				await renewLinkForGeneration(refusedGeneration);
+				await renewLinkAfterConfirmation();
 			}
 			return sendOnce(request, shouldContinue);
 		},
 		sendOnce,
-		renewLink: (): Promise<void> => inOrder(async (): Promise<void> => dropLink()),
+		renewLink: (): Promise<void> => renewLinkForGeneration(),
 		close: (): void => {
 			if (closed) return;
 			closed = true;

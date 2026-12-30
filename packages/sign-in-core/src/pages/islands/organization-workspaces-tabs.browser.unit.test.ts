@@ -320,8 +320,8 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			.element(page.getByRole('tab', { name: 'Manage' }))
 			.toHaveAttribute('aria-selected', 'false');
 		await expect
-			.poll(() => central.sent.map((frame) => frame.request.call))
-			.toEqual(['listWorkspaceThreads', 'fetchPersonInbox', 'listOrganizationMachines']);
+			.poll(() => central.sent.map((frame) => frame.request.call).toSorted())
+			.toEqual(['fetchPersonInbox', 'listOrganizationMachines', 'listWorkspaceThreads']);
 		// Manage is mounted (hidden) from the start, so its listing and `#status` load under Boards.
 		expect(document.querySelectorAll('#status')).toHaveLength(1);
 		expect(document.querySelector('[data-sb-view="workspaces"]')?.checkVisibility()).toBe(false);
@@ -348,8 +348,8 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 
 		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
 		await expect
-			.poll(() => central.sent.map((frame) => frame.request.call))
-			.toEqual(['listWorkspaceThreads', 'fetchPersonInbox', 'listOrganizationMachines']);
+			.poll(() => central.sent.map((frame) => frame.request.call).toSorted())
+			.toEqual(['fetchPersonInbox', 'listOrganizationMachines', 'listWorkspaceThreads']);
 		// Manage stays mounted (hidden), so its status and sheets keep their state.
 		expect(document.querySelectorAll('#status')).toHaveLength(1);
 		const manage = document.querySelector('[data-sb-view="workspaces"]');
@@ -462,8 +462,8 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await userEvent.click(page.getByRole('button', { name: 'Post to Board' }));
 		await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
 		expect(countSent(central, 'postToThread')).toBe(1);
-		// The Boards link answers its calls in order, so the refresh read waits behind the held one.
-		expect(countSent(central, 'listThreadPosts')).toBe(1);
+		// The refresh can finish before the first read, which still holds the older post list.
+		await expect.poll(() => countSent(central, 'listThreadPosts')).toBe(2);
 		releaseFirstPostsRead();
 
 		// Assert: whatever order the answers land in, the confirmed post stays shown.

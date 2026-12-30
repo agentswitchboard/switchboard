@@ -54,7 +54,15 @@ export interface StandInCentralCall {
 	readonly body: unknown;
 }
 
+const subscribeSchema = z.strictObject({
+	kind: z.literal('subscribeChanges'),
+	topics: z.array(z.enum(['approvals', 'machines'])),
+});
+type LiveTopic = z.infer<typeof subscribeSchema>['topics'][number];
 export interface StandInCentralApprovals {
+	readonly notify: (topic: LiveTopic) => void;
+	readonly raise: (view: WireApprovalRequestView) => void;
+	readonly expireDue: (now: string) => void;
 	/** `ws://127.0.0.1:<port>`: the origin sign-in's mint answers and `/approvals` CSP names. */
 	readonly webSocketOrigin: string;
 	readonly passages: readonly StandInLinkPassage[];
@@ -237,6 +245,15 @@ export async function startStandInCentralApprovals(props: {
 	const violations: string[] = [];
 	const views = new Map(props.views.map((view) => [view.requestId, view]));
 	const open = new Set<Duplex>();
+	const subscriptions = new Map<Duplex, readonly LiveTopic[]>();
+	function notify(topic: LiveTopic): void {
+		const frame = encodeFrame(
+			textOpcode,
+			Buffer.from(JSON.stringify({ kind: 'centralChanged', topics: [topic] })),
+		);
+		for (const [socket, topics] of subscriptions)
+			if (topics.includes(topic) && !socket.destroyed && !socket.writableEnded) socket.write(frame);
+	}
 	let portal: ReturnType<typeof createStandInPortalApprovals> | undefined;
 	function portalFor(personId: string): ReturnType<typeof createStandInPortalApprovals> {
 		portal ??= createStandInPortalApprovals({
@@ -268,6 +285,7 @@ export async function startStandInCentralApprovals(props: {
 		if (decided === null)
 			return { kind: 'invalid', reason: { kind: 'invalidAnswer', reason: { kind: 'wrongKind' } } };
 		views.set(decision.requestId, decided);
+		notify('approvals');
 		return {
 			kind: 'savedDecision',
 			decision: { by: { kind: 'person', personId }, answer: decision.answer },
@@ -321,7 +339,12 @@ export async function startStandInCentralApprovals(props: {
 		}
 	}
 
-	function serveLink(socket: Duplex, head: Buffer, personId: string): void {
+	function serveLink(
+		socket: Duplex,
+		head: Buffer,
+		claims: z.infer<typeof bearerClaimsSchema>,
+	): void {
+		const personId = claims.sub;
 		let buffered = head;
 		let fragments: Buffer[] = [];
 		const send = (opcode: number, payload: Buffer): void => {
@@ -331,7 +354,22 @@ export async function startStandInCentralApprovals(props: {
 		const onText = async (text: string): Promise<void> => {
 			let frame: z.infer<typeof callFrameSchema>;
 			try {
-				frame = callFrameSchema.parse(JSON.parse(text));
+				if (text === 'ping') {
+					send(textOpcode, Buffer.from('pong'));
+					return;
+				}
+				const decoded: unknown = JSON.parse(text);
+				const subscribe = subscribeSchema.safeParse(decoded);
+				if (subscribe.success) {
+					const permissions = z.array(z.string()).parse(claims['permissions']);
+					const topics = subscribe.data.topics.filter(
+						(topic) => topic !== 'machines' || permissions.includes('organization:view'),
+					);
+					subscriptions.set(socket, topics);
+					send(textOpcode, Buffer.from(JSON.stringify({ kind: 'changesSubscribed', topics })));
+					return;
+				}
+				frame = callFrameSchema.parse(decoded);
 			} catch {
 				violations.push(`unreadable frame: ${text.slice(0, 200)}`);
 				send(closeOpcode, Buffer.from([0x03, 0xea]));
@@ -419,6 +457,7 @@ export async function startStandInCentralApprovals(props: {
 		});
 		socket.on('close', (): void => {
 			open.delete(socket);
+			subscriptions.delete(socket);
 		});
 		const path = incoming.url ?? '/';
 		const pathname = new URL(path, 'http://central.invalid').pathname;
@@ -455,7 +494,7 @@ export async function startStandInCentralApprovals(props: {
 			].join('\r\n'),
 		);
 		socket.once('close', () => props.onLinkClosed?.());
-		serveLink(socket, head, claims.sub);
+		serveLink(socket, head, claims);
 	});
 	await new Promise<void>((resolveListen, rejectListen): void => {
 		server.once('error', rejectListen);
@@ -469,6 +508,34 @@ export async function startStandInCentralApprovals(props: {
 		passages,
 		calls,
 		violations,
+		notify,
+		raise: (view): void => {
+			views.set(view.requestId, view);
+			notify('approvals');
+		},
+		expireDue: (now): void => {
+			let changed = false;
+			for (const [id, view] of views) {
+				if (
+					view.kind !== 'providerApproval' ||
+					view.state.kind !== 'waiting' ||
+					!view.window ||
+					Date.parse(view.window.deadline) > Date.parse(now)
+				)
+					continue;
+				views.set(id, {
+					...view,
+					state: {
+						kind: 'ended',
+						ending: { kind: 'standing', ending: { kind: 'timedOut' } },
+						endedAt: now,
+						delivery: { kind: 'owed' },
+					},
+				});
+				changed = true;
+			}
+			if (changed) notify('approvals');
+		},
 		view: (requestId) => views.get(requestId),
 		portalApproval: (approvalId) => portal?.approval(approvalId),
 		withdrawPortalApproval: (approvalId) => portal?.withdraw(approvalId),

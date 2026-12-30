@@ -1,10 +1,12 @@
-import type { QueryClient } from '@tanstack/react-query';
+import type { Query, QueryClient, QueryFilters } from '@tanstack/react-query';
 import { hashKey } from '@tanstack/react-query';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
+import { liveTopicsRequested } from '#sign-in-core/person-link/browser-person-link-codecs';
 import type { PersonLinkCallName } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { createLiveTopics, isLiveTopicCall } from './live-topics';
 import type { OrganizationAdminCall } from './organization-admin-calls';
 import {
 	createOrganizationAdminLink,
@@ -150,10 +152,121 @@ export function createPersonLinkStore(props: {
 		});
 		for (const listener of listeners) listener();
 	}
+
+	const { lifecycle } = props.ports;
+	const isVisible = lifecycle?.isVisible ?? (() => true);
+	const topics = createLiveTopics({
+		queryClient,
+		scope: snapshot,
+		isActive,
+		isVisible,
+		isOpen: () => state === 'open',
+	});
+	const firstRetryCeilingMs = 2_000;
+	let retryCeilingMs = firstRetryCeilingMs;
+	let cancelTimer: (() => void) | undefined;
+	let stopListening: (() => void) | undefined;
+	let pendingVisibilityCatchUp = false;
+	let needsRecoveryCatchUp = false;
+	let visibleAgain: PromiseWithResolvers<void> | undefined;
+	function waitForVisibility(): Promise<void> {
+		startKeeper();
+		visibleAgain ??= Promise.withResolvers<void>();
+		return visibleAgain.promise;
+	}
+	function schedulePing(): void {
+		if (!lifecycle || state !== 'open' || !isVisible()) return;
+		cancelTimer = lifecycle.after(45_000, () => {
+			if (state !== 'open' || !isVisible()) return;
+			// Catch-up can immediately drop a newly subscribed socket. Wait for a full keepalive interval.
+			retryCeilingMs = firstRetryCeilingMs;
+			transport.ping();
+			schedulePing();
+		});
+	}
+	function releaseVisibleReads(): void {
+		visibleAgain?.resolve();
+		visibleAgain = undefined;
+	}
+	function onPong(): void {
+		if (!pendingVisibilityCatchUp || state !== 'open' || !isVisible()) return;
+		pendingVisibilityCatchUp = false;
+		releaseVisibleReads();
+		topics.onVisible();
+		// A failed refresh may still have recent data. Join reads started by a notice during the ping.
+		void queryClient.refetchQueries(
+			{
+				queryKey: ['central', snapshot.sessionGeneration, snapshot.organizationId],
+				type: 'active',
+				predicate: (query) => query.isStale() || query.state.status === 'error',
+			},
+			{ cancelRefetch: false },
+		);
+	}
+	function wake(): void {
+		cancelTimer?.();
+		pendingVisibilityCatchUp = false;
+		if (!isActive()) return;
+		if (!isVisible()) {
+			transport.pause();
+			return;
+		}
+		retryCeilingMs = firstRetryCeilingMs;
+		if (state === 'open') {
+			pendingVisibilityCatchUp = true;
+			transport.ping();
+			schedulePing();
+		} else {
+			releaseVisibleReads();
+			transport.preconnect();
+		}
+	}
 	function onStateChange(next: LinkState): void {
 		if (!isActive()) return;
+		startKeeper();
 		state = next;
+		pendingVisibilityCatchUp = false;
+		cancelTimer?.();
+		if (next === 'idle' || next === 'reconnecting') {
+			needsRecoveryCatchUp = true;
+			if (isVisible()) releaseVisibleReads();
+		}
+		if (next === 'open') {
+			if (isVisible()) releaseVisibleReads();
+			schedulePing();
+			const activeReads: QueryFilters = {
+				queryKey: ['central', snapshot.sessionGeneration, snapshot.organizationId],
+				type: 'active',
+			};
+			const anyActiveFailedRead = (query: Query): boolean => query.state.status === 'error';
+			const recover =
+				needsRecoveryCatchUp ||
+				transport.connectionGeneration() > 1 ||
+				queryClient.getQueryCache().findAll({ ...activeReads, predicate: anyActiveFailedRead })
+					.length > 0;
+			needsRecoveryCatchUp = false;
+			if (recover) {
+				topics.markChanged(liveTopicsRequested);
+				if (isVisible())
+					void queryClient.refetchQueries(
+						{
+							...activeReads,
+							predicate: (query) =>
+								anyActiveFailedRead(query) && !isLiveTopicCall(query.queryKey[3]),
+						},
+						{ cancelRefetch: false },
+					);
+			}
+		} else if (lifecycle && isVisible() && (next === 'idle' || next === 'reconnecting')) {
+			const minimumMs = retryCeilingMs === firstRetryCeilingMs ? 0 : retryCeilingMs / 2;
+			const waitMs = Math.floor(minimumMs + lifecycle.random() * (retryCeilingMs - minimumMs));
+			cancelTimer = lifecycle.after(waitMs, transport.preconnect);
+			retryCeilingMs = Math.min(30_000, retryCeilingMs * 2);
+		}
 		if (!isActive()) {
+			stopListening?.();
+			visibleAgain?.resolve();
+			topics.close();
 			for (const prompt of pending.values()) prompt.cancel();
 			pending.clear();
 			writes.clear();
@@ -243,7 +356,7 @@ export function createPersonLinkStore(props: {
 		])
 			.then(async (confirmed): Promise<boolean> => {
 				if (!confirmed || !isActive()) return false;
-				await transport.renewLinkForGeneration(generation);
+				await transport.renewLinkAfterConfirmation();
 				renewedThrough = Math.max(renewedThrough, generation);
 				return isActive();
 			})
@@ -268,7 +381,18 @@ export function createPersonLinkStore(props: {
 		if (expectedId === undefined || writes.get(writeKey)?.operationId === expectedId)
 			writes.delete(writeKey);
 	}
-	const transport = createOrganizationAdminLink({ ...props, onStateChange, requestStepUp });
+	const transport = createOrganizationAdminLink({
+		...props,
+		onStateChange,
+		requestStepUp,
+		onCentralChanged: topics.markChanged,
+		onPong,
+		waitForVisibility,
+	});
+	// Arm the keeper only for a document that actually uses its Central link.
+	function startKeeper(): void {
+		if (isActive()) stopListening ??= lifecycle?.listen(wake);
+	}
 	const link = createQueryLink({
 		transport,
 		queryClient,
@@ -319,7 +443,10 @@ export function createPersonLinkStore(props: {
 	return {
 		hasFreshStepUpRequest,
 		takeFreshStepUpRequest,
-		preconnect: transport.preconnect,
+		preconnect: () => {
+			startKeeper();
+			transport.preconnect();
+		},
 		link,
 		checked: link.checked,
 		call: link.call,

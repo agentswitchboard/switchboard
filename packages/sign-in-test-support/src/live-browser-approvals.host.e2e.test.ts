@@ -723,9 +723,11 @@ async function proveInbox(host: SignInHost): Promise<void> {
 					},
 				},
 			];
-			expect(central.calls.map(({ call, target, body }) => ({ call, target, body }))).toEqual(
-				loadCalls,
-			);
+			const byCall = (a: { call: string }, b: { call: string }): number =>
+				a.call.localeCompare(b.call);
+			expect(
+				central.calls.map(({ call, target, body }) => ({ call, target, body })).toSorted(byCall),
+			).toEqual(loadCalls.toSorted(byCall));
 			const inbox = proof.page.locator('[data-sb-view="m2-approvals-inbox"]');
 			await inbox.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
 			const allowDeclineCard = proof.page.locator(`[data-sb-approval-card="${allowDeclineId}"]`);
@@ -796,22 +798,28 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				},
 			]);
 			expect(new Set(decisionBodies.map(({ operationId }) => operationId)).size).toBe(3);
-			const afterLoad = central.calls
-				.slice(loadCalls.length)
-				.map(({ call, body }) => ({ call, body }));
-			expect(central.calls.slice(-2)).toMatchObject([
+			const afterLoad = central.calls.slice(loadCalls.length);
+			// Every save refreshes the three live lists. History remains lazy.
+			const liveReads = afterLoad.filter(
+				({ call, body }) =>
+					call === 'personSessionApproval' ||
+					z.object({ filter: z.literal('waiting') }).safeParse(body).success,
+			);
+			expect(
+				liveReads.map(({ call, target, body }) => ({ call, target, body })).toSorted(byCall),
+			).toEqual([...loadCalls, ...loadCalls, ...loadCalls].toSorted(byCall));
+			const otherCalls = afterLoad.filter((item) => !liveReads.includes(item));
+			expect(otherCalls.slice(-2).toSorted(byCall)).toMatchObject([
 				{ call: 'listPersonApprovals', body: { filter: 'all', limit: 100 } },
 				{ call: 'mcpPerson', body: { operation: 'listMcpToolApprovals', filter: 'all' } },
 			]);
-			expect(afterLoad.map(({ call }) => call)).toEqual([
+			expect(otherCalls.slice(0, -2).map(({ call }) => call)).toEqual([
 				'decidePersonApproval',
 				'readPersonApproval',
 				'decidePersonApproval',
 				'readPersonApproval',
 				'decidePersonApproval',
 				'readPersonApproval',
-				'listPersonApprovals',
-				'mcpPerson',
 			]);
 			for (const requestId of [allowDeclineId, approvalId, questionId])
 				expect(central.view(requestId)?.state.kind).toBe('ended');
@@ -988,9 +996,8 @@ it.each(hosts)('keeps waiting requests when history fails on %s', async (host) =
 		expect(await context.innerText()).not.toContain('No related decisions found.');
 		expect(await context.getByRole('heading', { name: 'Workspace', exact: true }).count()).toBe(0);
 		expect(await page.locator('[data-approval-row]').count()).toBe(3);
-		// The dropped link leaves the Portal history read queued, and that read opens a second link with
-		// a new token. Closing before it arrives would leave the token request open in the proof server.
+		// Both history reads can be in flight on the dropped socket. Observe the actual reconnect.
 		await awaitApprovalReadsAfter({ central }, readsBeforeAll);
-		expect(central.passages).toHaveLength(2);
+		await expect.poll(() => central.passages.length, { timeout: 10000 }).toBe(2);
 	});
 });

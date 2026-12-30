@@ -14,7 +14,10 @@ import { centralQueryKey } from './person-link-query-factories';
 import type { PersonLinkStore } from './person-link-store';
 
 type CentralKey = ReturnType<typeof centralQueryKey>;
-export type LoadedPersonApprovals = Extract<PersonApprovalsLoad, { kind: 'loaded' }>;
+export type LoadedPersonApprovals = Extract<PersonApprovalsLoad, { kind: 'loaded' }> & {
+	/** A decision is final even if its follow-up read failed or an older page arrives later. */
+	readonly settledIds?: readonly string[];
+};
 export type LoadedSessionApprovals = Extract<SessionApprovalsListing, { kind: 'loaded' }>;
 
 /**
@@ -30,18 +33,32 @@ export function personApprovalsListQuery(
 	readonly queryFn: () => Promise<LoadedPersonApprovals>;
 } {
 	const { sessionGeneration, organizationId } = store.getSnapshot();
+	const queryKey = centralQueryKey(sessionGeneration, organizationId, 'listPersonApprovals', {
+		filter,
+		shape: 'batch',
+	});
 	return {
-		queryKey: centralQueryKey(sessionGeneration, organizationId, 'listPersonApprovals', {
-			filter,
-			shape: 'batch',
-		}),
+		queryKey,
 		staleTime: 15_000,
 		queryFn: async () => {
 			const result = await loadPersonApprovals({ link: store.checked, filter });
 			if (result.kind !== 'loaded') throw new Error('Approval list unavailable');
-			return result;
+			const settled = store.queryClient.getQueryData<LoadedPersonApprovals>(queryKey)?.settledIds;
+			return settled?.length
+				? {
+						...result,
+						settledIds: settled.filter((id) =>
+							result.views.some((view) => view.requestId === id && isWaitingApprovalView(view)),
+						),
+					}
+				: result;
 		},
 	};
+}
+
+export function isSessionApprovalExpired(expiresAt: string, nowMs: number): boolean {
+	const deadlineMs = Date.parse(expiresAt);
+	return Number.isFinite(deadlineMs) && nowMs >= deadlineMs;
 }
 
 export function sessionApprovalsListQuery(store: PersonLinkStore): {

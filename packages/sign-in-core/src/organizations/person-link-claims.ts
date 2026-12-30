@@ -2,6 +2,7 @@ import {
 	personLinkTokenClaimsSchema,
 	personLinkTokenLifetimeSeconds,
 	personLinkTokenProfiles,
+	personWebLinkSnapshotWindowMaximumMilliseconds,
 	type PersonLinkTokenClaims,
 } from '#sign-in-core/contracts/person-link-token';
 import type { Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
@@ -43,6 +44,14 @@ export function decidePersonLinkClaims(
 	if (issuance.kind === 'refused') return issuance;
 	const claims = personLinkTokenClaimsSchema.safeParse({
 		...issuance.claims,
+		authorization_snapshot_valid_until_ms:
+			props.client === 'web'
+				? Math.min(
+						issuance.claims.authorization_snapshot_at_ms +
+							personWebLinkSnapshotWindowMaximumMilliseconds,
+						issuance.claims.session_expires_at_ms,
+					)
+				: issuance.claims.authorization_snapshot_valid_until_ms,
 		token_profile: personLinkTokenProfiles[props.client],
 		...(props.client === 'tui-gateway' ? { target_machine_id: props.targetMachineId } : {}),
 		iss: props.issuer,
