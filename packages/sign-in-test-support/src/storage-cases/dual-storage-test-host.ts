@@ -45,21 +45,23 @@ export async function createStorageTestHost(
 		| 'unmigrated'
 		| 'baseline'
 		| 'before-machine-login'
-		| 'before-cli-device-login' = 'migrated',
+		| 'before-cli-device-login'
+		| 'before-cli-logins' = 'migrated',
 ): Promise<StorageTestHost> {
 	const repositoryRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 	const proofRateLimitBindings = await loadProofRateLimitBindings(repositoryRoot);
 	const runtimeDirectory = await mkdtemp(path.join(tmpdir(), '2026-10-sign-in-storage-'));
 	const currentFolder = path.join(repositoryRoot, 'packages/sign-in-core/drizzle');
 	const migrationsFolder =
-		mode === 'baseline' || mode === 'before-machine-login' || mode === 'before-cli-device-login'
-			? await prepareBaselineMigrations({
+		mode === 'migrated' || mode === 'unmigrated'
+			? currentFolder
+			: await prepareBaselineMigrations({
 					currentFolder,
 					runtimeDirectory,
 					...(mode === 'before-machine-login' ? { through: '0004_organization_stamp_record' } : {}),
 					...(mode === 'before-cli-device-login' ? { through: '0007_sign_in_signing_keys' } : {}),
-				})
-			: currentFolder;
+					...(mode === 'before-cli-logins' ? { through: '0008_person_cli_device_code' } : {}),
+				});
 	if (leg === 'better-sqlite3') {
 		const options = {
 			databaseFile: path.join(runtimeDirectory, 'sign-in.sqlite'),

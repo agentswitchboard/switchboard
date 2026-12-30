@@ -137,6 +137,59 @@ function assertApprovedOrganizationSchema(snapshot: SchemaReadback): void {
 			partial: 0,
 		},
 	]);
+	const cliLogin = requireTable(snapshot, 'person_cli_login');
+	expect(
+		cliLogin.foreignKeys
+			.map(({ table, from, to, onDelete }) => ({ table, from, to, onDelete }))
+			.toSorted((left, right) => left.from.localeCompare(right.from)),
+	).toEqual([
+		{ table: 'oauthClient', from: 'client_id', to: 'clientId', onDelete: 'CASCADE' },
+		{ table: 'user', from: 'user_id', to: 'id', onDelete: 'CASCADE' },
+	]);
+	expect(
+		cliLogin.indexes
+			.filter((index) => index.origin === 'c')
+			.map(({ name, columns, unique, partial }) => ({ name, columns, unique, partial })),
+	).toEqual([
+		{
+			name: 'person_cli_login_approving_session_idx',
+			columns: ['user_id', 'approving_session_id', 'dpop_jkt'],
+			unique: 0,
+			partial: 0,
+		},
+		{
+			name: 'person_cli_login_source_device_code_uidx',
+			columns: ['source_device_code_id'],
+			unique: 1,
+			partial: 1,
+		},
+		{
+			name: 'person_cli_login_user_org_idx',
+			columns: ['user_id', 'organization_id'],
+			unique: 0,
+			partial: 0,
+		},
+		{
+			name: 'person_cli_login_user_revoked_idx',
+			columns: ['user_id', 'revoked_at'],
+			unique: 0,
+			partial: 0,
+		},
+	]);
+	expect(
+		requireTable(snapshot, 'oauthRefreshToken')
+			.columns.slice(-2)
+			.map(({ name, type, defaultValue }) => ({ name, type, defaultValue })),
+	).toEqual([
+		{ name: 'chain_id', type: 'TEXT', defaultValue: null },
+		{ name: 'legacy_adoption_state', type: 'TEXT', defaultValue: "'pending'" },
+	]);
+	expect(
+		snapshot.entries.find((entry) => entry.name === 'oauthRefreshToken_legacy_adoption_pending_idx')
+			?.sql,
+	).toBe(
+		"CREATE INDEX `oauthRefreshToken_legacy_adoption_pending_idx` ON `oauthRefreshToken` (`legacy_adoption_state`) WHERE `legacy_adoption_state` = 'pending'",
+	);
 	const device = requireTable(snapshot, 'deviceCode');
 	expect(device.columns.map((column) => column.name)).toEqual([
 		'id',

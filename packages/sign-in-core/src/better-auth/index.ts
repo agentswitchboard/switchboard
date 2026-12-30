@@ -8,6 +8,10 @@ export {
 	stagingVerificationOwnerSessionSchema,
 	type StagingVerificationOwnerSession,
 } from '#sign-in-core/better-auth/staging-verification-entry';
+export {
+	signInStartupUnavailableResponse,
+	type StartupTokenClients,
+} from '#sign-in-core/better-auth/startup/startup-unavailable-response';
 export { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
 export { readSignInJwksResponse } from '#sign-in-core/better-auth/sign-in-jwks-response';
 export * from '#sign-in-core/better-auth/sign-in-management-binding';

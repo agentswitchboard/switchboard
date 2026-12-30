@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import {
 	fleetPermissionPolicyDigest,
+	member,
 	organizationAuthorizationRevisions as organizationFence,
 	personOrganizationAuthorizationRevisions as personFence,
 	session,
@@ -481,6 +482,61 @@ it('person-fleet token: a first membership created while a session deletion is h
 		await harness.close();
 	}
 });
+
+it.each(['removed-member', 'inactive-person', 'stopped-organization', 'other-policy'] as const)(
+	'person-fleet token: a browser session that loses authority after its snapshot never releases: %s',
+	async (loss) => {
+		// Arrange: the issuance has read every authority as good, and waits before it signs.
+		const { harness, ownerId, organizationId, ownerCookie, clientId } = await setup();
+		try {
+			const authorization = await authorizeFleetCode({ harness, cookie: ownerCookie, clientId });
+			const key = controlledSignInIds.nextId();
+			expect(
+				(await harness.auth(`/__auth-proof/hold/arm?key=${key}`, { method: 'POST' })).status,
+			).toBe(200);
+			const issuance = exchangeFleetCode({
+				harness,
+				clientId,
+				authorization,
+				key: await proofKey(),
+				snapshotProbe: { mode: 'barrier', key },
+			});
+			expect(await (await harness.auth(`/__auth-proof/hold/entered?key=${key}`)).json()).toEqual({
+				point: fleetSnapshotHoldPoint,
+			});
+			// Act
+			if (loss === 'removed-member')
+				await harness.database
+					.delete(member)
+					.where(and(eq(member.userId, ownerId), eq(member.organizationId, organizationId)));
+			else if (loss === 'inactive-person')
+				await harness.database
+					.update(personFence)
+					.set({ state: 'inactive' })
+					.where(
+						and(eq(personFence.personId, ownerId), eq(personFence.organizationId, organizationId)),
+					);
+			else
+				await harness.database
+					.update(organizationFence)
+					.set(
+						loss === 'stopped-organization'
+							? { state: 'stopped' }
+							: { permissionPolicyDigest: 'e'.repeat(64) },
+					)
+					.where(eq(organizationFence.id, organizationId));
+			expect(
+				(await harness.auth(`/__auth-proof/hold/release?key=${key}`, { method: 'POST' })).status,
+			).toBe(200);
+			// Assert: a first sign-in has no login to keep, so every loss is the fence's plain refusal.
+			const response = await issuance;
+			expect(response.status).toBe(400);
+			await expectCredentialFreeRefusal(response, { error: 'invalid_grant' });
+		} finally {
+			await harness.close();
+		}
+	},
+);
 
 it('person-fleet token: a session deleted before the exchange leaves its code unable to mint', async () => {
 	const { harness, ownerId, ownerCookie, clientId } = await setup();

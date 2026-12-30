@@ -2,6 +2,7 @@ import {
 	personFleetSnapshotWindowMaximumMilliseconds,
 	personFleetTokenClaimsSchema,
 } from '#sign-in-core/contracts/person-fleet-token';
+import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 export type PersonFleetReleaseRefusal =
 	| 'profile-invalid'
@@ -13,7 +14,7 @@ export type PersonFleetRelease =
 			readonly kind: 'releasable';
 			readonly personId: string;
 			readonly sessionId: string;
-			readonly organizationId: string;
+			readonly organizationId: OrganizationId;
 	  }
 	| { readonly kind: 'refused'; readonly reason: PersonFleetReleaseRefusal };
 

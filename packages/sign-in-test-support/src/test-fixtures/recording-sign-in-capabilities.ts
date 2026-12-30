@@ -1,10 +1,13 @@
 import type {
 	CentralLinkClient,
+	SignInCipherKeyUsage,
 	SignInClock,
 	SignInCrypto,
 	SignInEcdsaKeyAlgorithm,
 	SignInEcdsaSignatureAlgorithm,
+	SignInHkdfImport,
 	SignInIdSource,
+	SignInJwkImport,
 	SignInKeyUsage,
 } from '@agent-collaboration/sign-in-core';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
@@ -18,7 +21,10 @@ import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/contr
 export const webSignInCrypto: SignInCrypto =
 	createWebSignInCapabilities(controlledSignInClock).crypto;
 
-/** Each input is kept only as its SHA-256 (lowercase hex); key material is never recorded. */
+/**
+ * Each input is kept only as its SHA-256 (lowercase hex), and what a cipher seals or opens only as
+ * its length; key material is never recorded.
+ */
 export type SignInCapabilityRecord =
 	| { readonly kind: 'random'; readonly byteLength: number }
 	| { readonly kind: 'digest'; readonly algorithm: 'SHA-256'; readonly inputSha256: string }
@@ -41,6 +47,18 @@ export type SignInCapabilityRecord =
 			readonly keyUsages: readonly SignInKeyUsage[];
 			/** SHA-256 of the JWK's public members only: `{crv,kty,x,y}` as JSON. */
 			readonly publicJwkSha256: string;
+	  }
+	| { readonly kind: 'import-secret'; readonly algorithm: 'HKDF' }
+	| {
+			readonly kind: 'derive-key';
+			readonly hash: 'SHA-512';
+			readonly length: 256;
+			readonly keyUsages: readonly SignInCipherKeyUsage[];
+	  }
+	| {
+			readonly kind: 'encrypt' | 'decrypt';
+			readonly algorithm: 'AES-GCM';
+			readonly byteLength: number;
 	  }
 	| {
 			readonly kind: 'sign';
@@ -106,7 +124,12 @@ export function createRecordingSignInCapabilities(props: {
 				recorded.push({ kind: 'export-key', format, keyType: key.type });
 				return props.crypto.subtle.exportKey(format, key);
 			},
-			importKey: async (format, keyData, algorithm, extractable, keyUsages) => {
+			importKey: async (...key: SignInJwkImport | SignInHkdfImport) => {
+				if (key[0] === 'raw') {
+					recorded.push({ kind: 'import-secret', algorithm: key[2] });
+					return props.crypto.subtle.importKey(...key);
+				}
+				const [format, keyData, algorithm, extractable, keyUsages] = key;
 				recorded.push({
 					kind: 'import-key',
 					format,
@@ -124,7 +147,38 @@ export function createRecordingSignInCapabilities(props: {
 						),
 					),
 				});
-				return props.crypto.subtle.importKey(format, keyData, algorithm, extractable, keyUsages);
+				return props.crypto.subtle.importKey(...key);
+			},
+			deriveKey: async (algorithm, baseKey, derivedKeyType, extractable, keyUsages) => {
+				recorded.push({
+					kind: 'derive-key',
+					hash: algorithm.hash,
+					length: derivedKeyType.length,
+					keyUsages: [...keyUsages],
+				});
+				return props.crypto.subtle.deriveKey(
+					algorithm,
+					baseKey,
+					derivedKeyType,
+					extractable,
+					keyUsages,
+				);
+			},
+			encrypt: async (algorithm, key, data) => {
+				recorded.push({
+					kind: 'encrypt',
+					algorithm: algorithm.name,
+					byteLength: data.byteLength,
+				});
+				return props.crypto.subtle.encrypt(algorithm, key, data);
+			},
+			decrypt: async (algorithm, key, data) => {
+				recorded.push({
+					kind: 'decrypt',
+					algorithm: algorithm.name,
+					byteLength: data.byteLength,
+				});
+				return props.crypto.subtle.decrypt(algorithm, key, data);
 			},
 			sign: async (algorithm, key, data) => {
 				recorded.push({

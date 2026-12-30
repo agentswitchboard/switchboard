@@ -47,15 +47,11 @@ export function createOAuthProvider(props: SignInProviderProps): ReturnType<type
 							parseMachineEnrollmentMetadata(input.metadata) !== null
 						)
 							return {};
-						const claims = await personAccessTokenClaims(input, {
+						return personAccessTokenClaims(input, {
 							configuration: props.configuration,
 							store: props.store,
 							clock: props.platform.clock,
 						});
-						const expected = props.requestState.cliDeviceOrganizationId;
-						if (expected !== undefined && claims.organization_id !== expected)
-							throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-						return claims;
 					},
 				},
 			},

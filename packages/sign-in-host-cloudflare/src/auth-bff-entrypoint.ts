@@ -5,6 +5,7 @@ import {
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
+import { ensurePersonCliLoginsAdopted } from '#sign-in-host-cloudflare/refresh-chains/worker-person-cli-login-backfill';
 import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
 import { markSignInIsolateWarmed } from '#sign-in-host-cloudflare/worker-request-observability';
 import { workerSignInTracer } from '#sign-in-host-cloudflare/worker-tracer';
@@ -56,7 +57,11 @@ export class AuthBff extends WorkerEntrypoint<AuthWorkerEnv> {
 		return workerSignInTracer.withSpan(
 			'sign-in.auth-bff.executeOrganizationAction',
 			{ 'url.route': '/auth-bff/executeOrganizationAction' },
-			() => workerBff(this.env, this.ctx).executeOrganizationAction(input),
+			async () => {
+				if ((await ensurePersonCliLoginsAdopted(this.env)) !== 'ready')
+					return { ok: false, refusal: { kind: 'unavailable' } };
+				return workerBff(this.env, this.ctx).executeOrganizationAction(input);
+			},
 		);
 	}
 	revokeSession(
@@ -65,7 +70,12 @@ export class AuthBff extends WorkerEntrypoint<AuthWorkerEnv> {
 		return workerSignInTracer.withSpan(
 			'sign-in.auth-bff.revokeSession',
 			{ 'url.route': '/auth-bff/revokeSession' },
-			() => workerBff(this.env, this.ctx).revokeSession(input),
+			async () => {
+				// This ends browser sessions, which older command-line logins may still depend on.
+				if ((await ensurePersonCliLoginsAdopted(this.env)) !== 'ready')
+					return { ok: false, refusal: { kind: 'unavailable' } };
+				return workerBff(this.env, this.ctx).revokeSession(input);
+			},
 		);
 	}
 }

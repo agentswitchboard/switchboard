@@ -510,8 +510,9 @@ it('refuses refresh and both mints when the organization still has the previous 
 		expect(refreshReplies).toHaveLength(1);
 		const response = refreshReplies[0];
 		if (response === undefined) throw new Error('Refresh did not reach Sign-in');
-		expect(response.status).toBe(400);
-		expect(await response.json()).toEqual({ error: 'invalid_grant', message: 'policy-mismatch' });
+		// A deployment fault, so the saved login is still good: never the refusal that ends it.
+		expect(response.status).toBe(503);
+		expect(await response.json()).toEqual({ error: 'temporarily_unavailable' });
 	} finally {
 		await fixture.harness.close();
 	}
