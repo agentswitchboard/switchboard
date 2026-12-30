@@ -50,7 +50,13 @@ function SessionJoinDetailRow(props: {
 	readonly copyable?: boolean;
 }): ReactElement {
 	return (
-		<div className="flex items-start justify-between gap-4 px-3.5 py-2.5">
+		<div
+			className={
+				props.copyable === true
+					? 'flex min-h-14 items-center justify-between gap-4 px-3.5 py-2.5 sm:min-h-0 sm:items-start'
+					: 'flex items-start justify-between gap-4 px-3.5 py-2.5'
+			}
+		>
 			<dt className="flex shrink-0 items-center gap-2 text-faint-foreground">
 				{props.icon}
 				<span>{props.label}</span>

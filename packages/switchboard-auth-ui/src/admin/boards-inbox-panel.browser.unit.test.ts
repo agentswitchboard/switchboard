@@ -1200,4 +1200,57 @@ describe('BoardsInboxPanel in real Chromium', () => {
 				?.getAttribute('data-board-post-accent'),
 		).toBe('viewer');
 	});
+
+	it('preserves the keyboard focus ring on a selected thread row', async () => {
+		await page.viewport(1440, 900);
+		mountInBrowser(createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge: vi.fn() }));
+		const releaseButton = threadCard(releaseThread.threadId);
+		const deployButton = threadCard(deployThread.threadId);
+		await userEvent.click(releaseButton);
+		expect(releaseButton.getAttribute('data-selected')).toBe('true');
+		await userEvent.click(deployButton);
+		const unfocusedSelectedShadow = getComputedStyle(deployButton).boxShadow;
+		await userEvent.tab({ shift: true });
+		await userEvent.keyboard('{Enter}');
+		expect(releaseButton.getAttribute('data-selected')).toBe('true');
+		expect(releaseButton.matches(':focus-visible')).toBe(true);
+		const focusedSelectedShadow = getComputedStyle(releaseButton).boxShadow;
+		expect(focusedSelectedShadow).not.toBe(unfocusedSelectedShadow);
+		expect(focusedSelectedShadow).toContain('2px');
+	});
+
+	it.each([
+		{ width: 360, height: 800 },
+		{ width: 390, height: 844 },
+	])(
+		'keeps speaker name and Mac label unclipped with inline Nudge hidden at $width × $height',
+		async ({ width, height }) => {
+			await page.viewport(width, height);
+			mountInBrowser(
+				createElement(PanelHarness, {
+					onReplyOnBoard: vi.fn(),
+					onNudge: vi.fn(),
+					onlineMacs: [{ id: studioMac, label: 'Mac Studio', online: true }],
+				}),
+			);
+			await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+			await expect
+				.element(page.getByRole('list', { name: 'Posts on Release checklist' }))
+				.toBeVisible();
+			const postEl = requireElement('[data-board-post="post-a"]');
+			const speaker = [...postEl.querySelectorAll('span')].find(
+				(span) => span.textContent === 'builder-agent',
+			);
+			const mac = [...postEl.querySelectorAll('span')].find(
+				(span) => span.textContent === '· Mac Studio',
+			);
+			if (!speaker || !mac) throw new Error('Expected speaker and Mac label spans');
+			expect(speaker.scrollWidth).toBeLessThanOrEqual(speaker.clientWidth);
+			expect(speaker.getBoundingClientRect().width).toBeGreaterThanOrEqual(50);
+			expect(mac.scrollWidth).toBeLessThanOrEqual(mac.clientWidth);
+			expect(mac.getBoundingClientRect().width).toBeGreaterThanOrEqual(50);
+			const inlineNudge = postEl.querySelector('button[aria-label="Nudge builder-agent"]');
+			expect(inlineNudge?.getBoundingClientRect().width ?? 0).toBe(0);
+		},
+	);
 });

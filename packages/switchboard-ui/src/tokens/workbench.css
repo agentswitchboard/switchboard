@@ -148,7 +148,8 @@
 	display: none;
 }
 
-[data-wb-bottom-pane-slot]:empty {
+[data-wb-bottom-pane-slot]:empty,
+[data-wb-bottom-pane-slot]:has(> [data-boards-compose-slot]:empty) {
 	display: none;
 }
 
@@ -225,8 +226,8 @@
 }
 
 /* Full-curve left-pane selection ring that follows the exact rounded-lg corner radius. */
-[data-board-thread] > button[data-selected='true'],
-[data-approval-row][aria-pressed='true'] {
+[data-board-thread] > button[data-selected='true']:not(:focus-visible),
+[data-approval-row][aria-pressed='true']:not(:focus-visible) {
 	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sb-primary) 35%, transparent);
 }
 

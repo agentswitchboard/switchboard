@@ -381,7 +381,11 @@ function ThreadPosts(props: {
 				{rest.length > 0 ? (
 					<li role="presentation" className="flex items-center gap-3 pt-3 pb-1.5">
 						<span className="shrink-0 text-xs font-medium text-faint-foreground tabular-nums">
-							{rest.length === 1 ? '1 reply' : `${String(rest.length)} replies`}
+							{props.postsPagination?.hasMore === true
+								? `${String(rest.length)}+ ${rest.length === 1 ? 'reply' : 'replies'}`
+								: rest.length === 1
+									? '1 reply'
+									: `${String(rest.length)} replies`}
 						</span>
 						<span aria-hidden="true" className="h-px flex-1 bg-wb-border" />
 					</li>

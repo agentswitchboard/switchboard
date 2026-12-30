@@ -404,6 +404,7 @@ export function FloatingNudgeComposer({
 					size="sm"
 					disabled={!canSend}
 					aria-busy={sending}
+					aria-keyshortcuts={!recipientOffline && !sending ? 'Meta+Enter Control+Enter' : undefined}
 					shortcut={!recipientOffline && !sending ? SEND_SHORTCUT_KEYS : undefined}
 					onClick={send}
 				>

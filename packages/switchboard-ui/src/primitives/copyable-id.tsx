@@ -118,7 +118,7 @@ export function CopyableId(props: CopyableIdProps): ReactElement {
 					data-slot="copyable-id-button"
 					aria-label={copied ? `${label} copied` : `Copy ${label}`}
 					onClick={handleCopy}
-					className="inline-grid size-5 shrink-0 cursor-pointer place-items-center rounded-sm text-faint-foreground transition-colors outline-none hover:bg-wb-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+					className="sb-phone-hitbox inline-grid size-5 shrink-0 cursor-pointer place-items-center rounded-sm text-faint-foreground transition-colors outline-none hover:bg-wb-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					{copied ? (
 						<CheckIcon className="size-shortcut-icon text-positive" aria-hidden="true" />

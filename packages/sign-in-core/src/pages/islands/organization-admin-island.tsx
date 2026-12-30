@@ -20,6 +20,7 @@ import {
 	type ComponentProps,
 } from 'react';
 import type { ReactElement } from 'react';
+import { z } from 'zod';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import {
@@ -59,12 +60,9 @@ import {
 import { RouteDataBoundary } from './route-data-boundary';
 import { RouteTransitionSkeleton } from './route-transition-skeleton';
 import { RouteSearch } from './signed-in-route-search';
-function readSessionUserId(body: unknown): string | undefined {
-	if (typeof body !== 'object' || body === null || !('user' in body)) return undefined;
-	const { user } = body;
-	if (typeof user !== 'object' || user === null || !('id' in user)) return undefined;
-	return typeof user.id === 'string' && user.id.length > 0 ? user.id : undefined;
-}
+const viewerSessionSchema = z.object({
+	user: z.object({ id: z.string().min(1) }).optional(),
+});
 
 export async function loadViewerPersonId(
 	fetchImpl: typeof fetch = fetch,
@@ -75,7 +73,8 @@ export async function loadViewerPersonId(
 			credentials: 'same-origin',
 		});
 		if (!response.ok) return undefined;
-		return readSessionUserId(await response.json().catch((): null => null));
+		const parsed = viewerSessionSchema.safeParse(await response.json().catch((): null => null));
+		return parsed.success ? parsed.data.user?.id : undefined;
 	} catch {
 		return undefined;
 	}

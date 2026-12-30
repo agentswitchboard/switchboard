@@ -719,6 +719,19 @@ it.each([
 			expect(card.innerText).toContain(sessionId);
 			expect(card.innerText).toContain(machineLabel);
 			expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+			if (width === 390) {
+				const copyButtons = [...card.querySelectorAll('button[data-slot="copyable-id-button"]')];
+				expect(copyButtons.length).toBeGreaterThanOrEqual(2);
+				for (const button of copyButtons) {
+					button.scrollIntoView({ block: 'center' });
+					const rect = button.getBoundingClientRect();
+					const cx = rect.left + rect.width / 2;
+					const cy = rect.top + rect.height / 2;
+					for (const dy of [-18, 0, 18]) {
+						expect(document.elementFromPoint(cx, cy + dy)?.closest('button')).toBe(button);
+					}
+				}
+			}
 		}
 		await checkTechnicalDetails('join');
 		await checkTechnicalDetails('admit');
@@ -959,3 +972,18 @@ it.each([
 		checkWidth();
 	},
 );
+
+it('preserves the keyboard focus ring on a selected approval row', async (): Promise<void> => {
+	await page.viewport(1440, 900);
+	mount();
+	const row = element('[data-approval-row="first"]');
+	const unfocusedSelectedShadow = getComputedStyle(row).boxShadow;
+	await userEvent.click(element('[data-approval-row="row-0"]'));
+	await userEvent.tab({ shift: true });
+	await userEvent.keyboard('{Enter}');
+	expect(row.getAttribute('aria-pressed')).toBe('true');
+	expect(row.matches(':focus-visible')).toBe(true);
+	const focusedSelectedShadow = getComputedStyle(row).boxShadow;
+	expect(focusedSelectedShadow).not.toBe(unfocusedSelectedShadow);
+	expect(focusedSelectedShadow).toContain('2px');
+});

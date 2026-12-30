@@ -560,10 +560,24 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await userEvent.click(page.getByRole('button', { name: 'Discard draft' }));
 		await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
 		expect(document.querySelector('[data-boards-compose-slot]')?.childElementCount).toBe(0);
+		const listBottom = document
+			.querySelector('[data-wb-pane="list"]')
+			?.getBoundingClientRect().bottom;
+		const readerBottom = document
+			.querySelector('[data-wb-pane="reader"]')
+			?.getBoundingClientRect().bottom;
+		const inspectorBottom = document
+			.querySelector('[data-wb-pane="inspector"]')
+			?.getBoundingClientRect().bottom;
+		if (listBottom === undefined || readerBottom === undefined || inspectorBottom === undefined) {
+			throw new Error('Expected desktop workbench panes');
+		}
+		expect(Math.abs(readerBottom - listBottom)).toBeLessThanOrEqual(0.5);
+		expect(Math.abs(readerBottom - inspectorBottom)).toBeLessThanOrEqual(0.5);
 	});
 
 	it.each([1100, 1280, 1440])(
-		'keeps SeatedAgentRow Copy session ID hit-testable without colliding with Nudge at %dpx',
+		'keeps SeatedAgentRow Copy session ID hit-testable without colliding with Nudge and aligns pane bottoms at %dpx',
 		async (width) => {
 			await page.viewport(width, 900);
 			mountWorkspacesPage(boardCentral(), 'boards');
@@ -573,6 +587,21 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			const nudgeButton = seatedRegion.getByRole('button', { name: 'Nudge builder-agent' });
 			await expect.element(copyButton).toBeVisible();
 			await expect.element(nudgeButton).toBeVisible();
+
+			const listBottom = document
+				.querySelector('[data-wb-pane="list"]')
+				?.getBoundingClientRect().bottom;
+			const readerBottom = document
+				.querySelector('[data-wb-pane="reader"]')
+				?.getBoundingClientRect().bottom;
+			const inspectorBottom = document
+				.querySelector('[data-wb-pane="inspector"]')
+				?.getBoundingClientRect().bottom;
+			if (listBottom === undefined || readerBottom === undefined || inspectorBottom === undefined) {
+				throw new Error('Expected desktop workbench panes');
+			}
+			expect(Math.abs(readerBottom - listBottom)).toBeLessThanOrEqual(0.5);
+			expect(Math.abs(readerBottom - inspectorBottom)).toBeLessThanOrEqual(0.5);
 
 			const copyRect = copyButton.element().getBoundingClientRect();
 			const nudgeRect = nudgeButton.element().getBoundingClientRect();

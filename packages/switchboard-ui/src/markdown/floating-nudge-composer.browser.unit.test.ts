@@ -189,6 +189,9 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 			await expect.element(panel.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
 			const sendButton = panel.getByRole('button', { name: 'Send nudge' });
 			expect(sendButton.element().querySelector('[data-slot="shortcut-hint"]')).not.toBeNull();
+			expect(sendButton.element().getAttribute('aria-keyshortcuts')).toBe(
+				'Meta+Enter Control+Enter',
+			);
 			await userEvent.click(nudgeEditor());
 			await userEvent.keyboard('Please rebase onto `main`');
 			await expect.poll(() => store.load()?.markdown).toBe('Please rebase onto `main`');
@@ -268,7 +271,9 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		expect(store.load()?.pendingWrite?.operationId).toBe(FIRST_OPERATION_ID);
 
 		rerender(harness({ kind: 'sending', operationId: FIRST_OPERATION_ID }));
-		await expect.element(page.getByRole('button', { name: /Send nudge/u })).toBeDisabled();
+		const sendingButton = page.getByRole('button', { name: /Send nudge/u });
+		await expect.element(sendingButton).toBeDisabled();
+		expect(sendingButton.element().getAttribute('aria-keyshortcuts')).toBeNull();
 
 		rerender(
 			harness({
@@ -380,7 +385,9 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 		const guard = page.getByRole('alert').filter({ hasText: 'reviewer-agent is offline' });
 		await expect.element(guard).toBeVisible();
 		await expect.element(page.getByText('Offline', { exact: true })).toBeVisible();
-		await expect.element(page.getByRole('button', { name: 'Send nudge' })).toBeDisabled();
+		const offlineSendButton = page.getByRole('button', { name: 'Send nudge' });
+		await expect.element(offlineSendButton).toBeDisabled();
+		expect(offlineSendButton.element().getAttribute('aria-keyshortcuts')).toBeNull();
 		await expect.element(page.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
 		// The keyboard shortcut is held to the same guard as the disabled button.
 		await userEvent.click(nudgeEditor());
@@ -536,6 +543,7 @@ describe('FloatingNudgeComposer pane-bottom desktop island in a real browser', (
 
 		const postButton = panel.getByRole('button', { name: 'Post to Board' });
 		expect(postButton.element().querySelector('[data-slot="shortcut-hint"]')).not.toBeNull();
+		expect(postButton.element().getAttribute('aria-keyshortcuts')).toBe('Meta+Enter Control+Enter');
 
 		await expect
 			.poll(

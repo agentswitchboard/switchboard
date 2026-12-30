@@ -249,6 +249,36 @@ describe('BoardsInboxPanel pagination', () => {
 		expect(posts[1]?.querySelector('[data-liveness-dot="active"]')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Load more posts' })).toBeNull();
 	});
+
+	it('marks the loaded reply divider count with + only while more post pages exist', () => {
+		const secondReply: BoardPostView = { ...mention, postId: 'reply-2', createdAtMs: 3000 };
+		const { rerender } = render(
+			board({
+				selectedThreadId: thread.threadId,
+				threadPosts: { kind: 'loaded', value: [opening, mention] },
+				threadPostsPagination: { hasMore: true, onLoadMore: vi.fn() },
+			}),
+		);
+		expect(screen.getByText('1+ reply')).toBeTruthy();
+
+		rerender(
+			board({
+				selectedThreadId: thread.threadId,
+				threadPosts: { kind: 'loaded', value: [opening, mention, secondReply] },
+				threadPostsPagination: { hasMore: true, onLoadMore: vi.fn() },
+			}),
+		);
+		expect(screen.getByText('2+ replies')).toBeTruthy();
+
+		rerender(
+			board({
+				selectedThreadId: thread.threadId,
+				threadPosts: { kind: 'loaded', value: [opening, mention, secondReply] },
+				threadPostsPagination: { hasMore: false, onLoadMore: vi.fn() },
+			}),
+		);
+		expect(screen.getByText('2 replies')).toBeTruthy();
+	});
 });
 
 it('uses neutral dots for idle and offline sessions and omits an unknown dot', (): void => {
