@@ -10,7 +10,7 @@ import {
 import type { SessionApprovalCursor } from '#sign-in-core/person-link/session-approvals-wire';
 
 import { loadPersonApprovals, type PersonApprovalsLoad } from './person-approval-lists';
-import { centralQueryKey } from './person-link-query-factories';
+import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
 import type { PersonLinkStore } from './person-link-store';
 
 type CentralKey = ReturnType<typeof centralQueryKey>;
@@ -40,9 +40,21 @@ export function personApprovalsListQuery(
 	return {
 		queryKey,
 		staleTime: 15_000,
-		queryFn: async () => {
+		queryFn: async (): Promise<LoadedPersonApprovals> => {
 			const result = await loadPersonApprovals({ link: store.checked, filter });
-			if (result.kind !== 'loaded') throw new Error('Approval list unavailable');
+			switch (result.kind) {
+				case 'not-permitted':
+					throw new PersonLinkQueryFailure({
+						kind: 'link-refused',
+						reason: { kind: 'notPermitted' },
+					});
+				case 'unavailable':
+					throw new PersonLinkQueryFailure({ kind: 'unavailable' });
+				case 'loaded':
+					break;
+				default:
+					return result satisfies never;
+			}
 			const settled = store.queryClient.getQueryData<LoadedPersonApprovals>(queryKey)?.settledIds;
 			return settled?.length
 				? {

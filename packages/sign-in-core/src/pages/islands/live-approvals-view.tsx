@@ -23,6 +23,7 @@ import {
 import {
 	Suspense,
 	useMemo,
+	useReducer,
 	useSyncExternalStore,
 	useState,
 	useCallback,
@@ -43,7 +44,6 @@ import {
 	sessionApprovalsUnavailable,
 	sessionDecisionConfirmationWords,
 	type useLiveSessionApprovals,
-	type SessionActionFocusState,
 	type SessionApprovalFactors,
 } from '#sign-in-core/pages/islands/live-session-approvals';
 import {
@@ -60,7 +60,6 @@ import {
 	submitPersonApprovalDecision,
 	type FocusedApprovalRead,
 } from '#sign-in-core/pages/islands/person-approvals-calls';
-import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { loadedScopeLabel } from './agent-surface/agent-local-search';
@@ -79,6 +78,20 @@ import {
 	openApproval,
 	publishedApprovalItems,
 } from './approvals-agent-location';
+import {
+	combineFocus,
+	deriveApprovalsStatusBanner,
+	derivePendingApprovalsState,
+	deriveWaitingFeedState,
+	evaluateMountWaitingRecovery,
+	initialWaitingRefreshOverlayState,
+	shouldRecoverOnFallbackMount,
+	transitionWaitingRefreshOverlay,
+	withoutRequest,
+	type CentralApprovalsState,
+	type MountWaitingRecovery,
+	type WaitingFeedDerivationInput,
+} from './approvals-recovery/approvals-waiting-state-machine';
 import { markStartup } from './browser-person-link';
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
 import { createPortalArgumentsReader } from './live-mcp-tool-arguments';
@@ -123,19 +136,6 @@ export interface LiveApprovalsViewProps {
 	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
 }
 
-type CentralApprovalsState =
-	| { readonly kind: 'loading' }
-	| {
-			readonly kind: 'loaded';
-			readonly views: readonly WireApprovalRequestView[];
-			/** Central holds waiting requests beyond the ones listed. */
-			readonly hasMoreWaiting: boolean;
-			readonly hasMoreHistory: boolean;
-			readonly historyFailed: boolean;
-	  }
-	| { readonly kind: 'not-permitted' }
-	| { readonly kind: 'unavailable' };
-
 const unavailableWords = 'Approvals are unavailable right now. Refresh to try again.';
 const historyUnavailableWords = 'Older approval history could not be loaded right now.';
 export const moreWaitingWords =
@@ -147,25 +147,7 @@ const emptyApprovalRecords: ComponentProps<typeof ApprovalsWorkbenchPanel>['requ
 const emptySessionRecords: ReturnType<typeof useLiveSessionApprovals>['records'] = [];
 const emptyPortalRecords: readonly ReturnType<typeof mapMcpToolApprovalToRecord>[] = [];
 
-/** One source that shows the request is enough; only when none does do the others matter. */
-function combineFocus(
-	left: SessionActionFocusState,
-	right: SessionActionFocusState,
-): SessionActionFocusState {
-	return (
-		(['visible', 'loading', 'unavailable'] as const).find(
-			(state) => left === state || right === state,
-		) ?? 'absent'
-	);
-}
-
 export { decisionOutcomeWords, unreadAfterDecisionNotice };
-
-function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySet<string> {
-	const next = new Set(set);
-	next.delete(requestId);
-	return next;
-}
 
 export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	const shared = usePersonLinkStore();
@@ -221,13 +203,17 @@ function ApprovalsWithFocus(
 		connection.queryClient,
 	);
 	// Register Waiting before the independent feeds so reconnect catches it up before history.
-	usePrefetchQuery(personApprovalsListQuery(connection, 'waiting'), connection.queryClient);
+	const waitingQuery = personApprovalsListQuery(connection, 'waiting');
+	const [mountRecovery] = useState(() =>
+		evaluateMountWaitingRecovery(connection.queryClient.getQueryState(waitingQuery.queryKey)),
+	);
+	usePrefetchQuery(waitingQuery, connection.queryClient);
 	const feeds = useApprovalFeeds({ ...props, connection, focus });
 	const inbox = { ...props, connection, feeds };
 	return (
 		<RouteDataBoundary
 			pending={<WaitingPendingFallback {...inbox} />}
-			renderFailure={() => <WaitingRecoveryFallback {...inbox} />}
+			renderFailure={() => <WaitingRecoveryFallback {...inbox} mountRecovery={mountRecovery} />}
 		>
 			<WaitingApprovals {...inbox} />
 		</RouteDataBoundary>
@@ -252,7 +238,7 @@ function WaitingApprovals(props: InboxProps): ReactElement {
 		personApprovalsListQuery(props.connection, 'waiting'),
 		props.connection.queryClient,
 	);
-	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'ready' }} />;
+	return <ApprovalSources {...props} waiting={waiting} source="suspense-ready" />;
 }
 // Keep device requests and the independent session and portal sources usable during a failed read.
 function WaitingPendingFallback(props: InboxProps): ReactElement {
@@ -260,34 +246,34 @@ function WaitingPendingFallback(props: InboxProps): ReactElement {
 		{ ...personApprovalsListQuery(props.connection, 'waiting'), enabled: false },
 		props.connection.queryClient,
 	);
-	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'pending' }} />;
+	return <ApprovalSources {...props} waiting={waiting} source="suspense-pending" />;
 }
-function WaitingRecoveryFallback(props: InboxProps): ReactElement {
-	// Reconnect refetches active reads. Mounting after a failed initial read must not retry it.
+function WaitingRecoveryFallback(
+	props: InboxProps & { readonly mountRecovery: MountWaitingRecovery },
+): ReactElement {
+	// Retry only a failure inherited from another route, never this mount's first failed read.
+	const query = personApprovalsListQuery(props.connection, 'waiting');
+	const current = props.connection.queryClient.getQueryState(query.queryKey);
+	const recoverStaleMountError =
+		current !== undefined &&
+		shouldRecoverOnFallbackMount(props.mountRecovery, current.errorUpdatedAt);
 	const waiting = useQuery(
 		{
-			...personApprovalsListQuery(props.connection, 'waiting'),
-			refetchOnMount: false,
-			retryOnMount: false,
+			...query,
+			refetchOnMount: recoverStaleMountError ? 'always' : false,
+			retryOnMount: recoverStaleMountError,
 		},
 		props.connection.queryClient,
 	);
-	if (waiting.data !== undefined)
-		return (
-			<ApprovalSources {...props} waiting={{ ...waiting, kind: 'ready', data: waiting.data }} />
-		);
-	return <ApprovalSources {...props} waiting={{ ...waiting, kind: 'failed' }} />;
+	return <ApprovalSources {...props} waiting={waiting} source="recovery-fallback" />;
 }
 function ApprovalSources(
 	props: InboxProps & {
-		readonly waiting: (
-			| { readonly kind: 'ready'; readonly data: LoadedPersonApprovals }
-			| { readonly kind: 'pending' | 'failed' }
-		) &
-			Pick<
-				UseQueryResult<LoadedPersonApprovals>,
-				'data' | 'refetch' | 'error' | 'isError' | 'isSuccess' | 'isFetching'
-			>;
+		readonly source: WaitingFeedDerivationInput['source'];
+		readonly waiting: Pick<
+			UseQueryResult<LoadedPersonApprovals>,
+			'data' | 'refetch' | 'error' | 'isError' | 'isSuccess' | 'isFetching'
+		>;
 	},
 ): ReactElement {
 	const { organizationId, personLink, focusedApprovalId, connection, waiting } = props;
@@ -324,24 +310,38 @@ function ApprovalSources(
 		history,
 		personHistoryFailed,
 	} = props.feeds;
-	const [explicitRefreshFailed, setExplicitRefreshFailed] = useState(false);
-	if (waiting.isSuccess && explicitRefreshFailed) setExplicitRefreshFailed(false);
+	const [overlay, dispatchRefresh] = useReducer(
+		transitionWaitingRefreshOverlay,
+		initialWaitingRefreshOverlayState,
+	);
+	const [refreshScope, setRefreshScope] = useState(loadedFor);
+	if (refreshScope !== loadedFor) {
+		setRefreshScope(loadedFor);
+		dispatchRefresh({ type: 'scope-reset' });
+	} else if (waiting.isSuccess && overlay.kind === 'explicit-refresh-failed') {
+		dispatchRefresh({ type: 'query-succeeded' });
+	}
 	const central = useMemo((): CentralApprovalsState => {
-		if (waiting.isError && (!waiting.data || explicitRefreshFailed)) {
-			const failure = waiting.error;
-			return {
-				kind:
-					failure instanceof PersonLinkQueryFailure &&
-					failure.detail.kind === 'link-refused' &&
-					failure.detail.reason.kind === 'notPermitted'
-						? 'not-permitted'
-						: 'unavailable',
-			};
+		const feed = deriveWaitingFeedState({
+			source: props.source,
+			data: waiting.data,
+			isError: waiting.isError,
+			isFetching: waiting.isFetching,
+			error: waiting.error,
+			overlay,
+		});
+		switch (feed.kind) {
+			case 'pending':
+				return { kind: 'loading' };
+			case 'failed':
+				return { kind: feed.reason };
+			case 'ready':
+				break;
+			default:
+				return feed satisfies never;
 		}
-		if (waiting.kind !== 'ready' || waiting.data === undefined)
-			return { kind: waiting.kind === 'pending' ? 'loading' : 'unavailable' };
 		const historyPage = personHistoryFailed ? undefined : history.data;
-		const rows = new Map(waiting.data.views.map((view) => [view.requestId, view]));
+		const rows = new Map(feed.data.views.map((view) => [view.requestId, view]));
 		for (const view of historyPage?.views ?? [])
 			if (!rows.has(view.requestId)) rows.set(view.requestId, view);
 		for (const [id, settlement] of settlements) {
@@ -350,13 +350,14 @@ function ApprovalSources(
 		return {
 			kind: 'loaded',
 			views: [...rows.values()],
-			hasMoreWaiting: waiting.data.hasMore,
+			hasMoreWaiting: feed.data.hasMore,
 			hasMoreHistory: historyPage?.hasMore ?? true,
 			historyFailed: personHistoryFailed,
 		};
 	}, [
-		explicitRefreshFailed,
-		waiting.kind,
+		overlay,
+		props.source,
+		waiting.isFetching,
 		waiting.isError,
 		waiting.error,
 		waiting.data,
@@ -647,40 +648,32 @@ function ApprovalSources(
 	if (!waitingSourceLoading && waitingAnsweredFor !== loadedFor) setWaitingAnsweredFor(loadedFor);
 	const initialWaitingLoading =
 		focusedApprovalId === undefined && waitingSourceLoading && waitingAnsweredFor !== loadedFor;
-	const centralWords =
-		central.kind === 'not-permitted'
-			? notPermittedWords
-			: central.kind === 'unavailable'
-				? unavailableWords
-				: null;
 	const durableCountsIncomplete =
 		sessionApprovals.hasMore ||
 		sessionApprovals.listing.kind === 'unavailable' ||
 		portal.hasMore ||
 		portalUnavailable;
 	const sessionsUnavailable = sessionApprovalsUnavailable(sessionApprovals.listing);
-	const pendingApprovalsState =
-		central.kind === 'loading' ||
-		sessionApprovals.listing.kind === 'loading' ||
-		portal.listing === 'loading'
-			? 'loading'
-			: central.kind !== 'loaded'
-				? sessionApprovals.listing.kind === 'loaded' || portal.listing === 'loaded'
-					? 'partial'
-					: 'unavailable'
-				: central.hasMoreWaiting || durableCountsIncomplete || sessionsUnavailable
-					? 'partial'
-					: 'loaded';
-	const shownWords =
-		sessionApprovals.notice ??
-		portal.notice ??
-		notice ??
-		centralWords ??
-		(sessionsUnavailable
-			? 'Session approvals are unavailable right now. Refresh to try again.'
-			: portalUnavailable
-				? 'Portal approvals are unavailable right now. Refresh to try again.'
-				: null);
+	const pendingApprovalsState = derivePendingApprovalsState({
+		central,
+		waitingSourceLoading,
+		hasLoadedDurableList: sessionApprovals.listing.kind === 'loaded' || portal.listing === 'loaded',
+		durableCountsIncomplete,
+		sessionsUnavailable,
+	});
+	const statusBanner = deriveApprovalsStatusBanner({
+		sessionNotice: sessionApprovals.notice,
+		portalNotice: portal.notice,
+		decisionNotice: notice,
+		centralKind: central.kind,
+		sessionsUnavailable,
+		portalUnavailable,
+		notPermittedMessage: notPermittedWords,
+		centralUnavailableMessage: unavailableWords,
+		sessionsUnavailableMessage:
+			'Session approvals are unavailable right now. Refresh to try again.',
+		portalUnavailableMessage: 'Portal approvals are unavailable right now. Refresh to try again.',
+	});
 	const historyFailed = personHistoryFailed || portal.historyFailed;
 	// The main unavailable notice already covers person history when its queue failed.
 	const showHistoryWarning =
@@ -725,10 +718,12 @@ function ApprovalSources(
 			});
 		setFailedFocusId(null);
 		setFocusRefreshToken((current) => current + 1);
-		setExplicitRefreshFailed(false);
+		dispatchRefresh({ type: 'explicit-refresh-started' });
 		void waiting.refetch().then((result) => {
-			if (connection.isActive() && linkRef.current === link && result.isError)
-				setExplicitRefreshFailed(true);
+			if (connection.isActive() && linkRef.current === link)
+				dispatchRefresh(
+					result.isError ? { type: 'explicit-refresh-failed' } : { type: 'query-succeeded' },
+				);
 		});
 		reloadSessions();
 		portal.reload();
@@ -939,7 +934,9 @@ function ApprovalSources(
 							</ChunkErrorBoundary>
 						) : null}
 						<ApprovalsWorkbenchStatus
-							message={shownWords}
+							message={statusBanner.kind === 'none' ? null : statusBanner.message}
+							onRetry={statusBanner.kind === 'unavailable' ? refreshApprovals : undefined}
+							retrying={refreshing}
 							historyWarning={showHistoryWarning ? historyUnavailableWords : null}
 							moreWaiting={
 								(central.kind === 'loaded' && central.hasMoreWaiting) || portal.hasMore
