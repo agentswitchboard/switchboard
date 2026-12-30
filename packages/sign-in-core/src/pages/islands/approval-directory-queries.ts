@@ -2,6 +2,7 @@ import { formatShortId } from '@agent-collaboration/switchboard-auth-ui/admin';
 import { isRawUuid } from '@agent-collaboration/switchboard-auth-ui/approval-workbench';
 import type { OrganizationMachineSummary } from '@agent-collaboration/switchboard-auth-ui/machines';
 
+import { loadDirectoryCalls } from './known-workspaces-query';
 import { readPersonApprovalView } from './person-approvals-calls';
 import type { RouteReadOptions } from './person-link-query-factories';
 import { centralQueryKey } from './person-link-query-factories';
@@ -48,7 +49,7 @@ export function approvalsMachineLabelsQuery(
 		}),
 		staleTime: 15_000,
 		queryFn: async () => {
-			const { loadOrganizationMachinesPage } = await import('./person-machines-calls');
+			const { loadOrganizationMachinesPage } = await loadDirectoryCalls(store);
 			const page = await loadOrganizationMachinesPage({ link: store.checked, nextId });
 			if (page.kind !== 'loaded') throw new Error('Machine labels unavailable');
 			return buildMachineLabelMap(page.machines);

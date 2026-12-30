@@ -44,6 +44,8 @@ import {
 } from '#sign-in-core/person-link/mcp-tool-approval-test-fixtures';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
+import { approvalsMachineLabelsQuery } from './approval-directory-queries';
+import { machinesKnownWorkspacesQuery } from './known-workspaces-query';
 import { LiveApprovalsView } from './live-approvals-view';
 import { signedInPersonLink } from './live-switchboard-shell';
 import { createLiveTopics } from './live-topics';
@@ -163,6 +165,33 @@ it.each(['refusal', 'disconnect'])(
 		expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('expired');
 	},
 );
+
+it('leaves reconnect to the keeper when a disconnect overtakes the two directory imports', async () => {
+	const central = standInCentral({ views: [] });
+	const openPersonLink = vi.fn(central.ports.openPersonLink);
+	const store = createPersonLinkStore({
+		organizationId,
+		ports: { ...central.ports, openPersonLink },
+	});
+	try {
+		const snapshot = store.getSnapshot();
+		const directoryStore = { ...store, getSnapshot: vi.fn(store.getSnapshot) };
+		const labels = approvalsMachineLabelsQuery(directoryStore, central.ports.nextId);
+		const workspaces = machinesKnownWorkspacesQuery(directoryStore, central.ports.nextId);
+		const started = Promise.allSettled([labels.queryFn(), workspaces.queryFn()]);
+		directoryStore.getSnapshot.mockReturnValue({ ...snapshot, status: 'reconnecting' });
+		const failure = { status: 'rejected', reason: { detail: { kind: 'unavailable' } } };
+		expect(await started).toMatchObject([failure, failure]);
+		expect(openPersonLink).not.toHaveBeenCalled();
+		// A new read requested during reconnect may still open the link.
+		await Promise.all([labels.queryFn(), workspaces.queryFn()]);
+		expect(openPersonLink).toHaveBeenCalledOnce();
+		expect(central.calls.map(({ call }) => call)).toEqual(['listOrganizationMachines']);
+		expect(central.workspaceCalls).toHaveLength(1);
+	} finally {
+		store.close();
+	}
+});
 
 it.each([
 	{ badge: true, lapse: false },
