@@ -178,11 +178,16 @@ it('keeps the first request anchor when two SPA loaders share an in-flight appro
 		requested.resolve();
 		return response.promise;
 	});
-	vi.stubGlobal('fetch', async (input: string): Promise<Response> =>
-		new URL(input, location.origin).searchParams.get('route') === '/people'
-			? Response.json(people)
-			: fetchApprovals(),
-	);
+	vi.stubGlobal('fetch', async (input: string): Promise<Response> => {
+		const url = new URL(input, location.origin);
+		if (url.pathname === '/api/auth/organization/people-list')
+			return Response.json({ kind: 'unavailable' });
+		if (url.pathname !== '/api/fleet/signed-in-route-context')
+			throw new Error('Unexpected request');
+		if (url.searchParams.get('route') === '/people') return Response.json(people);
+		expect(url.searchParams.get('route')).toBe('/approvals');
+		return fetchApprovals();
+	});
 	const history = createMemoryHistory({ initialEntries: ['/people'] });
 	const app = createSignedInApp({
 		initialState: people,

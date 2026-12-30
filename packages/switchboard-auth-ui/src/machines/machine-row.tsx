@@ -168,7 +168,7 @@ function WorkspaceAccess({
 										{active ? 'Granted' : 'No access'}
 									</Badge>
 								</div>
-								<div className="flex min-h-[44px] items-center">
+								<div className="flex min-h-11 items-center">
 									<ArmedActionButton
 										key={`${machine.enrollmentId}:${workspaceId}:${active ? 'withdraw' : 'grant'}`}
 										label={active ? 'Withdraw access' : 'Grant access'}

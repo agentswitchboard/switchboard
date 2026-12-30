@@ -688,7 +688,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				subprotocols: ['switchboard.v1', 'bearer.<token>'],
 				bearerClaims: { token_profile: 'person-ws-web', organization_id: organizationId },
 			});
-			// Wait for both initial lists. History stays idle until a status tab requests it.
+			// The directory reads run alongside the three lists. History stays idle until requested.
 			await proof.page
 				.getByRole('button', { name: 'Refresh', exact: true, disabled: false })
 				.first()
@@ -723,11 +723,29 @@ async function proveInbox(host: SignInHost): Promise<void> {
 					},
 				},
 			];
+			const operationId = expect.stringMatching(
+				/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+			);
+			const startupCalls = [
+				...loadCalls,
+				{
+					call: 'listOrganizationMachines',
+					target: organizationId,
+					body: { operationId, stateFilter: 'all', limit: 50 },
+				},
+				{
+					call: 'listOrganizationWorkspaces',
+					target: organizationId,
+					body: { operationId, limit: 100 },
+				},
+			];
 			const byCall = (a: { call: string }, b: { call: string }): number =>
 				a.call.localeCompare(b.call);
-			expect(
-				central.calls.map(({ call, target, body }) => ({ call, target, body })).toSorted(byCall),
-			).toEqual(loadCalls.toSorted(byCall));
+			await expect
+				.poll(() =>
+					central.calls.map(({ call, target, body }) => ({ call, target, body })).toSorted(byCall),
+				)
+				.toEqual(startupCalls.toSorted(byCall));
 			const inbox = proof.page.locator('[data-sb-view="m2-approvals-inbox"]');
 			await inbox.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
 			const allowDeclineCard = proof.page.locator(`[data-sb-approval-card="${allowDeclineId}"]`);
@@ -798,7 +816,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				},
 			]);
 			expect(new Set(decisionBodies.map(({ operationId }) => operationId)).size).toBe(3);
-			const afterLoad = central.calls.slice(loadCalls.length);
+			const afterLoad = central.calls.slice(startupCalls.length);
 			// Every save refreshes the three live lists. History remains lazy.
 			const liveReads = afterLoad.filter(
 				({ call, body }) =>

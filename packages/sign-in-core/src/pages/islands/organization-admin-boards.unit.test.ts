@@ -2,7 +2,7 @@
 import { createElement, Profiler, useMemo, useState, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterAll, afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, expect, it, vi, onTestFinished } from 'vitest';
 
 import { dispatchAgentViewAction } from './agent-surface/agent-surface-view-actions';
 import {
@@ -269,6 +269,13 @@ it('keeps the phone Boards view through a failed directory connection without re
 		addEventListener: () => {},
 		removeEventListener: () => {},
 	}));
+	// Measure resubscription before a scheduled reconnect can open another link.
+	const lifecycle = signedInPersonLink.lifecycle;
+	if (!lifecycle) throw new Error('Missing link lifecycle');
+	const reconnect = vi.spyOn(lifecycle, 'after').mockImplementation(() => () => undefined);
+	onTestFinished(() => {
+		reconnect.mockRestore();
+	});
 	const opening = Promise.withResolvers<{ kind: 'not-opened' }>();
 	openLink.mockReturnValue(opening.promise);
 	window.history.replaceState(null, '', '/organization-admin');

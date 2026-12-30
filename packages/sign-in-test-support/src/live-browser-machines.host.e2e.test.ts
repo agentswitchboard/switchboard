@@ -304,18 +304,30 @@ async function exerciseNavigation(
 		.then((socket) => socket.waitForEvent('framereceived'));
 	await page.goto(issuer + '/approvals');
 	await firstSocket;
+	const reads = (): Directory['calls'] =>
+		central.calls.filter((item) => item.call === 'listOrganizationMachines');
+	const inventoryRead = {
+		operationId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+		limit: 50,
+		stateFilter: 'all',
+	};
+	// Approvals loads labels. Machines owns a separately paged inventory.
+	await expect.poll(() => reads().map((frame) => frame.body)).toEqual([inventoryRead]);
 	expect(assets).toEqual([]);
 	await page.locator('[data-sb-rail] a[href="/machines"]').click();
 	await ready.waitFor();
 	expect(assets).toEqual([]);
-	const reads = (): Directory['calls'] =>
-		central.calls.filter((item) => item.call === 'listOrganizationMachines');
-	expect(reads().map((frame) => frame.body)).toEqual([
-		{ operationId: expect.stringMatching(/^[0-9a-f-]{36}$/u), limit: 50, stateFilter: 'all' },
-	]);
+	expect(reads().map((frame) => frame.body)).toEqual([inventoryRead, inventoryRead]);
+	expect(
+		new Set(
+			reads().map(
+				(frame) => personLinkCalls.listOrganizationMachines.body.parse(frame.body).operationId,
+			),
+		).size,
+	).toBe(2);
 	await page.locator('[data-sb-rail] a[href="/organization-admin"]').click();
 	await page.locator('[data-sb-view="boards-inbox"]').waitFor();
-	expect(reads()).toHaveLength(1);
+	expect(reads()).toHaveLength(2);
 	await openManage(page);
 	await capture(proof, 'manage');
 	await open.click();
