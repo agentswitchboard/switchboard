@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
 
-import { createStandInApprovalLeases } from '../../../../sign-in-test-support/src/test-fixtures/stand-in-approval-leases';
+import { approvalLeaseCalls } from '#sign-in-core/person-link/approval-leases-wire';
+
+import {
+	createStandInApprovalLeases,
+	orderedLeaseRows,
+} from '../../../../sign-in-test-support/src/test-fixtures/stand-in-approval-leases';
 import {
 	formatLeaseRemaining,
 	loadApprovalLeases,
@@ -83,7 +88,13 @@ it('does not turn a refused listing into an empty one', async () => {
 it('reports a truncated batch and sends the cursor Central returned', async () => {
 	const { ports, calls } = standInCentral({
 		views: [],
-		leaseReply: () => ({ kind: 'page', items: [], next: organizationId }),
+		leaseReply: (_call, body) => ({
+			kind: 'page',
+			items: [],
+			next: approvalLeaseCalls.listApprovalLeases.body.parse(body).includeEnded
+				? organizationId
+				: null,
+		}),
 	});
 	const link = createOrganizationAdminLink({ organizationId, ports });
 	try {
@@ -93,6 +104,7 @@ it('reports a truncated batch and sends the cursor Central returned', async () =
 			hasMore: true,
 		});
 		expect(calls.map((row) => row.body)).toEqual([
+			{ includeEnded: false, limit: 50 },
 			{ includeEnded: true, limit: 50 },
 			{ includeEnded: true, limit: 50, cursor: organizationId },
 		]);
@@ -148,4 +160,98 @@ it('defaults safely when storage is invalid, absent or blocked', () => {
 			'24h',
 		),
 	).not.toThrow();
+});
+
+it.each([250, 251])(
+	'loads a newer active pass after %i ended passes with bounded history',
+	async (endedCount) => {
+		const rows = orderedLeaseRows(endedCount, 1);
+		const central = standInCentral({
+			views: [],
+			leaseReply: createStandInApprovalLeases(now, rows),
+		});
+		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+		try {
+			const result = await loadApprovalLeases({ link, includeEnded: true });
+			if (result.kind !== 'loaded') throw new Error(result.kind);
+			expect(result.leases.filter((row) => row.state === 'active')).toEqual(rows.slice(endedCount));
+			expect(result.leases.filter((row) => row.state === 'revoked')).toEqual(rows.slice(0, 250));
+			expect(result.hasMore).toBe(true);
+			expect(central.calls.map((row) => row.body['includeEnded'])).toEqual([
+				false,
+				true,
+				true,
+				true,
+				true,
+				true,
+			]);
+		} finally {
+			link.close();
+		}
+	},
+);
+it('reads the sixth active page to completion even without history', async () => {
+	const rows = orderedLeaseRows(0, 251);
+	const central = standInCentral({ views: [], leaseReply: createStandInApprovalLeases(now, rows) });
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	try {
+		const result = await loadApprovalLeases({ link, includeEnded: false });
+		if (result.kind !== 'loaded') throw new Error(result.kind);
+		expect(result.leases).toHaveLength(251);
+		expect(result.leases).toEqual(rows);
+		expect(result.hasMore).toBe(false);
+		expect(central.calls.at(-1)?.body).toEqual({
+			includeEnded: false,
+			limit: 50,
+			cursor: rows[249]?.approvalGrantLeaseId,
+		});
+	} finally {
+		link.close();
+	}
+});
+
+it('never describes a cyclic active listing as complete', async () => {
+	const central = standInCentral({
+		views: [],
+		leaseReply: () => ({ kind: 'page', items: [], next: organizationId }),
+	});
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	try {
+		expect(await loadApprovalLeases({ link, includeEnded: true })).toEqual({ kind: 'unavailable' });
+		expect(central.calls.map((row) => row.body)).toEqual([
+			{ includeEnded: false, limit: 50 },
+			{ includeEnded: false, limit: 50, cursor: organizationId },
+		]);
+	} finally {
+		link.close();
+	}
+});
+
+it('preserves active and arming rows when history overlaps them', async () => {
+	const [active, arming] = orderedLeaseRows(0, 2);
+	if (!active || !arming) throw new Error('Missing lease fixtures');
+	const pending = { ...arming, state: 'pendingActivation', armedRunCount: 0 } as const;
+	const central = standInCentral({
+		views: [],
+		leaseReply: (_call, body) => {
+			const { includeEnded } = approvalLeaseCalls.listApprovalLeases.body.parse(body);
+			return {
+				kind: 'page',
+				items: includeEnded
+					? [{ ...active, state: 'revoked', endedAt: now, endedReason: 'revokedByPerson' }, arming]
+					: [active, pending],
+				next: null,
+			};
+		},
+	});
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	try {
+		expect(await loadApprovalLeases({ link, includeEnded: true })).toEqual({
+			kind: 'loaded',
+			leases: [active, pending],
+			hasMore: false,
+		});
+	} finally {
+		link.close();
+	}
 });

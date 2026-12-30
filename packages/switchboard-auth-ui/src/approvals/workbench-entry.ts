@@ -41,6 +41,7 @@ export type {
 export type { PendingMachineLoginRow } from './device-approval-cards';
 
 export {
+	approvalLeaseDurationPresetSchema,
 	type ApprovalLeaseDurationPreset,
 	type ApprovalLeaseTarget,
 	type ApprovalLeaseEndedReason,

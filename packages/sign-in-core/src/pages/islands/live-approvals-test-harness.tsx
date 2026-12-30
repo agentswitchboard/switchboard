@@ -142,10 +142,13 @@ export function standInCentral(props: {
 		switch (sent.call) {
 			case 'grantApprovalLease':
 			case 'revokeApprovalLease':
-			case 'listApprovalLeases':
-				return props.leaseReply
-					? { kind: 'answer', body: props.leaseReply(sent.call, sent.body, personId) }
-					: { kind: 'refuse', reason: { kind: 'notPermitted' } };
+			case 'listApprovalLeases': {
+				if (!props.leaseReply) return { kind: 'refuse', reason: { kind: 'notPermitted' } };
+				const body = props.leaseReply(sent.call, sent.body, personId);
+				return typeof body === 'object' && body !== null && 'kind' in body && body.kind === 'close'
+					? { kind: 'close' }
+					: { kind: 'answer', body };
+			}
 			case 'personSessionApproval':
 				return (
 					props.sessionApproval?.(sent) ?? {

@@ -281,6 +281,19 @@ interface QueryLinkOptions extends Pick<
 	readonly onOperationSettled?: (request: OrganizationAdminCall<PersonLinkCallName>) => void;
 }
 
+export function approvalLeaseGrantKey({
+	target,
+	durationPreset,
+}: Pick<PersonLinkCallBody<'grantApprovalLease'>, 'target' | 'durationPreset'>): string {
+	return JSON.stringify([
+		grantApprovalLease,
+		target.kind,
+		target.workspaceId,
+		target.kind === 'topSession' ? target.sessionId : null,
+		durationPreset,
+	]);
+}
+
 export function retainedWriteKey(
 	request: OrganizationAdminCall<PersonLinkCallName>,
 ): string | undefined {
@@ -291,15 +304,7 @@ export function retainedWriteKey(
 				? JSON.stringify([call, body.operation, 'kid' in body ? body.kid : null])
 				: undefined;
 		case grantApprovalLease:
-			return 'durationPreset' in body
-				? JSON.stringify([
-						call,
-						body.target.kind,
-						body.target.workspaceId,
-						body.target.kind === 'topSession' ? body.target.sessionId : null,
-						body.durationPreset,
-					])
-				: undefined;
+			return 'durationPreset' in body ? approvalLeaseGrantKey(body) : undefined;
 		case revokeApprovalLease:
 			return 'approvalGrantLeaseId' in body ? call + ':' + body.approvalGrantLeaseId : undefined;
 		case decidePersonApproval:
@@ -410,6 +415,7 @@ export function evictProtectedReads(
 				query.getObserversCount() > 0 &&
 				(observedCall === listOrganizationMachines ||
 					observedCall === listOrganizationWorkspaces ||
+					observedCall === listApprovalLeases ||
 					observedCall === listPersonApprovals ||
 					observedCall === readPersonApproval ||
 					observedCall === personSessionApproval ||

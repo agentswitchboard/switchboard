@@ -380,11 +380,11 @@ export function TimedApprovalPassesDrawer(props: TimedApprovalPassesDrawerProps)
 								</Alert>
 							) : active.length ? (
 								rows(active)
-							) : passes.hasMore ? null : (
+							) : (
 								<p className="text-muted-foreground">No active timed passes.</p>
 							)}
 							{passes.kind === 'loaded' && passes.hasMore ? (
-								<p>More passes exist. Only the first {leases.length} are shown.</p>
+								<p>Ended pass history may be incomplete. All active passes are shown above.</p>
 							) : null}
 						</section>
 						<GrantPass {...props} />

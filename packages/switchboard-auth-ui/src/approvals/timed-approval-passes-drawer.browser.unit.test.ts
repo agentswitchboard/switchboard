@@ -10,6 +10,7 @@ import type {
 	ApprovalLeaseDurationPreset,
 	ApprovalLeaseTarget,
 } from './approval-schema';
+import { RefreshApprovals, TimedPassesButton } from './approvals-workbench-controls';
 import { PortalApprovalCard } from './portal-approval-card';
 import { sharedPortalRecord } from './portal-approval-test-fixtures';
 import { ProviderQuestionCard } from './provider-question-card';
@@ -279,3 +280,33 @@ it('shows attribution for provider cards only and leaves portal calls and questi
 		).toBeNull();
 	}
 });
+
+it.each([390, 1440])(
+	'matches Refresh height without clipping the pass label at %i px',
+	async (width) => {
+		const compact = width === 390;
+		await page.viewport(width, 900);
+		mount(
+			createElement(
+				'div',
+				null,
+				createElement(TimedPassesButton, { compact, onOpen: vi.fn() }),
+				createElement(RefreshApprovals, {
+					iconOnly: compact,
+					refreshing: false,
+					onRefresh: vi.fn(),
+				}),
+			),
+		);
+		const trigger = button(compact ? 'Passes' : 'Timed passes').element();
+		const refresh = button('Refresh').element();
+		expect(trigger.getBoundingClientRect().height).toBe(refresh.getBoundingClientRect().height);
+		expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth);
+		if (compact) {
+			expect(trigger.getBoundingClientRect().width).toBeGreaterThanOrEqual(44);
+			expect(
+				Number.parseFloat(getComputedStyle(trigger, '::after').minHeight),
+			).toBeGreaterThanOrEqual(44);
+		}
+	},
+);

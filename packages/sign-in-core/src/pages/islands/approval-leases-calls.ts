@@ -23,36 +23,50 @@ type LeaseListing =
 			readonly hasMore: boolean;
 	  }
 	| PersonApprovalsFailure;
-export function loadApprovalLeases(props: {
+
+export function isCurrentLease(lease: WireApprovalLeaseView): boolean {
+	return lease.state === 'active' || lease.state === 'pendingActivation';
+}
+
+// Central returns the oldest IDs first. A bounded mixed listing can hide every current pass.
+export async function loadApprovalLeases(props: {
 	readonly link: OrganizationAdminLink;
 	readonly workspaceId?: string;
 	readonly includeEnded: boolean;
 }): Promise<LeaseListing> {
 	const leases = new Map<string, WireApprovalLeaseView>();
-	const cursors = new Set<string>();
-	async function loadPage(cursor?: string): Promise<LeaseListing> {
-		const result = await props.link.call(
-			{
-				call: 'listApprovalLeases',
-				body: {
-					includeEnded: props.includeEnded,
-					limit: 50,
-					...(props.workspaceId ? { workspaceId: props.workspaceId } : {}),
-					...(cursor ? { cursor } : {}),
+	async function readPages(includeEnded: boolean): Promise<LeaseListing> {
+		const cursors = new Set<string>();
+		async function loadPage(cursor?: string): Promise<LeaseListing> {
+			const result = await props.link.call(
+				{
+					call: 'listApprovalLeases',
+					body: {
+						includeEnded,
+						limit: 50,
+						...(props.workspaceId ? { workspaceId: props.workspaceId } : {}),
+						...(cursor ? { cursor } : {}),
+					},
 				},
-			},
-			declineSecondFactor,
-		);
-		if (result.kind !== 'answered') return personApprovalsFailureOf(result);
-		for (const lease of result.answer.items)
-			if (!leases.has(lease.approvalGrantLeaseId)) leases.set(lease.approvalGrantLeaseId, lease);
-		const { next } = result.answer;
-		if (next === null || cursors.size + 1 >= maxPersonApprovalPages || cursors.has(next))
-			return { kind: 'loaded', leases: [...leases.values()], hasMore: next !== null };
-		cursors.add(next);
-		return loadPage(next);
+				declineSecondFactor,
+			);
+			if (result.kind !== 'answered') return personApprovalsFailureOf(result);
+			for (const lease of result.answer.items) {
+				if (!leases.has(lease.approvalGrantLeaseId)) leases.set(lease.approvalGrantLeaseId, lease);
+			}
+			const { next } = result.answer;
+			if (next === null) return { kind: 'loaded', leases: [...leases.values()], hasMore: false };
+			if (includeEnded && (cursors.size + 1 >= maxPersonApprovalPages || cursors.has(next)))
+				return { kind: 'loaded', leases: [...leases.values()], hasMore: true };
+			if (cursors.has(next)) return { kind: 'unavailable' };
+			cursors.add(next);
+			return loadPage(next);
+		}
+		return loadPage();
 	}
-	return loadPage();
+	const active = await readPages(false);
+	if (active.kind !== 'loaded' || !props.includeEnded) return active;
+	return readPages(true);
 }
 
 type GrantOutcome = GrantApprovalLeaseReply | PersonApprovalsFailure;
@@ -96,6 +110,8 @@ const commonFailures = {
 	operationConflict: 'This operation conflicts with an earlier request. Refresh and try again.',
 	unavailable: 'The change could not be confirmed. Refresh to check your passes.',
 } as const;
+export const endedGrantWords =
+	'A previous pass for this request already ended. Start a new pass if needed.';
 const grantWords = {
 	...commonFailures,
 	granted: 'Timed pass granted.',
@@ -109,6 +125,7 @@ const revokeWords = {
 	notVisible: 'This pass is no longer visible.',
 } satisfies Record<RevokeOutcome['kind'], string>;
 export function grantLeaseOutcomeWords(result: GrantOutcome): string {
+	if (result.kind === 'granted' && !isCurrentLease(result.lease)) return endedGrantWords;
 	return grantWords[result.kind];
 }
 export function revokeLeaseOutcomeWords(result: RevokeOutcome): string {

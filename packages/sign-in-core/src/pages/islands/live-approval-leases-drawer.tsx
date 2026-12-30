@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import {
 	TimedApprovalPassesDrawer,
+	approvalLeaseDurationPresetSchema,
 	type TimedApprovalPassesDrawerProps,
 	type ApprovalRequestRecord,
 	type ApprovalLeaseTarget,
@@ -11,6 +12,8 @@ import { useState, useRef, type ReactElement } from 'react';
 
 import {
 	loadApprovalLeases,
+	isCurrentLease,
+	endedGrantWords,
 	readPreferredLeaseDuration,
 	savePreferredLeaseDuration,
 	submitGrantApprovalLease,
@@ -20,7 +23,11 @@ import {
 	mapWireApprovalLeaseToRecord,
 } from './approval-leases-calls';
 import { browserLocalStorage } from './live-compose-nudge';
-import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
+import {
+	approvalLeaseGrantKey,
+	centralQueryKey,
+	PersonLinkQueryFailure,
+} from './person-link-query-factories';
 import type { PersonLinkStore } from './person-link-store';
 import { loadMachinesKnownWorkspaces } from './person-machines-calls';
 
@@ -49,6 +56,15 @@ export function LiveApprovalLeasesDrawer(props: LiveDrawerProps): ReactElement {
 			queryFn: async () => {
 				const result = await loadApprovalLeases({ link: store.checked, includeEnded: true });
 				if (result.kind !== 'loaded') throw new Error('Timed passes unavailable');
+				// An observed grant resolves a lost reply even if the drawer was closed meanwhile.
+				for (const lease of result.leases) {
+					if (!isCurrentLease(lease)) continue;
+					for (const durationPreset of approvalLeaseDurationPresetSchema.options) {
+						store.clearRetainedOperationId(
+							approvalLeaseGrantKey({ target: lease.target, durationPreset }),
+						);
+					}
+				}
 				return result;
 			},
 			refetchInterval: 30_000,
@@ -112,10 +128,25 @@ export function LiveApprovalLeasesDrawer(props: LiveDrawerProps): ReactElement {
 					target: action.target,
 					durationPreset: preferredDuration,
 				});
-				setNotice({
-					text: grantLeaseOutcomeWords(result),
-					tone: result.kind === 'granted' ? 'positive' : 'warning',
-				});
+				if (!store.isActive()) return;
+				const refreshed = await listing.refetch();
+				if (result.kind !== 'granted' || !isCurrentLease(result.lease)) {
+					setNotice({ text: grantLeaseOutcomeWords(result), tone: 'warning' });
+				} else if (!refreshed.isSuccess) {
+					setNotice({ text: grantLeaseOutcomeWords({ kind: 'unavailable' }), tone: 'warning' });
+				} else {
+					// A replay returns the original receipt. Only a fresh list can confirm it still applies.
+					const current = refreshed.data.leases.some(
+						(lease) =>
+							lease.approvalGrantLeaseId === result.lease.approvalGrantLeaseId &&
+							isCurrentLease(lease),
+					);
+					setNotice(
+						current
+							? { text: grantLeaseOutcomeWords(result), tone: 'positive' }
+							: { text: endedGrantWords, tone: 'warning' },
+					);
+				}
 			} else {
 				const result = await submitRevokeApprovalLease({
 					link: store.link,
@@ -126,8 +157,8 @@ export function LiveApprovalLeasesDrawer(props: LiveDrawerProps): ReactElement {
 					text: revokeLeaseOutcomeWords(result),
 					tone: result.kind === 'revoked' ? 'positive' : 'warning',
 				});
+				if (store.isActive()) await listing.refetch();
 			}
-			if (store.isActive()) await listing.refetch();
 		} catch {
 			setNotice({
 				text: 'The change could not be confirmed. Refresh to check your passes.',

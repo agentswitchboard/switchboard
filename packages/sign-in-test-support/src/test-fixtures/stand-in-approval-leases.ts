@@ -15,8 +15,11 @@ type LeaseResponder = (
 ) => WriteReply | ListApprovalLeasesReply;
 
 /** In-memory receipts for one test organization. The host supplies the clock and caller. */
-export function createStandInApprovalLeases(now: string): LeaseResponder {
-	const leases = new Map<string, WireApprovalLeaseView>();
+export function createStandInApprovalLeases(
+	now: string,
+	initial: readonly WireApprovalLeaseView[] = [],
+): LeaseResponder {
+	const leases = new Map(initial.map((lease) => [lease.approvalGrantLeaseId, lease]));
 	const receipts = new Map<string, { intent: string; answer: WriteReply }>();
 	function write(id: string, intent: string, apply: () => WriteReply): WriteReply {
 		const receipt = receipts.get(id);
@@ -100,4 +103,32 @@ export function createStandInApprovalLeases(now: string): LeaseResponder {
 				return call satisfies never;
 		}
 	};
+}
+
+const leaseFixtureId = (index: number): string =>
+	'019a3dce-2000-7000-8001-' + index.toString(16).padStart(12, '0');
+
+/** Central pages in increasing lease ID order, including when newer passes are still active. */
+export function orderedLeaseRows(endedCount: number, activeCount: number): WireApprovalLeaseView[] {
+	return Array.from({ length: endedCount + activeCount }, (_, index): WireApprovalLeaseView => {
+		const ended = index < endedCount;
+		const workspaceId = leaseFixtureId(0);
+		return {
+			approvalGrantLeaseId: leaseFixtureId(index + 1),
+			workspaceId,
+			target: {
+				kind: 'topSession',
+				workspaceId,
+				sessionId: leaseFixtureId(endedCount + activeCount + index + 1),
+			},
+			issuerPersonId: 'test-person',
+			durationPreset: '1h',
+			grantedAt: '2026-11-23T11:30:00Z',
+			hardExpiresAt: '2026-11-23T12:30:00Z',
+			state: ended ? 'revoked' : 'active',
+			endedAt: ended ? '2026-11-23T11:45:00Z' : null,
+			endedReason: ended ? 'revokedByPerson' : null,
+			armedRunCount: ended ? 0 : 1,
+		};
+	});
 }

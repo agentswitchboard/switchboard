@@ -74,7 +74,7 @@ export function TimedPassesButton(props: {
 		<Button
 			type="button"
 			variant="outline"
-			size="xs"
+			size={props.compact ? 'phone-control-label' : 'sm'}
 			phoneHitbox
 			data-sb-timed-passes-trigger=""
 			aria-haspopup="dialog"
