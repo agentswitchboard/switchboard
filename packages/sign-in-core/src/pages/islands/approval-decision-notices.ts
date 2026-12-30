@@ -15,6 +15,8 @@ export function decisionOutcomeWords(outcome: PersonApprovalDecisionOutcome): st
 		case 'savedDecision':
 			return null;
 		case 'alreadyDecided':
+			if (outcome.by.kind === 'approvalLease')
+				return 'This request was auto-approved by an active timed pass.';
 			return 'This request was already decided.';
 		case 'tooLate':
 			return 'This request ended before your decision arrived.';

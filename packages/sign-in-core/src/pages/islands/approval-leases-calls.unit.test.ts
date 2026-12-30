@@ -1,0 +1,141 @@
+import { expect, it } from 'vitest';
+
+import { createStandInApprovalLeases } from '../../../../sign-in-test-support/src/test-fixtures/stand-in-approval-leases';
+import {
+	loadApprovalLeases,
+	readPreferredLeaseDuration,
+	savePreferredLeaseDuration,
+	submitGrantApprovalLease,
+	submitRevokeApprovalLease,
+	grantLeaseOutcomeWords,
+	revokeLeaseOutcomeWords,
+	mapWireApprovalLeaseToRecord,
+} from './approval-leases-calls';
+import { standInCentral, organizationId } from './live-approvals-test-harness';
+import { createOrganizationAdminLink } from './organization-admin-calls';
+
+const now = '2026-11-23T12:00:00Z';
+it('sends lease operations with stable receipts and reports ended history', async () => {
+	const { ports } = standInCentral({ views: [], leaseReply: createStandInApprovalLeases(now) });
+	const link = createOrganizationAdminLink({ organizationId, ports });
+	try {
+		const target = { kind: 'workspaceRoot', workspaceId: organizationId } as const;
+		const grant = { link, target, durationPreset: '8h', operationId: ports.nextId() } as const;
+		const result = await submitGrantApprovalLease(grant);
+		if (result.kind !== 'granted') throw new Error(result.kind);
+		expect(grantLeaseOutcomeWords(result)).toBe('Timed pass granted.');
+		const { approvalGrantLeaseId } = result.lease;
+		expect(
+			mapWireApprovalLeaseToRecord(
+				result.lease,
+				new Map([[organizationId, 'Research']]),
+				Date.parse(now) + 60000,
+			),
+		).toMatchObject({ workspaceName: 'Research', remaining: '7h left' });
+		expect(await submitGrantApprovalLease({ ...grant, durationPreset: '1h' })).toEqual({
+			kind: 'operationConflict',
+		});
+		expect(await submitGrantApprovalLease({ ...grant, operationId: ports.nextId() })).toEqual({
+			kind: 'activeLeaseExists',
+			existingLeaseId: approvalGrantLeaseId,
+		});
+		expect(
+			await loadApprovalLeases({ link, workspaceId: organizationId, includeEnded: false }),
+		).toEqual({ kind: 'loaded', leases: [result.lease], hasMore: false });
+		const revoke = { link, approvalGrantLeaseId, operationId: ports.nextId() };
+		const ended = await submitRevokeApprovalLease(revoke);
+		if (ended.kind !== 'revoked') throw new Error(ended.kind);
+		expect(revokeLeaseOutcomeWords(ended)).toBe('Timed pass revoked.');
+		expect(await submitRevokeApprovalLease(revoke)).toEqual(ended);
+		expect(await submitGrantApprovalLease(grant)).toEqual(result);
+		expect(revokeLeaseOutcomeWords({ kind: 'alreadyEnded', lease: ended.lease })).toBe(
+			'This pass has already ended.',
+		);
+		expect(await loadApprovalLeases({ link, includeEnded: false })).toMatchObject({ leases: [] });
+		expect(await loadApprovalLeases({ link, includeEnded: true })).toMatchObject({
+			leases: [{ approvalGrantLeaseId, state: 'revoked', endedReason: 'revokedByPerson' }],
+		});
+	} finally {
+		link.close();
+	}
+});
+it('does not turn a refused listing into an empty one', async () => {
+	const { ports } = standInCentral({ views: [] });
+	const link = createOrganizationAdminLink({ organizationId, ports });
+	try {
+		expect(await loadApprovalLeases({ link, includeEnded: true })).toEqual({
+			kind: 'not-permitted',
+		});
+	} finally {
+		link.close();
+	}
+});
+it('reports a truncated batch and sends the cursor Central returned', async () => {
+	const { ports, calls } = standInCentral({
+		views: [],
+		leaseReply: () => ({ kind: 'page', items: [], next: organizationId }),
+	});
+	const link = createOrganizationAdminLink({ organizationId, ports });
+	try {
+		expect(await loadApprovalLeases({ link, includeEnded: true })).toEqual({
+			kind: 'loaded',
+			leases: [],
+			hasMore: true,
+		});
+		expect(calls.map((row) => row.body)).toEqual([
+			{ includeEnded: true, limit: 50 },
+			{ includeEnded: true, limit: 50, cursor: organizationId },
+		]);
+	} finally {
+		link.close();
+	}
+});
+it('distinguishes refusal, conflict, eligibility and uncertain writes', () => {
+	for (const [kind, words] of [
+		['notPermitted', 'permission'],
+		['not-permitted', 'permission'],
+		['unavailable', 'could not be confirmed'],
+		['operationConflict', 'conflicts'],
+	] as const) {
+		expect(grantLeaseOutcomeWords({ kind })).toContain(words);
+		expect(revokeLeaseOutcomeWords({ kind })).toContain(words);
+	}
+	expect(
+		grantLeaseOutcomeWords({ kind: 'activeLeaseExists', existingLeaseId: organizationId }),
+	).toContain('already exists');
+	expect(grantLeaseOutcomeWords({ kind: 'targetNotEligible' })).toContain('not eligible');
+	expect(revokeLeaseOutcomeWords({ kind: 'notVisible' })).toContain('no longer visible');
+});
+it.each(['1h', '8h', '24h'] as const)('remembers only the selected %s preset', (preset) => {
+	const data = new Map<string, string>();
+	const storage = {
+		getItem: (key: string): string | null => data.get(key) ?? null,
+		setItem: (key: string, value: string): void => {
+			data.set(key, value);
+		},
+	};
+	savePreferredLeaseDuration(storage, preset);
+	expect([...data]).toEqual([['sb:approval-lease-duration-preset:v1', preset]]);
+	expect(readPreferredLeaseDuration(storage)).toBe(preset);
+});
+it('defaults safely when storage is invalid, absent or blocked', () => {
+	expect(readPreferredLeaseDuration(null)).toBe('1h');
+	expect(readPreferredLeaseDuration({ getItem: () => '2h' })).toBe('1h');
+	expect(
+		readPreferredLeaseDuration({
+			getItem: () => {
+				throw new Error('blocked');
+			},
+		}),
+	).toBe('1h');
+	expect(() =>
+		savePreferredLeaseDuration(
+			{
+				setItem: () => {
+					throw new Error('blocked');
+				},
+			},
+			'24h',
+		),
+	).not.toThrow();
+});

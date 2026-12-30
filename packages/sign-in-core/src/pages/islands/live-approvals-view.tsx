@@ -7,6 +7,7 @@ import {
 	ApprovalsWorkbenchStatus,
 	LoadMoreSessionApprovals,
 	RefreshApprovals,
+	TimedPassesButton,
 	type ApprovalsViewMode,
 	type M2DecideCallRequest,
 	type PendingMachineLoginRow,
@@ -88,6 +89,9 @@ import { mapMcpToolApprovalToRecord, type ApprovalViewer } from './mcp-tool-appr
 import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
 import { createPersonLinkStore, usePersonLinkStore } from './person-link-store';
 
+const LiveApprovalLeasesDrawer = lazyChunk(async () => ({
+	default: (await import('./live-approval-leases-drawer')).LiveApprovalLeasesDrawer,
+}));
 const FocusedApprovalPanel = lazyChunk(async () => ({
 	default: await import('./focused-approval-panel').then(
 		(module) => (props: Parameters<typeof module.FocusedApprovalPanel>[0]) => (
@@ -322,9 +326,11 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 	const retainedDecisions = useRef(new Map<string, RetainedDecision>());
 	// Another organization or link starts over: its approvals load afresh, with no notice and no
 	// decision in flight. Reset while rendering, so the first paint already shows the reset state.
+	const [passesOpen, setPassesOpen] = useState(false);
 	const [loadedFor, setLoadedFor] = useState({ organizationId, personLink });
 	if (loadedFor.organizationId !== organizationId || loadedFor.personLink !== personLink) {
 		setLoadedFor({ organizationId, personLink });
+		setPassesOpen(false);
 		setStatusFilter(focusedApprovalId ? 'all' : 'waiting');
 		setHistoryRequested(false);
 		setNotice(null);
@@ -763,14 +769,23 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 		if (historyEnabled) void history.refetch();
 		if (needLabels) void labels.refetch();
 	}
-	const refresh = <RefreshApprovals refreshing={refreshing} onRefresh={refreshApprovals} />;
+	const openPasses = (): void => setPassesOpen(true);
+	const refresh = (
+		<div className="flex items-center gap-2">
+			<TimedPassesButton onOpen={openPasses} />
+			<RefreshApprovals refreshing={refreshing} onRefresh={refreshApprovals} />
+		</div>
+	);
 
 	return (
 		<div ref={attachInbox} className="flex min-h-0 min-w-0 flex-1 flex-col">
 			<span hidden ref={markProgress} />
 			{props.phoneRefreshSlot
 				? createPortal(
-						<RefreshApprovals iconOnly refreshing={refreshing} onRefresh={refreshApprovals} />,
+						<>
+							<TimedPassesButton compact onOpen={openPasses} />
+							<RefreshApprovals iconOnly refreshing={refreshing} onRefresh={refreshApprovals} />
+						</>,
 						props.phoneRefreshSlot,
 					)
 				: null}
@@ -779,6 +794,24 @@ function ApprovalsInbox(props: LiveApprovalsViewProps): ReactElement {
 				: props.refreshSlot === undefined
 					? refresh
 					: null}
+			{passesOpen ? (
+				<ChunkErrorBoundary
+					resetKey={organizationId}
+					onRetry={LiveApprovalLeasesDrawer.retry}
+					onClose={() => setPassesOpen(false)}
+				>
+					<Suspense fallback={<div role="status">Loading timed passes…</div>}>
+						<LiveApprovalLeasesDrawer
+							open={passesOpen}
+							onOpenChange={setPassesOpen}
+							store={connection}
+							nextId={personLink.nextId}
+							requests={records}
+							nowMs={deadlineTick}
+						/>
+					</Suspense>
+				</ChunkErrorBoundary>
+			) : null}
 			<ApprovalsWorkbenchPanel
 				onStatusChange={setStatusFilter}
 				key={`${organizationId}:${focusedApprovalId ?? ''}`}

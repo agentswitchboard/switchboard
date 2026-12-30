@@ -489,6 +489,26 @@ it.each([
 	},
 	{
 		request: {
+			call: 'grantApprovalLease',
+			body: {
+				target: { kind: 'workspaceRoot', workspaceId: organizationId },
+				durationPreset: '1h',
+				operationId: firstOperationId,
+			},
+		},
+		answer: { kind: 'activeLeaseExists', existingLeaseId: firstOperationId },
+		invalidated: ['listApprovalLeases', 'listPersonApprovals', 'readPersonApproval'],
+	},
+	{
+		request: {
+			call: 'revokeApprovalLease',
+			body: { approvalGrantLeaseId: organizationId, operationId: firstOperationId },
+		},
+		answer: { kind: 'notVisible' },
+		invalidated: ['listApprovalLeases', 'listPersonApprovals', 'readPersonApproval'],
+	},
+	{
+		request: {
 			call: 'decidePersonApproval',
 			body: {
 				operationId: firstOperationId,
@@ -523,6 +543,7 @@ it.each([
 		answer: { result: 'left', workspaceId: organizationId, personId: organizationId },
 		invalidated: [
 			'fetchPersonInbox',
+			'listApprovalLeases',
 			'listPersonApprovals',
 			'readPersonApproval',
 			'personSessionApproval',
@@ -545,6 +566,7 @@ it.each([
 		},
 		invalidated: [
 			'fetchPersonInbox',
+			'listApprovalLeases',
 			'listPersonApprovals',
 			'readPersonApproval',
 			'personSessionApproval',
@@ -559,6 +581,7 @@ it.each([
 		const { sessionGeneration } = store.getSnapshot();
 		const calls = [
 			'fetchPersonInbox',
+			'listApprovalLeases',
 			'listPersonApprovals',
 			'readPersonApproval',
 			'personSessionApproval',
@@ -872,6 +895,93 @@ it('retains an ID for a Portal decision only, and a new one for the opposite dec
 				decision,
 			});
 		expect(ids[1]).not.toBe(ids[0]);
+	} finally {
+		store.close();
+	}
+});
+
+it('isolates retained lease operations by scope, session and duration', () => {
+	const target = {
+		kind: 'topSession',
+		workspaceId: organizationId,
+		sessionId: firstOperationId,
+	} as const;
+	const key = retainedWriteKey({
+		call: 'grantApprovalLease',
+		body: { operationId: firstOperationId, target, durationPreset: '8h' },
+	});
+	expect(key).toEqual(
+		JSON.stringify(['grantApprovalLease', 'topSession', organizationId, firstOperationId, '8h']),
+	);
+	expect(
+		retainedWriteKey({
+			call: 'revokeApprovalLease',
+			body: { operationId: firstOperationId, approvalGrantLeaseId: organizationId },
+		}),
+	).toBe('revokeApprovalLease:' + organizationId);
+	expect(
+		retainedWriteKey({ call: 'listApprovalLeases', body: { includeEnded: true, limit: 50 } }),
+	).toBeUndefined();
+});
+it('evicts cached lease pages on permission refusal', async () => {
+	let permitted = true;
+	const central = scriptedCentral({
+		reply: () =>
+			permitted
+				? { kind: 'answer', body: { kind: 'page', items: [], next: null } }
+				: { kind: 'refuse', reason: { kind: 'notPermitted' } },
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const body = { includeEnded: true, limit: 50 };
+	const key = centralQueryKey(
+		store.getSnapshot().sessionGeneration,
+		organizationId,
+		'listApprovalLeases',
+		body,
+	);
+	try {
+		await store.sendOnce({ call: 'listApprovalLeases', body });
+		expect(store.queryClient.getQueryData(key)).toMatchObject({ kind: 'answered' });
+		permitted = false;
+		expect(
+			await store.sendOnce({
+				call: 'listApprovalLeases',
+				body: { ...body, cursor: firstOperationId },
+			}),
+		).toMatchObject({ kind: 'link-refused' });
+		expect(store.queryClient.getQueryData(key)).toBeUndefined();
+	} finally {
+		store.close();
+	}
+});
+
+it.each([
+	{
+		call: 'grantApprovalLease',
+		body: {
+			target: { kind: 'workspaceRoot', workspaceId: organizationId },
+			durationPreset: '24h',
+			operationId: firstOperationId,
+		},
+	},
+	{
+		call: 'revokeApprovalLease',
+		body: { approvalGrantLeaseId: organizationId, operationId: firstOperationId },
+	},
+] as const)('evicts the lease batch on authority loss during $call', async (request) => {
+	const reason = { kind: 'authorityLapsed', cause: 'revoked' } as const;
+	const central = scriptedCentral({ reply: () => ({ kind: 'refuse', reason }) });
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const key = centralQueryKey(
+		store.getSnapshot().sessionGeneration,
+		organizationId,
+		'listApprovalLeases',
+		{ shape: 'batch', includeEnded: true, limit: 50 },
+	);
+	try {
+		store.queryClient.setQueryData(key, 'previously visible');
+		expect(await store.sendOnce(request)).toEqual({ kind: 'link-refused', reason });
+		expect(store.queryClient.getQueryData(key)).toBeUndefined();
 	} finally {
 		store.close();
 	}

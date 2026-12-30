@@ -32,6 +32,15 @@ export const browserCodecs: {
 	revokeOrganizationMachineEnrollment: async () =>
 		(await import('#sign-in-core/person-link/organization-admin-wire')).organizationAdminCalls
 			.revokeOrganizationMachineEnrollment,
+	listApprovalLeases: async () =>
+		(await import('#sign-in-core/person-link/approval-leases-wire')).approvalLeaseCalls
+			.listApprovalLeases,
+	grantApprovalLease: async () =>
+		(await import('#sign-in-core/person-link/approval-leases-wire')).approvalLeaseCalls
+			.grantApprovalLease,
+	revokeApprovalLease: async () =>
+		(await import('#sign-in-core/person-link/approval-leases-wire')).approvalLeaseCalls
+			.revokeApprovalLease,
 	listPersonApprovals: async () =>
 		(await import('#sign-in-core/person-link/person-approval-wire')).personApprovalCalls
 			.listPersonApprovals,

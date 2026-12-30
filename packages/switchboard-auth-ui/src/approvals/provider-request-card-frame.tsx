@@ -8,6 +8,7 @@ import {
 	decidedWorkspaceLabelClass,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
+import { passAttribution, passScope } from './approval-pass-attribution';
 import { ApprovalOriginBadges } from './approval-request-badges';
 import {
 	isTerminalApprovalStatus,
@@ -42,11 +43,19 @@ export function ProviderRequestCardFrame(props: ProviderRequestCardFrameProps): 
 	const appearance = requestPresentation(request);
 	const statusText = terminal ? appearance.label : props.waiting.heading;
 	const StatusIcon = terminal ? appearance.Icon : props.waiting.Icon;
+	const attribution = passAttribution(request);
 	const statusBadge = (
-		<Badge variant={appearance.variant}>
-			<StatusIcon className="size-3.5" aria-hidden="true" />
-			<span>{statusText}</span>
-		</Badge>
+		<>
+			<Badge variant={appearance.variant}>
+				<StatusIcon className="size-3.5" aria-hidden="true" />
+				<span>{statusText}</span>
+			</Badge>
+			{attribution && request.decidedByLease ? (
+				<Badge variant="info" title={request.decidedByLease.approvalGrantLeaseId}>
+					{passScope(request.decidedByLease.targetKind)}
+				</Badge>
+			) : null}
+		</>
 	);
 	return (
 		<ApprovalCardSurface
@@ -59,7 +68,7 @@ export function ProviderRequestCardFrame(props: ProviderRequestCardFrameProps): 
 			<ApprovalCardDetails
 				surface={props.surface}
 				keepDecidedExpanded={props.keepDecidedExpanded}
-				outcomeDetail={props.outcomeDetail}
+				outcomeDetail={props.outcomeDetail ?? attribution}
 				key={request.requestId}
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}

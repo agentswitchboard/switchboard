@@ -40,6 +40,7 @@ import { maxPersonApprovalPages } from '#sign-in-core/pages/islands/person-appro
 import { sharedPortalApproval } from '#sign-in-core/person-link/mcp-tool-approval-test-fixtures';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
+import { createStandInApprovalLeases } from '../../../../sign-in-test-support/src/test-fixtures/stand-in-approval-leases';
 import { LiveApprovalsView } from './live-approvals-view';
 import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
 
@@ -1118,4 +1119,67 @@ it('renders a warm Waiting row on the first commit and requests history only on 
 		store.close();
 		container.remove();
 	}
+});
+
+it('loads timed passes only on demand and restores the duration on reopening', async () => {
+	const central = standInCentral({
+		views: [providerApprovalView],
+		leaseReply: createStandInApprovalLeases('2026-11-23T12:00:00Z'),
+	});
+	const key = 'sb:approval-lease-duration-preset:v1';
+	const values = new Map<string, string>();
+	vi.stubGlobal('localStorage', {
+		getItem: (name: string): string | null => values.get(name) ?? null,
+		setItem: (name: string, value: string): void => {
+			values.set(name, value);
+		},
+		removeItem: (name: string): void => {
+			values.delete(name);
+		},
+	});
+
+	await renderLiveApprovals({ ports: central.ports });
+	expect(central.calls.map((row) => row.call)).not.toContain('listApprovalLeases');
+	expect(central.workspaceCalls).toHaveLength(0);
+	await click(pageButton('Timed passes'));
+	await vi.waitFor(() => expect(pageButton('8h')).toBeDefined());
+	expect(central.calls.filter((row) => row.call === 'listApprovalLeases')).toEqual([
+		{ call: 'listApprovalLeases', body: { includeEnded: true, limit: 50 } },
+	]);
+	expect(central.workspaceCalls).toHaveLength(1);
+	await click(pageButton('8h'));
+	expect(window.localStorage.getItem(key)).toBe('8h');
+	await click(pageButton('Close'));
+	await click(pageButton('Timed passes'));
+	await vi.waitFor(() => expect(pageButton('8h')?.getAttribute('aria-pressed')).toBe('true'));
+});
+it('attributes a pass decision in the inbox and the lost decision race', async () => {
+	const by = {
+		kind: 'approvalLease',
+		issuerPersonId: personId,
+		targetKind: 'topSession',
+		approvalGrantLeaseId: approvalId,
+	} as const;
+	const at = '2026-11-23T12:00:00Z';
+	expect(decisionOutcomeWords({ kind: 'alreadyDecided', by, at })).toBe(
+		'This request was auto-approved by an active timed pass.',
+	);
+	const central = standInCentral({
+		views: [
+			{
+				...providerApprovalView,
+				state: {
+					kind: 'ended',
+					endedAt: at,
+					delivery: { kind: 'owed' },
+					ending: { kind: 'standing', ending: { kind: 'decided', by } },
+				},
+			},
+		],
+	});
+	await renderLiveApprovals({ ports: central.ports, focusedApprovalId: approvalId });
+	expect(card(approvalId)?.textContent).toContain('Auto-approved by pass');
+	expect(document.querySelector('[data-approval-row]')?.textContent).toContain(
+		'Session pass · …000000d1',
+	);
 });

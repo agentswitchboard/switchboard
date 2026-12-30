@@ -1,5 +1,6 @@
 import { formatShortId } from '../admin/format-short-id';
 import type { ComposerApprovalSummaryItem } from '../registry/switchboard-registry';
+import { passAttribution } from './approval-pass-attribution';
 import type { ApprovalRequestRecord } from './approval-schema';
 import { approvalOutcomeLabel, unknownApprovalWords } from './approval-status-presentation';
 import type { PendingMachineLoginRow } from './device-approval-cards';
@@ -340,12 +341,16 @@ function projectItem(
 		deadline !== undefined && Number.isFinite(deadline) && inputs.nowMs !== undefined
 			? (deadline - inputs.nowMs) / 60000
 			: remainingApprovalMinutes(expiresLabel);
+	const attribution =
+		source.kind === 'providerApproval' || source.kind === 'providerToolRequest'
+			? passAttribution(source.request)
+			: undefined;
 	const outcomeLabel =
 		source.kind === 'machineLogin'
 			? 'Waiting'
 			: source.kind === 'external'
 				? externalOutcomeLabel(source.request.status)
-				: approvalOutcomeLabel(source.request);
+				: (attribution ?? approvalOutcomeLabel(source.request));
 	return {
 		...(source.kind === 'machineLogin' ? source : { ...source, status }),
 		...summary,

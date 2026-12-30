@@ -20,6 +20,7 @@ export {
 
 import type { z } from 'zod';
 
+import { approvalLeaseCalls } from '#sign-in-core/person-link/approval-leases-wire';
 import { mcpPersonCalls } from '#sign-in-core/person-link/mcp-person-wire';
 import { organizationTicketSigningKeysCalls } from '#sign-in-core/person-link/organization-ticket-signing-keys-wire';
 import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
@@ -32,6 +33,25 @@ import { workspaceBoardsCalls } from '#sign-in-core/person-link/workspace-boards
 import { workspaceGovernanceCalls } from '#sign-in-core/person-link/workspace-membership-wire';
 
 export {
+	type ApprovalLeaseDurationPreset,
+	type ApprovalLeaseTarget,
+	type ApprovalLeaseEndedReason,
+	type ApprovalLeaseState,
+	approvalLeaseDurationPresetSchema,
+	approvalLeaseTargetSchema,
+	approvalLeaseStateSchema,
+	approvalLeaseEndedReasonSchema,
+	approvalLeaseViewSchema,
+	grantApprovalLeaseReplySchema,
+	revokeApprovalLeaseReplySchema,
+	listApprovalLeasesReplySchema,
+	type GrantApprovalLeaseReply,
+	type RevokeApprovalLeaseReply,
+	type ListApprovalLeasesReply,
+	type WireApprovalLeaseView,
+} from '#sign-in-core/person-link/approval-leases-wire';
+export {
+	approvalLeaseTargetKindSchema,
 	approvalDecideReplySchema,
 	approvalInvalidReasonSchema,
 	approvalListReplySchema,
@@ -127,6 +147,7 @@ export const personLinkCalls = {
 	...organizationTicketSigningKeysCalls,
 	...personMachineCalls,
 	...personApprovalCalls,
+	...approvalLeaseCalls,
 	...workspaceGovernanceCalls,
 	...workspaceBoardsCalls,
 	...mcpPersonCalls,

@@ -1,3 +1,4 @@
+import { lazyChunk } from '@agent-collaboration/switchboard-ui';
 export {
 	ApprovalsWorkbenchPanel,
 	type ApprovalWorkbenchLocation,
@@ -14,6 +15,7 @@ export {
 	ApprovalsWorkbenchStatus,
 	LoadMoreSessionApprovals,
 	RefreshApprovals,
+	TimedPassesButton,
 } from './approvals-workbench-controls';
 export { buildDeviceCodeHref } from './device-code-href';
 export { isRawUuid } from './approval-identifier';
@@ -37,3 +39,18 @@ export type {
 	PortalArgumentsState,
 } from './portal-approval-schema';
 export type { PendingMachineLoginRow } from './device-approval-cards';
+
+export {
+	type ApprovalLeaseDurationPreset,
+	type ApprovalLeaseTarget,
+	type ApprovalLeaseEndedReason,
+	type ApprovalLeaseState,
+	type ApprovalLeaseRecord,
+	type DecidedByLease,
+} from './approval-schema';
+
+export type { TimedApprovalPassesDrawerProps } from './timed-approval-passes-drawer';
+// The queue imports this entry eagerly. Keep the drawer and its controls off that path.
+export const TimedApprovalPassesDrawer = lazyChunk(async () => ({
+	default: (await import('./timed-approval-passes-drawer')).TimedApprovalPassesDrawer,
+}));

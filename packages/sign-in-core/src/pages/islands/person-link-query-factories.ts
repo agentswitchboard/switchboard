@@ -48,6 +48,9 @@ const listOrganizationMachines = 'listOrganizationMachines';
 const listOrganizationWorkspaces = 'listOrganizationWorkspaces';
 const readOrganizationChangeRecords = 'readOrganizationChangeRecords';
 const lookupOrganizationWorkspace = 'lookupOrganizationWorkspace';
+const listApprovalLeases = 'listApprovalLeases';
+const grantApprovalLease = 'grantApprovalLease';
+const revokeApprovalLease = 'revokeApprovalLease';
 const listPersonApprovals = 'listPersonApprovals';
 const readPersonApproval = 'readPersonApproval';
 const personSessionApproval = 'personSessionApproval';
@@ -153,6 +156,7 @@ function readFactory<Name extends PersonLinkCallName>(call: Name): ReadFactory<N
 }
 export const organizationMachinesQueryOptions = readFactory(listOrganizationMachines);
 export const boardsDirectoryQueryOptions = readFactory(listOrganizationWorkspaces);
+export const approvalLeasesQueryOptions = readFactory(listApprovalLeases);
 export const approvalsInboxQueryOptions = readFactory(listPersonApprovals);
 export const focusedApprovalQueryOptions = readFactory(readPersonApproval);
 export const sessionApprovalsQueryOptions = readFactory(personSessionApproval);
@@ -195,6 +199,7 @@ const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
 	[listOrganizationWorkspaces]: boardsDirectoryQueryOptions,
 	[readOrganizationChangeRecords]: readFactory(readOrganizationChangeRecords),
 	[lookupOrganizationWorkspace]: readFactory(lookupOrganizationWorkspace),
+	[listApprovalLeases]: approvalLeasesQueryOptions,
 	[listPersonApprovals]: approvalsInboxQueryOptions,
 	[readPersonApproval]: focusedApprovalQueryOptions,
 	[personSessionApproval]: sessionApprovalsQueryOptions,
@@ -210,6 +215,8 @@ const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
 	[setMachineWorkspaceAllowance]: setMachineWorkspaceAllowanceMutationOptions,
 	[createOrganizationWorkspace]: createWorkspaceMutationOptions,
 	[revokeOrganizationMachineEnrollment]: revokeMachineEnrollmentMutationOptions,
+	[grantApprovalLease]: writeFactory(grantApprovalLease),
+	[revokeApprovalLease]: writeFactory(revokeApprovalLease),
 	[decidePersonApproval]: decideApprovalMutationOptions,
 	[personSessionApproval]: decideSessionApprovalMutationOptions,
 	[postToThread]: composeSendMutationOptions,
@@ -229,6 +236,9 @@ function invalidationTargetsForMutation(
 			return [listThreadPosts, listWorkspaceThreads, fetchPersonInbox];
 		case sendPersonDirectNudge:
 			return [fetchPersonInbox];
+		case grantApprovalLease:
+		case revokeApprovalLease:
+			return [listApprovalLeases, listPersonApprovals, readPersonApproval];
 		case decidePersonApproval:
 			return [listPersonApprovals, readPersonApproval];
 		case personSessionApproval:
@@ -244,6 +254,7 @@ function invalidationTargetsForMutation(
 		case listOrganizationMachines:
 		case fetchPersonInbox:
 		case listOrganizationWorkspaces:
+		case listApprovalLeases:
 		case listPersonApprovals:
 		case listThreadPosts:
 		case listWorkspaceThreads:
@@ -278,6 +289,18 @@ export function retainedWriteKey(
 			return 'operationId' in body && 'operation' in body
 				? JSON.stringify([call, body.operation, 'kid' in body ? body.kid : null])
 				: undefined;
+		case grantApprovalLease:
+			return 'durationPreset' in body
+				? JSON.stringify([
+						call,
+						body.target.kind,
+						body.target.workspaceId,
+						body.target.kind === 'topSession' ? body.target.sessionId : null,
+						body.durationPreset,
+					])
+				: undefined;
+		case revokeApprovalLease:
+			return 'approvalGrantLeaseId' in body ? call + ':' + body.approvalGrantLeaseId : undefined;
 		case decidePersonApproval:
 			return 'requestId' in body ? call + body.requestId : undefined;
 		case personSessionApproval:
@@ -305,6 +328,7 @@ export function retainedWriteKey(
 		case sendPersonDirectNudge:
 		case fetchPersonInbox:
 		case listOrganizationWorkspaces:
+		case listApprovalLeases:
 		case listPersonApprovals:
 		case listThreadPosts:
 		case listWorkspaceThreads:

@@ -958,3 +958,34 @@ it.each([
 		checkWidth();
 	},
 );
+
+it.each([360, 390])('shows complete Workspace and Machine labels at %i px', async (width) => {
+	await page.viewport(width, 844);
+	mount();
+	checkWidth();
+	checkFilterRowsFit();
+	expect(
+		document.querySelector('[data-approvals-filter-bar] [data-sb-timed-passes-trigger]'),
+	).toBeNull();
+	for (const name of ['Workspace', 'Machine']) {
+		const label = element('[data-filter="' + name + '"] button span');
+		expect(label.textContent).toBe(name);
+		expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+	}
+});
+it('keeps the filter icons inside their buttons in a narrow desktop queue', async () => {
+	await page.viewport(1440, 900);
+	mount();
+	const bar = element('[data-approvals-filter-bar]');
+	bar.style.width = '248px';
+	checkFilterRowsFit();
+	expect(bar.querySelector('[data-sb-timed-passes-trigger]')).toBeNull();
+	for (const name of ['Workspace', 'Machine']) {
+		const filter = element('[data-filter="' + name + '"] button');
+		const bounds = filter.getBoundingClientRect();
+		const icon = filter.querySelector('svg')?.getBoundingClientRect();
+		expect(icon?.right).toBeLessThanOrEqual(bounds.right);
+		expect(icon?.left).toBeGreaterThanOrEqual(bounds.left);
+		expect(bounds.width).toBeGreaterThan(24);
+	}
+});

@@ -217,7 +217,49 @@ export const approvalProvenanceSchema = z.union([
 ]);
 export type ApprovalProvenance = z.infer<typeof approvalProvenanceSchema>;
 
+export const approvalLeaseDurationPresetSchema = z.enum(['1h', '8h', '24h']);
+export const approvalLeaseStateSchema = z.enum([
+	'pendingActivation',
+	'active',
+	'expired',
+	'revoked',
+	'targetEnded',
+]);
+export const approvalLeaseEndedReasonSchema = z.enum([
+	'hardExpiry',
+	'routerExpired',
+	'revokedByPerson',
+	'authorityStandingChanged',
+	'targetSessionEnded',
+	'routerRunRetired',
+]);
+export const approvalLeaseTargetSchema = z.discriminatedUnion('kind', [
+	z.strictObject({ kind: z.literal('topSession'), workspaceId: z.uuidv7(), sessionId: z.uuidv7() }),
+	z.strictObject({ kind: z.literal('workspaceRoot'), workspaceId: z.uuidv7() }),
+]);
+export type ApprovalLeaseTarget = z.infer<typeof approvalLeaseTargetSchema>;
+export type ApprovalLeaseDurationPreset = z.infer<typeof approvalLeaseDurationPresetSchema>;
+export type ApprovalLeaseState = z.infer<typeof approvalLeaseStateSchema>;
+export type ApprovalLeaseEndedReason = z.infer<typeof approvalLeaseEndedReasonSchema>;
+
+export const decidedByLeaseSchema = z.object({
+	approvalGrantLeaseId: z.string().min(1),
+	issuerPersonId: z.string().min(1),
+	targetKind: z.enum(['topSession', 'workspaceRoot']),
+});
+export type DecidedByLease = z.infer<typeof decidedByLeaseSchema>;
+export const approvalLeaseRecordSchema = z.object({
+	approvalGrantLeaseId: z.uuidv7(),
+	target: approvalLeaseTargetSchema,
+	workspaceName: z.string(),
+	durationPreset: approvalLeaseDurationPresetSchema,
+	state: approvalLeaseStateSchema,
+	endedReason: approvalLeaseEndedReasonSchema.nullable(),
+	remaining: z.string(),
+});
+export type ApprovalLeaseRecord = z.infer<typeof approvalLeaseRecordSchema>;
 const approvalRequestBaseSchema = z.object({
+	decidedByLease: decidedByLeaseSchema.optional(),
 	requestId: z.string().min(1),
 	expiresLabel: z.string().min(1),
 	sessionId: z.string().min(1).optional(),
