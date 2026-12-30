@@ -101,7 +101,7 @@ const buttonVariants = cva(
 			{
 				variant: 'filter-pill',
 				size: 'sm',
-				class: 'gap-1 px-2',
+				class: 'gap-1 px-1.5',
 			},
 		],
 		defaultVariants: {

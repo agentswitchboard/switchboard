@@ -334,7 +334,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 				<div
 					role="group"
 					aria-label="Filter approvals"
-					className="flex min-w-0 flex-wrap items-center gap-1.5"
+					className="flex min-w-0 flex-wrap items-center gap-1"
 				>
 					<QueueFilter
 						label="Status"
@@ -375,7 +375,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 				<div
 					role="group"
 					aria-label="Approval type"
-					className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-5 sm:gap-y-1.5"
+					className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-5 sm:gap-y-1.5"
 				>
 					{TYPE_FILTERS.map(({ value, label }) => {
 						const count = unavailableCounts
