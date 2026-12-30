@@ -171,6 +171,9 @@ await build({
 								roots.add('workspace-boards-tab');
 							}
 						}
+						// The queue and the shell badge both request the list reader and its leaf codecs.
+						if (roots.size === 1 && roots.has('approvals-island') && level(id) <= 1)
+							return 'approval-reads';
 						const names = [...roots].toSorted();
 						const group =
 							'shared-' +
