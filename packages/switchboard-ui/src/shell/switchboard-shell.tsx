@@ -325,7 +325,7 @@ function DesktopTopBar(props: {
 				<OrganizationMark shell={shell} />
 			</div>
 			<div className="flex min-w-0 items-center">
-				<div data-sb-topbar-heading="" className="flex min-w-0 items-center gap-2.5 pl-3">
+				<div data-sb-topbar-heading="" className="flex min-w-0 items-center gap-2 pl-2.5">
 					<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
 						{props.activeLabel}
 					</span>
@@ -336,7 +336,7 @@ function DesktopTopBar(props: {
 					) : null}
 				</div>
 				{approvalsChipLabel !== null || showsDraftChip ? (
-					<div data-sb-topbar-signals="" className="ml-auto flex min-w-0 items-center gap-1.5 pr-2">
+					<div data-sb-topbar-signals="" className="ml-auto flex min-w-0 items-center gap-1 pr-1.5">
 						{approvalsChipLabel !== null ? (
 							<PendingApprovalsChip
 								pendingLabel={approvalsChipLabel}
