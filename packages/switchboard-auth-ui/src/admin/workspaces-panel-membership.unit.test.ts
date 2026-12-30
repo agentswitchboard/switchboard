@@ -177,6 +177,28 @@ describe('WorkspacesPanel membership integration', () => {
 		expect(onJoinWorkspaceAsOwner).toHaveBeenCalledExactlyOnceWith('ws-open');
 	});
 
+	it('uses tabular UI digits for both desktop and inline phone audit timestamps', (): void => {
+		const change = {
+			id: 'change-1',
+			when: 'Nov 30, 2026 at 7:37 AM',
+			whenIso: '2026-11-30T12:37:00Z',
+			actor: 'Workspace owner',
+			change: 'workspaceCreated',
+			target: 'Research',
+		};
+		render(createElement(WorkspacesPanel, { workspaces, audit: [change], isPhone: true }));
+
+		const records = screen.getByRole('table', { name: 'Change records' });
+		const timestamps = within(records).getAllByText(change.when, { selector: 'time' });
+		expect(timestamps).toHaveLength(2);
+		for (const timestamp of timestamps) {
+			expect(timestamp.getAttribute('datetime')).toBe(change.whenIso);
+			expect.soft(timestamp.classList).toContain('text-xs');
+			expect.soft(timestamp.classList).toContain('tabular-nums');
+			expect.soft(timestamp.closest('.font-mono')).toBeNull();
+		}
+	});
+
 	it('says change records need audit access, never that there are none, when access is restricted', () => {
 		render(createElement(WorkspacesPanel, { workspaces, audit: [], auditRestricted: true }));
 

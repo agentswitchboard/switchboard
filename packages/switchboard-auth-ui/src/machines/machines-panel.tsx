@@ -345,15 +345,21 @@ function MachineList(props: PanelActions): ReactElement {
 								<TabsList layout="workbench" aria-label="Machine state">
 									<TabsTrigger size="sm" value="active">
 										<CheckCircle2Icon className="size-3.5" aria-hidden="true" />
-										Active ({counts.active})
+										<span>
+											Active (<span className="tabular-nums">{counts.active}</span>)
+										</span>
 									</TabsTrigger>
 									<TabsTrigger size="sm" value="revoked">
 										<ShieldOffIcon className="size-3.5" aria-hidden="true" />
-										Revoked ({counts.revoked})
+										<span>
+											Revoked (<span className="tabular-nums">{counts.revoked}</span>)
+										</span>
 									</TabsTrigger>
 									<TabsTrigger size="sm" value="all">
 										<CpuIcon className="size-3.5" aria-hidden="true" />
-										All ({counts.all})
+										<span>
+											All (<span className="tabular-nums">{counts.all}</span>)
+										</span>
 									</TabsTrigger>
 								</TabsList>
 							</Tabs>

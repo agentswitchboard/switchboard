@@ -202,14 +202,10 @@ function workspaceStatus(status: string): ReactElement {
 	);
 }
 
-function auditTime(row: AuditChangeRow, phone: boolean): ReactElement {
+function auditTime(row: AuditChangeRow): ReactElement {
 	const timestamp = row.whenIso ?? row.when;
 	return (
-		<time
-			dateTime={timestamp}
-			title={timestamp}
-			className={phone ? 'font-mono whitespace-nowrap' : 'whitespace-nowrap'}
-		>
+		<time dateTime={timestamp} title={timestamp} className="text-xs tabular-nums whitespace-nowrap">
 			{row.when}
 		</time>
 	);
@@ -596,8 +592,8 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									data-change-record-row=""
 									data-change-record-line={row.fullLine}
 								>
-									<TableCell tone="faint" mono className={desktopColumnClass}>
-										{auditTime(row, false)}
+									<TableCell tone="faint" className={desktopColumnClass}>
+										{auditTime(row)}
 									</TableCell>
 									<TableCell mono={row.actorResolved === false} className={desktopColumnClass}>
 										<span title={row.actorTitle} className="block max-w-36 truncate">
@@ -629,7 +625,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 														{row.actor}
 													</span>
 													<span aria-hidden="true">·</span>
-													{auditTime(row, true)}
+													{auditTime(row)}
 													{renderCopyId(row.id, 'phone-meta')}
 												</div>
 											</div>
