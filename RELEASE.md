@@ -39,7 +39,7 @@ Production Router `wss://` WebPKI dialing needs HTTPS/Tailscale Serve. Live prov
 
 Because `switchboard` decodes Central person-link replies with `z.strictObject` (unknown fields are treated as `protocol-violation`), **producer and consumer releases must be compatibility-checked together** before touching staging or production:
 
-1. **Exact Commit Pair Pinning:** Record the exact `origin/main` commit SHAs to be released together:
+1. **Exact Commit Pair Pinning:** Record the exact verified commit SHAs to be released together (`origin/main`, or the exact §5 Class-1 code-only hotfix tag):
    - `agent-collaboration`: `<last-prod-sha>..<candidate-sha>`
    - `switchboard`: `<last-prod-sha>..<candidate-sha>`
 2. **Wire-Parity Diff Audit:**
@@ -159,7 +159,7 @@ Execute automatically once a 100% PASS staging receipt is recorded — do not pa
 
 Use this exception only for a verified code-only fix. Keep the usual review, verification and promotion gates. Confirm the scope in review. The path check rejects migrations, Durable Object class migrations, `schema.sql`, Wrangler and Cloudflare binding configuration and changes under `.github/`, `verification/tooling/`, `verification/release/` or `scripts/tooling/`. Class-2 changes require the normal release path.
 
-1. Branch from a published `v<base>` on `main`. Commit the fix separately from the version bump. If the base predates the bumper, run the script from a current `main` checkout with `--repo <hotfix-checkout>`. Push the verified, strictly newer `v<version>` tag on the hotfix branch. For an off-`main` hotfix branch, open a PR or run CI on the branch and confirm `CI Gate` passes on the exact tagged commit before dispatching `release.yml`.
+1. Branch from a published `v<base>` on `main`. Commit the fix separately from the version bump. If the base predates the bumper, run the script from a current `main` checkout with `--repo <hotfix-checkout>`. Push the verified, strictly newer `v<version>` tag on the hotfix branch. For an off-`main` hotfix, open a PR targeting a branch at `v<base>` and confirm that `CI Gate` passes on the exact tagged tree before dispatching `release.yml`.
 2. Dispatch `gh workflow run release.yml --ref main -f release_kind=hotfix -f base_tag=v<base> -f tag=v<version> -f dry_run=true`. The workflow uses automation from the dispatch commit and checks the exact tag, strict descent and nonempty diff even on dry runs. After the gates pass, repeat with `-f dry_run=false`. Hotfixes never save or prune the main release cache.
 3. For local tap publication after the asset is available, run `node verification/tooling/publish-homebrew-tap-local.ts --version <version> --release-kind hotfix --base-tag v<base>` from current `main` on Apple Silicon. Follow the same installation and cutover checks above.
 4. **Cherry-pick the fix commits back to `main`** through review. Leave the hotfix version bump on its branch. The next normal release must exceed the hotfix tag.
