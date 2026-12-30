@@ -45,7 +45,7 @@ export interface CliRefreshAttempt {
 export type CliRefreshExpectation =
 	| { readonly kind: 'issue-new' }
 	| { readonly kind: 'issue-same'; readonly successor: string }
-	/** R3: answered as retryable, and nothing changes. */
+	/** R3: answered as retryable, and nothing changes. Another policy running here is one such fault. */
 	| { readonly kind: 'retry' }
 	/** Refused, and nothing changes. */
 	| { readonly kind: 'refused'; readonly error: 'invalid_grant' | 'invalid_dpop_proof' }
@@ -60,8 +60,9 @@ export function cliLoginIsLive(login: CliLoginModel, nowMs: number): boolean {
 	return !login.ended && nowMs < login.expiresAtMs;
 }
 
-export function authorityHolds(authority: CliAuthorityModel): boolean {
-	return Object.values(authority).every(Boolean);
+/** Whether the person may still act here, whatever policy this service happens to run. */
+function personHoldsAuthority({ policyCurrent: _, ...held }: CliAuthorityModel): boolean {
+	return Object.values(held).every(Boolean);
 }
 
 /**
@@ -106,20 +107,21 @@ export function expectCliRefresh(
 	if (login.ended || !login.tokens.includes(attempt.token))
 		return { kind: 'refused', error: 'invalid_grant' };
 	const live = cliLoginIsLive(login, nowMs);
+	const serviceCanIssue = attempt.fault === 'none' && authority.policyCurrent;
 	if (attempt.token === currentCliToken(login)) {
 		if (!live) return { kind: 'refused', error: 'invalid_grant' };
 		// Someone without the key learns nothing and costs the real holder nothing.
 		if (!attempt.holdsLoginKey) return { kind: 'refused', error: 'invalid_dpop_proof' };
-		if (!authorityHolds(authority)) return { kind: 'refused', error: 'invalid_grant' };
-		return attempt.fault === 'none' ? { kind: 'issue-new' } : { kind: 'retry' };
+		if (!personHoldsAuthority(authority)) return { kind: 'refused', error: 'invalid_grant' };
+		return serviceCanIssue ? { kind: 'issue-new' } : { kind: 'retry' };
 	}
 	const answerMayBeLost =
 		attempt.token === previousCliToken(login) && live && attempt.holdsLoginKey;
 	// Ending a login signs nothing, so only a store fault can put it off.
 	if (!answerMayBeLost)
 		return attempt.fault === 'login-not-writable' ? { kind: 'retry' } : { kind: 'ends-login' };
-	if (!authorityHolds(authority)) return { kind: 'refused', error: 'invalid_grant' };
-	return attempt.fault === 'none'
+	if (!personHoldsAuthority(authority)) return { kind: 'refused', error: 'invalid_grant' };
+	return serviceCanIssue
 		? { kind: 'issue-same', successor: currentCliToken(login) }
 		: { kind: 'retry' };
 }

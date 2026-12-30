@@ -286,6 +286,8 @@ function markRefresh(
 			return;
 		}
 		case 'retry':
+			// The policy alone would explain this answer, so it is no witness for a stored or signing fault.
+			if (!state.authority.policyCurrent) return;
 			if (attempt.fault === 'cannot-sign')
 				coverage.mark(isCurrent ? 'retriedUnsignedRotation' : 'retriedUnsignedReplay');
 			else if (isCurrent) coverage.mark('retriedRotation');
@@ -508,7 +510,7 @@ export const authorityLosses = [
 	'policyCurrent',
 ] as const satisfies readonly (keyof CliAuthorityModel)[];
 
-/** Takes one authority away: the next refresh and a replay are refused, and use up neither token. */
+/** Takes one authority away: the next refresh and a replay issue nothing and use up neither token. */
 export async function refreshWithout(
 	state: CliLoginSequence,
 	name: MacName,
