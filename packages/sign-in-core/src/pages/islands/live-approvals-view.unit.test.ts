@@ -1938,3 +1938,95 @@ it.each(['person', 'portal', 'person with Waiting unavailable'])(
 		});
 	},
 );
+
+it('seeds pending machine logins with zero mount fetches, updates them live on Refresh and machines notices, and keeps cached cards with incomplete count on background failure', async () => {
+	const fixedTime = Date.parse('2026-11-23T12:00:30Z');
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(fixedTime);
+	const central = standInCentral({
+		views: [],
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const topics = createLiveTopics({
+		queryClient: store.queryClient,
+		scope: store.getSnapshot(),
+		isActive: store.isActive,
+		isVisible: () => true,
+	});
+	let devices: readonly { readonly userCode: string; readonly machineLabel: string }[] = [
+		{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
+		{ userCode: 'KLMN-PQRS', machineLabel: 'studio-mac' },
+	];
+	let failNext = false;
+	const readPendingLogins = vi.fn(async () => {
+		if (failNext) throw new Error('Pending machine logins unavailable');
+		return devices;
+	});
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(LiveApprovalsView, {
+						organizationId,
+						organizationName: 'Research',
+						personLink: central.ports,
+						pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }],
+						readPendingLogins,
+						now: () => fixedTime,
+					}),
+				),
+			),
+		);
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		expect(readPendingLogins).not.toHaveBeenCalled();
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		expect(card('KLMN-PQRS')).toBeNull();
+		expect(shownStatus()).toBe('Waiting 1');
+
+		// Explicit Refresh fetches updated pending device cards live.
+		await click(pageButton('Refresh'));
+		expect(readPendingLogins).toHaveBeenCalledTimes(1);
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		expect(card('KLMN-PQRS')).not.toBeNull();
+		expect(shownStatus()).toBe('Waiting 2');
+
+		// Background refetch failure preserves cached device cards and marks count incomplete (2+).
+		failNext = true;
+		await React.act(async () => {
+			topics.markChanged(['machines']);
+			await vi.dynamicImportSettled();
+		});
+		expect(readPendingLogins).toHaveBeenCalledTimes(2);
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		expect(card('KLMN-PQRS')).not.toBeNull();
+		expect(shownStatus()).toBe('Waiting 2+');
+
+		// Live machines notice after enrollment clears resolved device cards.
+		failNext = false;
+		devices = [{ userCode: 'KLMN-PQRS', machineLabel: 'studio-mac' }];
+		await React.act(async () => {
+			topics.markChanged(['machines']);
+			await vi.dynamicImportSettled();
+		});
+		expect(readPendingLogins).toHaveBeenCalledTimes(3);
+		expect(card('WDJB-MJHT')).toBeNull();
+		expect(card('KLMN-PQRS')).not.toBeNull();
+		expect(shownStatus()).toBe('Waiting 1');
+	} finally {
+		vi.useRealTimers();
+		await React.act(async () => root.unmount());
+		topics.close();
+		store.close();
+		container.remove();
+	}
+});

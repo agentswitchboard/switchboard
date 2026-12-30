@@ -1,8 +1,14 @@
-import { personLinkCalls, type WireApprovalRequestView } from '@agent-collaboration/sign-in-core';
+import {
+	deviceCode,
+	personLinkCalls,
+	uuid7Schema,
+	type WireApprovalRequestView,
+} from '@agent-collaboration/sign-in-core';
 import {
 	createComposeDraft,
 	composeDraftStorageKey,
 } from '@agent-collaboration/switchboard-ui/compose-draft';
+import { eq } from 'drizzle-orm';
 import type { Page, Locator } from 'playwright';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -28,6 +34,7 @@ const desktop = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
 const deadline = '2099-01-01T00:00:00Z';
 const workspaceId = '019a3dce-2000-7000-8000-0000000000c1';
+const routerClientId = uuid7Schema.parse('019f0000-0000-7000-8000-00000000d241');
 function approval(): WireApprovalRequestView {
 	return {
 		kind: 'providerApproval',
@@ -87,6 +94,19 @@ function observeFrames(page: Page): unknown[] {
 		}),
 	);
 	return frames;
+}
+
+async function simulateVisibilityReturn(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		let state: DocumentVisibilityState = 'hidden';
+		Object.defineProperty(document, 'visibilityState', {
+			configurable: true,
+			get: () => state,
+		});
+		document.dispatchEvent(new Event('visibilitychange'));
+		state = 'visible';
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
 }
 
 it('updates two windows, the badge and three Machines pages without disturbing a draft or leaking machine notices', async () => {
@@ -322,6 +342,150 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 									})
 									.safeParse(frame).success,
 							).toBe(true);
+						expect(central.violations).toEqual([]);
+						signal.throwIfAborted();
+					} finally {
+						await browser.close();
+					}
+				},
+			});
+		} finally {
+			await central.close();
+		}
+	});
+});
+
+it('updates pending /device machine logins on /approvals and the shell badge with zero cold-load overhead and clears them live on machines notice', async () => {
+	await runProofBrowserScenario(async (signal) => {
+		const central = await startStandInCentralApprovals({
+			views: [],
+			endedAt: '2030-01-01T00:00:00Z',
+		});
+		try {
+			await withNavigationHost({
+				host,
+				centralWebSocketOrigin: central.webSocketOrigin,
+				machineLogin: {
+					routerClientId,
+					machineAudience: 'https://central.example.invalid/machine',
+				},
+				exercise: async (owner) => {
+					await bootstrapNavigationAdmin(owner);
+					await owner.harness.settleDeferredWork();
+					owner.harness.centralProvisioning.replyWith('provisioned');
+					const browser = await launchPagePerformanceBrowser(30000);
+					try {
+						const issuer = owner.harness.issuer;
+						const openWindow = async (): Promise<Page> => {
+							const context = await browser.newContext({
+								viewport: desktop,
+								serviceWorkers: 'block',
+							});
+							await installOrganizationBrowserCookie({
+								page: { context },
+								issuer,
+								cookie: owner.ownerCookie,
+							});
+							const page = await context.newPage();
+							page.setDefaultTimeout(10000);
+							return page;
+						};
+						const approvalsPage = await openWindow();
+						const machinesPage = await openWindow();
+						let coldApprovalsContextRequests = 0;
+						let approvalsDocLoads = 0;
+						approvalsPage.on('load', () => {
+							approvalsDocLoads += 1;
+						});
+						approvalsPage.on('request', (request) => {
+							const url = new URL(request.url());
+							if (
+								url.pathname === '/api/fleet/signed-in-route-context' &&
+								url.searchParams.get('route') === '/approvals'
+							)
+								coldApprovalsContextRequests += 1;
+						});
+						const approvalsFrames = observeFrames(approvalsPage);
+						const machinesFrames = observeFrames(machinesPage);
+
+						await Promise.all([
+							approvalsPage.goto(issuer + '/approvals'),
+							machinesPage.goto(issuer + '/machines'),
+						]);
+						await expect
+							.poll(() => approvalsFrames[0])
+							.toEqual({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] });
+						await expect
+							.poll(() => machinesFrames[0])
+							.toEqual({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] });
+						await approvalsPage
+							.getByRole('button', { name: 'Refresh', exact: true })
+							.and(approvalsPage.locator(':enabled'))
+							.first()
+							.waitFor();
+						// Cold /approvals load seeds pendingDevices and adds 0 extra route-context fetches.
+						expect(coldApprovalsContextRequests).toBe(0);
+						const machinesBadge = machinesPage.locator('[data-sb-topbar-chip="approvals"]');
+						expect(await machinesBadge.count()).toBe(0);
+
+						async function startDeviceLogin(label: string): Promise<string> {
+							const response = await owner.harness.auth('/api/auth/device/code', {
+								method: 'POST',
+								headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: '' },
+								body: new URLSearchParams({
+									client_id: routerClientId,
+									machine_id: controlledSignInIds.nextId(),
+									machine_label: label,
+									organization_id: owner.organization.id,
+								}),
+							});
+							expect(response.status).toBe(200);
+							const userCode = z
+								.object({ user_code: z.string() })
+								.parse(await response.json()).user_code;
+							await owner.harness.database
+								.update(deviceCode)
+								.set({ userId: owner.ownerId })
+								.where(eq(deviceCode.userCode, userCode));
+							return userCode;
+						}
+
+						// 1. Newly started /device login appears live on visibility return without manual reload.
+						const firstCode = await startDeviceLogin('Studio Pairing Mac');
+						await simulateVisibilityReturn(approvalsPage);
+						await card(approvalsPage, firstCode).waitFor();
+						expect(await card(approvalsPage, firstCode).textContent()).toContain(
+							'Studio Pairing Mac',
+						);
+						await simulateVisibilityReturn(machinesPage);
+						await machinesBadge.waitFor();
+						expect(await machinesBadge.textContent()).toMatch(/^1\s*approval$/u);
+
+						// 2. A second pending /device login appears live on explicit Refresh.
+						const secondCode = await startDeviceLogin('Build Mini');
+						await approvalsPage.getByRole('button', { name: 'Refresh', exact: true }).click();
+						await card(approvalsPage, secondCode).waitFor();
+						expect(await card(approvalsPage, secondCode).textContent()).toContain('Build Mini');
+						await simulateVisibilityReturn(machinesPage);
+						await expect
+							.poll(async () => (await machinesBadge.textContent()) ?? '')
+							.toMatch(/^2\s*approvals$/u);
+
+						// 3. Approving both device logins (Central `machines` notice) clears /approvals & badge live.
+						await Promise.all(
+							[firstCode, secondCode].map((code) =>
+								owner.harness.database
+									.update(deviceCode)
+									.set({ status: 'approved' })
+									.where(eq(deviceCode.userCode, code)),
+							),
+						);
+						central.notify('machines');
+						await card(approvalsPage, firstCode).waitFor({ state: 'detached' });
+						await card(approvalsPage, secondCode).waitFor({ state: 'detached' });
+						await machinesBadge.waitFor({ state: 'detached' });
+
+						expect(approvalsDocLoads).toBe(1);
 						expect(central.violations).toEqual([]);
 						signal.throwIfAborted();
 					} finally {

@@ -188,6 +188,15 @@ export function createPersonLinkStore(props: {
 		visibleAgain?.resolve();
 		visibleAgain = undefined;
 	}
+	function refetchPendingLogins(): void {
+		void queryClient.refetchQueries(
+			{
+				queryKey: ['sign-in', snapshot.sessionGeneration, 'pending-machine-logins'],
+				type: 'active',
+			},
+			{ cancelRefetch: false },
+		);
+	}
 	function onPong(): void {
 		if (!pendingVisibilityCatchUp || state !== 'open' || !isVisible()) return;
 		pendingVisibilityCatchUp = false;
@@ -202,6 +211,7 @@ export function createPersonLinkStore(props: {
 			},
 			{ cancelRefetch: false },
 		);
+		refetchPendingLogins();
 	}
 	function wake(): void {
 		cancelTimer?.();
@@ -247,7 +257,7 @@ export function createPersonLinkStore(props: {
 			needsRecoveryCatchUp = false;
 			if (recover) {
 				topics.markChanged(liveTopicsRequested);
-				if (isVisible())
+				if (isVisible()) {
 					void queryClient.refetchQueries(
 						{
 							...activeReads,
@@ -256,6 +266,8 @@ export function createPersonLinkStore(props: {
 						},
 						{ cancelRefetch: false },
 					);
+					refetchPendingLogins();
+				}
 			}
 		} else if (lifecycle && isVisible() && (next === 'idle' || next === 'reconnecting')) {
 			const minimumMs = retryCeilingMs === firstRetryCeilingMs ? 0 : retryCeilingMs / 2;

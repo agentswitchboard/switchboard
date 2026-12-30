@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 const activeOrganization = { organizationId, organizationName: 'Research', role: 'owner' };
-function stateFor(page: string, pendingDevices?: readonly object[]): unknown {
+function stateFor(page: string, pendingDevices?: readonly object[], showMachines = true): unknown {
 	return {
 		kind: 'signed-in-app',
 		centralWebSocketOrigin: 'wss://central.example.invalid',
@@ -48,9 +48,11 @@ function stateFor(page: string, pendingDevices?: readonly object[]): unknown {
 			page,
 			activeOrganization,
 			choices: [activeOrganization],
-			destinations: ['/approvals', '/machines', '/people', '/me'],
-			showOrganizationAdmin: true,
-			showMachines: true,
+			destinations: showMachines
+				? ['/approvals', '/machines', '/people', '/me']
+				: ['/approvals', '/me'],
+			showOrganizationAdmin: showMachines,
+			showMachines,
 			accountEmail: 'owner@example.invalid',
 			...(pendingDevices === undefined ? {} : { pendingDevices }),
 		},
@@ -64,6 +66,8 @@ interface Script {
 	/** What sign-in answers instead of the pending machine logins. */
 	readonly pendingLogins?: () => Promise<Response>;
 	readonly pendingDevices?: readonly object[];
+	readonly initialPendingDevices?: readonly object[];
+	readonly showMachines?: boolean;
 	readonly holdReply?: Parameters<typeof scriptedCentral>[0]['holdReply'];
 }
 
@@ -194,14 +198,17 @@ it('rechecks a distant session deadline at the timer limit and cancels on dispos
 });
 
 async function openPage(
-	path: '/machines' | '/people' | '/me',
+	path: '/approvals' | '/machines' | '/people' | '/me',
 	script: Script,
 ): Promise<{
 	readonly central: ScriptedCentral;
 	readonly app: ReturnType<typeof createSignedInApp>;
+	readonly fetchApprovalsCount: () => number;
 	readonly close: () => void;
 }> {
 	vi.spyOn(Date, 'now').mockReturnValue(Date.parse(admissionApproval.createdAt));
+	const showMachines = script.showMachines ?? true;
+	let approvalsContextFetches = 0;
 	const central = scriptedCentral({
 		reply: ({ call }) => {
 			switch (call) {
@@ -226,13 +233,28 @@ async function openPage(
 	vi.stubGlobal('fetch', async (input: string): Promise<Response> => {
 		if (!input.startsWith('/api/fleet/signed-in-route-context')) return Response.json([]);
 		const page = new URL(input, location.origin).searchParams.get('route') ?? '';
-		if (page === '/approvals' && script.pendingLogins !== undefined) return script.pendingLogins();
+		if (page === '/approvals') {
+			approvalsContextFetches += 1;
+			if (script.pendingLogins !== undefined) return script.pendingLogins();
+		}
 		return Response.json(
-			stateFor(page, page === '/approvals' ? (script.pendingDevices ?? []) : undefined),
+			stateFor(
+				page,
+				page === '/approvals' ? (script.pendingDevices ?? []) : undefined,
+				showMachines,
+			),
 		);
 	});
 	const app = createSignedInApp({
-		initialState: signedInAppStateSchema.parse(stateFor(path)),
+		initialState: signedInAppStateSchema.parse(
+			stateFor(
+				path,
+				path === '/approvals'
+					? (script.initialPendingDevices ?? script.pendingDevices ?? [])
+					: undefined,
+				showMachines,
+			),
+		),
 		history: createMemoryHistory({ initialEntries: [path] }),
 	});
 	const root = createRoot(document.body.appendChild(document.createElement('div')));
@@ -246,7 +268,12 @@ async function openPage(
 		await vi.waitFor(() =>
 			expect(document.querySelector('[data-sb-phone-tab-bar]')).not.toBeNull(),
 		);
-		return { central, app, close };
+		return {
+			central,
+			app,
+			fetchApprovalsCount: () => approvalsContextFetches,
+			close,
+		};
 	} catch (error) {
 		close();
 		throw error;
@@ -449,4 +476,69 @@ it.each([
 			pendingLogins: logins,
 		}),
 	).toEqual(expected);
+});
+
+it('starts on /approvals with seeded pendingDevices using zero extra fetches, updates badge live, and preserves lower bound on background failure', async () => {
+	let currentDevices: readonly object[] = [
+		{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
+		{ userCode: 'KLMN-PQRS', machineLabel: 'studio-mac' },
+	];
+	let failNext = false;
+	const page = await openPage('/approvals', {
+		personApprovals: noPersonApprovals,
+		sessionApprovals: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+		initialPendingDevices: [{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }],
+		pendingLogins: async () =>
+			failNext
+				? new Response(null, { status: 503 })
+				: Response.json(stateFor('/approvals', currentDevices)),
+	});
+	try {
+		await vi.waitFor(() => expect(badge()).toBe('1'));
+		// Cold /approvals load seeds the cache and makes 0 extra route-context fetches.
+		expect(page.fetchApprovalsCount()).toBe(0);
+
+		const generation = page.app.session?.store.getSnapshot().sessionGeneration;
+		if (generation === undefined) throw new Error('Missing session');
+		// Invalidating pending-machine-logins (e.g. via machines notice / wake pong) updates the badge live.
+		await page.app.queryClient.invalidateQueries({
+			queryKey: ['sign-in', generation, 'pending-machine-logins'],
+		});
+		await vi.waitFor(() => expect(badge()).toBe('2'));
+		expect(page.fetchApprovalsCount()).toBe(1);
+
+		// A background refresh failure keeps the cached count as a lower bound (2+).
+		failNext = true;
+		await page.app.queryClient.invalidateQueries({
+			queryKey: ['sign-in', generation, 'pending-machine-logins'],
+		});
+		await vi.waitFor(() => expect(badge()).toBe('2+'));
+
+		// Clearing all pending logins removes the badge cleanly.
+		failNext = false;
+		currentDevices = [];
+		await page.app.queryClient.invalidateQueries({
+			queryKey: ['sign-in', generation, 'pending-machine-logins'],
+		});
+		await vi.waitFor(() => expect(badge()).toBeUndefined());
+	} finally {
+		page.close();
+	}
+});
+
+it('never fetches pending machine logins for a member without machine approval permission', async () => {
+	const page = await openPage('/machines', {
+		personApprovals: noPersonApprovals,
+		sessionApprovals: oneSessionApproval,
+		showMachines: false,
+	});
+	try {
+		await vi.waitFor(() => expect(badge()).toBe('1'));
+		expect(page.fetchApprovalsCount()).toBe(0);
+	} finally {
+		page.close();
+	}
 });

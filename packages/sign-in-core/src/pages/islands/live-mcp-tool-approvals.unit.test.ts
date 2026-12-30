@@ -574,3 +574,155 @@ it('finds Portal approvals in the browser and tells the assistant’s model none
 		expect(JSON.stringify(published)).not.toContain('ops@acme.example');
 	}
 });
+
+it('hides a focused Portal approval on failed explicit Refresh and Retry, then recovers on success, while keeping it on background centralFault', async () => {
+	let focusReply: ScriptedReply = answer({ result: 'approval', approval: shared });
+	let waitingReply: ScriptedReply = page([shared]);
+	const central = portalCentral([], {
+		readMcpToolApproval: () => focusReply,
+		listMcpToolApprovals: () => waitingReply,
+	});
+	const { createLiveTopics } = await import('./live-topics');
+	const { createPersonLinkStore, PersonLinkStoreProvider } = await import('./person-link-store');
+	const { LiveApprovalsView } = await import('./live-approvals-view');
+	const { organizationId } = await import('./live-approvals-test-harness');
+	const { createRoot } = await import('react-dom/client');
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const topics = createLiveTopics({
+		queryClient: store.queryClient,
+		scope: store.getSnapshot(),
+		isActive: store.isActive,
+		isVisible: () => true,
+	});
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(LiveApprovalsView, {
+						organizationId,
+						organizationName: 'Research',
+						personLink: central.ports,
+						pendingLogins: [],
+						focusedApprovalId: shared.approvalId,
+						now: () => Date.parse('2026-11-23T12:00:00Z'),
+					}),
+				),
+			),
+		);
+		await settle();
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+
+		// Negative control (B4): background notice centralFault keeps the focused card visible.
+		focusReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+		waitingReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+		await React.act(async () => {
+			topics.markChanged(['approvals']);
+			await vi.dynamicImportSettled();
+		});
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+
+		// Case 1a: explicit Refresh fails -> card hides and focused panel shows unavailable.
+		await click(pageButton('Refresh'));
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Case 1b: explicit Retry ("Try again") also fails -> stays hidden & unavailable.
+		await click(pageButton('Try again'));
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Recovery on next successful Retry.
+		focusReply = answer({ result: 'approval', approval: shared });
+		waitingReply = page([shared]);
+		await click(pageButton('Try again'));
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+
+		// Explicit Refresh failure followed by recovery via explicit Refresh.
+		focusReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+		waitingReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+		await click(pageButton('Refresh'));
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+		focusReply = answer({ result: 'approval', approval: shared });
+		waitingReply = page([shared]);
+		await click(pageButton('Refresh'));
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+	} finally {
+		await React.act(async () => root.unmount());
+		topics.close();
+		store.close();
+		container.remove();
+	}
+});
+
+it.each(['notice', 'Refresh'] as const)(
+	'immediately hides a loaded focused Portal approval when Central answers notFound on %s even if cached in waiting',
+	async (trigger) => {
+		let missing = false;
+		const central = portalCentral([shared], {
+			readMcpToolApproval: () =>
+				missing ? refused('notFound') : answer({ result: 'approval', approval: shared }),
+			listMcpToolApprovals: () => page([shared]),
+		});
+		const { createLiveTopics } = await import('./live-topics');
+		const { createPersonLinkStore, PersonLinkStoreProvider } = await import('./person-link-store');
+		const { LiveApprovalsView } = await import('./live-approvals-view');
+		const { organizationId } = await import('./live-approvals-test-harness');
+		const { createRoot } = await import('react-dom/client');
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		const topics = createLiveTopics({
+			queryClient: store.queryClient,
+			scope: store.getSnapshot(),
+			isActive: store.isActive,
+			isVisible: () => true,
+		});
+		const container = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(container);
+		try {
+			await React.act(async () =>
+				root.render(
+					React.createElement(
+						PersonLinkStoreProvider,
+						{ value: store },
+						React.createElement(LiveApprovalsView, {
+							organizationId,
+							organizationName: 'Research',
+							personLink: central.ports,
+							pendingLogins: [],
+							focusedApprovalId: shared.approvalId,
+							now: () => Date.parse('2026-11-23T12:00:00Z'),
+						}),
+					),
+				),
+			);
+			await settle();
+			expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+			expect(card(shared.approvalId)).not.toBeNull();
+
+			missing = true;
+			if (trigger === 'notice') {
+				await React.act(async () => {
+					topics.markChanged(['approvals']);
+					await vi.dynamicImportSettled();
+				});
+			} else {
+				await click(pageButton('Refresh'));
+			}
+			expect(document.querySelector('[data-sb-focused-approval="not-visible"]')).not.toBeNull();
+			expect(card(shared.approvalId)).toBeNull();
+		} finally {
+			await React.act(async () => root.unmount());
+			topics.close();
+			store.close();
+			container.remove();
+		}
+	},
+);

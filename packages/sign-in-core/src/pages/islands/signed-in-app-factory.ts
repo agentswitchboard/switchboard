@@ -35,6 +35,7 @@ import {
 	approvalsDeeplinkPath,
 	parseApprovalsDeeplinkPath,
 	isSignedInNavigationPath,
+	type PendingApprovalDevice,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
@@ -42,6 +43,7 @@ import {
 	signedInRouteContextPath,
 } from '#sign-in-core/contracts/sign-in-route-bundles';
 
+import type { PendingMachineLoginReader } from './approval-list-queries';
 import { documentBootstrapAnchorMs } from './approval-step-up-freshness';
 import { markStartup } from './browser-person-link';
 import { hasPrebootTokenForOrganization } from './browser-person-link-ports';
@@ -81,6 +83,7 @@ interface RouteProps {
 	readonly state: SignedInAppState;
 	readonly documentEntry?: boolean;
 	readonly initialStepUpAnchorMs?: number;
+	readonly readPendingLogins?: PendingMachineLoginReader;
 }
 type RouteView = ComponentType<RouteProps>;
 interface ExtraNavDescriptor {
@@ -120,6 +123,7 @@ type RenderRoute = (
 	state: SignedInAppState,
 	documentEntry?: boolean,
 	initialStepUpAnchorMs?: number,
+	readPendingLogins?: PendingMachineLoginReader,
 ) => ReactElement | null;
 
 function lazyRoute(load: () => Promise<RenderRoute>): {
@@ -131,11 +135,15 @@ function lazyRoute(load: () => Promise<RenderRoute>): {
 	function preload(): Promise<{ default: RouteView }> {
 		pending ??= load()
 			.then((render) => {
-				const View = ({
-					state,
-					documentEntry,
-					initialStepUpAnchorMs,
-				}: RouteProps): ReactElement | null => render(state, documentEntry, initialStepUpAnchorMs);
+				const View = (props: RouteProps): ReactElement | null =>
+					props.readPendingLogins === undefined
+						? render(props.state, props.documentEntry, props.initialStepUpAnchorMs)
+						: render(
+								props.state,
+								props.documentEntry,
+								props.initialStepUpAnchorMs,
+								props.readPendingLogins,
+							);
 				resolved = View;
 				return { default: View };
 			})
@@ -268,7 +276,7 @@ export async function loadSignedInRoute({
 }
 
 /** Only `/approvals` carries the pending machine logins, so other pages read its route context. */
-async function readPendingLoginCount(signal: AbortSignal): Promise<number> {
+async function readPendingLogins(signal: AbortSignal): Promise<readonly PendingApprovalDevice[]> {
 	const response = await fetch(
 		signedInRouteContextPath + '?route=' + encodeURIComponent('/approvals'),
 		{ credentials: 'same-origin', cache: 'no-store', redirect: 'manual', signal },
@@ -277,7 +285,7 @@ async function readPendingLoginCount(signal: AbortSignal): Promise<number> {
 	if (response.status !== 200) throw new Error('Pending machine logins unavailable');
 	const answer = signedInRouteAnswerSchema.parse(await response.json());
 	if (answer.kind !== 'signed-in-app') throw new Error('Pending machine logins unavailable');
-	return answer.navigation.pendingDevices?.length ?? 0;
+	return answer.navigation.pendingDevices ?? [];
 }
 
 function isPrimaryClick(event: MouseEvent): boolean {
@@ -382,6 +390,13 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			returnTo: () => router.state.location.pathname + router.state.location.searchStr,
 			...(authOrigin === undefined ? {} : { authOrigin }),
 		});
+	}
+	function seedPendingLogins(navigation: SignedInNavigationState): void {
+		if (session === undefined || navigation.pendingDevices === undefined) return;
+		queryClient.setQueryData(
+			signInQueryKey(session.store.getSnapshot().sessionGeneration, 'pending-machine-logins', {}),
+			navigation.pendingDevices,
+		);
 	}
 	function revalidate(event: PageTransitionEvent): void {
 		if (!event.persisted) return;
@@ -541,7 +556,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				...(appOrigin === undefined ? {} : { appOrigin }),
 				personLink: signedInPersonLink,
 				// The document's CSP admits Central only when it was served with Central's origin.
-				...(initialState?.centralWebSocketOrigin === null ? {} : { readPendingLoginCount }),
+				...(initialState?.centralWebSocketOrigin === null ? {} : { readPendingLogins }),
 				onPreloadRoute: preloadRouteChunks,
 				onNavigate,
 				...(extraNavItems.length > 0 ? { extraNavItems } : {}),
@@ -565,6 +580,11 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 										: {}),
 									...(route.path.startsWith('/approvals') && initialStepUpAnchorMs !== undefined
 										? { initialStepUpAnchorMs }
+										: {}),
+									...(route.path.startsWith('/approvals') &&
+									initialState?.centralWebSocketOrigin !== null &&
+									admitted.navigation.showMachines === true
+										? { readPendingLogins }
 										: {}),
 								}),
 							),
@@ -666,13 +686,15 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 					session?.switchOrganization();
 					return { kind: 'refused' };
 				}
-				if (answer.kind === 'signed-in-app')
+				if (answer.kind === 'signed-in-app') {
+					seedPendingLogins(answer.navigation);
 					prefetchSignedInRouteData({
 						state: answer,
 						session,
 						nextId: signedInPersonLink.nextId,
 						search: destination.searchStr,
 					});
+				}
 				return answer;
 			},
 		}),
@@ -737,6 +759,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	);
 	if (initialState) {
 		session = start(initialState.navigation);
+		seedPendingLogins(initialState.navigation);
 		if (
 			initialState.centralWebSocketOrigin !== null &&
 			hasPrebootTokenForOrganization(initialState.navigation.activeOrganization.organizationId)

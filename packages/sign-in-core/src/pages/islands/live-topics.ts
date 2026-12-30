@@ -33,10 +33,14 @@ export function createLiveTopics(input: {
 	const pending = new Set<LiveTopic>();
 	function matches(topic: LiveTopic): (query: Query) => boolean {
 		return ({ queryKey: key }) =>
-			key[0] === 'central' &&
-			key[1] === scope.sessionGeneration &&
-			key[2] === scope.organizationId &&
-			callsOfTopic[topic].some((call) => call === key[3]);
+			(key[0] === 'central' &&
+				key[1] === scope.sessionGeneration &&
+				key[2] === scope.organizationId &&
+				callsOfTopic[topic].some((call) => call === key[3])) ||
+			(topic === 'machines' &&
+				key[0] === 'sign-in' &&
+				key[1] === scope.sessionGeneration &&
+				key[2] === 'pending-machine-logins');
 	}
 	async function refresh(topic: LiveTopic): Promise<void> {
 		const predicate = matches(topic);

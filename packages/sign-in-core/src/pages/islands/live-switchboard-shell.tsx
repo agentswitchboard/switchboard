@@ -43,6 +43,7 @@ import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import type { PendingMachineLoginReader } from './approval-list-queries';
 import { personLinkCallPorts } from './browser-person-link-ports';
 import {
 	createPagePublication,
@@ -126,7 +127,7 @@ interface ShellProps {
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
 	/** Present when this document's CSP allows the Central link. */
-	readonly readPendingLoginCount?: (signal: AbortSignal) => Promise<number>;
+	readonly readPendingLogins?: PendingMachineLoginReader;
 	/**
 	 * The banner's element ID (default `status`). A page whose own content owns `id="status"`
 	 * (`/organization-admin`'s `WorkspacesPanel`) names another, so the document has one `#status`.
@@ -148,7 +149,7 @@ interface ShellProps {
 
 // Route views publish their toolbar and agent bindings to the persistent frame.
 // Standalone consumers still own their frame.
-type RouteShellSlots = Omit<ShellProps, 'children' | 'defaultFullBleed' | 'readPendingLoginCount'>;
+type RouteShellSlots = Omit<ShellProps, 'children' | 'defaultFullBleed' | 'readPendingLogins'>;
 type RouteShellStore = PagePublication<RouteShellSlots>;
 
 const slotFields: readonly (keyof RouteShellSlots)[] = [
@@ -224,7 +225,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const [status] = useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
 	);
-	const { readPendingLoginCount } = frame;
+	const { readPendingLogins } = frame;
 	const sharedStore = usePersonLinkStore();
 	const [observedApprovals, setObservedApprovals] = useState<WaitingApprovalCount>({
 		kind: 'unknown',
@@ -238,7 +239,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const subscribeWaitingApprovals = useCallback((): (() => void) => {
 		if (
 			waitingForFocus ||
-			readPendingLoginCount === undefined ||
+			readPendingLogins === undefined ||
 			sharedStore?.getSnapshot().organizationId !== activeOrganizationId
 		)
 			return () => {};
@@ -250,9 +251,12 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 				stop = observeWaitingApprovals({
 					store: sharedStore,
 					...(canApproveMachines
-						? navigation.pendingDevices === undefined
-							? { readPendingLoginCount }
-							: { pendingLoginCount: navigation.pendingDevices.length }
+						? {
+								readPendingLogins,
+								...(navigation.pendingDevices === undefined
+									? {}
+									: { initialPendingLogins: navigation.pendingDevices }),
+							}
 						: {}),
 					onCount: (next): void =>
 						setObservedApprovals((current) =>
@@ -270,7 +274,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 		waitingForFocus,
 		navigation.pendingDevices,
 		canApproveMachines,
-		readPendingLoginCount,
+		readPendingLogins,
 		sharedStore,
 		activeOrganizationId,
 	]);

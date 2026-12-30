@@ -12,6 +12,7 @@ import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-se
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
+import type { PendingMachineLoginReader } from './approval-list-queries';
 import { RouteTransitionSkeleton } from './route-transition-skeleton';
 
 const ApprovalsHomeView = lazyChunk(async () => ({
@@ -22,6 +23,7 @@ export function SignedInApprovals(props: {
 	readonly authOrigin?: string;
 	readonly navigation: SignedInNavigationState;
 	readonly personLink?: PersonLinkCallPorts;
+	readonly readPendingLogins?: PendingMachineLoginReader;
 	readonly sessionApprovalFactors?: SessionApprovalFactors;
 	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
 }): ReactElement {
@@ -94,6 +96,9 @@ export function SignedInApprovals(props: {
 						? {}
 						: { sessionApprovalFactors: props.sessionApprovalFactors })}
 					pendingLogins={navigation.pendingDevices ?? []}
+					{...(props.readPendingLogins === undefined
+						? {}
+						: { readPendingLogins: props.readPendingLogins })}
 					{...(props.authOrigin === undefined ? {} : { deviceHref: props.authOrigin + '/device' })}
 					{...(navigation.focusedApprovalId === undefined
 						? {}
@@ -121,6 +126,9 @@ export function SignedInApprovals(props: {
 								organizationName={navigation.activeOrganization.organizationName}
 								canApproveMachines={navigation.showMachines === true}
 								pendingLogins={navigation.pendingDevices ?? []}
+								{...(props.readPendingLogins === undefined
+									? {}
+									: { readPendingLogins: props.readPendingLogins })}
 								{...(props.authOrigin === undefined
 									? {}
 									: { deviceHref: props.authOrigin + '/device' })}

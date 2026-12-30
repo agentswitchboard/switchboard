@@ -70,7 +70,11 @@ import {
 } from './approval-decision-notices';
 import { focusedApprovalQuery } from './approval-directory-queries';
 import { useApprovalFeeds } from './approval-inbox-feeds';
-import { personApprovalsListQuery, type LoadedPersonApprovals } from './approval-list-queries';
+import {
+	personApprovalsListQuery,
+	type LoadedPersonApprovals,
+	type PendingMachineLoginReader,
+} from './approval-list-queries';
 import {
 	agentFilterChange,
 	agentSelection,
@@ -123,6 +127,7 @@ export interface LiveApprovalsViewProps {
 	readonly viewer?: ApprovalViewer;
 	readonly sessionApprovalFactors?: SessionApprovalFactors;
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
+	readonly readPendingLogins?: PendingMachineLoginReader;
 	readonly isPhone?: boolean;
 	readonly viewMode?: ApprovalsViewMode;
 	readonly phoneViewSwitch?: ReactNode;
@@ -309,6 +314,8 @@ function ApprovalSources(
 		portal,
 		history,
 		personHistoryFailed,
+		pendingLoginsQuery,
+		pendingLogins,
 	} = props.feeds;
 	const [overlay, dispatchRefresh] = useReducer(
 		transitionWaitingRefreshOverlay,
@@ -367,7 +374,11 @@ function ApprovalSources(
 	]);
 	const ArgumentsReader = useMemo(() => createPortalArgumentsReader(connection), [connection]);
 
-	const refreshing = waiting.isFetching || sessionApprovals.refreshing || portal.refreshing;
+	const refreshing =
+		waiting.isFetching ||
+		sessionApprovals.refreshing ||
+		portal.refreshing ||
+		pendingLoginsQuery.isFetching;
 	const markProgress = useCallback(
 		(node: HTMLSpanElement | null): void => {
 			if (!node || !initialApprovals) return;
@@ -727,6 +738,7 @@ function ApprovalSources(
 		});
 		reloadSessions();
 		portal.reload();
+		if (props.readPendingLogins !== undefined) void pendingLoginsQuery.refetch();
 		if (workspaces.data) void workspaces.refetch();
 		if (historyEnabled) refreshPersonHistory();
 		void labels.refetch();
@@ -787,10 +799,12 @@ function ApprovalSources(
 				{...slots}
 				{...(props.isPhone ? { forcedTier: 'phone' } : {})}
 				viewMode={props.viewMode ?? 'all'}
-				pendingLogins={props.pendingLogins}
+				pendingLogins={pendingLogins}
 				{...(props.deviceHref === undefined ? {} : { deviceHref: props.deviceHref })}
 				waitingCountIncomplete={
-					(central.kind === 'loaded' && central.hasMoreWaiting) || durableCountsIncomplete
+					(central.kind === 'loaded' && central.hasMoreWaiting) ||
+					durableCountsIncomplete ||
+					pendingLoginsQuery.isError
 				}
 				historyCountIncomplete={
 					(central.kind === 'loaded' && central.hasMoreHistory) ||
@@ -815,7 +829,7 @@ function ApprovalSources(
 					central.kind === 'unavailable' ||
 					((sessionsUnavailable || portalUnavailable) &&
 						waitingCount === 0 &&
-						props.pendingLogins.length === 0)
+						pendingLogins.length === 0)
 				}
 				nowMs={deadlineTick}
 				deadlineMsByRequestId={deadlines}
