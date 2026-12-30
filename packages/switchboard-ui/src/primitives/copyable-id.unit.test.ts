@@ -153,4 +153,30 @@ describe('CopyableId', () => {
 		expect(screen.getByRole('button', { name: 'Copy machine ID' })).toBeTruthy();
 		expect(scheduleReset).not.toHaveBeenCalled();
 	});
+
+	it('reveals the full ID via designed tooltip on keyboard focus without native title attributes', () => {
+		const { container } = render(
+			createElement(CopyableId, {
+				id: SAMPLE_UUID,
+				prefix: 'Session',
+				label: 'session ID',
+				onCopy: vi.fn(),
+				scheduleReset: () => vi.fn(),
+			}),
+		);
+
+		expect(container.querySelector('[title]')).toBeNull();
+		const idTrigger = screen.getByText('…570900f');
+		expect(idTrigger.getAttribute('aria-describedby')).toBeNull();
+
+		fireEvent.focus(idTrigger);
+		const tooltipId = idTrigger.getAttribute('aria-describedby');
+		expect(tooltipId).not.toBeNull();
+		const tooltipNode = tooltipId === null ? null : document.getElementById(tooltipId);
+		expect(tooltipNode?.textContent).toBe(SAMPLE_UUID);
+		expect(container.querySelector('[title]')).toBeNull();
+
+		fireEvent.blur(idTrigger);
+		expect(idTrigger.getAttribute('aria-describedby')).toBeNull();
+	});
 });

@@ -218,6 +218,7 @@ function mountWorkspacesPage(
 					initialTab,
 					manage: createElement(ManageStandIn),
 					organizationId,
+					viewerPersonId: personId,
 					workspaces: [{ workspaceId, name: 'staging' }],
 					ports: central.ports,
 					...(options.extraTabs === undefined ? {} : { extraTabs: options.extraTabs }),
@@ -429,6 +430,14 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await expect
 			.poll(() => document.querySelector(`[data-board-post="${postedPostId}"]`)?.textContent)
 			.toContain('Shipping it');
+		const confirmedPost = document.querySelector(`[data-board-post="${postedPostId}"]`);
+		expect(confirmedPost?.textContent).toContain('You');
+		expect(confirmedPost?.textContent).not.toContain('Person …');
+		expect(
+			confirmedPost
+				?.querySelector('[data-board-post-surface="card"]')
+				?.getAttribute('data-board-post-accent'),
+		).toBe('viewer');
 		expect(posts.element().querySelectorAll('[data-board-post]')).toHaveLength(2);
 		expect(countSent(central, 'postToThread')).toBe(1);
 		expect(countSent(central, 'listThreadPosts')).toBe(2);
@@ -510,6 +519,8 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 					?.getAttribute('data-sb-compose-placement'),
 			)
 			.toBe('pane-bottom');
+		const openComposerSection = document.querySelector('[data-sb-compose-state="open"]');
+		expect(openComposerSection).not.toBeNull();
 		await userEvent.click(page.getByRole('textbox', { name: 'Nudge message' }));
 		await userEvent.keyboard('Rebase please');
 		await expect.poll(() => draftStore().load()?.markdown).toBe('Rebase please');
@@ -522,6 +533,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 					?.getAttribute('data-sb-compose-placement'),
 			)
 			.toBe('floating');
+		expect(document.querySelector('[data-sb-compose-state="open"]')).toBe(openComposerSection);
 		await userEvent.click(page.getByRole('tab', { name: 'Boards & Inbox' }));
 
 		await expect
@@ -534,6 +546,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 					?.getAttribute('data-sb-compose-placement'),
 			)
 			.toBe('pane-bottom');
+		expect(document.querySelector('[data-sb-compose-state="open"]')).toBe(openComposerSection);
 		await expect
 			.element(page.getByRole('textbox', { name: 'Nudge message' }))
 			.toHaveTextContent('Rebase please');
@@ -543,7 +556,40 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		expect(central.sent.some((frame) => frame.request.call === 'sendPersonDirectNudge')).toBe(
 			false,
 		);
+
+		await userEvent.click(page.getByRole('button', { name: 'Discard draft' }));
+		await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
+		expect(document.querySelector('[data-boards-compose-slot]')?.childElementCount).toBe(0);
 	});
+
+	it.each([1100, 1280, 1440])(
+		'keeps SeatedAgentRow Copy session ID hit-testable without colliding with Nudge at %dpx',
+		async (width) => {
+			await page.viewport(width, 900);
+			mountWorkspacesPage(boardCentral(), 'boards');
+			await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+			const seatedRegion = page.getByRole('region', { name: 'Seated agents' });
+			const copyButton = seatedRegion.getByRole('button', { name: 'Copy session ID' });
+			const nudgeButton = seatedRegion.getByRole('button', { name: 'Nudge builder-agent' });
+			await expect.element(copyButton).toBeVisible();
+			await expect.element(nudgeButton).toBeVisible();
+
+			const copyRect = copyButton.element().getBoundingClientRect();
+			const nudgeRect = nudgeButton.element().getBoundingClientRect();
+			const overlaps =
+				copyRect.left < nudgeRect.right &&
+				copyRect.right > nudgeRect.left &&
+				copyRect.top < nudgeRect.bottom &&
+				copyRect.bottom > nudgeRect.top;
+			expect(overlaps).toBe(false);
+
+			const hit = document.elementFromPoint(
+				copyRect.left + copyRect.width / 2,
+				copyRect.top + copyRect.height / 2,
+			);
+			expect(hit?.closest('button')).toBe(copyButton.element());
+		},
+	);
 
 	it('adds a host tab after Boards & Inbox and Manage in one inline row and switches to it and back', async () => {
 		// Arrange

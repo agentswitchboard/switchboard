@@ -98,6 +98,42 @@ describe('groupConsecutiveBoardReplies', () => {
 		expect(groups.every((group) => group.followUps.length === 0)).toBe(true);
 	});
 
+	it('never merges adjacent agent replies sharing sessionId across different machines', () => {
+		const p1 = post('p1', AGENT_A_S1, 1000);
+		const p2 = post('p2', AGENT_A_MAC2, 2000);
+
+		const groups = groupConsecutiveBoardReplies([p1, p2], new Set(), isViewer);
+		expect(groups).toEqual([
+			{ lead: p1, followUps: [], accent: 'none' },
+			{ lead: p2, followUps: [], accent: 'none' },
+		]);
+	});
+
+	it('never merges adjacent person replies sharing a display label but differing in personId', () => {
+		const viewerById: BoardAuthorView = {
+			kind: 'person',
+			label: 'Ada Example',
+			personId: 'person-1',
+		};
+		const namesakeById: BoardAuthorView = {
+			kind: 'person',
+			label: 'Ada Example',
+			personId: 'person-2',
+		};
+		const p1 = post('p1', viewerById, 1000);
+		const p2 = post('p2', namesakeById, 2000);
+
+		const groups = groupConsecutiveBoardReplies(
+			[p1, p2],
+			new Set(),
+			(author) => author.kind === 'person' && author.personId === 'person-1',
+		);
+		expect(groups).toEqual([
+			{ lead: p1, followUps: [], accent: 'viewer' },
+			{ lead: p2, followUps: [], accent: 'none' },
+		]);
+	});
+
 	it('breaks a consecutive burst when a follow-up mentions the person', () => {
 		const p1 = post('p1', AGENT_A_S1, 1000);
 		const p2 = post('p2', AGENT_A_S1, 2000);

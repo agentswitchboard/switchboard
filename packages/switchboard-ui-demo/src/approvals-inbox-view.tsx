@@ -342,7 +342,7 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 				data-approvals-card-item={item.requestId}
 				data-approvals-card-selected={isSelected ? 'true' : 'false'}
 				className={cn(
-					'rounded-xl scroll-mt-4 transition-shadow',
+					'rounded-lg scroll-mt-4 transition-shadow',
 					viewMode === 'all' && isSelected && 'ring-1 ring-wb-border-selected',
 				)}
 				onClick={selectCard}

@@ -65,7 +65,9 @@ export interface BoardsInboxPanelProps {
 	readonly paneSlot?: ReactNode;
 	/** Rendered at the bottom of the reader column (e.g. desktop docked composer island). */
 	readonly bottomPaneSlot?: ReactNode;
-	/** Viewer's display name for highlighting self-authored posts in the thread timeline. */
+	/** Viewer's person ID for highlighting self-authored posts in the thread timeline. */
+	readonly viewerPersonId?: string | undefined;
+	/** Viewer's display name for highlighting self-authored posts in standalone stories. */
 	readonly viewerDisplayName?: string | undefined;
 	/** Replaces the inspector while present (the docked agent surface's seam). */
 	readonly dockOverrideSlot?: ReactNode;
@@ -163,6 +165,9 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 						backButton={backButton}
 						inspectorToggle={inspectorToggle}
 						machineLabels={machineLabels}
+						{...(props.viewerPersonId === undefined
+							? {}
+							: { viewerPersonId: props.viewerPersonId })}
 						{...(props.viewerDisplayName === undefined
 							? {}
 							: { viewerDisplayName: props.viewerDisplayName })}

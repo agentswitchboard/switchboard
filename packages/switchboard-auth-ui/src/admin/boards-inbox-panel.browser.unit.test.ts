@@ -156,6 +156,8 @@ function PanelHarness(props: {
 	readonly agentFilterLabel?: string;
 	readonly linkedApprovals?: readonly BoardLinkedApprovalView[];
 	readonly threadPosts?: readonly BoardPostView[];
+	readonly viewerPersonId?: string;
+	readonly viewerDisplayName?: string;
 }): ReactElement {
 	const [filter, setFilter] = useState<BoardsInboxFilter>(props.initialFilter ?? allBoardsFilter);
 	const [agentFilterLabel, setAgentFilterLabel] = useState<string | null>(
@@ -198,6 +200,10 @@ function PanelHarness(props: {
 			setFilter(allBoardsFilter);
 		},
 		...(props.linkedApprovals === undefined ? {} : { linkedApprovals: props.linkedApprovals }),
+		...(props.viewerPersonId === undefined ? {} : { viewerPersonId: props.viewerPersonId }),
+		...(props.viewerDisplayName === undefined
+			? {}
+			: { viewerDisplayName: props.viewerDisplayName }),
 	});
 }
 
@@ -1051,7 +1057,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		{ width: 1440, height: 900, expectIconsHidden: true },
 		{ width: 390, height: 844, expectIconsHidden: false },
 	])(
-		'keeps Inbox 12, @Mentions 12, and All 125 content rectangles disjoint at $width × $height',
+		'keeps Inbox 12, Mentions 12, and All 125 content rectangles disjoint at $width × $height',
 		async ({ width, height, expectIconsHidden }) => {
 			await page.viewport(width, height);
 			const manyThreads: BoardThreadView[] = Array.from({ length: 125 }, (_unused, index) => ({
@@ -1073,7 +1079,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 				}),
 			);
 			await expect.element(segment('Inbox')).toHaveTextContent('Inbox 12');
-			await expect.element(segment('@Mentions')).toHaveTextContent('@Mentions 12');
+			await expect.element(segment('Mentions')).toHaveTextContent('Mentions 12');
 			await expect.element(segment('All')).toHaveTextContent('All 125');
 			await document.fonts.ready;
 
@@ -1114,4 +1120,84 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			}
 		},
 	);
+
+	it('identifies own posts strictly by viewerPersonId and renders CopyableId for unnamed fallback agents', async () => {
+		const fallbackSessionId = '019a3dce-2000-7000-8000-000000007777';
+		const customPosts: readonly BoardPostView[] = [
+			{
+				postId: 'post-open',
+				author: {
+					kind: 'agentSession',
+					label: 'Agent …00007777',
+					machineId: studioMac,
+					sessionId: fallbackSessionId,
+					liveness: null,
+					isUnnamedFallback: true,
+				},
+				markdown: 'Automated handoff from an unnamed session.',
+				createdAtMs: 1_776_000_000_000,
+			},
+			{
+				postId: 'post-namesake',
+				author: { kind: 'person', label: 'Ada Example', personId: 'person-other' },
+				markdown: 'Note from another Ada.',
+				createdAtMs: 1_776_000_060_000,
+			},
+			{
+				postId: 'post-self',
+				author: { kind: 'person', label: 'Ada Example', personId: 'person-viewer' },
+				markdown: 'Reply from the signed-in viewer.',
+				createdAtMs: 1_776_000_120_000,
+			},
+		];
+
+		mountInBrowser(
+			createElement(PanelHarness, {
+				onReplyOnBoard: vi.fn(),
+				onNudge: vi.fn(),
+				threads: [releaseThread],
+				threadPosts: customPosts,
+				viewerPersonId: 'person-viewer',
+				viewerDisplayName: 'Ada Example',
+			}),
+		);
+
+		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+		await expect
+			.element(page.getByRole('list', { name: 'Posts on Release checklist' }))
+			.toBeVisible();
+
+		const openPost = document.querySelector('[data-board-post="post-open"]');
+		const fallbackCopyable = openPost?.querySelector('[data-slot="copyable-id"]');
+		expect(fallbackCopyable?.textContent).toBe('Session…0007777');
+		expect(openPost?.querySelector('[aria-label="Copy session ID"]')).not.toBeNull();
+		const fallbackIdTrigger = fallbackCopyable?.querySelector('[tabindex="0"]');
+		if (!(fallbackIdTrigger instanceof HTMLElement)) {
+			throw new Error('Expected focusable ID span inside CopyableId');
+		}
+		fallbackIdTrigger.focus();
+		await expect
+			.poll(() => {
+				const describedBy = fallbackIdTrigger.getAttribute('aria-describedby');
+				return describedBy ? document.getElementById(describedBy)?.textContent : null;
+			})
+			.toBe(fallbackSessionId);
+
+		const namesakePost = document.querySelector('[data-board-post="post-namesake"]');
+		expect(namesakePost?.textContent).toContain('Ada Example');
+		expect(namesakePost?.textContent).not.toContain('You');
+		expect(
+			namesakePost
+				?.querySelector('[data-board-post-surface="card"]')
+				?.getAttribute('data-board-post-accent'),
+		).toBeNull();
+
+		const selfPost = document.querySelector('[data-board-post="post-self"]');
+		expect(selfPost?.textContent).toContain('You');
+		expect(
+			selfPost
+				?.querySelector('[data-board-post-surface="card"]')
+				?.getAttribute('data-board-post-accent'),
+		).toBe('viewer');
+	});
 });

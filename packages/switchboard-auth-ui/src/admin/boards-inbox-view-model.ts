@@ -42,8 +42,9 @@ export type BoardAuthorView =
 			readonly machineId: string;
 			readonly sessionId: string;
 			readonly liveness: BoardSessionLiveness | null;
+			readonly isUnnamedFallback?: boolean;
 	  }
-	| { readonly kind: 'person'; readonly label: string }
+	| { readonly kind: 'person'; readonly label: string; readonly personId?: string }
 	| { readonly kind: 'unknown'; readonly label: string };
 
 export interface BoardPostView {

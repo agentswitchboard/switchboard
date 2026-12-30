@@ -114,6 +114,8 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	/** The phone top bar's place for the same switch. */
 	readonly phoneTopbarSlot?: HTMLElement | null;
 	readonly organizationId: OrganizationId;
+	/** The signed-in viewer's person ID, forwarded to Boards so own posts highlight as "You". */
+	readonly viewerPersonId?: string;
 	/** The workspaces Manage listed; null until its listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
 	readonly ports: PersonLinkCallPorts;
@@ -213,6 +215,9 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 					<AgentBoardsActive.Provider value={parentBoardsActive && tab === 'boards'}>
 						<BoardsContent
 							organizationId={props.organizationId}
+							{...(props.viewerPersonId === undefined
+								? {}
+								: { viewerPersonId: props.viewerPersonId })}
 							workspaces={props.workspaces}
 							ports={props.ports}
 						/>

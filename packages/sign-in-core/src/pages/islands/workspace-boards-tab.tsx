@@ -80,6 +80,8 @@ const LOADING = { kind: 'loading' } as const;
 
 interface WorkspaceBoardsTabProps {
 	readonly organizationId: OrganizationId;
+	/** The signed-in viewer's person ID, for identifying own posts in the thread timeline. */
+	readonly viewerPersonId?: string;
 	/** The workspaces the Manage listing showed; null until that listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
 	readonly ports: PersonLinkCallPorts;
@@ -595,6 +597,7 @@ function ConnectedBoards(
 			threadPosts={threadPosts}
 			paneSplit={paneSplit}
 			onPaneSplitChange={changePaneSplit}
+			{...(props.viewerPersonId === undefined ? {} : { viewerPersonId: props.viewerPersonId })}
 			{...(bottomPaneSlot === undefined ? {} : { bottomPaneSlot })}
 			{...(compose === null ? {} : { onReplyOnBoard: replyOnBoard, onNudge: nudge })}
 		/>

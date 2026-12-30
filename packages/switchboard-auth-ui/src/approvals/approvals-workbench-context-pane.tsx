@@ -4,7 +4,6 @@ import { cn } from 'cn';
 import { ArrowRightIcon, MessageSquareIcon } from 'lucide-react';
 import { useState, type ReactElement, type ReactNode } from 'react';
 
-import { formatPostTime } from '../admin/boards-inbox-parts';
 import { formatDisplayIdentifier } from './approval-identifier';
 import type {
 	ApprovalWorkbenchItem,
@@ -14,6 +13,27 @@ import { ApprovalWorkspaces } from './approvals-workbench-queue-pane';
 
 const DEFAULT_EARLIER_DECISIONS_LIMIT = 5;
 const UUIDV7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const RELATIVE_TIME_WINDOW_MS = 7 * DAY_MS;
+const decisionTimeFormat = new Intl.DateTimeFormat(undefined, {
+	dateStyle: 'medium',
+	timeStyle: 'short',
+});
+
+function formatDecisionTime(ms: number, nowMs?: number): string {
+	if (nowMs !== undefined) {
+		const ageMs = nowMs - ms;
+		if (ageMs >= 0 && ageMs < RELATIVE_TIME_WINDOW_MS) {
+			if (ageMs < MINUTE_MS) return 'just now';
+			if (ageMs < HOUR_MS) return `${String(Math.floor(ageMs / MINUTE_MS))}m ago`;
+			if (ageMs < DAY_MS) return `${String(Math.floor(ageMs / HOUR_MS))}h ago`;
+			return `${String(Math.floor(ageMs / DAY_MS))}d ago`;
+		}
+	}
+	return decisionTimeFormat.format(new Date(ms));
+}
 
 type EarlierDecisionBadgeVariant = 'positive' | 'destructive' | 'neutral';
 
@@ -270,7 +290,7 @@ export function ApprovalsWorkbenchContextPane(
 														dateTime={new Date(decidedMs).toISOString()}
 														className="shrink-0 tabular-nums"
 													>
-														{formatPostTime(decidedMs, props.nowMs)}
+														{formatDecisionTime(decidedMs, props.nowMs)}
 													</time>
 												)}
 											</span>

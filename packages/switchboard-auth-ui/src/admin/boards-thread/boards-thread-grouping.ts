@@ -25,11 +25,26 @@ export function resolveBoardPostAccent(input: ResolveBoardPostAccentInput): Boar
 }
 
 function sameBoardSpeaker(left: BoardAuthorView, right: BoardAuthorView): boolean {
-	if (left.kind !== right.kind || left.label !== right.label) return false;
-	if (left.kind === 'agentSession' && right.kind === 'agentSession') {
-		return left.sessionId === right.sessionId && left.machineId === right.machineId;
+	if (left.kind !== right.kind) return false;
+	switch (left.kind) {
+		case 'agentSession':
+			return (
+				right.kind === 'agentSession' &&
+				left.label === right.label &&
+				left.sessionId === right.sessionId &&
+				left.machineId === right.machineId
+			);
+		case 'person':
+			if (right.kind !== 'person') return false;
+			if (left.personId !== undefined || right.personId !== undefined) {
+				return left.personId === right.personId;
+			}
+			return left.label === right.label;
+		case 'unknown':
+			return left.label === right.label;
+		default:
+			return left satisfies never;
 	}
-	return true;
 }
 
 export function groupConsecutiveBoardReplies(

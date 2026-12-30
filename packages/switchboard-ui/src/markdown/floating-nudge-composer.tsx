@@ -399,15 +399,12 @@ export function FloatingNudgeComposer({
 			)}
 
 			<footer className="flex items-center justify-end gap-2">
-				{!docked && !recipientOffline ? (
-					<span className="mr-auto text-xs text-faint-foreground">⌘/Ctrl + Enter to send</span>
-				) : null}
 				<Button
 					type="button"
 					size="sm"
 					disabled={!canSend}
 					aria-busy={sending}
-					shortcut={docked && !recipientOffline && !sending ? SEND_SHORTCUT_KEYS : undefined}
+					shortcut={!recipientOffline && !sending ? SEND_SHORTCUT_KEYS : undefined}
 					onClick={send}
 				>
 					{sending ? (

@@ -186,7 +186,9 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 			await expect.element(panel).toBeVisible();
 			await expect.element(panel.getByText('build-mac · staging')).toBeVisible();
 			await expect.element(panel.getByText('Active')).toBeVisible();
-			await expect.element(panel.getByText('⌘/Ctrl + Enter to send')).toBeVisible();
+			await expect.element(panel.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
+			const sendButton = panel.getByRole('button', { name: 'Send nudge' });
+			expect(sendButton.element().querySelector('[data-slot="shortcut-hint"]')).not.toBeNull();
 			await userEvent.click(nudgeEditor());
 			await userEvent.keyboard('Please rebase onto `main`');
 			await expect.poll(() => store.load()?.markdown).toBe('Please rebase onto `main`');
@@ -582,11 +584,12 @@ describe('FloatingNudgeComposer pane-bottom desktop island in a real browser', (
 		const pickerTrigger = page.getByRole('button', { name: 'Choose a board thread' });
 		await expect.element(pickerTrigger).toBeVisible();
 		await userEvent.click(pickerTrigger);
-		await userEvent.click(
-			page.getByRole('dialog', { name: 'Choose a board thread' }).getByRole('button', {
-				name: 'Deploy notes',
-			}),
-		);
+		const pickerDialog = page.getByRole('dialog', { name: 'Choose a board thread' });
+		await expect.element(pickerDialog).toBeVisible();
+		const triggerRect = pickerTrigger.element().getBoundingClientRect();
+		const dialogRect = pickerDialog.element().getBoundingClientRect();
+		expect(Math.abs(dialogRect.left - triggerRect.left)).toBeLessThanOrEqual(2);
+		await userEvent.click(pickerDialog.getByRole('button', { name: 'Deploy notes' }));
 
 		await expect.element(page.getByText('Deploy notes')).toBeVisible();
 		expect(document.querySelector('[aria-label="Choose a board thread"]')).toBeNull();

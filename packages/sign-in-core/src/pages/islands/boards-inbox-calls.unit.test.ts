@@ -453,7 +453,7 @@ describe('Boards & Inbox reads over the person link', () => {
 					read: false,
 				},
 				expect.objectContaining({
-					author: { kind: 'person', label: `Person …${personId.slice(-8)}` },
+					author: { kind: 'person', label: `Person …${personId.slice(-8)}`, personId },
 					read: true,
 				}),
 			],

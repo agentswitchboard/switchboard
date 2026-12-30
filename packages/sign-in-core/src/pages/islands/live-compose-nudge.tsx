@@ -1,5 +1,10 @@
-import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
-import { Button, Skeleton, toast } from '@agent-collaboration/switchboard-ui';
+import {
+	ChunkErrorBoundary,
+	lazyChunk,
+	Button,
+	Skeleton,
+	toast,
+} from '@agent-collaboration/switchboard-ui';
 import {
 	createComposeDraft,
 	createComposeDraftStore,
@@ -26,6 +31,7 @@ import { XIcon } from 'lucide-react';
 import {
 	createContext,
 	useContext,
+	useRef,
 	useState,
 	useCallback,
 	useMemo,
@@ -260,7 +266,57 @@ export function LiveComposeNudgeHost(props: {
 	const [lastConfirmedBoardPost, setLastConfirmedBoardPost] = useState<ConfirmedBoardPost | null>(
 		null,
 	);
-	const [bottomSlot, setBottomSlot] = useState<HTMLElement | null>(null);
+	const [bottomSlot, setBottomSlotState] = useState<HTMLElement | null>(null);
+	const [stableHost] = useState<HTMLDivElement | null>(() => {
+		if (typeof document === 'undefined') return null;
+		const element = document.createElement('div');
+		element.className = 'contents';
+		element.dataset.sbComposeHost = '';
+		return element;
+	});
+	const hostRef = useRef<{
+		anchor: HTMLDivElement | null;
+		slot: HTMLElement | null;
+		open: boolean;
+	}>({ anchor: null, slot: null, open: draft !== null });
+
+	const syncStableHost = useCallback(
+		(open: boolean): void => {
+			hostRef.current.open = open;
+			if (stableHost === null) return;
+			const target = open
+				? (hostRef.current.slot ?? hostRef.current.anchor)
+				: hostRef.current.anchor;
+			if (target === null || stableHost.parentNode === target) return;
+			const active = document.activeElement;
+			const focused = active instanceof HTMLElement && stableHost.contains(active) ? active : null;
+			target.appendChild(stableHost);
+			focused?.focus({ preventScroll: true });
+		},
+		[stableHost],
+	);
+
+	const floatingAnchorCallback = useCallback(
+		(node: HTMLDivElement | null): (() => void) | undefined => {
+			hostRef.current.anchor = node;
+			if (node === null) return undefined;
+			syncStableHost(hostRef.current.open);
+			return (): void => {
+				hostRef.current.anchor = null;
+				if (stableHost !== null && stableHost.parentNode === node) stableHost.remove();
+			};
+		},
+		[stableHost, syncStableHost],
+	);
+
+	const registerBottomSlot = useCallback(
+		(slot: HTMLElement | null): void => {
+			hostRef.current.slot = slot;
+			syncStableHost(hostRef.current.open);
+			setBottomSlotState(slot);
+		},
+		[syncStableHost],
+	);
 
 	// While its code loads, even a minimized draft shows as the full loading sheet.
 	const [loadingShown, setLoadingShown] = useState(false);
@@ -287,6 +343,7 @@ export function LiveComposeNudgeHost(props: {
 				const next = openedDraft(store.load(), request);
 				store.save(next);
 				recipientStore.save(next.target, request.recipientLiveness);
+				syncStableHost(true);
 				setDraft(next);
 				setRecipient({
 					...(request.recipientLiveness === undefined
@@ -298,18 +355,19 @@ export function LiveComposeNudgeHost(props: {
 				});
 			},
 			lastConfirmedBoardPost,
-			setBottomSlot,
+			setBottomSlot: registerBottomSlot,
 		}),
-		[store, recipientStore, lastConfirmedBoardPost],
+		[store, recipientStore, lastConfirmedBoardPost, registerBottomSlot, syncStableHost],
 	);
 
 	const discard = useCallback((): void => {
 		store.clear();
 		recipientStore.clear();
+		syncStableHost(false);
 		setDraft(null);
 		setRecipient({});
 		setSendStatus(IDLE);
-	}, [store, recipientStore]);
+	}, [store, recipientStore, syncStableHost]);
 
 	const send = useCallback(
 		(request: ComposeSendRequest): void => {
@@ -341,7 +399,10 @@ export function LiveComposeNudgeHost(props: {
 					}
 					// Storage holds the latest text: an edit made in flight survives the confirmation.
 					const remaining = store.confirmSend(request.operationId);
-					if (remaining === null) recipientStore.clear();
+					if (remaining === null) {
+						recipientStore.clear();
+						syncStableHost(false);
+					}
 					setDraft(remaining);
 					setSendStatus(IDLE);
 					if (request.target.kind === 'boardThread') {
@@ -356,7 +417,7 @@ export function LiveComposeNudgeHost(props: {
 					);
 				});
 		},
-		[sendComposeRequest, store, recipientStore],
+		[sendComposeRequest, store, recipientStore, syncStableHost],
 	);
 
 	const placement: FloatingNudgeComposerPlacement =
@@ -384,10 +445,11 @@ export function LiveComposeNudgeHost(props: {
 	return (
 		<ComposeNudgeContext.Provider value={controls}>
 			{props.children}
+			<div ref={floatingAnchorCallback} className="contents" />
 			{composerElement === null
 				? null
-				: bottomSlot !== null
-					? createPortal(composerElement, bottomSlot)
+				: stableHost !== null
+					? createPortal(composerElement, stableHost)
 					: composerElement}
 		</ComposeNudgeContext.Provider>
 	);

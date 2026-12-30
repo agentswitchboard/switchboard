@@ -47,6 +47,7 @@ interface PostMetaContext {
 	readonly connectedMachineIds?: ReadonlySet<string> | undefined;
 	readonly machineLabels: ReadonlyMap<string, string> | undefined;
 	readonly nowMs: number | undefined;
+	readonly viewerPersonId?: string | undefined;
 	readonly viewerDisplayName?: string | undefined;
 	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onNudge?: ((target: BoardNudgeTarget) => void) | undefined;
@@ -69,10 +70,14 @@ function PostTimeText(props: {
 
 function isViewerBoardAuthor(
 	author: BoardAuthorView,
+	viewerPersonId: string | undefined,
 	viewerDisplayName: string | undefined,
 ): boolean {
+	if (author.kind !== 'person') return false;
+	if (viewerPersonId !== undefined && viewerPersonId.length > 0) {
+		return author.personId !== undefined && author.personId === viewerPersonId;
+	}
 	return (
-		author.kind === 'person' &&
 		viewerDisplayName !== undefined &&
 		viewerDisplayName.length > 0 &&
 		author.label === viewerDisplayName
@@ -138,15 +143,17 @@ function PostSpeakerHeader(props: {
 	readonly context: PostMetaContext;
 }): ReactElement {
 	const { author, context, thread } = props;
-	const unnamedSessionUuid = author.kind === 'agentSession' && isRawUuid(author.label);
+	const unnamedAgent =
+		author.kind === 'agentSession' &&
+		(author.isUnnamedFallback === true || isRawUuid(author.label));
 	return (
-		<div className="flex min-w-0 items-center justify-between gap-2">
+		<div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
 			<div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
 				{props.isViewer ? (
 					<span className="min-w-0 truncate font-semibold text-foreground">You</span>
-				) : unnamedSessionUuid ? (
+				) : unnamedAgent ? (
 					<span className="font-semibold text-foreground">
-						<CopyableId prefix="Session" id={author.label} label="session ID" />
+						<CopyableId prefix="Session" id={author.sessionId} label="session ID" />
 					</span>
 				) : (
 					<span className="min-w-0 truncate font-semibold text-foreground">{author.label}</span>
@@ -165,7 +172,7 @@ function PostSpeakerHeader(props: {
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
 				{author.kind === 'agentSession' && context.onNudge !== undefined ? (
-					<span className="inline-flex opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+					<span className="hidden opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 sm:inline-flex">
 						<Button
 							type="button"
 							variant="outline"
@@ -207,7 +214,11 @@ function BriefPost(props: {
 	readonly context: PostMetaContext;
 }): ReactElement {
 	const { post, context } = props;
-	const isViewer = isViewerBoardAuthor(post.author, context.viewerDisplayName);
+	const isViewer = isViewerBoardAuthor(
+		post.author,
+		context.viewerPersonId,
+		context.viewerDisplayName,
+	);
 	const accent = resolveBoardPostAccent({ namesPerson: props.namesPerson, isViewer });
 	const liveness = effectiveAuthorLiveness(post.author, context.connectedMachineIds);
 	return (
@@ -250,7 +261,11 @@ function ReplyTurnGroup(props: {
 }): ReactElement {
 	const { group, context } = props;
 	const { lead, followUps, accent } = group;
-	const isViewer = isViewerBoardAuthor(lead.author, context.viewerDisplayName);
+	const isViewer = isViewerBoardAuthor(
+		lead.author,
+		context.viewerPersonId,
+		context.viewerDisplayName,
+	);
 	const liveness = effectiveAuthorLiveness(lead.author, context.connectedMachineIds);
 	return (
 		<li
@@ -346,7 +361,7 @@ function ThreadPosts(props: {
 	}
 	const [first, ...rest] = posts.value;
 	const replyGroups = groupConsecutiveBoardReplies(rest, props.postIdsNamingPerson, (author) =>
-		isViewerBoardAuthor(author, props.context.viewerDisplayName),
+		isViewerBoardAuthor(author, props.context.viewerPersonId, props.context.viewerDisplayName),
 	);
 	return (
 		<>
@@ -395,6 +410,7 @@ export interface BoardsInboxReaderPaneProps {
 	readonly onPrefetchComposer?: (() => void) | undefined;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	readonly onNudge?: ((target: BoardNudgeTarget) => void) | undefined;
+	readonly viewerPersonId?: string | undefined;
 	readonly viewerDisplayName?: string | undefined;
 	/** The Workbench's phone back button, drawn at the left of the header row. */
 	readonly backButton?: ReactNode;
@@ -518,6 +534,7 @@ export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactE
 					connectedMachineIds: props.connectedMachineIds,
 					machineLabels: props.machineLabels,
 					nowMs: props.nowMs,
+					viewerPersonId: props.viewerPersonId,
 					viewerDisplayName: props.viewerDisplayName,
 					onPrefetchComposer: props.onPrefetchComposer,
 					onNudge: props.onNudge,
