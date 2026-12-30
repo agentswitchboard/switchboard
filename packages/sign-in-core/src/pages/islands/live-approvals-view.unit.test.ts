@@ -1032,6 +1032,40 @@ it('marks Decided and All as lower bounds when only provider history has more pa
 	expect(card(endedAllowDeclineId)).not.toBeNull();
 });
 
+it('removes list Retry when a failed decision notice replaces a session list outage', async (): Promise<void> => {
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		sessionApproval: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+		decide: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(statusWords()).toBe('Session approvals are unavailable right now. Refresh to try again.');
+	expect(pageButton('Retry')?.disabled).toBe(false);
+
+	await click(cardButton(allowDeclineId, 'Allow'));
+
+	expect(central.decisions()).toHaveLength(1);
+	expect(statusWords()).toBe('Switchboard did not answer. Your decision is safe to send again.');
+	expect(pageButton('Retry')).toBeUndefined();
+	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+});
+
+it('shows a Waiting refusal without Retry during a session list outage', async (): Promise<void> => {
+	const central = standInCentral({
+		views: [],
+		list: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
+		sessionApproval: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+	});
+
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+
+	expect(central.sessionCalls).toHaveLength(1);
+	expect(statusWords()).toBe(
+		'You do not have permission to decide approvals in this organization.',
+	);
+	expect(pageButton('Retry')).toBeUndefined();
+});
+
 it('keeps partial counts when the session listing is unavailable', async () => {
 	const central = standInCentral({
 		views: [waitingAllowDecline],

@@ -27,6 +27,7 @@ export function ApprovalsWorkbenchStatus(props: {
 								type="button"
 								variant="outline"
 								size="xs"
+								phoneHitbox
 								disabled={props.retrying === true}
 								onClick={props.onRetry}
 							>

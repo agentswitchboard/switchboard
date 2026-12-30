@@ -4,16 +4,87 @@ import type { LoadedPersonApprovals } from '../approval-list-queries';
 import { PersonLinkQueryFailure } from '../person-link-query-factories';
 import {
 	classifyWaitingQueryError,
+	deriveApprovalsStatusBanner,
 	deriveWaitingFeedState,
 	evaluateMountWaitingRecovery,
 	initialWaitingRefreshOverlayState,
 	shouldRecoverOnFallbackMount,
 	transitionWaitingRefreshOverlay,
+	type ApprovalsStatusBanner,
+	type ApprovalsStatusBannerInput,
 	type QueryErrorSnapshot,
 	type WaitingFeedDerivationInput,
 	type WaitingRefreshOverlayEvent,
 	type WaitingRefreshOverlayState,
 } from './approvals-waiting-state-machine';
+
+const noBanner = { kind: 'none' } satisfies ApprovalsStatusBanner;
+const refusal = { kind: 'not-permitted', message: 'Denied' } satisfies ApprovalsStatusBanner;
+const centralOutage = { kind: 'unavailable', message: 'Central' } satisfies ApprovalsStatusBanner;
+const sessionOutage = { kind: 'unavailable', message: 'Sessions' } satisfies ApprovalsStatusBanner;
+const portalOutage = { kind: 'unavailable', message: 'Portal' } satisfies ApprovalsStatusBanner;
+
+const bannerMessages = {
+	notPermittedMessage: 'Denied',
+	centralUnavailableMessage: 'Central',
+	sessionsUnavailableMessage: 'Sessions',
+	portalUnavailableMessage: 'Portal',
+};
+
+// Columns are the sibling outages in order: neither, Portal, sessions, both.
+const expectedBanners = {
+	loading: [noBanner, portalOutage, sessionOutage, sessionOutage],
+	loaded: [noBanner, portalOutage, sessionOutage, sessionOutage],
+	'not-permitted': [refusal, refusal, refusal, refusal],
+	unavailable: [centralOutage, centralOutage, centralOutage, centralOutage],
+} satisfies Record<ApprovalsStatusBannerInput['centralKind'], readonly ApprovalsStatusBanner[]>;
+
+it.each([
+	'loading',
+	'loaded',
+	'not-permitted',
+	'unavailable',
+] satisfies ApprovalsStatusBannerInput['centralKind'][])(
+	'selects the banner and its retry eligibility with Central %s',
+	(centralKind: ApprovalsStatusBannerInput['centralKind']): void => {
+		const outages = [
+			{ sessionsUnavailable: false, portalUnavailable: false },
+			{ sessionsUnavailable: false, portalUnavailable: true },
+			{ sessionsUnavailable: true, portalUnavailable: false },
+			{ sessionsUnavailable: true, portalUnavailable: true },
+		];
+		for (const [column, outage] of outages.entries()) {
+			const input = { ...bannerMessages, ...outage, centralKind };
+			expect(
+				deriveApprovalsStatusBanner({
+					...input,
+					sessionNotice: null,
+					portalNotice: null,
+					decisionNotice: null,
+				}),
+			).toEqual(expectedBanners[centralKind][column]);
+
+			for (const [sessionNotice, portalNotice, decisionNotice, message] of [
+				['S', 'P', 'D', 'S'],
+				['S', 'P', null, 'S'],
+				['S', null, 'D', 'S'],
+				['S', null, null, 'S'],
+				[null, 'P', 'D', 'P'],
+				[null, 'P', null, 'P'],
+				[null, null, 'D', 'D'],
+			] satisfies [string | null, string | null, string | null, string][]) {
+				expect(
+					deriveApprovalsStatusBanner({
+						...input,
+						sessionNotice,
+						portalNotice,
+						decisionNotice,
+					}),
+				).toEqual({ kind: 'notice', message });
+			}
+		}
+	},
+);
 
 const denied = new PersonLinkQueryFailure({
 	kind: 'link-refused',

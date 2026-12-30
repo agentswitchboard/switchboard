@@ -81,6 +81,7 @@ import {
 	publishedApprovalItems,
 } from './approvals-agent-location';
 import {
+	deriveApprovalsStatusBanner,
 	deriveWaitingFeedState,
 	evaluateMountWaitingRecovery,
 	initialWaitingRefreshOverlayState,
@@ -676,12 +677,6 @@ function ApprovalSources(
 	if (!waitingSourceLoading && waitingAnsweredFor !== loadedFor) setWaitingAnsweredFor(loadedFor);
 	const initialWaitingLoading =
 		focusedApprovalId === undefined && waitingSourceLoading && waitingAnsweredFor !== loadedFor;
-	const centralWords =
-		central.kind === 'not-permitted'
-			? notPermittedWords
-			: central.kind === 'unavailable'
-				? unavailableWords
-				: null;
 	const durableCountsIncomplete =
 		sessionApprovals.hasMore ||
 		sessionApprovals.listing.kind === 'unavailable' ||
@@ -700,16 +695,19 @@ function ApprovalSources(
 				: central.hasMoreWaiting || durableCountsIncomplete || sessionsUnavailable
 					? 'partial'
 					: 'loaded';
-	const shownWords =
-		sessionApprovals.notice ??
-		portal.notice ??
-		notice ??
-		centralWords ??
-		(sessionsUnavailable
-			? 'Session approvals are unavailable right now. Refresh to try again.'
-			: portalUnavailable
-				? 'Portal approvals are unavailable right now. Refresh to try again.'
-				: null);
+	const statusBanner = deriveApprovalsStatusBanner({
+		sessionNotice: sessionApprovals.notice,
+		portalNotice: portal.notice,
+		decisionNotice: notice,
+		centralKind: central.kind,
+		sessionsUnavailable,
+		portalUnavailable,
+		notPermittedMessage: notPermittedWords,
+		centralUnavailableMessage: unavailableWords,
+		sessionsUnavailableMessage:
+			'Session approvals are unavailable right now. Refresh to try again.',
+		portalUnavailableMessage: 'Portal approvals are unavailable right now. Refresh to try again.',
+	});
 	const historyFailed = personHistoryFailed || portal.historyFailed;
 	// The main unavailable notice already covers person history when its queue failed.
 	const showHistoryWarning =
@@ -970,12 +968,8 @@ function ApprovalSources(
 							</ChunkErrorBoundary>
 						) : null}
 						<ApprovalsWorkbenchStatus
-							message={shownWords}
-							onRetry={
-								central.kind === 'unavailable' || sessionsUnavailable || portalUnavailable
-									? refreshApprovals
-									: undefined
-							}
+							message={statusBanner.kind === 'none' ? null : statusBanner.message}
+							onRetry={statusBanner.kind === 'unavailable' ? refreshApprovals : undefined}
 							retrying={refreshing}
 							historyWarning={showHistoryWarning ? historyUnavailableWords : null}
 							moreWaiting={

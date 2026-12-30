@@ -17,6 +17,7 @@ it('offers Retry only on the main warning and disables it while retrying', (): v
 		expect(screen.queryByRole('button')).toBeNull();
 		rerender(createElement(ApprovalsWorkbenchStatus, { ...warnings, onRetry }));
 		const retry = screen.getByRole('button', { name: 'Retry' });
+		expect(retry.classList).toContain('sb-phone-hitbox');
 		expect(retry.closest('[role="alert"]')).toBe(
 			screen.getByText('Unavailable').closest('[role="alert"]'),
 		);

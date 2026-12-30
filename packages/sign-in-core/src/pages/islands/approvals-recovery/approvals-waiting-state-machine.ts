@@ -109,3 +109,46 @@ export function deriveWaitingFeedState(input: WaitingFeedDerivationInput): Waiti
 			return source satisfies never;
 	}
 }
+
+export type ApprovalsStatusBanner =
+	| { readonly kind: 'none' }
+	| { readonly kind: 'notice'; readonly message: string }
+	| { readonly kind: 'not-permitted'; readonly message: string }
+	| { readonly kind: 'unavailable'; readonly message: string };
+
+export interface ApprovalsStatusBannerInput {
+	readonly sessionNotice: string | null;
+	readonly portalNotice: string | null;
+	readonly decisionNotice: string | null;
+	readonly centralKind: 'loading' | 'loaded' | 'not-permitted' | 'unavailable';
+	readonly sessionsUnavailable: boolean;
+	readonly portalUnavailable: boolean;
+	readonly notPermittedMessage: string;
+	readonly centralUnavailableMessage: string;
+	readonly sessionsUnavailableMessage: string;
+	readonly portalUnavailableMessage: string;
+}
+
+export function deriveApprovalsStatusBanner(
+	input: ApprovalsStatusBannerInput,
+): ApprovalsStatusBanner {
+	// Retry refreshes lists. It cannot resend the decision described by a notice.
+	const notice = input.sessionNotice ?? input.portalNotice ?? input.decisionNotice;
+	if (notice !== null) return { kind: 'notice', message: notice };
+
+	switch (input.centralKind) {
+		case 'not-permitted':
+			return { kind: 'not-permitted', message: input.notPermittedMessage };
+		case 'unavailable':
+			return { kind: 'unavailable', message: input.centralUnavailableMessage };
+		case 'loading':
+		case 'loaded':
+			if (input.sessionsUnavailable)
+				return { kind: 'unavailable', message: input.sessionsUnavailableMessage };
+			if (input.portalUnavailable)
+				return { kind: 'unavailable', message: input.portalUnavailableMessage };
+			return { kind: 'none' };
+		default:
+			return input.centralKind satisfies never;
+	}
+}
