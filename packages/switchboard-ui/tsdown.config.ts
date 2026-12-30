@@ -55,6 +55,11 @@ export default defineConfig({
 					test: /[/\\]src[/\\]primitives[/\\]shortcut-hint\.tsx$/u,
 					minSize: 0,
 				},
+				{
+					name: 'copyable-id',
+					test: /[/\\]src[/\\]primitives[/\\]copyable-id\.tsx$/u,
+					minSize: 0,
+				},
 			],
 		},
 	},

@@ -264,7 +264,8 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(header.textContent).toContain('Tool approval');
 	expect(header.textContent).toContain('Publish report');
 	expect(context.querySelector('h3')?.textContent).toBe('Source');
-	expect(context.textContent).toContain('Previous publish · Declined');
+	expect(context.textContent).toContain('Previous publish');
+	expect(context.textContent).toContain('Declined');
 	expect(context.textContent).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
 	checkWidth();
 	await chooseStatus('Decided');
@@ -705,7 +706,7 @@ it.each([
 		} else {
 			const context = element('[data-wb-pane="inspector"]');
 			expect(context.querySelector('h3')?.textContent).toBe('Requested by');
-			expect(context.textContent).toContain('codex · …000000a1');
+			expect(context.textContent).toContain('codex');
 			expect(context.querySelector(`[title="${sessionId}"]`)?.textContent).toBe('…000000b2');
 			expect(context.querySelector(`[title="${machineLabel}"]`)?.textContent).toBe('…000000a1');
 		}

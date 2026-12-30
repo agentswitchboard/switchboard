@@ -1,3 +1,4 @@
+import { CopyableId } from '@agent-collaboration/switchboard-ui';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
@@ -46,6 +47,7 @@ function SessionJoinDetailRow(props: {
 	readonly value: string;
 	readonly valueKind: SessionJoinDetailValueKind;
 	readonly title?: string;
+	readonly copyable?: boolean;
 }): ReactElement {
 	return (
 		<div className="flex items-start justify-between gap-4 px-3.5 py-2.5">
@@ -53,8 +55,17 @@ function SessionJoinDetailRow(props: {
 				{props.icon}
 				<span>{props.label}</span>
 			</dt>
-			<dd title={props.title ?? props.value} className={DETAIL_VALUE_CLASS[props.valueKind]}>
-				{props.value}
+			<dd
+				title={props.copyable === true ? undefined : (props.title ?? props.value)}
+				className={DETAIL_VALUE_CLASS[props.valueKind]}
+			>
+				{props.copyable === true ? (
+					<span className="inline-flex justify-end">
+						<CopyableId id={props.value} display={props.value} label={props.label} />
+					</span>
+				) : (
+					props.value
+				)}
 			</dd>
 		</div>
 	);
@@ -190,6 +201,7 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 							label="Session ID"
 							value={request.sessionId}
 							valueKind="identifier"
+							copyable
 						/>
 						{machineIsId ? (
 							<SessionJoinDetailRow
@@ -197,6 +209,7 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 								label="Machine ID"
 								value={request.machineLabel}
 								valueKind="identifier"
+								copyable
 							/>
 						) : null}
 					</ApprovalTechnicalDetails>

@@ -63,6 +63,10 @@ export interface BoardsInboxPanelProps {
 	readonly onPaneSplitChange?: (next: WorkbenchPaneSplit) => void;
 	/** Rendered at the top of the reader column only (the agent surface's island seam). */
 	readonly paneSlot?: ReactNode;
+	/** Rendered at the bottom of the reader column (e.g. desktop docked composer island). */
+	readonly bottomPaneSlot?: ReactNode;
+	/** Viewer's display name for highlighting self-authored posts in the thread timeline. */
+	readonly viewerDisplayName?: string | undefined;
 	/** Replaces the inspector while present (the docked agent surface's seam). */
 	readonly dockOverrideSlot?: ReactNode;
 	/** Whether the docked override is open or folded to a strip (default `open`). */
@@ -159,8 +163,12 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 						backButton={backButton}
 						inspectorToggle={inspectorToggle}
 						machineLabels={machineLabels}
+						{...(props.viewerDisplayName === undefined
+							? {}
+							: { viewerDisplayName: props.viewerDisplayName })}
 						{...(props.nowMs === undefined ? {} : { nowMs: props.nowMs })}
 						{...(onReplyOnBoard === undefined ? {} : { onReplyOnBoard })}
+						{...(onNudge === undefined ? {} : { onNudge })}
 					/>
 				)}
 				inspector={
@@ -186,6 +194,7 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 					? {}
 					: { onPaneSplitChange: props.onPaneSplitChange })}
 				{...(props.paneSlot === undefined ? {} : { paneSlot: props.paneSlot })}
+				{...(props.bottomPaneSlot === undefined ? {} : { bottomPaneSlot: props.bottomPaneSlot })}
 				{...(props.dockOverrideSlot === undefined
 					? {}
 					: { dockOverrideSlot: props.dockOverrideSlot })}

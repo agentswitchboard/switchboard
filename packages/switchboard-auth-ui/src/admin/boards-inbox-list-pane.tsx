@@ -2,7 +2,7 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { cn } from 'cn';
-import { BellIcon, InboxIcon, LayersIcon, MessageSquareIcon, ReplyIcon } from 'lucide-react';
+import { AtSignIcon, InboxIcon, LayersIcon, MessageSquareIcon, ReplyIcon } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
 import {
@@ -108,9 +108,9 @@ function BoardsSegmentBar(props: {
 						</span>
 					</TabsTrigger>
 					<TabsTrigger phoneHitbox size="sm" value="mentions" data-boards-segment="@Mentions">
-						<BellIcon className="size-3.5" aria-hidden="true" />
+						<AtSignIcon className="size-3.5" aria-hidden="true" />
 						<span>
-							@Mentions <span className="tabular-nums">{props.mentionsCountLabel}</span>
+							Mentions <span className="tabular-nums">{props.mentionsCountLabel}</span>
 						</span>
 					</TabsTrigger>
 					<TabsTrigger phoneHitbox size="sm" value="all" data-boards-segment="All">
@@ -317,13 +317,6 @@ function ThreadCard(props: {
 						: 'border-wb-border bg-wb-list hover:bg-wb-raised',
 			)}
 		>
-			{selected ? (
-				<span
-					aria-hidden="true"
-					data-selection-bar=""
-					className="absolute top-2.5 bottom-2.5 -left-px w-selection-bar rounded-full bg-primary"
-				/>
-			) : null}
 			<span className="line-clamp-2 min-w-0 text-xs font-bold wrap-anywhere text-foreground">
 				{thread.title}
 			</span>

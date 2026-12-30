@@ -20,6 +20,7 @@ import { prefetchMarkdownText } from '@agent-collaboration/switchboard-auth-ui/m
 import {
 	createWorkbenchLayoutStore,
 	defaultWorkbenchPaneSplit,
+	useWorkbenchTier,
 	type WorkbenchLayoutStore,
 	type WorkbenchPaneSplit,
 } from '@agent-collaboration/switchboard-ui/shell';
@@ -372,6 +373,15 @@ function ConnectedBoards(
 	);
 
 	const active = useContext(AgentBoardsActive);
+	const phone = useWorkbenchTier(undefined) === 'phone';
+	const setBottomSlot = compose?.setBottomSlot;
+	const bottomPaneSlot = useMemo(
+		() =>
+			active && !phone && setBottomSlot !== undefined ? (
+				<div ref={setBottomSlot} data-boards-compose-slot="" className="empty:hidden" />
+			) : undefined,
+		[active, phone, setBottomSlot],
+	);
 	const [needsYou, setNeedsYou] = useState(false);
 	const unread = useMemo(
 		() =>
@@ -585,6 +595,7 @@ function ConnectedBoards(
 			threadPosts={threadPosts}
 			paneSplit={paneSplit}
 			onPaneSplitChange={changePaneSplit}
+			{...(bottomPaneSlot === undefined ? {} : { bottomPaneSlot })}
 			{...(compose === null ? {} : { onReplyOnBoard: replyOnBoard, onNudge: nudge })}
 		/>
 	);

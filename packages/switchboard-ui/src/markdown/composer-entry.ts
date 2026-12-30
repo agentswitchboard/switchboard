@@ -2,6 +2,7 @@ export {
 	FloatingNudgeComposer,
 	type ComposeSendStatus,
 	type ComposeThreadOption,
+	type FloatingNudgeComposerPlacement,
 	type FloatingNudgeComposerProps,
 	type NudgeRecipientLiveness,
 } from './floating-nudge-composer';

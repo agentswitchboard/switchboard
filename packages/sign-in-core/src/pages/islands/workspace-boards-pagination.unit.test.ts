@@ -163,7 +163,7 @@ it('G4: confirmation crosses post 100 -> 101 without losing loaded thread pages 
 	const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
 	const controls = vi
 		.spyOn(composeNudge, 'useComposeNudge')
-		.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+		.mockReturnValue({ openComposer, lastConfirmedBoardPost: null, setBottomSlot: vi.fn() });
 	const firstCursor = { lastActivityAtMs: 10, threadId: threadA };
 	const laterCursor = { lastActivityAtMs: 5, threadId: threadB };
 	const central = await mount(({ request }) => {
@@ -199,6 +199,7 @@ it('G4: confirmation crosses post 100 -> 101 without losing loaded thread pages 
 	controls.mockReturnValue({
 		openComposer,
 		lastConfirmedBoardPost: { workspaceId, threadId: threadA, operationId: cursorB },
+		setBottomSlot: vi.fn(),
 	});
 	await act(async () =>
 		root.render(
@@ -263,7 +264,7 @@ it('G4: a failed confirmation refresh preserves loaded threads and reports then 
 	const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
 	const controls = vi
 		.spyOn(composeNudge, 'useComposeNudge')
-		.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+		.mockReturnValue({ openComposer, lastConfirmedBoardPost: null, setBottomSlot: vi.fn() });
 	const central = await mount(({ request }) =>
 		request.call === 'fetchPersonInbox'
 			? { items: [], next: null }
@@ -276,6 +277,7 @@ it('G4: a failed confirmation refresh preserves loaded threads and reports then 
 	controls.mockReturnValue({
 		openComposer,
 		lastConfirmedBoardPost: { workspaceId, threadId: threadA, operationId: cursorA },
+		setBottomSlot: vi.fn(),
 	});
 	await act(async () =>
 		root.render(
@@ -290,6 +292,7 @@ it('G4: a failed confirmation refresh preserves loaded threads and reports then 
 	controls.mockReturnValue({
 		openComposer,
 		lastConfirmedBoardPost: { workspaceId, threadId: threadA, operationId: cursorB },
+		setBottomSlot: vi.fn(),
 	});
 	await act(async () =>
 		root.render(

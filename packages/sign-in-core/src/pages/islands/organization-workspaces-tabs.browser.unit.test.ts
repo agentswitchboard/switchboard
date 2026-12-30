@@ -498,17 +498,42 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		const central = boardCentral();
 		mountWorkspacesPage(central, 'boards');
 		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
-		await userEvent.click(page.getByRole('button', { name: 'Nudge builder-agent' }));
+		await userEvent.click(
+			page
+				.getByRole('region', { name: 'Seated agents' })
+				.getByRole('button', { name: 'Nudge builder-agent' }),
+		);
+		await expect
+			.poll(() =>
+				document
+					.querySelector('[data-boards-compose-slot] [data-sb-compose-state="open"]')
+					?.getAttribute('data-sb-compose-placement'),
+			)
+			.toBe('pane-bottom');
 		await userEvent.click(page.getByRole('textbox', { name: 'Nudge message' }));
 		await userEvent.keyboard('Rebase please');
 		await expect.poll(() => draftStore().load()?.markdown).toBe('Rebase please');
 
 		await userEvent.click(page.getByRole('tab', { name: 'Manage' }));
+		await expect
+			.poll(() =>
+				document
+					.querySelector('[data-sb-compose-state="open"]')
+					?.getAttribute('data-sb-compose-placement'),
+			)
+			.toBe('floating');
 		await userEvent.click(page.getByRole('tab', { name: 'Boards & Inbox' }));
 
 		await expect
 			.element(page.getByRole('list', { name: 'Posts on Release checklist' }))
 			.toBeVisible();
+		await expect
+			.poll(() =>
+				document
+					.querySelector('[data-boards-compose-slot] [data-sb-compose-state="open"]')
+					?.getAttribute('data-sb-compose-placement'),
+			)
+			.toBe('pane-bottom');
 		await expect
 			.element(page.getByRole('textbox', { name: 'Nudge message' }))
 			.toHaveTextContent('Rebase please');

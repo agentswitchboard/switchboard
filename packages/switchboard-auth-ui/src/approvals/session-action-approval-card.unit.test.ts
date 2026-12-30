@@ -327,7 +327,12 @@ it('keeps the pane open through expiry and leaves card chrome to standalone card
 	);
 	expect(screen.getByText('Expired · no decision')).toBeTruthy();
 	expect(screen.getByText('Build Mac').closest('[inert]')).toBeNull();
-	expect(screen.queryByRole('button')).toBeNull();
+	expect(screen.queryByRole('button', { name: /Approve|Decline/iu })).toBeNull();
+	expect(
+		screen
+			.queryAllByRole('button')
+			.every((button) => button.dataset['slot'] === 'copyable-id-button'),
+	).toBe(true);
 	expect(props.onDecide).not.toHaveBeenCalled();
 });
 

@@ -258,6 +258,42 @@ it('keeps the session ID with the named machine and labels expiry as remaining t
 	}
 });
 
+it('renders shortened UUID requesters on agent approval rows in JetBrains Mono (N1)', () => {
+	try {
+		const { container } = render(
+			createElement(ApprovalsWorkbenchPanel, {
+				organizationId: 'org',
+				organizationName: 'Example',
+				requests: [
+					{
+						kind: 'providerApproval',
+						requestId: 'agent-req',
+						sessionId: '019a3dce-2000-7000-8000-0000000000c3',
+						status: 'waiting',
+						expiresLabel: 'Expires in 5m',
+						offer: {
+							title: 'Run deploy script',
+							options: [{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } }],
+						},
+					},
+				],
+				pendingLogins: [],
+				nextOperationId: () => 'operation',
+				onDecide: vi.fn(),
+				viewMode: 'all',
+				forcedTier: 'phone',
+			}),
+		);
+		const queue = within(
+			container.querySelector<HTMLElement>('[aria-label="Approval queue"]') ?? container,
+		);
+		expect(queue.getByText('…000000c3').classList.contains('font-mono')).toBe(true);
+		expect(queue.getByText('…000000c3').classList.contains('shrink-0')).toBe(true);
+	} finally {
+		cleanup();
+	}
+});
+
 it.each([
 	['Expires in 15h', '15h left'],
 	['Expires in 8m', '8m left'],

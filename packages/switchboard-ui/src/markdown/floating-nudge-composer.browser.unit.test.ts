@@ -18,6 +18,7 @@ import {
 	FloatingNudgeComposer,
 	type ComposeSendStatus,
 	type ComposeThreadOption,
+	type FloatingNudgeComposerPlacement,
 	type NudgeRecipientLiveness,
 } from './floating-nudge-composer';
 
@@ -130,6 +131,7 @@ interface NudgeHarnessProps {
 	readonly recipientLiveness?: NudgeRecipientLiveness;
 	readonly availableThreads?: readonly ComposeThreadOption[];
 	readonly sendStatus?: ComposeSendStatus;
+	readonly placement?: FloatingNudgeComposerPlacement;
 	readonly createOperationId: () => string;
 }
 
@@ -490,5 +492,103 @@ describe('FloatingNudgeComposer inside the phone shell', () => {
 		const tabBarBox = tabBar.getBoundingClientRect();
 		expect(pillBox.bottom).toBeLessThanOrEqual(tabBarBox.top);
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+	});
+});
+
+describe('FloatingNudgeComposer pane-bottom desktop island in a real browser', () => {
+	it('docks in-flow with 180px editor, plain thread header, and Button shortcut hint', async () => {
+		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+		const store = createBrowserDraftStore();
+		const onSend = vi.fn<(request: ComposeSendRequest) => void>();
+		const boardDraft = createComposeDraft(
+			{
+				kind: 'boardThread',
+				workspaceId: 'ws-staging',
+				workspaceLabel: 'staging',
+				threadId: 'thread-9',
+				threadLabel: 'Release checklist for Boards craft rollout',
+			},
+			'Ready to ship',
+		);
+
+		mountInBrowser(
+			createElement(NudgeComposerHarness, {
+				initialDraft: boardDraft,
+				store,
+				onSend,
+				availableThreads: boardThreads,
+				placement: 'pane-bottom',
+				createOperationId: createSequentialUuidV7s(),
+			}),
+		);
+
+		const panel = page.getByRole('region', { name: 'Reply on Board' });
+		await expect.element(panel).toBeVisible();
+		expect(panel.element().getAttribute('data-sb-compose-placement')).toBe('pane-bottom');
+		expect(getComputedStyle(panel.element()).position).not.toBe('fixed');
+		await expect
+			.element(panel.getByText('Release checklist for Boards craft rollout'))
+			.toBeVisible();
+		expect(panel.element().querySelector('[aria-label="Choose a board thread"]')).toBeNull();
+		await expect.element(panel.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
+
+		const postButton = panel.getByRole('button', { name: 'Post to Board' });
+		expect(postButton.element().querySelector('[data-slot="shortcut-hint"]')).not.toBeNull();
+
+		await expect
+			.poll(
+				() =>
+					panel
+						.element()
+						.querySelector('[data-slot="markdown-composer-editor"]')
+						?.getBoundingClientRect().height ?? 0,
+			)
+			.toBeGreaterThanOrEqual(179);
+
+		await userEvent.click(page.getByRole('button', { name: 'Minimize composer' }));
+		const minimized = document.querySelector('[data-sb-compose-state="minimized"]');
+		expect(minimized?.getAttribute('data-sb-compose-placement')).toBe('pane-bottom');
+		expect(minimized instanceof HTMLElement ? getComputedStyle(minimized).position : '').not.toBe(
+			'fixed',
+		);
+	});
+
+	it('renders a left-aligned thread picker in the header when no thread is chosen yet', async () => {
+		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+		const store = createBrowserDraftStore();
+		const onSend = vi.fn<(request: ComposeSendRequest) => void>();
+		const unchosenDraft = createComposeDraft(
+			{
+				kind: 'boardThread',
+				workspaceId: 'ws-staging',
+				workspaceLabel: 'staging',
+				threadId: null,
+				threadLabel: null,
+			},
+			'Needs thread selection',
+		);
+
+		mountInBrowser(
+			createElement(NudgeComposerHarness, {
+				initialDraft: unchosenDraft,
+				store,
+				onSend,
+				availableThreads: boardThreads,
+				placement: 'pane-bottom',
+				createOperationId: createSequentialUuidV7s(),
+			}),
+		);
+
+		const pickerTrigger = page.getByRole('button', { name: 'Choose a board thread' });
+		await expect.element(pickerTrigger).toBeVisible();
+		await userEvent.click(pickerTrigger);
+		await userEvent.click(
+			page.getByRole('dialog', { name: 'Choose a board thread' }).getByRole('button', {
+				name: 'Deploy notes',
+			}),
+		);
+
+		await expect.element(page.getByText('Deploy notes')).toBeVisible();
+		expect(document.querySelector('[aria-label="Choose a board thread"]')).toBeNull();
 	});
 });

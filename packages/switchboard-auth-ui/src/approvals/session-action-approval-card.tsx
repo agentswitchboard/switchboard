@@ -1,3 +1,4 @@
+import { CopyableId } from '@agent-collaboration/switchboard-ui';
 import {
 	ArmedActionButton,
 	type ArmedActionPhase,
@@ -65,7 +66,15 @@ interface ActionDetails {
 }
 
 function identifierDetail(label: string, value: string): Detail {
-	return { label, value, identifier: true };
+	return {
+		label,
+		value: (
+			<span className="inline-flex justify-end">
+				<CopyableId id={value} display={value} label={label} />
+			</span>
+		),
+		identifier: true,
+	};
 }
 
 function actionDetails(request: SessionActionApprovalCardRecord, workspace: string): ActionDetails {

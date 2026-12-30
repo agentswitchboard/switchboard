@@ -1,3 +1,4 @@
+import { CopyableId } from '@agent-collaboration/switchboard-ui';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { MessageSquareIcon, ArrowRightIcon } from 'lucide-react';
@@ -60,10 +61,17 @@ function SeatedAgentRow(props: {
 			className="flex min-w-0 items-center gap-2.5 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2"
 		>
 			<LivenessDot liveness={liveness} />
-			<div className="flex min-w-0 flex-col">
-				<span className="min-w-0 truncate text-xs font-bold text-foreground">
-					{agent.displayName}
-				</span>
+			<div className="flex min-w-0 flex-1 flex-col">
+				<div className="flex min-w-0 items-center gap-1.5">
+					<span className="min-w-0 truncate text-xs font-bold text-foreground">
+						{agent.displayName}
+					</span>
+					{agent.sessionId.length > 0 ? (
+						<span className="shrink-0 text-faint-foreground">
+							<CopyableId id={agent.sessionId} label="session ID" />
+						</span>
+					) : null}
+				</div>
 				<span className="min-w-0 truncate text-xs text-faint-foreground">
 					{`${machineLabel(agent.machineId, props.machineLabels)} · ${LIVENESS_BADGES[liveness].label}`}
 				</span>
@@ -156,7 +164,7 @@ function LinkedApprovalCard(props: { readonly approval: BoardLinkedApprovalView 
 			<div className="flex items-center justify-between gap-2">
 				<Badge variant="warning">Waiting</Badge>
 				{approval.onReview === undefined ? null : (
-					<Button type="button" size="xs" onClick={approval.onReview}>
+					<Button type="button" variant="secondary" size="xs" onClick={approval.onReview}>
 						<ArrowRightIcon className="size-3.5" aria-hidden="true" />
 						Review
 					</Button>

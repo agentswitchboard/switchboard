@@ -372,7 +372,7 @@ it.each(['select-item', 'open-detail'] as const)(
 		const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
 		const controls = vi
 			.spyOn(composeNudge, 'useComposeNudge')
-			.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+			.mockReturnValue({ openComposer, lastConfirmedBoardPost: null, setBottomSlot: vi.fn() });
 		function SelectAgent(): ReactElement {
 			const location = usePublishedAgentLocation();
 			return createElement('button', {
@@ -641,7 +641,7 @@ it.each([false, true])('G6: opens real posts for an unloaded mention (read=%s)',
 	const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
 	const controls = vi
 		.spyOn(composeNudge, 'useComposeNudge')
-		.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+		.mockReturnValue({ openComposer, lastConfirmedBoardPost: null, setBottomSlot: vi.fn() });
 	function MentionSelection(): ReactElement {
 		const location = usePublishedAgentLocation();
 		return createElement('button', {

@@ -459,7 +459,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 								data-approvals-stack=""
 								className="min-h-0 min-w-0 sm:overflow-y-auto"
 							>
-								<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
+								<div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 p-3 sm:p-5">
 									{phone ? null : topBanner}
 									{!phone && loading && selected === undefined ? readerLoadingSkeleton : null}
 									{items.length === 0 && !loading && !unavailable ? (
@@ -485,7 +485,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 														else cardRefs.current.delete(requestId);
 													}}
 													className={cn(
-														'min-w-0 sb-scroll-margin-under-phone-bars rounded-xl transition-shadow',
+														'min-w-0 sb-scroll-margin-under-phone-bars rounded-lg transition-shadow',
 														active && viewMode === 'all' && 'ring-1 ring-wb-border-selected',
 													)}
 													onClick={selectCard}
@@ -517,6 +517,8 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						<ApprovalsWorkbenchContextPane
 							item={selected}
 							items={items}
+							nowMs={nowMs}
+							onSelectDecision={reveal}
 							onSelectWorkspace={selectWorkspace}
 							{...props.contextFor?.(selected)}
 							historyLoading={historyLoading}
