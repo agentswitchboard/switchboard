@@ -39,6 +39,7 @@ import {
 	recordSocialLoginOutcome,
 } from '#sign-in-core/better-auth/provider-response-release';
 import { readProviderRouterBody } from '#sign-in-core/better-auth/provider-router-body';
+import { verifiedSessionCookie } from '#sign-in-core/better-auth/shell-session-plugin';
 import {
 	readApprovalContinuation,
 	routeAnswer,
@@ -108,6 +109,7 @@ import { organizationReadResponse } from '#sign-in-core/response-release/organiz
 import {
 	privateResponseHeaders,
 	signInUnavailableResponse,
+	tokenTemporarilyUnavailableResponse,
 } from '#sign-in-core/response-release/private-response';
 import { isPublicSignInRoute } from '#sign-in-core/response-release/sign-in-request-handler';
 import {
@@ -203,6 +205,7 @@ export function createSignInHttpHandler(
 		const persons = personSessionPorts(configuration.store.persons);
 		let passkeyAuditPending = false;
 		let machineToken = false;
+		let personCliRefresh = false;
 		try {
 			// Tier-1 staging only. Not offered, or reached under another origin, this path meets the
 			// same 404 as any unoffered route, counted as ordinary traffic.
@@ -393,26 +396,30 @@ export function createSignInHttpHandler(
 			const mcpMint = matchMcpPortalMintPath(url.pathname);
 			const personLinkMint = matchPersonLinkTokenPath(url.pathname);
 			if (mcpMint?.kind === 'mint' || personLinkMint?.kind === 'mint') {
+				let mintProvider: ReturnType<typeof createSignInProvider> | undefined;
+				const provider = (): ReturnType<typeof createSignInProvider> =>
+					(mintProvider ??= createSignInProvider({
+						...configuration,
+						requestState: state,
+						authority: { kind: 'public' },
+					}));
 				const edge = {
 					request,
 					configuration: configuration.configuration,
 					platform: configuration.platform,
 					store: configuration.store,
-					provider: createSignInProvider({
-						...configuration,
-						requestState: state,
-						authority: { kind: 'public' },
-					}),
+					secret: configuration.secret,
 					runFleetCall,
 					tracer,
 				};
 				if (mcpMint?.kind === 'mint') {
 					const { route } = mcpMint;
 					if (route.kind !== 'machine-session')
-						return await respondToMcpPortalMint({ ...edge, route });
+						return await respondToMcpPortalMint({ ...edge, provider: provider(), route });
 					// Route admission already refused this mint where machine login is not configured.
 					if (machineLogin !== undefined)
 						return await respondToMcpSessionMint({
+							provider: provider(),
 							...edge,
 							route,
 							platform: configuration.platform,
@@ -423,6 +430,9 @@ export function createSignInHttpHandler(
 				}
 				if (personLinkMint?.kind === 'mint')
 					return await respondToPersonLinkMint({
+						get provider() {
+							return provider();
+						},
 						...edge,
 						client: personLinkMint.client,
 						organizationSegment: personLinkMint.organizationSegment,
@@ -455,6 +465,26 @@ export function createSignInHttpHandler(
 						: {}),
 					url: destination,
 					headers: request.headers,
+					...(configuration.platform.runReadBatch
+						? {
+								readBundle: async () => {
+									const token = await verifiedSessionCookie(
+										request.headers,
+										configuration.configuration.issuer,
+										configuration.secret,
+									);
+									if (!token) return null;
+									const result = await configuration.store.navigation.readNavigationBundleByToken({
+										token,
+										page,
+										...(machineLogin ? { routerClientId: machineLogin.routerClientId } : {}),
+									});
+									if (result.kind === 'store-unavailable')
+										throw new Error('Navigation unavailable');
+									return result.value.kind === 'live' ? result.value.bundle : null;
+								},
+							}
+						: {}),
 					readAccount:
 						contextOnly || extra !== undefined
 							? readCurrentAccount
@@ -537,6 +567,9 @@ export function createSignInHttpHandler(
 			const tokenClientId =
 				body?.get('client_id') ?? basicClientId(request.headers.get('authorization'));
 			const grant = body?.get('grant_type');
+			personCliRefresh =
+				grant?.trim() === 'refresh_token' &&
+				tokenClientId === configuration.configuration.ownerFleetCliClientId;
 			const personDevice =
 				grant === DEVICE_CODE_GRANT_TYPE &&
 				tokenClientId === configuration.configuration.ownerFleetCliClientId;
@@ -662,6 +695,7 @@ export function createSignInHttpHandler(
 				]);
 			if (matchMcpSessionMintPath(new URL(incomingRequest.url).pathname) !== null)
 				return mcpSessionMintRefusalResponse({ kind: 'refuse', reason: 'sign-in-unavailable' });
+			if (personCliRefresh) return tokenTemporarilyUnavailableResponse();
 			return machineToken
 				? temporarilyUnavailableMachineTokenResponse()
 				: organizationReadResponse(incomingRequest, signInUnavailableResponse());

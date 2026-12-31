@@ -1,4 +1,9 @@
-import { personLinkCalls, type WireApprovalRequestView } from '@agent-collaboration/sign-in-core';
+import {
+	personLinkCalls,
+	uuid7Schema,
+	type WireApprovalRequestView,
+} from '@agent-collaboration/sign-in-core';
+import { decideDeviceLoginSchema } from '@agent-collaboration/sign-in-core/better-auth';
 import {
 	createComposeDraft,
 	composeDraftStorageKey,
@@ -9,12 +14,20 @@ import { z } from 'zod';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { controlledSignInIds } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
+import { withNativeBrowserCleanup } from '#sign-in-test-support/test-fixtures/native-browser-cleanup';
 import { installOrganizationBrowserCookie } from '#sign-in-test-support/test-fixtures/organization-browser-transport';
 import { launchPagePerformanceBrowser } from '#sign-in-test-support/test-fixtures/page-performance-observation';
+import {
+	peoplePost,
+	signInConfirmedPeopleBrowser,
+} from '#sign-in-test-support/test-fixtures/people-browser-login';
 import { runProofBrowserScenario } from '#sign-in-test-support/test-fixtures/playwright-browser';
 import {
 	bootstrapNavigationAdmin,
 	createNavigationMember,
+	navigationOwnerEmail,
 	withNavigationHost,
 } from '#sign-in-test-support/test-fixtures/sign-in-navigation-browser';
 import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
@@ -28,6 +41,7 @@ const desktop = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
 const deadline = '2099-01-01T00:00:00Z';
 const workspaceId = '019a3dce-2000-7000-8000-0000000000c1';
+const routerClientId = uuid7Schema.parse('019f0000-0000-7000-8000-00000000d241');
 function approval(): WireApprovalRequestView {
 	return {
 		kind: 'providerApproval',
@@ -87,6 +101,19 @@ function observeFrames(page: Page): unknown[] {
 		}),
 	);
 	return frames;
+}
+
+async function simulateVisibilityReturn(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		let state: DocumentVisibilityState = 'hidden';
+		Object.defineProperty(document, 'visibilityState', {
+			configurable: true,
+			get: () => state,
+		});
+		document.dispatchEvent(new Event('visibilitychange'));
+		state = 'visible';
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
 }
 
 it('updates two windows, the badge and three Machines pages without disturbing a draft or leaking machine notices', async () => {
@@ -260,11 +287,16 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 						await row(third.enrollmentId).waitFor();
 						await a.goto(issuer + '/machines');
 						const remoteRow = (id: string): Locator => a.locator('[data-machine-row="' + id + '"]');
-						await remoteRow(first.enrollmentId)
-							.getByRole('button', { name: 'Design', exact: true })
-							.click();
+						const workspace = remoteRow(first.enrollmentId).getByRole('listitem', {
+							name: 'Design',
+							exact: true,
+						});
+						await workspace.getByRole('button', { name: 'Grant access' }).click();
+						expect(allowed).toBe(false);
+						await workspace.getByRole('button', { name: 'Confirm grant' }).click();
 						await row(first.enrollmentId)
-							.locator('button[aria-label="Design"][aria-pressed="true"]')
+							.getByRole('listitem', { name: 'Design', exact: true })
+							.getByText('Granted', { exact: true })
 							.waitFor();
 						await a.getByRole('button', { name: 'Load more', exact: true }).click();
 						async function openRevoke(target: Locator): Promise<void> {
@@ -324,6 +356,215 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 					}
 				},
 			});
+		} finally {
+			await central.close();
+		}
+	});
+});
+
+it('updates pending /device machine logins on /approvals and the shell badge with zero cold-load overhead and clears them live on machines notice', async () => {
+	await runProofBrowserScenario(async (signal) => {
+		const central = await startStandInCentralApprovals({
+			views: [],
+			endedAt: '2030-01-01T00:00:00Z',
+		});
+		const decidedLabels: string[] = [];
+		try {
+			const harness = await startLocalAuthHarness({
+				host,
+				turnstileSecret: 'published-test',
+				issuerHostname: 'localhost',
+				centralWebSocketOrigin: central.webSocketOrigin,
+				machineLogin: {
+					routerClientId,
+					machineAudience: 'https://central.example.invalid/machine',
+				},
+				async machineDecisions(request): Promise<Response> {
+					if (new URL(request.url).pathname !== '/internal/device-login-decisions')
+						return new Response(null, { status: 404 });
+					const input = decideDeviceLoginSchema.parse(await request.json());
+					decidedLabels.push(input.label);
+					return Response.json({
+						result: 'approved',
+						enrollmentId: controlledSignInIds.nextId(),
+						label: input.label,
+						allowedWorkspaces: [],
+					});
+				},
+			});
+			let closing: Promise<void> | undefined;
+			const closeHarness = (): Promise<void> => (closing ??= harness.close());
+			await withNativeBrowserCleanup(async (): Promise<void> => {
+				expect(harness.signInHost).toBe(host);
+				const ownerId = await signInConfirmedPeopleBrowser({
+					harness,
+					email: navigationOwnerEmail,
+				});
+				const organizationId = await ensureLocalOwnerOrganization(harness);
+				expect((await peoplePost(harness, 'set-active', { organizationId })).status).toBe(200);
+				await harness.settleDeferredWork();
+				const ownerCookie = harness.cookie();
+				await bootstrapNavigationAdmin({
+					harness,
+					organization: { id: organizationId, name: '' },
+					ownerCookie,
+					ownerId,
+					closeHarness,
+				});
+				await harness.settleDeferredWork();
+				harness.centralProvisioning.replyWith('provisioned');
+				const browser = await launchPagePerformanceBrowser(30000);
+				try {
+					const issuer = harness.issuer;
+					const openWindow = async (): Promise<Page> => {
+						const context = await browser.newContext({
+							viewport: desktop,
+							serviceWorkers: 'block',
+						});
+						await installOrganizationBrowserCookie({
+							page: { context },
+							issuer,
+							cookie: ownerCookie,
+						});
+						const page = await context.newPage();
+						page.setDefaultTimeout(10000);
+						return page;
+					};
+					const approvalsPage = await openWindow();
+					const machinesPage = await openWindow();
+					let approvalsContextRequests = 0;
+					let machinesApprovalsContextRequests = 0;
+					let approvalsDocLoads = 0;
+					approvalsPage.on('load', () => {
+						approvalsDocLoads += 1;
+					});
+					approvalsPage.on('request', (request) => {
+						const url = new URL(request.url());
+						if (
+							url.pathname === '/api/fleet/signed-in-route-context' &&
+							url.searchParams.get('route') === '/approvals'
+						)
+							approvalsContextRequests += 1;
+					});
+					machinesPage.on('request', (request) => {
+						const url = new URL(request.url());
+						if (
+							url.pathname === '/api/fleet/signed-in-route-context' &&
+							url.searchParams.get('route') === '/approvals'
+						)
+							machinesApprovalsContextRequests += 1;
+					});
+					const approvalsFrames = observeFrames(approvalsPage);
+					const machinesFrames = observeFrames(machinesPage);
+
+					await Promise.all([
+						approvalsPage.goto(issuer + '/approvals'),
+						machinesPage.goto(issuer + '/machines'),
+					]);
+					await expect
+						.poll(() => approvalsFrames[0])
+						.toEqual({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] });
+					await expect
+						.poll(() => machinesFrames[0])
+						.toEqual({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] });
+					await approvalsPage
+						.getByRole('button', { name: 'Refresh', exact: true })
+						.and(approvalsPage.locator(':enabled'))
+						.first()
+						.waitFor();
+					// Cold /approvals load seeds pendingDevices and adds 0 extra route-context fetches.
+					expect(approvalsContextRequests).toBe(0);
+					const machinesBadge = machinesPage.locator('[data-sb-topbar-chip="approvals"]');
+					expect(await machinesBadge.count()).toBe(0);
+
+					async function startUnclaimedDeviceLogin(label: string): Promise<string> {
+						const response = await harness.auth('/api/auth/device/code', {
+							method: 'POST',
+							headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: '' },
+							body: new URLSearchParams({
+								client_id: routerClientId,
+								machine_id: controlledSignInIds.nextId(),
+								machine_label: label,
+								organization_id: organizationId,
+							}),
+						});
+						expect(response.status).toBe(200);
+						return z.object({ user_code: z.string() }).parse(await response.json()).user_code;
+					}
+
+					async function verifyDeviceLogin(userCode: string): Promise<void> {
+						const response = await harness.auth(
+							`/api/auth/device?user_code=${encodeURIComponent(userCode)}`,
+							{ headers: { cookie: ownerCookie } },
+						);
+						expect(response.status).toBe(200);
+					}
+
+					async function approveDeviceLogin(userCode: string): Promise<void> {
+						const response = await harness.auth('/api/auth/machine-login/approve', {
+							method: 'POST',
+							headers: {
+								'content-type': 'application/json',
+								origin: issuer,
+								cookie: ownerCookie,
+							},
+							body: JSON.stringify({ userCode, allowedWorkspaces: [] }),
+						});
+						expect(response.status).toBe(200);
+					}
+
+					// 0. Unclaimed /device code (before GET /api/auth/device?user_code=...) must NOT appear on /approvals or badge.
+					const firstCode = await startUnclaimedDeviceLogin('Studio Pairing Mac');
+					const machinesContextBeforeUnclaimed = machinesApprovalsContextRequests;
+					await simulateVisibilityReturn(approvalsPage);
+					await expect.poll(() => approvalsContextRequests).toBe(1);
+					await approvalsPage.getByRole('button', { name: 'Refresh', exact: true }).click();
+					await expect.poll(() => approvalsContextRequests).toBe(2);
+					await simulateVisibilityReturn(machinesPage);
+					await expect
+						.poll(() => machinesApprovalsContextRequests)
+						.toBe(machinesContextBeforeUnclaimed + 1);
+					expect(await card(approvalsPage, firstCode).count()).toBe(0);
+					expect(await machinesBadge.count()).toBe(0);
+
+					// 1. After real HTTP verification, the pending /device login appears live on visibility return without reload.
+					await verifyDeviceLogin(firstCode);
+					await simulateVisibilityReturn(approvalsPage);
+					await card(approvalsPage, firstCode).waitFor();
+					expect(await card(approvalsPage, firstCode).textContent()).toContain(
+						'Studio Pairing Mac',
+					);
+					await simulateVisibilityReturn(machinesPage);
+					await machinesBadge.waitFor();
+					expect(await machinesBadge.textContent()).toMatch(/^1\s*approval$/u);
+
+					// 2. A second started & verified /device login appears live on explicit Refresh.
+					const secondCode = await startUnclaimedDeviceLogin('Build Mini');
+					await verifyDeviceLogin(secondCode);
+					await approvalsPage.getByRole('button', { name: 'Refresh', exact: true }).click();
+					await card(approvalsPage, secondCode).waitFor();
+					expect(await card(approvalsPage, secondCode).textContent()).toContain('Build Mini');
+					await simulateVisibilityReturn(machinesPage);
+					await expect
+						.poll(async () => (await machinesBadge.textContent()) ?? '')
+						.toMatch(/^2\s*approvals$/u);
+
+					// 3. Approving both device logins via real HTTP POST /api/auth/machine-login/approve + Central `machines` notice clears /approvals & badge live.
+					await approveDeviceLogin(firstCode);
+					await approveDeviceLogin(secondCode);
+					expect(decidedLabels).toEqual(['Studio Pairing Mac', 'Build Mini']);
+					central.notify('machines');
+					await card(approvalsPage, firstCode).waitFor({ state: 'detached' });
+					await card(approvalsPage, secondCode).waitFor({ state: 'detached' });
+					await machinesBadge.waitFor({ state: 'detached' });
+
+					expect(approvalsDocLoads).toBe(1);
+					expect(central.violations).toEqual([]);
+					signal.throwIfAborted();
+				} finally {
+					await browser.close();
+				}
+			}, closeHarness);
 		} finally {
 			await central.close();
 		}

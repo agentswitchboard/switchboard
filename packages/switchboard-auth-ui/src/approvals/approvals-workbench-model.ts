@@ -1,6 +1,5 @@
 import { formatShortId } from '../admin/format-short-id';
 import type { ComposerApprovalSummaryItem } from '../registry/switchboard-registry';
-import { passAttribution } from './approval-pass-attribution';
 import type { ApprovalRequestRecord } from './approval-schema';
 import { approvalOutcomeLabel, unknownApprovalWords } from './approval-status-presentation';
 import type { PendingMachineLoginRow } from './device-approval-cards';
@@ -10,6 +9,7 @@ import type { PortalApprovalCardRecord } from './portal-approval-schema';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
 import { formatSessionMode } from './session-mode-label';
+import { passAttribution } from './timed-passes/approval-pass-attribution';
 import { isBlankLiteralText, visibleLiteralText } from './visible-literal-text';
 
 export type ApprovalsViewMode = 'all' | 'focus';

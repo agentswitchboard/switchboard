@@ -1,12 +1,41 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import type { ApprovalRequestRecord } from './approval-schema';
+import { ApprovalsWorkbenchStatus } from './approvals-workbench-controls';
 import { ApprovalsWorkbenchPanel } from './approvals-workbench-panel';
 import { formatQueueExpiryLabel } from './approvals-workbench-queue-pane';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
+
+it('offers Retry only on the main warning and disables it while retrying', (): void => {
+	const onRetry = vi.fn();
+	const warnings = { message: 'Unavailable', historyWarning: 'History failed', moreWaiting: null };
+	try {
+		const { rerender } = render(createElement(ApprovalsWorkbenchStatus, warnings));
+		expect(screen.queryByRole('button')).toBeNull();
+		rerender(createElement(ApprovalsWorkbenchStatus, { ...warnings, onRetry }));
+		const retry = screen.getByRole('button', { name: 'Retry' });
+		expect(retry.classList).toContain('sb-phone-hitbox');
+		expect(retry.closest('[role="alert"]')).toBe(
+			screen.getByText('Unavailable').closest('[role="alert"]'),
+		);
+		retry.click();
+		expect(onRetry).toHaveBeenCalledOnce();
+
+		rerender(createElement(ApprovalsWorkbenchStatus, { ...warnings, onRetry, retrying: true }));
+		const retrying = screen.getByRole('button', { name: 'Retrying…' });
+		expect(retrying.hasAttribute('disabled')).toBe(true);
+		retrying.click();
+		expect(onRetry).toHaveBeenCalledOnce();
+		rerender(createElement(ApprovalsWorkbenchStatus, { ...warnings, onRetry, message: null }));
+		expect(screen.getByText('History failed')).toBeDefined();
+		expect(screen.queryByRole('button')).toBeNull();
+	} finally {
+		cleanup();
+	}
+});
 
 it('keeps the implicit first receipt in the reader when the next refresh reorders the queue', async () => {
 	const first: SessionJoinApprovalRecord = {
@@ -147,6 +176,45 @@ it('starts the code of every kind of first card at once, not one after another',
 	}
 });
 
+it('uses one weight for queue filters and tabular UI digits for every zero count', (): void => {
+	try {
+		render(
+			createElement(ApprovalsWorkbenchPanel, {
+				organizationId: 'org',
+				organizationName: 'Example',
+				requests: [],
+				pendingLogins: [],
+				nextOperationId: () => 'operation',
+				onDecide: vi.fn(),
+				forcedTier: 'phone',
+			}),
+		);
+
+		const filters = within(screen.getByRole('group', { name: 'Filter approvals' }));
+		const status = filters.getByRole('button', { name: 'Status: Waiting 0' });
+		for (const trigger of [
+			status,
+			filters.getByRole('button', { name: 'Workspace' }),
+			filters.getByRole('button', { name: 'Machine' }),
+		]) {
+			const chip = trigger.closest('[data-filter]');
+			expect.soft(chip?.classList).toContain('font-medium');
+			expect.soft(chip?.classList).not.toContain('font-semibold');
+		}
+		const types = within(screen.getByRole('group', { name: 'Approval type' }));
+		const pills = ['All', 'Portal', 'Agent', 'Sessions', 'Machines'].map(
+			(label: string): HTMLElement => types.getByRole('button', { name: `${label} 0` }),
+		);
+		for (const control of [status, ...pills]) {
+			const count = within(control).getByText('0');
+			expect.soft(count.classList).toContain('tabular-nums');
+			expect.soft(count.closest('.font-mono')).toBeNull();
+		}
+	} finally {
+		cleanup();
+	}
+});
+
 it('keeps the session ID with the named machine and labels expiry as remaining time', () => {
 	try {
 		const { container } = render(
@@ -214,6 +282,42 @@ it('keeps the session ID with the named machine and labels expiry as remaining t
 		expect(queue.getByText('Machine session').classList.contains('font-mono')).toBe(false);
 		expect(queue.getByText('…000000b2').classList.contains('font-mono')).toBe(true);
 		expect(queue.getByText('…000000b2').classList.contains('shrink-0')).toBe(true);
+	} finally {
+		cleanup();
+	}
+});
+
+it('renders shortened UUID requesters on agent approval rows in JetBrains Mono (N1)', () => {
+	try {
+		const { container } = render(
+			createElement(ApprovalsWorkbenchPanel, {
+				organizationId: 'org',
+				organizationName: 'Example',
+				requests: [
+					{
+						kind: 'providerApproval',
+						requestId: 'agent-req',
+						sessionId: '019a3dce-2000-7000-8000-0000000000c3',
+						status: 'waiting',
+						expiresLabel: 'Expires in 5m',
+						offer: {
+							title: 'Run deploy script',
+							options: [{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } }],
+						},
+					},
+				],
+				pendingLogins: [],
+				nextOperationId: () => 'operation',
+				onDecide: vi.fn(),
+				viewMode: 'all',
+				forcedTier: 'phone',
+			}),
+		);
+		const queue = within(
+			container.querySelector<HTMLElement>('[aria-label="Approval queue"]') ?? container,
+		);
+		expect(queue.getByText('…000000c3').classList.contains('font-mono')).toBe(true);
+		expect(queue.getByText('…000000c3').classList.contains('shrink-0')).toBe(true);
 	} finally {
 		cleanup();
 	}

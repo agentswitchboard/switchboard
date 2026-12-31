@@ -10,6 +10,12 @@ import {
 	signInTopologyStylesheetPath,
 	signInStylesheet,
 	signInPageJsAssets,
+	interFontBase64,
+	interFontPath,
+	jetbrainsMonoFontBase64,
+	jetbrainsMonoFontPath,
+	signInStylesheetPath,
+	signInTopologyStylesheet,
 	signInPagesIslandPath,
 	signInRouteEntryPaths,
 	signedInPageModulePreloads,
@@ -136,6 +142,25 @@ it('excludes devtools dependencies and dynamic code execution from embedded scri
 	}
 });
 
+it.each(['sign-in-host-cloudflare', 'app-host-cloudflare'])(
+	'publishes all embedded assets byte-for-byte in %s',
+	(host) => {
+		const root = `packages/${host}/dist/public`;
+		expect(readFileSync(root + '/_headers', 'utf8')).toBe(
+			'/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n  X-Content-Type-Options: nosniff\n',
+		);
+		const assets = new Map<string, string | Uint8Array>([
+			...signInPageJsAssets,
+			[signInStylesheetPath, signInStylesheet],
+			[signInTopologyStylesheetPath, signInTopologyStylesheet],
+			[interFontPath, Buffer.from(interFontBase64, 'base64')],
+			[jetbrainsMonoFontPath, Buffer.from(jetbrainsMonoFontBase64, 'base64')],
+		]);
+		for (const [path, source] of assets)
+			expect(readFileSync(root + path).equals(Buffer.from(source)), path).toBe(true);
+	},
+);
+
 const signedInEntry = signInRouteEntryPaths['signed-in-app'];
 const reachable = closure(signedInEntry, 'static-and-dynamic');
 
@@ -198,8 +223,8 @@ it.each(['me', 'people', 'approvals', 'organization-admin', 'machines'] as const
 				),
 			),
 		).toEqual([]);
-		expect(bytes).toBeLessThanOrEqual(820_000);
-		expect(paths.size).toBeLessThan(50);
+		expect(bytes).toBeLessThanOrEqual(810_000);
+		expect(paths.size).toBeLessThanOrEqual(18);
 		if (route === 'approvals') {
 			for (const marker of [
 				'workspaceManager',
@@ -229,6 +254,18 @@ it.each([
 			0,
 		),
 	).toBeLessThanOrEqual(ceiling);
+});
+
+it('loads the timed pass codec on demand without a static import from the composer or any route', () => {
+	const codecs = assetsContaining(reachable, 'armedRunCount');
+	expect(codecs).toHaveLength(1);
+	for (const route of ['approvals', 'organization-admin']) {
+		expect(assetsContaining(signedInFirstLoad(route), 'armedRunCount')).toEqual([]);
+	}
+	const importers = signInPageJsAssets
+		.filter(([, source]) => staticImports(source).some((path) => codecs.includes(path)))
+		.map(([path]) => path);
+	expect(importers).toEqual([]);
 });
 
 it('defers the Manage panel past the first Boards & Inbox render', () => {

@@ -20,8 +20,7 @@ import {
 } from '@agent-collaboration/switchboard-ui';
 import { useState, type ReactElement } from 'react';
 
-import { formatShortId } from '../admin/format-short-id';
-import { passScope } from './approval-pass-attribution';
+import { formatShortId } from '../../admin/format-short-id';
 import {
 	approvalLeaseDurationPresetSchema,
 	approvalLeaseTargetSchema,
@@ -29,7 +28,8 @@ import {
 	type ApprovalLeaseEndedReason,
 	type ApprovalLeaseRecord,
 	type ApprovalLeaseTarget,
-} from './approval-schema';
+} from '../approval-schema';
+import { passScope } from './approval-pass-attribution';
 
 export interface TimedApprovalPassesDrawerProps {
 	readonly open: boolean;

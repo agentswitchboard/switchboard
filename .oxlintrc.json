@@ -19,6 +19,7 @@
 		"nursery": "off"
 	},
 	"rules": {
+		"max-lines": ["error", { "max": 1000 }],
 		"typescript/no-explicit-any": "error",
 		"typescript/no-non-null-assertion": "error",
 		"no-param-reassign": "error",
@@ -79,6 +80,35 @@
 		"import/no-cycle": "error"
 	},
 	"overrides": [
+		{
+			"files": ["**/*.gen.*", "**/__generated__/**"],
+			"rules": { "max-lines": "off" }
+		},
+		{
+			"files": [
+				"packages/agent-portal-sdk/src/clients/agent-portal-clients.integration.test.ts",
+				"packages/composer-proxy/src/composer-proxy-hardening.unit.test.ts",
+				"packages/config-contracts/src/tool-portal-config.unit.test.ts",
+				"packages/sign-in-core/src/pages/islands/agent-surface/agent-surface-host.browser.unit.test.ts",
+				"packages/sign-in-core/src/pages/islands/live-approvals-view.unit.test.ts",
+				"packages/sign-in-core/src/pages/islands/person-link-store.unit.test.ts",
+				"packages/sign-in-test-support/src/authorization-fence.host.e2e.test.ts",
+				"packages/sign-in-test-support/src/b2e-joint-journey.host.e2e.test.ts",
+				"packages/sign-in-test-support/src/live-browser-approvals.host.e2e.test.ts",
+				"packages/sign-in-test-support/src/person-link.host.e2e.test.ts",
+				"packages/sign-in-test-support/src/test-fixtures/local-auth-harness.ts",
+				"packages/switchboard-auth-ui/src/admin/boards-inbox-panel.browser.unit.test.ts",
+				"packages/switchboard-auth-ui/src/approvals/approvals-browser-states.browser.unit.test.ts",
+				"packages/switchboard-auth-ui/src/approvals/m2-approvals.unit.test.ts",
+				"packages/switchboard-auth-ui/src/switchboard-auth-ui.unit.test.ts",
+				"scripts/audit-optique-cli-boundaries.ts",
+				"scripts/audit-optique-cli-boundaries.unit.test.ts",
+				"scripts/audit-portal-architecture.ts",
+				"scripts/audit-portal-architecture.unit.test.ts",
+				"scripts/verify-auth/self-hosted-pair.ts"
+			],
+			"rules": { "max-lines": "off" }
+		},
 		{
 			"files": [
 				"packages/oauth-approval-ui/src/**/*.tsx",

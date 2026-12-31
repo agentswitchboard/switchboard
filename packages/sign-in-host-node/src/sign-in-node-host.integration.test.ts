@@ -8,17 +8,23 @@ import { Writable } from 'node:stream';
 import {
 	epochMillisecondsSchema,
 	member,
+	oauthClient,
+	oauthRefreshToken,
 	organization,
 	organizationAuthorizationRevisions,
+	personCliLogin,
 	personOrganizationAuthorizationRevisions,
+	session,
 	user,
 	runAuthorizationRevisionDrain,
+	type SignInDatabaseFactory,
 } from '@agent-collaboration/sign-in-core';
 import {
 	createOrganizationFleetCallGuard,
 	createOrganizationRevisionDrainTarget,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -266,16 +272,15 @@ it('rejects malformed settings as a value before starting a listener', async () 
 	});
 });
 
-it('startup gives a store populated before the fence tables its fences before the listener serves', async () => {
-	// Arrange: a migrated store holding an organization and membership but no fences.
-	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-backfill-'));
-	await chmod(stateDirectory, 0o700);
-	const seeded = await openNodeSignInDatabase({ stateDirectory });
-	if (seeded.kind !== 'available') throw new Error('Seed database did not open');
+/** One owner in one organization without fences, and a command-line login from before 0009. */
+async function seedOlderCliLogin(database: ReturnType<SignInDatabaseFactory>): Promise<{
+	readonly organizationId: string;
+	readonly personId: string;
+	readonly refreshRowId: string;
+}> {
 	const organizationId = '019a3dce-2000-7000-8000-0000000000b1';
 	const personId = '019a3dce-2000-7000-8000-0000000000b2';
 	const seededAt = new Date(2_208_988_800_000);
-	const database = seeded.database.openDatabase();
 	await database.insert(user).values({
 		id: personId,
 		name: 'Existing person',
@@ -298,6 +303,83 @@ it('startup gives a store populated before the fence tables its fences before th
 		role: 'owner',
 		createdAt: seededAt,
 	});
+	// A command-line login from before 0009: its refresh token names only the browser session.
+	const sessionId = '019a3dce-2000-7000-8000-0000000000b4';
+	const refreshRowId = '019a3dce-2000-7000-8000-0000000000b5';
+	const nextDay = new Date(seededAt.getTime() + 24 * 60 * 60 * 1000);
+	await database.insert(session).values({
+		id: sessionId,
+		token: 'fixture-session-token',
+		userId: personId,
+		activeOrganizationId: organizationId,
+		createdAt: seededAt,
+		updatedAt: seededAt,
+		expiresAt: nextDay,
+	});
+	await database.insert(oauthClient).values({
+		id: '019a3dce-2000-7000-8000-0000000000b6',
+		clientId: 'owner-fleet-cli-local',
+		redirectUris: '[]',
+	});
+	await database.insert(oauthRefreshToken).values({
+		id: refreshRowId,
+		token: 'fixture-refresh-digest',
+		clientId: 'owner-fleet-cli-local',
+		sessionId,
+		userId: personId,
+		scopes: '["fleet:admin","offline_access"]',
+		confirmation: '{"jkt":"fixture-thumbprint"}',
+		// What 0009 stamps on a token it finds unused.
+		legacyAdoptionState: 'pending',
+		createdAt: seededAt,
+		expiresAt: nextDay,
+	});
+	return { organizationId, personId, refreshRowId };
+}
+
+function olderStoreSettings(
+	stateDirectory: string,
+	centralSocketPath: string,
+): Parameters<typeof startNodeSignInHost>[0]['settings'] {
+	return {
+		stateDirectory,
+		centralSocketPath,
+		port: 0,
+		configuration: {
+			issuer: 'http://localhost:9000',
+			turnstile: { kind: 'local', siteKey: 'fixture-site-key' },
+			mode: 'private',
+			ownerEmail: 'owner@example.invalid',
+			toolPortalOrigin: 'https://portal.invalid',
+			managementAudience: 'https://portal.invalid/management',
+			centralIdentityAudience: 'https://central.example.invalid/identity',
+			centralAdminAudience: 'https://central.example.invalid/admin',
+			centralWebLinkAudience: 'https://central.example.invalid/ws-web',
+			centralCliLinkAudience: 'https://central.example.invalid/ws-cli',
+			centralWebSocketOrigin: 'wss://central.example.invalid',
+			centralPublicOrigin: 'https://central.example.invalid',
+			adminPageClientId: 'admin-page-local',
+			ownerFleetCliClientId: 'owner-fleet-cli-local',
+			organizationStatementLifetimeSeconds: 10_368_000,
+			organizationIds: ['11111111-1111-7111-8111-111111111111'],
+			ownerCliClientId: 'owner-cli-local',
+			ownerCliRedirectUri: 'http://127.0.0.1/callback',
+		},
+		secret: 'test-only-secret-'.repeat(3),
+		google: { clientId: 'google-test', clientSecret: 'google-secret' },
+		github: { clientId: 'github-test', clientSecret: 'github-secret' },
+	};
+}
+
+it('startup gives a populated store its fences and its older CLI login a row of its own before the listener serves', async () => {
+	// Arrange: a migrated store holding an organization and membership but no fences.
+	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-backfill-'));
+	await chmod(stateDirectory, 0o700);
+	const seeded = await openNodeSignInDatabase({ stateDirectory });
+	if (seeded.kind !== 'available') throw new Error('Seed database did not open');
+	const { organizationId, personId, refreshRowId } = await seedOlderCliLogin(
+		seeded.database.openDatabase(),
+	);
 	seeded.database.close();
 	const centralSocketPath = path.join(stateDirectory, 'central.sock');
 	const central = createServer((_request, response): void => {
@@ -310,34 +392,7 @@ it('startup gives a store populated before the fence tables its fences before th
 	const output: string[] = [];
 	// Act
 	const started = await startNodeSignInHost({
-		settings: {
-			stateDirectory,
-			centralSocketPath,
-			port: 0,
-			configuration: {
-				issuer: 'http://localhost:9000',
-				turnstile: { kind: 'local', siteKey: 'fixture-site-key' },
-				mode: 'private',
-				ownerEmail: 'owner@example.invalid',
-				toolPortalOrigin: 'https://portal.invalid',
-				managementAudience: 'https://portal.invalid/management',
-				centralIdentityAudience: 'https://central.example.invalid/identity',
-				centralAdminAudience: 'https://central.example.invalid/admin',
-				centralWebLinkAudience: 'https://central.example.invalid/ws-web',
-				centralCliLinkAudience: 'https://central.example.invalid/ws-cli',
-				centralWebSocketOrigin: 'wss://central.example.invalid',
-				centralPublicOrigin: 'https://central.example.invalid',
-				adminPageClientId: 'admin-page-local',
-				ownerFleetCliClientId: 'owner-fleet-cli-local',
-				organizationStatementLifetimeSeconds: 10_368_000,
-				organizationIds: ['11111111-1111-7111-8111-111111111111'],
-				ownerCliClientId: 'owner-cli-local',
-				ownerCliRedirectUri: 'http://127.0.0.1/callback',
-			},
-			secret: 'test-only-secret-'.repeat(3),
-			google: { clientId: 'google-test', clientSecret: 'google-secret' },
-			github: { clientId: 'github-test', clientSecret: 'github-secret' },
-		},
+		settings: olderStoreSettings(stateDirectory, centralSocketPath),
 		clock: { now: () => epochMillisecondsSchema.parse(2_208_988_800_000) },
 		output: new Writable({
 			write(chunk: Buffer, _encoding, callback): void {
@@ -355,6 +410,9 @@ it('startup gives a store populated before the fence tables its fences before th
 				.safeParse(JSON.parse(line)),
 		);
 		const kinds = events.flatMap((event) => (event.success ? [event.data.properties.kind] : []));
+		const listenerStarted = events.findIndex(
+			(event) => event.success && event.data.properties.kind === 'listener-started',
+		);
 		expect(kinds.indexOf('authorization-backfill-complete')).toBeGreaterThanOrEqual(0);
 		expect(kinds.indexOf('authorization-backfill-complete')).toBeLessThan(
 			kinds.indexOf('listener-started'),
@@ -368,7 +426,25 @@ it('startup gives a store populated before the fence tables its fences before th
 		).toEqual([
 			{ kind: 'authorization-backfill-complete', organizationFencesAdded: 1, personPairsAdded: 1 },
 		]);
+		expect(
+			events.flatMap((event, index) =>
+				event.success && event.data.properties.kind === 'person-cli-login-backfill-complete'
+					? [{ adopted: event.data.properties, beforeServing: index < listenerStarted }]
+					: [],
+			),
+		).toEqual([
+			{
+				adopted: { kind: 'person-cli-login-backfill-complete', loginsAdopted: 1 },
+				beforeServing: true,
+			},
+		]);
 		const fenced = started.host.configuration.openDatabase();
+		expect(
+			await fenced
+				.select({ loginId: personCliLogin.id, organizationId: personCliLogin.organizationId })
+				.from(personCliLogin)
+				.innerJoin(oauthRefreshToken, eq(oauthRefreshToken.chainId, personCliLogin.id)),
+		).toEqual([{ loginId: refreshRowId, organizationId }]);
 		expect(
 			await fenced
 				.select({
@@ -392,6 +468,67 @@ it('startup gives a store populated before the fence tables its fences before th
 			central.close((): void => resolveClose());
 			central.closeAllConnections();
 		});
+	}
+});
+
+it('does not listen until an older store has had its one-time CLI login adoption', async () => {
+	// Arrange: the adoption's last write is refused, so nothing it did can commit.
+	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-12-sign-in-node-cutover-'));
+	await chmod(stateDirectory, 0o700);
+	const changeStore = async (
+		change: (database: ReturnType<SignInDatabaseFactory>) => Promise<unknown>,
+	): Promise<void> => {
+		const opened = await openNodeSignInDatabase({ stateDirectory });
+		if (opened.kind !== 'available') throw new Error('The store did not open');
+		await change(opened.database.openDatabase());
+		opened.database.close();
+	};
+	await changeStore(async (database) => {
+		await seedOlderCliLogin(database);
+		await database.run(sql`CREATE TRIGGER fail_cli_login_cutover
+			BEFORE UPDATE OF legacy_adoption_state ON oauthRefreshToken
+			BEGIN SELECT RAISE(ABORT, 'fixture cutover fault'); END`);
+	});
+	const start = async (): Promise<{
+		readonly started: Awaited<ReturnType<typeof startNodeSignInHost>>;
+		readonly events: readonly string[];
+	}> => {
+		const output: string[] = [];
+		const started = await startNodeSignInHost({
+			settings: olderStoreSettings(stateDirectory, path.join(stateDirectory, 'central.sock')),
+			clock: { now: () => epochMillisecondsSchema.parse(2_208_988_800_000) },
+			output: new Writable({
+				write(chunk: Buffer, _encoding, callback): void {
+					output.push(chunk.toString());
+					callback();
+				},
+			}),
+		});
+		const lifecycle = ['person-cli-login-backfill-', 'listener-started'];
+		const events = output
+			.map(
+				(line) =>
+					z.object({ properties: z.object({ kind: z.string() }) }).parse(JSON.parse(line))
+						.properties.kind,
+			)
+			.filter((kind) => lifecycle.some((prefix) => kind.startsWith(prefix)));
+		return { started, events };
+	};
+
+	// Act
+	const refused = await start();
+	await changeStore(async (database) => database.run(sql`DROP TRIGGER fail_cli_login_cutover`));
+	const recovered = await start();
+
+	// Assert
+	try {
+		expect(refused.started).toEqual({ kind: 'unavailable', reason: 'database-error' });
+		expect(refused.events).toEqual(['person-cli-login-backfill-unavailable']);
+		expect(recovered.started.kind).toBe('started');
+		expect(recovered.events).toEqual(['person-cli-login-backfill-complete', 'listener-started']);
+	} finally {
+		if (recovered.started.kind === 'started') await recovered.started.host.close();
+		if (refused.started.kind === 'started') await refused.started.host.close();
 	}
 });
 

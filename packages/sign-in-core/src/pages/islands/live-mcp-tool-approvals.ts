@@ -124,12 +124,14 @@ export function useLiveMcpToolApprovals(props: {
 	const [explicitWaitingRefreshFailed, setExplicitWaitingRefreshFailed] = useState(false);
 	const [explicitHistoryRefreshFailed, setExplicitHistoryRefreshFailed] = useState(false);
 	const [historyHadError, setHistoryHadError] = useState(false);
+	const [failedFocusId, setFailedFocusId] = useState<string | null>(null);
 	const [loadedFor, setLoadedFor] = useState(store);
 	if (loadedFor !== store) {
 		setLoadedFor(store);
 		setExplicitWaitingRefreshFailed(false);
 		setExplicitHistoryRefreshFailed(false);
 		setHistoryHadError(false);
+		setFailedFocusId(null);
 		setSettled(new Map());
 		setBusyRequestIds(new Set());
 		setNotice(null);
@@ -140,6 +142,8 @@ export function useLiveMcpToolApprovals(props: {
 	if (historyEnabled && history.isError && !history.data && !historyHadError)
 		setHistoryHadError(true);
 	if (history.isSuccess && historyHadError) setHistoryHadError(false);
+	if (failedFocusId !== null && (failedFocusId !== focusedApprovalId || focus.isSuccess))
+		setFailedFocusId(null);
 
 	// A failed continuation leaves the earlier pages valid.
 	const waitingFailed =
@@ -159,7 +163,11 @@ export function useLiveMcpToolApprovals(props: {
 		((!history.data && (history.isError || historyHadError)) ||
 			(history.isError && explicitHistoryRefreshFailed && !history.isFetchNextPageError));
 	const historyPages = historyEnabled && !historyFailed ? history.data?.pages : undefined;
-	const focused = focus.data?.approval;
+	const focusRefusal = focus.isError ? refusalOf(focus.error) : null;
+	const focusGone = focusRefusal === 'notFound' || focusRefusal === 'notPermitted';
+	const focusRefreshFailed =
+		focusedApprovalId !== undefined && !focus.isSuccess && failedFocusId === focusedApprovalId;
+	const focused = focusGone || focusRefreshFailed ? undefined : focus.data?.approval;
 	const approvals = useMemo((): readonly McpToolApproval[] => {
 		const rows = new Map<string, McpToolApproval>();
 		for (const approval of [
@@ -172,19 +180,27 @@ export function useLiveMcpToolApprovals(props: {
 			if (known === undefined || (known.state === 'pending' && approval.state !== 'pending'))
 				rows.set(approval.approvalId, approval);
 		}
+		if (focusedApprovalId !== undefined && (focusGone || focusRefreshFailed))
+			rows.delete(focusedApprovalId);
 		return [...rows.values()];
-	}, [settled, focused, waitingPages, historyPages]);
-	const focusRefusal = refusalOf(focus.error);
+	}, [
+		settled,
+		focused,
+		waitingPages,
+		historyPages,
+		focusedApprovalId,
+		focusGone,
+		focusRefreshFailed,
+	]);
 	const focusedStatus: SessionActionFocusState =
-		focusedApprovalId === undefined
+		focusedApprovalId === undefined || focusGone
 			? 'absent'
-			: approvals.some((approval) => approval.approvalId === focusedApprovalId)
-				? 'visible'
-				: !focus.isError
-					? 'loading'
-					: // A hidden approval and a missing one look the same.
-						focusRefusal === 'notFound' || focusRefusal === 'notPermitted'
-						? 'absent'
+			: focusRefreshFailed
+				? 'unavailable'
+				: approvals.some((approval) => approval.approvalId === focusedApprovalId)
+					? 'visible'
+					: !focus.isError
+						? 'loading'
 						: 'unavailable';
 
 	function settle(approval: McpToolApproval): void {
@@ -206,12 +222,22 @@ export function useLiveMcpToolApprovals(props: {
 		);
 	}
 
+	function refetchFocusedExplicitly(): void {
+		if (focusedApprovalId === undefined) return;
+		const link = linkRef.current;
+		const targetId = focusedApprovalId;
+		void focus.refetch().then((result) => {
+			if (store.isActive() && linkRef.current === link && result.isError)
+				setFailedFocusId(targetId);
+		});
+	}
+
 	function reload(): void {
 		const link = linkRef.current;
 		setExplicitWaitingRefreshFailed(false);
 		setExplicitHistoryRefreshFailed(false);
 		setNotice(null);
-		if (focusedApprovalId !== undefined) void focus.refetch();
+		refetchFocusedExplicitly();
 		for (const options of historyEnabled ? [waitingOptions, historyOptions] : [waitingOptions])
 			queryClient.setQueryData<ListPages>(
 				options.queryKey,
@@ -279,9 +305,7 @@ export function useLiveMcpToolApprovals(props: {
 		loadingMore: waiting.isFetching || (historyEnabled && history.isFetching),
 		refreshing: waiting.isFetching && !waiting.isFetchingNextPage,
 		focusedStatus,
-		retryFocused: (): void => {
-			if (focusedApprovalId !== undefined) void focus.refetch();
-		},
+		retryFocused: refetchFocusedExplicitly,
 		busyRequestIds,
 		notice,
 		clearNotice: (): void => setNotice(null),

@@ -63,11 +63,44 @@ export interface SignInEcPrivateJwk {
 	readonly d: string;
 }
 
+export type SignInJwkImport = [
+	format: 'jwk',
+	keyData: SignInEcPrivateJwk,
+	algorithm: SignInEcdsaKeyAlgorithm,
+	extractable: boolean,
+	keyUsages: SignInKeyUsage[],
+];
+/** Secret bytes as an HKDF base key, which can only derive. */
+export type SignInHkdfImport = [
+	format: 'raw',
+	keyData: Uint8Array<ArrayBuffer>,
+	algorithm: 'HKDF',
+	extractable: false,
+	keyUsages: ['deriveKey'],
+];
+export interface SignInHkdfAlgorithm {
+	readonly name: 'HKDF';
+	readonly hash: 'SHA-512';
+	readonly salt: Uint8Array<ArrayBuffer>;
+	readonly info: Uint8Array<ArrayBuffer>;
+}
+export interface SignInAesKeyAlgorithm {
+	readonly name: 'AES-GCM';
+	readonly length: 256;
+}
+export interface SignInAesGcmAlgorithm {
+	readonly name: 'AES-GCM';
+	readonly iv: Uint8Array<ArrayBuffer>;
+	readonly additionalData: Uint8Array<ArrayBuffer>;
+	readonly tagLength: 128;
+}
+export type SignInCipherKeyUsage = 'encrypt' | 'decrypt';
+
 /**
- * The subset of standard Web Crypto the core uses: SHA-256, and ES256 key creation, export,
- * import and signing. One signature per operation, written without DOM-only names, so both
- * runtimes' own `crypto.subtle` satisfy it and a test can wrap it to record calls. Key usages
- * are a mutable array because Node's `subtle` declares them so.
+ * The subset of standard Web Crypto the core uses: SHA-256; ES256 key creation, export, import
+ * and signing; and AES-256-GCM under a key derived with HKDF-SHA-512. It is written without
+ * DOM-only names, so both runtimes' own `crypto.subtle` satisfy it and a test can wrap it to
+ * record calls. Key usages are a mutable array because Node's `subtle` declares them so.
  */
 export interface SignInSubtleCrypto {
 	readonly digest: (algorithm: 'SHA-256', data: Uint8Array<ArrayBuffer>) => Promise<ArrayBuffer>;
@@ -77,13 +110,27 @@ export interface SignInSubtleCrypto {
 		keyUsages: SignInKeyUsage[],
 	) => Promise<{ readonly privateKey: CryptoKey; readonly publicKey: CryptoKey }>;
 	readonly exportKey: (format: 'jwk', key: CryptoKey) => Promise<SignInExportedJwk>;
-	readonly importKey: (
-		format: 'jwk',
-		keyData: SignInEcPrivateJwk,
-		algorithm: SignInEcdsaKeyAlgorithm,
-		extractable: boolean,
-		keyUsages: SignInKeyUsage[],
+	readonly importKey: {
+		(...key: SignInJwkImport): Promise<CryptoKey>;
+		(...key: SignInHkdfImport): Promise<CryptoKey>;
+	};
+	readonly deriveKey: (
+		algorithm: SignInHkdfAlgorithm,
+		baseKey: CryptoKey,
+		derivedKeyType: SignInAesKeyAlgorithm,
+		extractable: false,
+		keyUsages: SignInCipherKeyUsage[],
 	) => Promise<CryptoKey>;
+	readonly encrypt: (
+		algorithm: SignInAesGcmAlgorithm,
+		key: CryptoKey,
+		data: Uint8Array<ArrayBuffer>,
+	) => Promise<ArrayBuffer>;
+	readonly decrypt: (
+		algorithm: SignInAesGcmAlgorithm,
+		key: CryptoKey,
+		data: Uint8Array<ArrayBuffer>,
+	) => Promise<ArrayBuffer>;
 	readonly sign: (
 		algorithm: SignInEcdsaSignatureAlgorithm,
 		key: CryptoKey,
@@ -105,5 +152,6 @@ export interface SignInPlatform {
 	readonly deadlines: SignInDeadlines;
 	readonly ids: SignInIdSource;
 	readonly runAtomically: AtomicRunner;
+	readonly runReadBatch?: AtomicRunner;
 	readonly log: (observation: SignInObservation) => void;
 }

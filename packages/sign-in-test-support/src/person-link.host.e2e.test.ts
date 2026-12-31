@@ -9,6 +9,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import {
 	createMemoryProofKeyStore,
+	FleetCliTokenRefusal,
 	refreshFleetCli,
 	signInFleetCli,
 	type FleetCliSession,
@@ -467,7 +468,8 @@ it('refuses refresh and both mints when the organization still has the previous 
 	try {
 		const store = createMemoryProofKeyStore(webSignInCrypto);
 		const cli = await signInFleetCli({ target: fixture.target, store, io: fixture.io });
-		expect(await store.load()).not.toBeNull();
+		const saved = await store.load();
+		expect(saved).not.toBeNull();
 		await fixture.harness.database
 			.update(organizationAuthorizationRevisions)
 			.set({
@@ -493,7 +495,7 @@ it('refuses refresh and both mints when the organization still has the previous 
 			refusal,
 		]);
 		const refreshReplies: Response[] = [];
-		const refreshed = await refreshFleetCli({
+		const refreshRefused: unknown = await refreshFleetCli({
 			target: fixture.target,
 			store,
 			io: {
@@ -504,14 +506,16 @@ it('refuses refresh and both mints when the organization still has the previous 
 					return response;
 				},
 			},
-		});
-		expect(refreshed).toBeNull();
-		expect(await store.load()).toBeNull();
+		}).catch((error: unknown) => error);
+		expect(refreshRefused).toBeInstanceOf(FleetCliTokenRefusal);
+		expect(refreshRefused).toMatchObject({ status: 503, error: 'temporarily_unavailable' });
+		expect(await store.load()).toBe(saved);
 		expect(refreshReplies).toHaveLength(1);
 		const response = refreshReplies[0];
 		if (response === undefined) throw new Error('Refresh did not reach Sign-in');
-		expect(response.status).toBe(400);
-		expect(await response.json()).toEqual({ error: 'invalid_grant', message: 'policy-mismatch' });
+		// A deployment fault, so the saved login is still good: never the refusal that ends it.
+		expect(response.status).toBe(503);
+		expect(await response.json()).toEqual({ error: 'temporarily_unavailable' });
 	} finally {
 		await fixture.harness.close();
 	}

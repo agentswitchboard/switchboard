@@ -3,13 +3,20 @@ import {
 	TimedApprovalPassesDrawer,
 	approvalLeaseDurationPresetSchema,
 	type TimedApprovalPassesDrawerProps,
-	type ApprovalRequestRecord,
 	type ApprovalLeaseTarget,
 } from '@agent-collaboration/switchboard-auth-ui/approval-workbench';
 import { ChunkErrorBoundary } from '@agent-collaboration/switchboard-ui';
 import { useQuery } from '@tanstack/react-query';
 import { useState, useRef, type ReactElement } from 'react';
 
+import { machinesKnownWorkspacesQuery } from '../known-workspaces-query';
+import { browserLocalStorage } from '../live-compose-nudge';
+import {
+	approvalLeaseGrantKey,
+	centralQueryKey,
+	PersonLinkQueryFailure,
+} from '../person-link-query-factories';
+import type { PersonLinkStore } from '../person-link-store';
 import {
 	loadApprovalLeases,
 	isCurrentLease,
@@ -22,19 +29,11 @@ import {
 	revokeLeaseOutcomeWords,
 	mapWireApprovalLeaseToRecord,
 } from './approval-leases-calls';
-import { browserLocalStorage } from './live-compose-nudge';
-import {
-	approvalLeaseGrantKey,
-	centralQueryKey,
-	PersonLinkQueryFailure,
-} from './person-link-query-factories';
-import type { PersonLinkStore } from './person-link-store';
-import { loadMachinesKnownWorkspaces } from './person-machines-calls';
 
 interface LiveDrawerProps extends Pick<TimedApprovalPassesDrawerProps, 'open' | 'onOpenChange'> {
 	readonly store: PersonLinkStore;
 	readonly nextId: () => string;
-	readonly requests: readonly ApprovalRequestRecord[];
+	readonly sessionIds: readonly string[];
 	readonly nowMs: number;
 }
 export function LiveApprovalLeasesDrawer(props: LiveDrawerProps): ReactElement {
@@ -72,14 +71,7 @@ export function LiveApprovalLeasesDrawer(props: LiveDrawerProps): ReactElement {
 		store.queryClient,
 	);
 	const workspaces = useQuery(
-		{
-			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listOrganizationWorkspaces', {
-				shape: 'options',
-				limit: 100,
-			}),
-			staleTime: 15_000,
-			queryFn: () => loadMachinesKnownWorkspaces({ link: store.checked, nextId }),
-		},
+		{ ...machinesKnownWorkspacesQuery(store, nextId), refetchOnMount: false },
 		store.queryClient,
 	);
 	const workspaceNames = new Map(
@@ -103,15 +95,6 @@ export function LiveApprovalLeasesDrawer(props: LiveDrawerProps): ReactElement {
 					),
 					hasMore: listing.data.hasMore,
 				};
-	const sessionIds = [
-		...new Set(
-			props.requests.flatMap((request) =>
-				'offer' in request && 'options' in request.offer && request.sessionId
-					? [request.sessionId]
-					: [],
-			),
-		),
-	];
 	async function changePass(
 		action: { kind: 'grant'; target: ApprovalLeaseTarget } | { kind: 'revoke'; id: string },
 	): Promise<void> {
@@ -179,7 +162,7 @@ export function LiveApprovalLeasesDrawer(props: LiveDrawerProps): ReactElement {
 				onOpenChange={props.onOpenChange}
 				passes={passes}
 				workspaces={workspaces.isError ? 'unavailable' : (workspaces.data ?? 'loading')}
-				sessionIds={sessionIds}
+				sessionIds={props.sessionIds}
 				pending={pending}
 				notice={notice}
 				selectedDuration={preferredDuration}

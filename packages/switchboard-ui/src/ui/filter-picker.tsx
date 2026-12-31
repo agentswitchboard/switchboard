@@ -61,6 +61,8 @@ export interface FilterPickerProps {
 	readonly searchable?: boolean;
 	readonly searchPlaceholder?: string;
 	readonly ariaLabel?: string;
+	readonly align?: 'start' | 'end' | undefined;
+	readonly triggerWidth?: 'compact' | 'wide' | undefined;
 	readonly ref?: Ref<HTMLButtonElement>;
 }
 
@@ -73,6 +75,9 @@ export function FilterPicker({ ref, ...props }: FilterPickerProps): ReactElement
 	const visibleOptions = props.options.filter((option) =>
 		option.label.toLowerCase().includes(normalizedQuery),
 	);
+
+	const align = props.align ?? 'end';
+	const triggerWidthClass = props.triggerWidth === 'wide' ? 'max-w-72' : 'max-w-32';
 
 	return (
 		<Popover.Root
@@ -88,18 +93,17 @@ export function FilterPicker({ ref, ...props }: FilterPickerProps): ReactElement
 				render={<Button variant="outline" size="xs" />}
 			>
 				{props.icon}
-				<span className="max-w-32 truncate">{props.label}</span>
+				<span className={cn('truncate', triggerWidthClass)}>{props.label}</span>
 				<ChevronDownIcon aria-hidden="true" />
 			</Popover.Trigger>
 			<Popover.Portal>
-				<Popover.Positioner align="end" sideOffset={4} className="z-50">
+				<Popover.Positioner align={align} sideOffset={4} className="z-50">
 					<Popover.Popup className="filter-picker-popup flex min-w-56 flex-col gap-1 rounded-lg border border-border bg-popover p-1.5 shadow-xl">
 						<Popover.Title className="sr-only">{props.ariaLabel ?? props.label}</Popover.Title>
 						{searchable ? (
 							<SearchInput
 								showClear={false}
 								searchSize="compact"
-								typography="mono-sm"
 								aria-label={searchPlaceholder}
 								placeholder={searchPlaceholder}
 								value={query}
@@ -119,7 +123,7 @@ export function FilterPicker({ ref, ...props }: FilterPickerProps): ReactElement
 										}
 										aria-pressed={selected}
 										className={cn(
-											'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors duration-100 active:bg-control-active text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+											'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors duration-100 active:bg-control-active text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
 											selected
 												? 'bg-primary/15 text-foreground'
 												: 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -167,7 +171,7 @@ export function FilterChip({ label, value, onClear }: FilterChipProps): ReactEle
 			className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-primary/35 bg-primary/12 px-2.5 py-0.5 text-xs"
 		>
 			<span>{label}:</span>
-			<span className="min-w-0 truncate font-mono" title={value}>
+			<span className="min-w-0 truncate font-medium" title={value}>
 				{value}
 			</span>
 			<button

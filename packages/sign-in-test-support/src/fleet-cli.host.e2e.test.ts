@@ -1,4 +1,5 @@
 import {
+	personCliLogin,
 	personProofKeyThumbprint,
 	personOrganizationAuthorizationRevisions as personFence,
 	session as sessionTable,
@@ -6,13 +7,15 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import {
 	createMemoryProofKeyStore,
+	fleetCliSession,
+	FleetCliTokenRefusal,
 	refreshFleetCli,
 	runFleetAdminCommand,
 	selectProofKeyStore,
 	signInFleetCli,
 	type FleetCliSession,
 } from '@agent-collaboration/sign-in-owner-cli';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { calculateJwkThumbprint, decodeJwt, jwtVerify } from 'jose';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -22,6 +25,7 @@ import { observeCentral } from '#sign-in-test-support/test-fixtures/b2e/central-
 import { jointSelected } from '#sign-in-test-support/test-fixtures/b2e/joint-selection';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { expectNoIssuedCredentials } from '#sign-in-test-support/test-fixtures/credential-free-refusal';
+import { mintCliToken } from '#sign-in-test-support/test-fixtures/direct-person-link';
 import {
 	createRequest,
 	fakeSecurityRunner,
@@ -154,7 +158,7 @@ it("fleet CLI: with Keychain custody each fresh store instance (a later CLI run'
 	}
 });
 
-it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the credential usable; after native sign-out the refresh is invalid_grant with no credential', async () => {
+it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the credential usable; native sign-out ends the browser session and not the CLI login', async () => {
 	// Arrange
 	const fixture = await setupFleetCli();
 	const { harness, target, io } = fixture;
@@ -164,7 +168,18 @@ it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the c
 		const held = await store.load();
 		if (held === null) throw new Error('No credential held');
 		const personId = z.string().parse(decodeJwt(session.accessToken).sub);
-		const sid = z.string().parse(decodeJwt(session.accessToken).sid);
+		const loginId = z.string().parse(decodeJwt(session.accessToken).sid);
+		const [login] = await harness.database
+			.select({ approvingSessionId: personCliLogin.approvingSessionId })
+			.from(personCliLogin)
+			.where(eq(personCliLogin.id, loginId));
+		const approvingSessionId = z.string().parse(login?.approvingSessionId);
+		const readApprovingSession = (): Promise<{ readonly id: string }[]> =>
+			harness.database
+				.select({ id: sessionTable.id })
+				.from(sessionTable)
+				.where(eq(sessionTable.id, approvingSessionId));
+		const sessionBeforeSignOut = await readApprovingSession();
 		// Act: the latest unconsumed refresh credential, with a different key.
 		const wrongKey = await rawRefresh({
 			fixture,
@@ -182,10 +197,7 @@ it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the c
 			headers: { 'content-type': 'application/json', cookie: fixture.cookie },
 			body: JSON.stringify({ kind: 'native', path: 'sign-out', body: {} }),
 		});
-		const sessionRows = await harness.database
-			.select({ id: sessionTable.id })
-			.from(sessionTable)
-			.where(eq(sessionTable.id, sid));
+		const sessionAfterSignOut = await readApprovingSession();
 		const signedOut = await rawRefresh({
 			fixture,
 			key: rotated.key,
@@ -197,34 +209,100 @@ it('fleet CLI: a refresh with another key is invalid_dpop_proof and leaves the c
 		expectNoIssuedCredentials(wrongKey.body);
 		expect(rightKey).not.toBeNull();
 		expect(signOut.status).toBe(200);
-		expect(sessionRows).toEqual([]);
+		expect(sessionBeforeSignOut).toEqual([{ id: approvingSessionId }]);
+		expect(sessionAfterSignOut).toEqual([]);
 		expect(await ownerPairRevision(fixture, personId)).toBe((revisionBeforeSignOut ?? 0) + 1);
-		expect(signedOut.status).toBe(400);
-		expect(signedOut.body).toMatchObject({ error: 'invalid_grant' });
-		expectNoIssuedCredentials(signedOut.body);
+		expect(signedOut.status).toBe(200);
+		const continued = z.object({ access_token: z.string() }).parse(signedOut.body);
+		expect(decodeJwt(continued.access_token).sid).toBe(loginId);
 	} finally {
 		await harness.close();
 	}
 });
 
-it('fleet CLI snapshot probe: once the session row is gone the refresh is invalid_grant with no credential, and the CLI clears its store', async () => {
-	// A narrower probe than native sign-out: the row is deleted directly, so only the
-	// issuance snapshot's session read is exercised.
+it('fleet CLI: once its login is revoked the refresh is invalid_grant with no credential, and the CLI clears its store', async () => {
 	const fixture = await setupFleetCli();
 	const { harness, target, io } = fixture;
 	try {
 		const store = createMemoryProofKeyStore(webSignInCrypto);
-		const session = await signInFleetCli({ target, store, io });
+		await signInFleetCli({ target, store, io });
 		const held = await store.load();
 		if (held === null) throw new Error('No credential held');
-		const sid = z.string().parse(decodeJwt(session.accessToken).sid);
-		await harness.database.delete(sessionTable).where(eq(sessionTable.id, sid));
+		const revoked = await fetch(new URL('/api/auth/oauth2/revoke', harness.issuer), {
+			method: 'POST',
+			body: new URLSearchParams({
+				token: held.refreshToken,
+				client_id: target.ownerFleetCliClientId,
+			}),
+		});
+		expect(revoked.status).toBe(200);
 		const raw = await rawRefresh({ fixture, key: held.key, refreshToken: held.refreshToken });
 		expect(raw.status).toBe(400);
 		expect(raw.body).toMatchObject({ error: 'invalid_grant' });
 		expectNoIssuedCredentials(raw.body);
 		expect(await refreshFleetCli({ target, store, io })).toBeNull();
 		expect(await store.load()).toBeNull();
+	} finally {
+		await harness.close();
+	}
+});
+
+it('fleet CLI: a login the issuer cannot renew for the moment stays saved, and the next command uses it', async () => {
+	const fixture = await setupFleetCli();
+	const { harness, target, io } = fixture;
+	harness.centralProvisioning.replyWith('provisioned');
+	try {
+		const store = createMemoryProofKeyStore(webSignInCrypto);
+		const signedIn = await signInFleetCli({ target, store, io });
+		const saved = await store.load();
+		const loginId = decodeJwt(signedIn.accessToken).sid;
+		expect(loginId).toBeTypeOf('string');
+		const refusals: Response[] = [];
+		const props = {
+			target,
+			store,
+			io: {
+				...io,
+				async fetch(input: URL | string, init?: RequestInit): Promise<Response> {
+					const response = await io.fetch(input, init);
+					if (!response.ok) refusals.push(response.clone());
+					return response;
+				},
+			},
+		};
+
+		// The issuer's own store fails while it renews the login.
+		await harness.database.run(sql`CREATE TRIGGER fail_cli_login_renewal
+			BEFORE UPDATE ON person_cli_login
+			BEGIN SELECT RAISE(ABORT, 'forced login renewal failure'); END`);
+		const refreshRefused: unknown = await refreshFleetCli(props).catch((error: unknown) => error);
+		const commandRefused: unknown = await fleetCliSession(props).catch((error: unknown) => error);
+		await harness.database.run(sql`DROP TRIGGER fail_cli_login_renewal`);
+
+		for (const error of [refreshRefused, commandRefused]) {
+			expect(error).toBeInstanceOf(FleetCliTokenRefusal);
+			expect(error).toMatchObject({ status: 503, error: 'temporarily_unavailable' });
+		}
+		expect(refusals.map((response) => response.headers.get('retry-after'))).toEqual(['5', '5']);
+		expect(await store.load()).toBe(saved);
+
+		const refreshed = await refreshFleetCli(props);
+		const rotated = await store.load();
+		const session = await fleetCliSession(props);
+
+		expect(decodeJwt(refreshed?.accessToken ?? '').sid).toBe(loginId);
+		expect(decodeJwt(session.accessToken).sid).toBe(loginId);
+		expect(rotated?.key).toBe(saved?.key);
+		expect(rotated?.refreshToken).not.toBe(saved?.refreshToken);
+		expect(fixture.browserVisits()).toBe(1);
+		const minted = await mintCliToken({
+			issuer: target.issuer,
+			organizationId: target.organizationId,
+			session,
+			nowMilliseconds: io.now(),
+			nextId: io.nextId,
+		});
+		expect(minted.status).toBe(200);
 	} finally {
 		await harness.close();
 	}

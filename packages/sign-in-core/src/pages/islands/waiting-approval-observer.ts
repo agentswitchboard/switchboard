@@ -1,13 +1,17 @@
 import { InfiniteQueryObserver, QueryObserver } from '@tanstack/react-query';
 
+import type { PendingApprovalDevice } from '#sign-in-core/contracts/sign-in-navigation';
+
 import {
 	isSessionApprovalExpired,
 	isWaitingApprovalView,
 	mcpToolApprovalsListQuery,
+	pendingMachineLoginsQuery,
 	personApprovalsListQuery,
 	sessionApprovalsListQuery,
+	type PendingMachineLoginReader,
 } from './approval-list-queries';
-import { PersonLinkQueryFailure, signInQueryKey } from './person-link-query-factories';
+import { PersonLinkQueryFailure } from './person-link-query-factories';
 import type { PersonLinkStore } from './person-link-store';
 import type { WaitingApprovalCount } from './waiting-approval-count';
 
@@ -65,13 +69,14 @@ export function observeWaitingApprovals(input: {
 	readonly now?: () => number;
 	readonly schedule?: (delayMs: number, run: () => void) => () => void;
 	/** Absent when this person cannot approve machines. */
-	readonly pendingLoginCount?: number;
-	readonly readPendingLoginCount?: (signal: AbortSignal) => Promise<number>;
+	readonly initialPendingLogins?: readonly PendingApprovalDevice[];
+	readonly readPendingLogins?: PendingMachineLoginReader;
 	readonly onCount: (count: WaitingApprovalCount) => void;
 }): () => void {
 	const {
 		store,
-		readPendingLoginCount,
+		initialPendingLogins,
+		readPendingLogins,
 		onCount,
 		now = Date.now,
 		schedule = scheduleDeadline,
@@ -84,18 +89,16 @@ export function observeWaitingApprovals(input: {
 		store.queryClient,
 		mcpToolApprovalsListQuery(store, 'waiting'),
 	);
-	const logins =
-		readPendingLoginCount === undefined
-			? null
-			: new QueryObserver(store.queryClient, {
-					queryKey: signInQueryKey(
-						store.getSnapshot().sessionGeneration,
-						'pending-machine-logins',
-						{},
-					),
-					staleTime: 15_000,
-					queryFn: ({ signal }) => readPendingLoginCount(signal),
-				});
+	const logins = readPendingLogins
+		? new QueryObserver(
+				store.queryClient,
+				pendingMachineLoginsQuery(
+					store,
+					readPendingLogins,
+					initialPendingLogins ? { data: initialPendingLogins, updatedAt: now() } : undefined,
+				),
+			)
+		: null;
 	function readPerson(): WaitingListRead {
 		const { data, error, isError } = person.getCurrentResult();
 		if (isRefusedToPerson(error)) return NOTHING_TO_DECIDE;
@@ -125,13 +128,11 @@ export function observeWaitingApprovals(input: {
 		return { kind: 'read', waiting: waiting.size, hasMore: hasNextPage || isError };
 	}
 	function readLogins(): WaitingListRead | null {
-		if (input.pendingLoginCount !== undefined)
-			return { kind: 'read', waiting: input.pendingLoginCount, hasMore: false };
 		if (logins === null) return null;
 		const { data, isError } = logins.getCurrentResult();
 		return data === undefined
 			? { kind: 'unknown' }
-			: { kind: 'read', waiting: data, hasMore: isError };
+			: { kind: 'read', waiting: data.length, hasMore: isError };
 	}
 	function publish(): void {
 		if (stopped) return;

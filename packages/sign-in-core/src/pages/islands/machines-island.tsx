@@ -15,7 +15,13 @@ import {
 import { lazyChunk, ChunkErrorBoundary } from '@agent-collaboration/switchboard-ui';
 import { TopbarRefreshButton } from '@agent-collaboration/switchboard-ui/shell';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
-import { useInfiniteQuery, useQuery, QueryErrorResetBoundary } from '@tanstack/react-query';
+import {
+	useSuspenseInfiniteQuery,
+	useInfiniteQuery,
+	useQuery,
+	type InfiniteData,
+	type UseInfiniteQueryResult,
+} from '@tanstack/react-query';
 import { AlertCircleIcon } from 'lucide-react';
 import {
 	Suspense,
@@ -31,7 +37,9 @@ import { AgentPageLocation } from './agent-surface/use-agent-location';
 import { verifySecondFactor } from './browser-second-factor';
 import { DeferredStepUpConfirmation } from './deferred-step-up';
 import { useMountedRef, useConfirmationQueue } from './island-subscriptions';
+import { machinesKnownWorkspacesQuery } from './known-workspaces-query';
 import { LiveSwitchboardShell, signedInPersonLink } from './live-switchboard-shell';
+import { machinesInventoryQuery } from './machine-directory-queries';
 import {
 	revokeOrganizationMachineEnrollment,
 	type ConfirmSecondFactor,
@@ -39,14 +47,10 @@ import {
 } from './organization-admin-calls';
 import { revokeOutcomeWords, workspaceConfirmationHeading } from './organization-admin-outcomes';
 import { confirmBrowserPasskey } from './passkey-step-up';
-import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
+import { PersonLinkQueryFailure } from './person-link-query-factories';
 import { usePersonLinkStore, type PersonLinkStore } from './person-link-store';
-import {
-	loadOrganizationMachinesPage,
-	loadMachinesKnownWorkspaces,
-	machinePageFailure,
-	setMachineWorkspaceAllowanceWithStepUp,
-} from './person-machines-calls';
+import { setMachineWorkspaceAllowanceWithStepUp, type MachinesPage } from './person-machines-calls';
+import { RouteDataBoundary } from './route-data-boundary';
 import { RouteTransitionSkeleton } from './route-transition-skeleton';
 import type { SignedInAppState } from './sign-in-island-state';
 import { RouteSearch } from './signed-in-route-search';
@@ -97,11 +101,50 @@ function machineSearchItem(machine: OrganizationMachineSummary): AgentLocalSearc
 	};
 }
 
-function initialCursor(): string | null {
-	return null;
-}
-function useInventory(
+function useWorkspaceCatalog(
 	store: PersonLinkStore,
+): import('@tanstack/react-query').UseQueryResult<
+	Awaited<ReturnType<typeof import('./person-machines-calls').loadMachinesKnownWorkspaces>>
+> {
+	return useQuery(
+		machinesKnownWorkspacesQuery(store, signedInPersonLink.nextId),
+		store.queryClient,
+	);
+}
+interface MachinesRouteProps {
+	readonly state: SignedInAppState;
+	readonly workspaces: ReturnType<typeof useWorkspaceCatalog>;
+	readonly store: PersonLinkStore;
+}
+
+interface MachinesContentProps extends MachinesRouteProps {
+	readonly inventory: Pick<
+		UseInfiniteQueryResult<InfiniteData<MachinesPage>>,
+		| 'data'
+		| 'error'
+		| 'isFetching'
+		| 'isFetchingNextPage'
+		| 'isError'
+		| 'isSuccess'
+		| 'isFetchNextPageError'
+		| 'hasNextPage'
+		| 'refetch'
+		| 'fetchNextPage'
+	>;
+	readonly fallbackError?: unknown;
+	readonly onErrorRetry?: () => void;
+}
+
+function machinesFailureMessage(error: unknown): string {
+	return error instanceof PersonLinkQueryFailure &&
+		error.detail.kind === 'link-refused' &&
+		error.detail.reason.kind === 'notPermitted'
+		? 'You do not have permission to view machines.'
+		: 'Machines could not be loaded right now. Try again.';
+}
+
+function useInventory(
+	{ store, workspaces, inventory, fallbackError, onErrorRetry }: MachinesContentProps,
 	confirmSecondFactor: ConfirmSecondFactor,
 ): {
 	readonly operation: MachinesOperationState;
@@ -117,41 +160,7 @@ function useInventory(
 		call: (request, confirm) => store.call(request, confirm, current),
 	};
 	const client = { link, nextId: signedInPersonLink.nextId };
-	const readClient = { link: store.checked, nextId: client.nextId };
-	const { organizationId, sessionGeneration } = store.getSnapshot();
-	const key = centralQueryKey(sessionGeneration, organizationId, 'listOrganizationMachines', {
-		shape: 'infinite',
-		limit: 50,
-		stateFilter: 'all',
-	});
-	const inventory = useInfiniteQuery(
-		{
-			queryKey: key,
-			initialPageParam: initialCursor(),
-			staleTime: 15_000,
-			queryFn: async ({ pageParam }) => {
-				const page = await loadOrganizationMachinesPage({
-					...readClient,
-					...(pageParam === null ? {} : { after: pageParam }),
-				});
-				if (page.kind !== 'loaded') throw new Error(machinePageFailure(page).message);
-				return page;
-			},
-			getNextPageParam: (page) => page.next,
-		},
-		store.queryClient,
-	);
-	const workspaces = useQuery(
-		{
-			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listOrganizationWorkspaces', {
-				shape: 'options',
-				limit: 100,
-			}),
-			staleTime: 15_000,
-			queryFn: () => loadMachinesKnownWorkspaces(readClient),
-		},
-		store.queryClient,
-	);
+	const key = machinesInventoryQuery(store, client.nextId).queryKey;
 	const [explicitWorkspaceRefreshFailed, setExplicitWorkspaceRefreshFailed] = useState(false);
 	if (workspaces.isSuccess && explicitWorkspaceRefreshFailed)
 		setExplicitWorkspaceRefreshFailed(false);
@@ -160,25 +169,29 @@ function useInventory(
 	const [operation, setOperation] = useState<MachinesOperationState>({ kind: 'idle' });
 	const refreshing =
 		(inventory.isFetching && !inventory.isFetchingNextPage) || workspaces.isFetching;
-	const failure =
-		inventory.error instanceof PersonLinkQueryFailure &&
-		inventory.error.detail.kind === 'link-refused' &&
-		inventory.error.detail.reason.kind === 'notPermitted'
-			? 'You do not have permission to view machines.'
-			: 'Machines could not be loaded right now. Try again.';
+	const failure = machinesFailureMessage(inventory.error ?? fallbackError);
+	const pages = inventory.data?.pages;
+	const firstPage = pages?.[0];
 	const view: MachinesViewState =
-		inventory.isError &&
-		(!inventory.data || (explicitRefreshFailed && !inventory.isFetchNextPageError))
-			? { kind: 'unavailable', message: failure }
-			: inventory.data
-				? {
+		!pages || firstPage?.kind !== 'loaded'
+			? {
+					kind: 'unavailable',
+					message:
+						firstPage?.kind === 'not-permitted'
+							? 'You do not have permission to view machines.'
+							: failure,
+				}
+			: inventory.isError && explicitRefreshFailed && !inventory.isFetchNextPageError
+				? { kind: 'unavailable', message: failure }
+				: {
 						kind: 'ready',
-						machines: distinctEnrollments(inventory.data.pages.flatMap((page) => page.machines)),
+						machines: distinctEnrollments(
+							pages.flatMap((page) => (page.kind === 'loaded' ? page.machines : [])),
+						),
 						knownWorkspaces: explicitWorkspaceRefreshFailed ? [] : (workspaces.data ?? []),
 						hasMore: inventory.hasNextPage,
 						loadingMore: inventory.isFetching,
-					}
-				: { kind: 'loading' };
+					};
 	function refresh(): void {
 		if (!current() || refreshing || isMachinesOperationBusy(operation)) return;
 		setOperation({ kind: 'idle' });
@@ -192,7 +205,9 @@ function useInventory(
 		);
 		setExplicitRefreshFailed(false);
 		void inventory.refetch({ cancelRefetch: true }).then((result) => {
-			if (current() && result.isError) setExplicitRefreshFailed(true);
+			if (!current()) return;
+			if (result.isError) setExplicitRefreshFailed(true);
+			else if (view.kind === 'unavailable') onErrorRetry?.();
 		});
 		setExplicitWorkspaceRefreshFailed(false);
 		void workspaces.refetch().then((result) => {
@@ -218,7 +233,9 @@ function useInventory(
 				(previous) =>
 					previous && {
 						...previous,
-						pages: previous.pages.map((page) => ({ ...page, machines: page.machines.map(update) })),
+						pages: previous.pages.map((page) =>
+							page.kind === 'loaded' ? { ...page, machines: page.machines.map(update) } : page,
+						),
 					},
 			);
 		setOperation(next);
@@ -289,17 +306,46 @@ function useInventory(
 	};
 }
 
-function MachinesRoute({
-	state,
-	store,
-}: {
-	readonly state: SignedInAppState;
-	readonly store: PersonLinkStore;
+function MachinesRoute(props: MachinesRouteProps): ReactElement {
+	const inventory = useSuspenseInfiniteQuery(
+		machinesInventoryQuery(props.store, signedInPersonLink.nextId),
+		props.store.queryClient,
+	);
+	return <MachinesRouteContent {...props} inventory={inventory} />;
+}
+
+function MachinesRecoveryFallback({
+	caughtError,
+	retry,
+	...props
+}: MachinesRouteProps & {
+	readonly caughtError: unknown;
+	readonly retry: () => void;
 }): ReactElement {
+	const inventory = useInfiniteQuery(
+		{
+			...machinesInventoryQuery(props.store, signedInPersonLink.nextId),
+			refetchOnMount: false,
+			retryOnMount: false,
+		},
+		props.store.queryClient,
+	);
+	return (
+		<MachinesRouteContent
+			{...props}
+			inventory={inventory}
+			fallbackError={caughtError}
+			onErrorRetry={retry}
+		/>
+	);
+}
+
+function MachinesRouteContent(props: MachinesContentProps): ReactElement {
+	const { state } = props;
 	const { organizationName, role } = state.navigation.activeOrganization;
 	const pendingConfirmations = useConfirmationQueue();
 	const [heading, setHeading] = useState('');
-	const inventory = useInventory(store, (action = '') => {
+	const inventory = useInventory(props, (action = '') => {
 		setHeading(workspaceConfirmationHeading(action));
 		return pendingConfirmations.request();
 	});
@@ -365,12 +411,20 @@ function MachinesRoute({
 		<LiveSwitchboardShell
 			navigation={state.navigation}
 			personLink={signedInPersonLink}
+			fullBleed={viewMode === 'map'}
 			topbarTitleSlot={viewSwitch}
 			phoneTopbarViewSlot={viewSwitch}
 			topbarRightSlot={<TopbarRefreshButton {...refreshProps} />}
 			phoneTopbarRightSlot={<TopbarRefreshButton {...refreshProps} iconOnly />}
 		>
-			<div aria-busy={isViewTransitionPending}>
+			<div
+				aria-busy={isViewTransitionPending}
+				className={
+					viewMode === 'map'
+						? 'flex min-h-0 flex-1 flex-col gap-4 px-4 pt-4 sm:overflow-y-auto sm:px-6 sm:py-5'
+						: undefined
+				}
+			>
 				{isViewTransitionPending ? <RouteTransitionSkeleton label="Loading map…" /> : null}
 				<AgentPageLocation
 					page="machines"
@@ -467,14 +521,33 @@ function MachinesIsland({ state }: { readonly state: SignedInAppState }): ReactE
 				<AlertDescription>Machines are unavailable. Reload the page to try again.</AlertDescription>
 			</Alert>
 		);
+	return <MachinesData state={state} store={store} />;
+}
+function MachinesData({
+	state,
+	store,
+}: {
+	readonly state: SignedInAppState;
+	readonly store: PersonLinkStore;
+}): ReactElement {
+	const { organizationId } = state.navigation.activeOrganization;
+	const workspaces = useWorkspaceCatalog(store);
 	return (
-		<QueryErrorResetBoundary>
-			{({ reset }) => (
-				<ChunkErrorBoundary resetKey={organizationId} onRetry={reset}>
-					<MachinesRoute key={organizationId} state={state} store={store} />
-				</ChunkErrorBoundary>
+		<RouteDataBoundary
+			key={organizationId}
+			pending={<RouteTransitionSkeleton label="Loading machines…" />}
+			renderFailure={(error, retry) => (
+				<MachinesRecoveryFallback
+					state={state}
+					store={store}
+					workspaces={workspaces}
+					caughtError={error}
+					retry={retry}
+				/>
 			)}
-		</QueryErrorResetBoundary>
+		>
+			<MachinesRoute workspaces={workspaces} state={state} store={store} />
+		</RouteDataBoundary>
 	);
 }
 

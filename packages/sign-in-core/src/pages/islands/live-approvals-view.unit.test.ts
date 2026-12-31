@@ -6,11 +6,14 @@ import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
+	AgentLocationProvider,
 	publicAgentLocation,
+	useCurrentAgentLocation,
 	type PublishedAgentLocation,
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
 	organizationId,
+	agentSessionId,
 	allowDeclineId,
 	allowOptionId,
 	approvalId,
@@ -48,10 +51,16 @@ import {
 	createStandInApprovalLeases,
 	orderedLeaseRows,
 } from '../../../../sign-in-test-support/src/test-fixtures/stand-in-approval-leases';
+import { approvalsMachineLabelsQuery } from './approval-directory-queries';
+import { personApprovalsListQuery } from './approval-list-queries';
+import { machinesKnownWorkspacesQuery } from './known-workspaces-query';
 import { LiveApprovalsView } from './live-approvals-view';
+import { signedInPersonLink } from './live-switchboard-shell';
 import { createLiveTopics } from './live-topics';
 import { workspaceEntry } from './organization-admin-test-harness';
+import { PersonLinkQueryFailure, type PersonLinkQueryError } from './person-link-query-factories';
 import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
+import { observeWaitingApprovals } from './waiting-approval-observer';
 
 useLiveApprovalsRoot();
 
@@ -70,7 +79,7 @@ it('refreshes both deadlines every 30 seconds without fetching again and stops o
 			ports: central.ports,
 			now: () => Date.parse('2026-11-23T12:00:30Z') + elapsed,
 		});
-		// The initial session listing imports the machine inventory before its last read.
+		// Both directory reads start independently of the approval sources.
 		await React.act(async () => {
 			await vi.dynamicImportSettled();
 		});
@@ -78,6 +87,7 @@ it('refreshes both deadlines every 30 seconds without fetching again and stops o
 			['listPersonApprovals', 'waiting'],
 			['listOrganizationMachines', undefined],
 		]);
+		expect(central.workspaceCalls).toHaveLength(1);
 		const callCount = central.calls.length;
 		expect(card(approvalId)?.textContent).toContain('Expires in 59m');
 		expect(card(admissionApproval.approvalId)?.textContent).toContain('Expires in 8m');
@@ -121,10 +131,10 @@ it('accepts a decision while history is held, before the post-decision read', as
 		},
 	});
 	await renderLiveApprovals({ ports: central.ports });
-	expect(central.calls.map((sent) => sent.body['filter'])).toEqual(['waiting']);
+	expect(central.approvalCalls.map((sent) => sent.body['filter'])).toEqual(['waiting']);
 	expect(central.sessionCalls).toHaveLength(1);
 	await chooseFilter('Status', 'All');
-	expect(central.calls.at(-1)?.body['filter']).toBe('all');
+	expect(central.approvalCalls.at(-1)?.body['filter']).toBe('all');
 	const allow = cardButton(allowDeclineId, 'Allow');
 	expect(allow?.disabled).toBe(false);
 	await click(allow);
@@ -139,7 +149,7 @@ it('accepts a decision while history is held, before the post-decision read', as
 			},
 		});
 	});
-	expect(central.calls[2]?.call).toBe('decidePersonApproval');
+	expect(central.approvalCalls[2]?.call).toBe('decidePersonApproval');
 	await chooseFilter('Status', 'All');
 	expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('decided');
 	expect(card(endedAllowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
@@ -166,6 +176,405 @@ it.each(['refusal', 'disconnect'])(
 		expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('expired');
 	},
 );
+
+it('leaves reconnect to the keeper when a disconnect overtakes the two directory imports', async () => {
+	const central = standInCentral({ views: [] });
+	const openPersonLink = vi.fn(central.ports.openPersonLink);
+	const store = createPersonLinkStore({
+		organizationId,
+		ports: { ...central.ports, openPersonLink },
+	});
+	try {
+		const snapshot = store.getSnapshot();
+		const directoryStore = { ...store, getSnapshot: vi.fn(store.getSnapshot) };
+		const labels = approvalsMachineLabelsQuery(directoryStore, central.ports.nextId);
+		const workspaces = machinesKnownWorkspacesQuery(directoryStore, central.ports.nextId);
+		const started = Promise.allSettled([labels.queryFn(), workspaces.queryFn()]);
+		directoryStore.getSnapshot.mockReturnValue({ ...snapshot, status: 'reconnecting' });
+		const failure = { status: 'rejected', reason: { detail: { kind: 'unavailable' } } };
+		expect(await started).toMatchObject([failure, failure]);
+		expect(openPersonLink).not.toHaveBeenCalled();
+		// A new read requested during reconnect may still open the link.
+		await Promise.all([labels.queryFn(), workspaces.queryFn()]);
+		expect(openPersonLink).toHaveBeenCalledOnce();
+		expect(central.calls.map(({ call }) => call)).toEqual(['listOrganizationMachines']);
+		expect(central.workspaceCalls).toHaveLength(1);
+	} finally {
+		store.close();
+	}
+});
+
+it.each([
+	{ badge: true, lapse: false },
+	{ badge: false, lapse: false },
+	{ badge: true, lapse: true },
+])(
+	'recovers Waiting on link reopen without a click (badge $badge, authority lapse $lapse)',
+	async ({ badge, lapse }) => {
+		const lifecycle = signedInPersonLink.lifecycle;
+		if (!lifecycle) throw new Error('Missing link lifecycle');
+		const counts: number[] = [];
+		let lapsed = false;
+		let listings = 0;
+		const refusal = {
+			kind: 'refuse',
+			reason: { kind: 'authorityLapsed', cause: 'expired' },
+		} as const;
+		const central = standInCentral({
+			views: [waitingAllowDecline],
+			list: (body) => {
+				if (body['filter'] !== 'waiting') throw new Error('Unexpected history');
+				listings++;
+				if (lapsed) return refusal;
+				return !lapse && listings === 1 ? { kind: 'close' } : undefined;
+			},
+			sessionApproval: () =>
+				lapsed ? refusal : { kind: 'answer', body: { result: 'page', approvals: [], next: null } },
+			portal: () => (lapsed ? refusal : undefined),
+			listMachines: () =>
+				lapsed ? refusal : { kind: 'answer', body: { machines: [], next: null } },
+			listWorkspaces: () =>
+				lapsed ? refusal : { kind: 'answer', body: { workspaces: [], next: null } },
+		});
+		const openPersonLink = vi.fn(central.ports.openPersonLink);
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+		try {
+			await renderLiveApprovals({
+				pendingLogins: [],
+				ports: {
+					...central.ports,
+					openPersonLink,
+					lifecycle: { ...lifecycle, isVisible: () => true, random: () => 0.5 },
+				},
+				...(badge ? { waitingCounts: counts } : {}),
+			});
+			if (lapse) {
+				expect(card(allowDeclineId)).not.toBeNull();
+				lapsed = true;
+				await click(pageButton('Refresh'));
+				await React.act(async () => {
+					await vi.advanceTimersByTimeAsync(0);
+				});
+				lapsed = false;
+			}
+			expect(card(allowDeclineId)).toBeNull();
+			expect(statusWords()).toContain('Approvals are unavailable');
+			const attempts = listings;
+			expect(attempts).toBe(lapse ? 2 : 1);
+			await React.act(async () => {
+				await vi.advanceTimersByTimeAsync(5000);
+			});
+			expect(openPersonLink.mock.calls.length).toBeGreaterThan(1);
+			expect(listings).toBeGreaterThan(attempts);
+		} finally {
+			vi.useRealTimers();
+		}
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		await vi.waitFor(() => expect(card(allowDeclineId)).not.toBeNull());
+		expect(statusWords()).not.toContain('Approvals are unavailable');
+		if (badge) expect(counts.at(-1)).toBe(1);
+	},
+);
+
+it.each([
+	{ outcome: { kind: 'link-refused', reason: { kind: 'notPermitted' } } },
+	{ outcome: { kind: 'unavailable' } },
+] satisfies { readonly outcome: PersonLinkQueryError }[])(
+	'preserves a returned $outcome.kind outcome in the Waiting query',
+	async ({ outcome }) => {
+		const central = standInCentral({ views: [] });
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		try {
+			// The checked link normally throws. Exercise the loader's returned failure path too.
+			vi.spyOn(store.checked, 'call').mockResolvedValue(outcome);
+			const read = personApprovalsListQuery(store, 'waiting').queryFn();
+			await expect(read).rejects.toBeInstanceOf(PersonLinkQueryFailure);
+			await expect(read).rejects.toMatchObject({ detail: outcome });
+		} finally {
+			store.close();
+		}
+	},
+);
+
+const cachedApprovalTime = (): number => Date.parse('2026-11-23T12:00:30Z');
+
+async function withCachedWaitingFailure(
+	list: () => ScriptedReply | undefined,
+	exercise: (statuses: readonly string[]) => Promise<void>,
+): Promise<void> {
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		list,
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	const now = cachedApprovalTime;
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	const statuses: string[] = [];
+	const stop = observeWaitingApprovals({ store, now, onCount: () => undefined });
+	try {
+		// Join the shell's read before the route exists. Keep its observer mounted across navigation.
+		const query = personApprovalsListQuery(store, 'waiting');
+		await expect(store.queryClient.fetchQuery(query)).rejects.toThrow();
+		expect(store.queryClient.getQueryState(query.queryKey)).toMatchObject({
+			status: 'error',
+			data: undefined,
+			fetchStatus: 'idle',
+		});
+		expect(central.approvalCalls).toHaveLength(1);
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(
+						React.Profiler,
+						{
+							id: 'approvals',
+							onRender: (): void => {
+								statuses.push(statusWords());
+							},
+						},
+						React.createElement(LiveApprovalsView, {
+							organizationId,
+							organizationName: 'Research',
+							personLink: central.ports,
+							pendingLogins: [],
+							now,
+						}),
+					),
+				),
+			),
+		);
+		await exercise(statuses);
+	} finally {
+		await React.act(async () => root.unmount());
+		stop();
+		store.close();
+		container.remove();
+	}
+}
+
+it('recovers a cached Waiting failure on back-navigation without flashing unavailable', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const list = vi.fn((): ScriptedReply => ({ kind: 'held', release: held.promise }));
+	list.mockReturnValueOnce({ kind: 'refuse', reason: { kind: 'centralFault' } });
+	await withCachedWaitingFailure(list, async (statuses) => {
+		expect(statuses.length).toBeGreaterThan(0);
+		expect(statuses.join('')).not.toContain('Approvals are unavailable');
+		expect(document.querySelector('[aria-label="Loading approvals"]')).not.toBeNull();
+		expect(list).toHaveBeenCalledTimes(2);
+		await React.act(async () => {
+			held.resolve({
+				kind: 'answer',
+				body: { kind: 'page', items: [waitingAllowDecline], next: null },
+			});
+		});
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+		expect(statuses.join('')).not.toContain('Approvals are unavailable');
+		expect(statusWords()).toBe('');
+		expect(list).toHaveBeenCalledTimes(2);
+	});
+});
+
+it('tries a cached Waiting failure once on back-navigation and recovers on inline Retry', async () => {
+	const fault: ScriptedReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+	const list = vi.fn((): ScriptedReply | undefined => undefined);
+	list.mockReturnValueOnce(fault).mockReturnValueOnce(fault);
+	await withCachedWaitingFailure(list, async () => {
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(statusWords()).toBe('Approvals are unavailable right now. Refresh to try again.');
+		await click(pageButton('Retry'));
+		expect(list).toHaveBeenCalledTimes(3);
+		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+		expect(statusWords()).toBe('');
+		expect(pageButton('Retry')).toBeUndefined();
+	});
+});
+
+it('keeps a cached Waiting refusal on back-navigation without retrying', async () => {
+	const list = vi.fn((): ScriptedReply => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }));
+	await withCachedWaitingFailure(list, async () => {
+		expect(statusWords()).toBe(
+			'You do not have permission to decide approvals in this organization.',
+		);
+		expect(list).toHaveBeenCalledOnce();
+		expect(pageButton('Retry')).toBeUndefined();
+	});
+});
+
+async function renderRecoveredInbox(
+	heldDecision?: Promise<ScriptedReply>,
+): Promise<ReturnType<typeof standInCentral>> {
+	const lifecycle = signedInPersonLink.lifecycle;
+	if (!lifecycle) throw new Error('Missing link lifecycle');
+	let listings = 0;
+	const central = standInCentral({
+		views: [
+			waitingAllowDecline,
+			timedOutAllowDecline,
+			{
+				kind: 'providerQuestion',
+				requestId: approvalId,
+				sessionId: agentSessionId,
+				offer: {
+					prompt: 'Plan the release',
+					fields: [{ kind: 'text', fieldId: 1, label: 'Notes', description: null, required: true }],
+				},
+				state: { kind: 'waiting', status: 'pending' },
+				window: providerApprovalView.window,
+			},
+		],
+		list: (body) => {
+			if (body['filter'] !== 'waiting') return undefined;
+			listings++;
+			return listings === 1 ? { kind: 'close' } : undefined;
+		},
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+		...(heldDecision
+			? { decide: (): ScriptedReply => ({ kind: 'held', release: heldDecision }) }
+			: {}),
+	});
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+	try {
+		await renderLiveApprovals({
+			ports: {
+				...central.ports,
+				lifecycle: { ...lifecycle, isVisible: () => true, random: () => 0.5 },
+			},
+			pendingLogins: [],
+		});
+		expect(statusWords()).toContain('Approvals are unavailable');
+		expect(listings).toBe(1);
+		await React.act(async () => {
+			await vi.advanceTimersByTimeAsync(5000);
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
+	await vi.waitFor(() => expect(card(allowDeclineId)).not.toBeNull());
+	expect(listings).toBe(2);
+	expect(statusWords()).toBe('');
+	return central;
+}
+
+async function refreshRecoveredInbox(central: ReturnType<typeof standInCentral>): Promise<void> {
+	await click(pageButton('Refresh'));
+	expect(
+		central.approvalCalls.filter(
+			({ call, body }) => call === 'listPersonApprovals' && body['filter'] === 'waiting',
+		),
+	).toHaveLength(3);
+	expect(statusWords()).toBe('');
+	expect(pageButton('Refresh')?.disabled).toBe(false);
+}
+
+it('keeps a typed answer on the same question card when Refresh succeeds after reconnect', async () => {
+	const central = await renderRecoveredInbox();
+	const field = card(approvalId)?.querySelector('input');
+	if (!(field instanceof HTMLInputElement)) throw new Error('Missing provider question field');
+	await React.act(async () => {
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+			field,
+			'Use the Friday window',
+		);
+		field.dispatchEvent(new Event('input', { bubbles: true }));
+	});
+	expect(field.value).toBe('Use the Friday window');
+
+	await refreshRecoveredInbox(central);
+
+	const refreshed = card(approvalId)?.querySelector('input');
+	expect(refreshed?.value).toBe('Use the Friday window');
+	expect(refreshed).toBe(field);
+});
+
+it('keeps the Decided filter when Refresh succeeds after reconnect', async () => {
+	const central = await renderRecoveredInbox();
+	await chooseFilter('Status', 'Decided');
+	expect(shownStatus()).toBe('Decided 1');
+
+	await refreshRecoveredInbox(central);
+
+	expect(shownStatus()).toBe('Decided 1');
+	expect(card(endedAllowDeclineId)).not.toBeNull();
+	expect(card(allowDeclineId)).toBeNull();
+});
+
+it('keeps a decision locked on the same card through Refresh after reconnect and settles it once', async () => {
+	const release = Promise.withResolvers<ScriptedReply>();
+	const central = await renderRecoveredInbox(release.promise);
+	const allow = cardButton(allowDeclineId, 'Allow');
+	await click(allow);
+	expect(central.decisions()).toHaveLength(1);
+	expect(allow?.disabled).toBe(true);
+
+	await refreshRecoveredInbox(central);
+	const pending = cardButton(allowDeclineId, 'Allow');
+	expect(pending?.disabled).toBe(true);
+	central.views.set(allowDeclineId, decidedAllowDeclineView(allowDeclineId, allowOptionId));
+	await React.act(async () => {
+		release.resolve({
+			kind: 'answer',
+			body: {
+				kind: 'savedDecision',
+				decision: {
+					by: { kind: 'person', personId },
+					answer: { kind: 'approval', optionId: allowOptionId },
+				},
+			},
+		});
+		await release.promise;
+	});
+	await vi.waitFor(() =>
+		expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('decided'),
+	);
+	expect(central.decisions()).toHaveLength(1);
+	expect(pending).toBe(allow);
+});
+
+it('keeps All when Refresh succeeds after the filter was selected while unavailable', async () => {
+	let listings = 0;
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		list: (body) => {
+			if (body['filter'] !== 'waiting') return undefined;
+			listings++;
+			return listings === 1 ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined;
+		},
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(statusWords()).toContain('Approvals are unavailable');
+	await chooseFilter('Status', 'All');
+	expect(shownStatus()).toBe('All');
+	expect(listings).toBe(1);
+
+	await click(pageButton('Refresh'));
+
+	expect(listings).toBe(2);
+	expect(statusWords()).toBe('');
+	expect(shownStatus()).toBe('All 1');
+	expect(card(allowDeclineId)).not.toBeNull();
+});
 
 it('shows machine logins in Waiting and reports only Central requests to the shell', async () => {
 	// Arrange
@@ -211,7 +620,7 @@ it('shows machine logins in Waiting and reports only Central requests to the she
 	expect(document.body.textContent).not.toContain('Code shown on your machine');
 	expect(waitingCounts.at(-1)).toBe(2);
 	// Waiting requests are listed on their own first; the history listing adds only the ended one.
-	expect(central.calls).toStrictEqual([
+	expect(central.approvalCalls).toStrictEqual([
 		{ call: 'listPersonApprovals', body: { filter: 'waiting', limit: 100 } },
 		{ call: 'listPersonApprovals', body: { filter: 'all', limit: 100 } },
 	]);
@@ -255,8 +664,10 @@ it('says more waiting requests remain when the waiting listing stops with centra
 	expect(waitingCounts.at(-1)).toBe(1);
 	expect((await statusOptions())[0]).toBe('Waiting (2+)');
 	expect(waitingPages).toBe(maxPersonApprovalPages);
-	expect(central.calls.filter((sent) => sent.call === 'readPersonApproval')).toHaveLength(0);
-	expect(central.calls.every((sent) => sent.body['limit'] === 100)).toBe(true);
+	expect(central.approvalCalls.filter((sent) => sent.call === 'readPersonApproval')).toHaveLength(
+		0,
+	);
+	expect(central.approvalCalls.every((sent) => sent.body['limit'] === 100)).toBe(true);
 });
 
 it('decides a provider approval with one tap, locks the card in flight, then shows it resolved', async () => {
@@ -312,7 +723,7 @@ it('decides a provider approval with one tap, locks the card in flight, then sho
 	expect(decided?.['requestId']).toBe(approvalId);
 	expect(decided?.['answer']).toStrictEqual({ kind: 'approval', optionId: 1 });
 	expect(z.uuidv7().safeParse(decided?.['operationId']).success).toBe(true);
-	expect(central.calls.at(-1)).toStrictEqual({
+	expect(central.approvalCalls.at(-1)).toStrictEqual({
 		call: 'readPersonApproval',
 		body: { requestId: approvalId },
 	});
@@ -423,11 +834,11 @@ it('keeps the pending login above a compact loading row until approvals arrive',
 		held.resolve({ kind: 'answer', body: { kind: 'page', items: [], next: null } });
 	});
 	expect(document.querySelector('[aria-label="Loading approvals"]')).toBeNull();
-	expect(central.calls.map(({ call, body }) => [call, body['filter']])).toEqual([
+	expect(central.approvalCalls.map(({ call, body }) => [call, body['filter']])).toEqual([
 		['listPersonApprovals', 'waiting'],
 	]);
 	await chooseFilter('Status', 'All');
-	expect(central.calls.map(({ call }) => call)).toEqual([
+	expect(central.approvalCalls.map(({ call }) => call)).toEqual([
 		'listPersonApprovals',
 		'listPersonApprovals',
 	]);
@@ -592,7 +1003,7 @@ it('says the person may not decide approvals and still shows their machine login
 	await expectUnavailableQueue();
 	// A refusal to this person contributes no waiting items to the shared badge.
 	expect(waitingCounts.at(-1)).toBe(0);
-	expect(central.calls).toHaveLength(1);
+	expect(central.approvalCalls).toHaveLength(1);
 });
 
 it('marks Decided and All as lower bounds when only provider history has more pages', async (): Promise<void> => {
@@ -626,6 +1037,40 @@ it('marks Decided and All as lower bounds when only provider history has more pa
 	expect(await statusOptions()).toEqual(['Waiting (1)', 'Decided (1+)', 'All (2+)']);
 	await chooseFilter('Status', 'Decided');
 	expect(card(endedAllowDeclineId)).not.toBeNull();
+});
+
+it('removes list Retry when a failed decision notice replaces a session list outage', async (): Promise<void> => {
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		sessionApproval: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+		decide: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(statusWords()).toBe('Session approvals are unavailable right now. Refresh to try again.');
+	expect(pageButton('Retry')?.disabled).toBe(false);
+
+	await click(cardButton(allowDeclineId, 'Allow'));
+
+	expect(central.decisions()).toHaveLength(1);
+	expect(statusWords()).toBe('Switchboard did not answer. Your decision is safe to send again.');
+	expect(pageButton('Retry')).toBeUndefined();
+	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+});
+
+it('shows a Waiting refusal without Retry during a session list outage', async (): Promise<void> => {
+	const central = standInCentral({
+		views: [],
+		list: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
+		sessionApproval: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+	});
+
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+
+	expect(central.sessionCalls).toHaveLength(1);
+	expect(statusWords()).toBe(
+		'You do not have permission to decide approvals in this organization.',
+	);
+	expect(pageButton('Retry')).toBeUndefined();
 });
 
 it('keeps partial counts when the session listing is unavailable', async () => {
@@ -773,7 +1218,7 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 			read = get;
 		},
 	});
-	const sent = central.calls.length;
+	const sent = central.approvalCalls.length;
 	expect(read()?.visibleItems.map((item) => item.itemId)).toEqual([approvalId, allowDeclineId]);
 	expect(JSON.stringify(publicAgentLocation(requirePublication(read)))).not.toContain(
 		'pnpm db:migrate',
@@ -796,8 +1241,8 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 	expect(pageButton('Reset')).toBeUndefined();
 	expect(card(approvalId)).not.toBeNull();
 	await setFilter('decided', 'decided');
-	expect(central.calls.slice(sent).map((item) => item.body['filter'])).toEqual(['all']);
-	const afterHistory = central.calls.length;
+	expect(central.approvalCalls.slice(sent).map((item) => item.body['filter'])).toEqual(['all']);
+	const afterHistory = central.approvalCalls.length;
 	expect(read()?.selection?.itemId).toBe(endedAllowDeclineId);
 	await setFilter('all', 'all');
 	expect(document.querySelectorAll('[data-approval-row]')).toHaveLength(4);
@@ -843,7 +1288,7 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 			.querySelector('[data-approval-row][aria-pressed="true"]')
 			?.getAttribute('data-approval-row'),
 	).toBe(allowDeclineId);
-	expect(central.calls).toHaveLength(afterHistory);
+	expect(central.approvalCalls).toHaveLength(afterHistory);
 });
 
 it('searches every loaded approval locally, sends a machine login to its device page and offers history', async () => {
@@ -870,7 +1315,7 @@ it('searches every loaded approval locally, sends a machine login to its device 
 	// Load decided history without leaving Waiting, then open a decided approval it found.
 	expect(search().loadMore?.label).toBe('Load decided history');
 	await React.act(async () => search().loadMore?.onLoad());
-	expect(central.calls.at(-1)?.body['filter']).toBe('all');
+	expect(central.approvalCalls.at(-1)?.body['filter']).toBe('all');
 	expect(shownStatus()).toBe('Waiting 3');
 	expect(search().scopeLabel).toBe('4 approvals loaded');
 	expect(search().loadMore).toBeUndefined();
@@ -1117,18 +1562,45 @@ it('renders a warm Waiting row on the first commit and requests history only on 
 			expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
 			expect(container.querySelector('[aria-label="Loading approvals"]')).toBeNull();
 		});
-		expect(central.calls.map((sent) => sent.body['filter'])).toEqual(['waiting']);
+		expect(central.approvalCalls.map((sent) => sent.body['filter'])).toEqual(['waiting']);
 		expect(central.sessionCalls).toHaveLength(1);
 		await chooseFilter('Status', 'Decided');
 		expect(card(endedAllowDeclineId)).not.toBeNull();
 		await chooseFilter('Status', 'Waiting');
 		await chooseFilter('Status', 'Decided');
-		expect(central.calls.map((sent) => sent.body['filter'])).toEqual(['waiting', 'all']);
+		expect(central.approvalCalls.map((sent) => sent.body['filter'])).toEqual(['waiting', 'all']);
 	} finally {
 		await React.act(async () => root.unmount());
 		store.close();
 		container.remove();
 	}
+});
+
+it('keeps the same timed pass form open when the initial Waiting read settles', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const central = standInCentral({
+		views: [],
+		list: (body) =>
+			body['filter'] === 'waiting' ? { kind: 'held', release: held.promise } : undefined,
+		leaseReply: createStandInApprovalLeases('2026-11-23T12:00:00Z'),
+	});
+	await renderLiveApprovals({ ports: central.ports });
+	expect(document.querySelector('[aria-label="Loading approvals"]')).not.toBeNull();
+	await click(pageButton('Timed passes'));
+	await vi.waitFor(() => expect(pageButton('8h')).toBeDefined());
+	const preset = pageButton('8h');
+	await click(pageButton('Session'));
+	const sessionOption = `[data-slot="drawer-body"] option[value="${agentSessionId}"]`;
+	expect(document.querySelector(sessionOption)).toBeNull();
+	await React.act(async () => {
+		held.resolve({
+			kind: 'answer',
+			body: { kind: 'page', items: [providerApprovalView], next: null },
+		});
+	});
+	expect(document.querySelector('[aria-label="Loading approvals"]')).toBeNull();
+	expect(pageButton('8h')).toBe(preset);
+	expect(document.querySelector(sessionOption)).not.toBeNull();
 });
 
 it('loads timed passes only on demand and restores the duration on reopening', async () => {
@@ -1149,8 +1621,8 @@ it('loads timed passes only on demand and restores the duration on reopening', a
 	});
 
 	await renderLiveApprovals({ ports: central.ports });
+	await vi.waitFor(() => expect(central.workspaceCalls).toHaveLength(1));
 	expect(central.calls.map((row) => row.call)).not.toContain('listApprovalLeases');
-	expect(central.workspaceCalls).toHaveLength(0);
 	await click(pageButton('Timed passes'));
 	// Presets render while the lease and workspace queries are still loading.
 	await vi.waitFor(() => {
@@ -1264,7 +1736,7 @@ it.each(['Refresh', 'permission loss'])(
 			fault = true;
 			await background();
 			expect(
-				central.calls.filter(
+				central.approvalCalls.filter(
 					(sent) => sent.call === 'listPersonApprovals' && sent.body['filter'] === 'waiting',
 				),
 			).toHaveLength(2);
@@ -1336,6 +1808,96 @@ async function withApprovalNotices(
 	}
 }
 
+it('keeps Waiting unavailable after a failed Refresh until a live notice succeeds', async () => {
+	let failing = false;
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		list: () => (failing ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined),
+	});
+	await withApprovalNotices(central, undefined, async (notify) => {
+		expect(card(allowDeclineId)).not.toBeNull();
+		failing = true;
+		await click(pageButton('Refresh'));
+		expect(card(allowDeclineId)).toBeNull();
+		expect(statusWords()).toContain('Approvals are unavailable');
+
+		await notify();
+		expect(central.approvalCalls).toHaveLength(3);
+		expect(card(allowDeclineId)).toBeNull();
+		expect(statusWords()).toContain('Approvals are unavailable');
+		await notify();
+		expect(card(allowDeclineId)).toBeNull();
+
+		failing = false;
+		await notify();
+		expect(central.approvalCalls).toHaveLength(5);
+		expect(card(allowDeclineId)).not.toBeNull();
+		expect(statusWords()).not.toContain('Approvals are unavailable');
+	});
+});
+
+it('keeps automatically recovered approvals through a failed notice until an explicit Refresh fails', async () => {
+	const lifecycle = signedInPersonLink.lifecycle;
+	if (!lifecycle) throw new Error('Missing link lifecycle');
+	let listings = 0;
+	let failing = false;
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		list: () => {
+			listings++;
+			if (listings === 1) return { kind: 'close' };
+			return failing ? { kind: 'refuse', reason: { kind: 'centralFault' } } : undefined;
+		},
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	const ports = {
+		...central.ports,
+		lifecycle: { ...lifecycle, isVisible: () => true, random: () => 0.5 },
+	};
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+	try {
+		await withApprovalNotices({ ...central, ports }, undefined, async (notify) => {
+			expect(statusWords()).toContain('Approvals are unavailable');
+			expect(card(allowDeclineId)).toBeNull();
+			expect(listings).toBe(1);
+			await React.act(async () => {
+				await vi.advanceTimersByTimeAsync(5000);
+			});
+			vi.useRealTimers();
+			await React.act(async () => {
+				await vi.dynamicImportSettled();
+			});
+			await vi.waitFor(() => expect(card(allowDeclineId)).not.toBeNull());
+			expect(listings).toBe(2);
+
+			failing = true;
+			await notify();
+			expect(listings).toBe(3);
+			expect(card(allowDeclineId)).not.toBeNull();
+			expect(statusWords()).not.toContain('Approvals are unavailable');
+
+			await click(pageButton('Refresh'));
+			expect(card(allowDeclineId)).toBeNull();
+			expect(statusWords()).toContain('Approvals are unavailable');
+			await notify();
+			expect(listings).toBe(5);
+			expect(card(allowDeclineId)).toBeNull();
+			expect(statusWords()).toContain('Approvals are unavailable');
+
+			failing = false;
+			await click(pageButton('Refresh'));
+			expect(listings).toBe(6);
+			expect(card(allowDeclineId)).not.toBeNull();
+			expect(statusWords()).not.toContain('Approvals are unavailable');
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it.each(['person', 'portal'])(
 	'keeps a focused %s approval through a failed notice until permission loss',
 	async (source) => {
@@ -1401,7 +1963,7 @@ it.each(['Refresh', 'permission loss'])(
 			expect(
 				central.portalCalls.filter(({ body }) => body['operation'] === 'listMcpToolApprovals'),
 			).toHaveLength(4);
-			expect(central.calls.filter(({ body }) => body['filter'] === 'all')).toHaveLength(2);
+			expect(central.approvalCalls.filter(({ body }) => body['filter'] === 'all')).toHaveLength(2);
 			for (const id of ids) expect.soft(card(id), id).not.toBeNull();
 			expect.soft(statusWords()).toBe('');
 			if (next === 'Refresh') {
@@ -1595,3 +2157,218 @@ it.each(['revoked', 'expired', 'original receipt', 'observed active'] as const)(
 		expect(document.body.textContent).toContain('Timed pass granted.');
 	},
 );
+it('seeds pending machine logins with zero mount fetches, updates them live on Refresh and machines notices, and keeps cached cards with incomplete count on background failure', async () => {
+	const fixedTime = Date.parse('2026-11-23T12:00:30Z');
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(fixedTime);
+	const central = standInCentral({
+		views: [],
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const topics = createLiveTopics({
+		queryClient: store.queryClient,
+		scope: store.getSnapshot(),
+		isActive: store.isActive,
+		isVisible: () => true,
+	});
+	let devices: readonly { readonly userCode: string; readonly machineLabel: string }[] = [
+		{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
+		{ userCode: 'KLMN-PQRS', machineLabel: 'studio-mac' },
+	];
+	let failNext = false;
+	const readPendingLogins = vi.fn(async () => {
+		if (failNext) throw new Error('Pending machine logins unavailable');
+		return devices;
+	});
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(LiveApprovalsView, {
+						organizationId,
+						organizationName: 'Research',
+						personLink: central.ports,
+						pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }],
+						readPendingLogins,
+						now: () => fixedTime,
+					}),
+				),
+			),
+		);
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		expect(readPendingLogins).not.toHaveBeenCalled();
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		expect(card('KLMN-PQRS')).toBeNull();
+		expect(shownStatus()).toBe('Waiting 1');
+
+		// Explicit Refresh fetches updated pending device cards live.
+		await click(pageButton('Refresh'));
+		expect(readPendingLogins).toHaveBeenCalledTimes(1);
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		expect(card('KLMN-PQRS')).not.toBeNull();
+		expect(shownStatus()).toBe('Waiting 2');
+
+		// Background refetch failure preserves cached device cards and marks count incomplete (2+).
+		failNext = true;
+		await React.act(async () => {
+			topics.markChanged(['machines']);
+			await vi.dynamicImportSettled();
+		});
+		expect(readPendingLogins).toHaveBeenCalledTimes(2);
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		expect(card('KLMN-PQRS')).not.toBeNull();
+		expect(shownStatus()).toBe('Waiting 2+');
+
+		// Live machines notice after enrollment clears resolved device cards.
+		failNext = false;
+		devices = [{ userCode: 'KLMN-PQRS', machineLabel: 'studio-mac' }];
+		await React.act(async () => {
+			topics.markChanged(['machines']);
+			await vi.dynamicImportSettled();
+		});
+		expect(readPendingLogins).toHaveBeenCalledTimes(3);
+		expect(card('WDJB-MJHT')).toBeNull();
+		expect(card('KLMN-PQRS')).not.toBeNull();
+		expect(shownStatus()).toBe('Waiting 1');
+	} finally {
+		vi.useRealTimers();
+		await React.act(async () => root.unmount());
+		topics.close();
+		store.close();
+		container.remove();
+	}
+});
+
+function ApprovalsLocationCapture(props: {
+	readonly onRead: (read: () => PublishedAgentLocation | null) => void;
+}): null {
+	const read = useCurrentAgentLocation();
+	const { onRead } = props;
+	React.useImperativeHandle(
+		(current: (() => PublishedAgentLocation | null) | null) => {
+			if (current) onRead(current);
+		},
+		() => read,
+		[read],
+	);
+	return null;
+}
+
+it('shows unavailable banner, partial assistant state, and hides cached pending logins on explicit Refresh failure (0 and 1 cached rows) while preserving B4 on background notice failure', async () => {
+	const fixedTime = Date.parse('2026-11-23T12:00:30Z');
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(fixedTime);
+	const unavailableMessage =
+		'Pending machine logins are unavailable right now. Refresh to try again.';
+
+	async function runCase(
+		initialDevices: readonly { readonly userCode: string; readonly machineLabel: string }[],
+	): Promise<void> {
+		const central = standInCentral({
+			views: [],
+			sessionApproval: () => ({
+				kind: 'answer',
+				body: { result: 'page', approvals: [], next: null },
+			}),
+		});
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		const topics = createLiveTopics({
+			queryClient: store.queryClient,
+			scope: store.getSnapshot(),
+			isActive: store.isActive,
+			isVisible: () => true,
+		});
+		let failNext = false;
+		const nextDevices =
+			initialDevices.length > 0
+				? initialDevices
+				: [{ userCode: 'NEWD-1234', machineLabel: 'fresh-mac' }];
+		const readPendingLogins = vi.fn(async () => {
+			if (failNext) throw new Error('Pending machine logins unavailable');
+			return nextDevices;
+		});
+		let readLocation: (() => PublishedAgentLocation | null) | undefined;
+		const container = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(container);
+		try {
+			await React.act(async () =>
+				root.render(
+					React.createElement(
+						PersonLinkStoreProvider,
+						{ value: store },
+						React.createElement(
+							AgentLocationProvider,
+							null,
+							React.createElement(ApprovalsLocationCapture, {
+								onRead: (reader) => {
+									readLocation = reader;
+								},
+							}),
+							React.createElement(LiveApprovalsView, {
+								organizationId,
+								organizationName: 'Research',
+								personLink: central.ports,
+								pendingLogins: initialDevices,
+								readPendingLogins,
+								now: () => fixedTime,
+							}),
+						),
+					),
+				),
+			);
+			await React.act(async () => {
+				await vi.dynamicImportSettled();
+			});
+			expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+
+			if (initialDevices.length > 0) {
+				// Negative control (B4): background machines notice failure keeps cached card, no unavailable banner, Waiting 1+.
+				failNext = true;
+				await React.act(async () => {
+					topics.markChanged(['machines']);
+					await vi.dynamicImportSettled();
+				});
+				expect(card('WDJB-MJHT')).not.toBeNull();
+				expect(document.body.textContent).not.toContain(unavailableMessage);
+				expect(shownStatus()).toBe('Waiting 1+');
+			}
+
+			// Explicit Refresh fails -> shows unavailable banner, never shows "Nothing is waiting on you.", hides cached card, assistant state is partial.
+			failNext = true;
+			await click(pageButton('Refresh'));
+			expect(document.body.textContent).toContain(unavailableMessage);
+			expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
+			for (const device of initialDevices) expect(card(device.userCode)).toBeNull();
+			expect(readLocation?.()?.pendingApprovalsState).toBe('partial');
+
+			// Subsequent successful Refresh restores pending device card, clears banner, and returns assistant state to loaded.
+			failNext = false;
+			await click(pageButton('Refresh'));
+			expect(document.body.textContent).not.toContain(unavailableMessage);
+			for (const device of nextDevices) expect(card(device.userCode)).not.toBeNull();
+			expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+		} finally {
+			await React.act(async () => root.unmount());
+			topics.close();
+			store.close();
+			container.remove();
+		}
+	}
+
+	try {
+		await runCase([]);
+		await runCase([{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }]);
+	} finally {
+		vi.useRealTimers();
+	}
+});

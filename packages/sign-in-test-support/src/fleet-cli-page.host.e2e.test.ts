@@ -1,4 +1,5 @@
 import {
+	personCliLogin,
 	personProofKeyThumbprint,
 	organization,
 	signInSchema,
@@ -247,7 +248,12 @@ it.each(['signed-out', 'signed-in', 'owner-ready'] as const)(
 					throw new Error('The served app confirmation was not observed');
 				if (entry === 'signed-out')
 					expect(confirmation.afterSessionId).not.toBe(confirmation.beforeSessionId);
-				expect(payload.sid).toBe(confirmation.afterSessionId);
+				// The token names its own login, which the confirmed browser session approved.
+				expect(
+					await harness.database
+						.select({ id: personCliLogin.id, approvedBy: personCliLogin.approvingSessionId })
+						.from(personCliLogin),
+				).toEqual([{ id: payload.sid, approvedBy: confirmation.afterSessionId }]);
 				expect(payload.second_factor_method).toBe('app');
 			}
 			if (entry !== 'signed-out') expect(await systemRegistrations(harness)).toEqual(before);

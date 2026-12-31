@@ -92,13 +92,12 @@ const d1DatabaseEntrySchema = z.looseObject({
 });
 
 const wranglerEnvSectionSchema = z.looseObject({
+	assets: z.looseObject({ directory: z.string().optional() }).optional(),
 	main: z.string().optional(),
 	d1_databases: z.array(d1DatabaseEntrySchema).optional(),
 });
 
-const wranglerConfigSchema = z.looseObject({
-	main: z.string().optional(),
-	d1_databases: z.array(d1DatabaseEntrySchema).optional(),
+const wranglerConfigSchema = wranglerEnvSectionSchema.extend({
 	env: z.record(z.string(), wranglerEnvSectionSchema).optional(),
 });
 
@@ -217,6 +216,7 @@ function resolveSectionPaths<T extends z.infer<typeof wranglerEnvSectionSchema>>
 			? path.resolve(packageDir, section.main)
 			: section.main;
 
+	const directory = section.assets?.directory;
 	const resolvedD1Databases =
 		section.d1_databases === undefined
 			? undefined
@@ -232,6 +232,9 @@ function resolveSectionPaths<T extends z.infer<typeof wranglerEnvSectionSchema>>
 
 	return {
 		...section,
+		...(directory !== undefined && !path.isAbsolute(directory)
+			? { assets: { ...section.assets, directory: path.resolve(packageDir, directory) } }
+			: {}),
 		...(resolvedMain === undefined ? {} : { main: resolvedMain }),
 		...(resolvedD1Databases === undefined ? {} : { d1_databases: resolvedD1Databases }),
 	};

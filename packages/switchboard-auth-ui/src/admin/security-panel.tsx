@@ -103,14 +103,14 @@ function LinkedAccountRowAction(props: {
 export function LinkedAccountsSection(props: LinkedAccountsSectionProps): ReactElement {
 	return (
 		<Card padding="md">
-			<div className="flex flex-col gap-3">
+			<div className="flex flex-col gap-2.5 sm:gap-3">
 				<div>
 					<h2 className="text-sm font-semibold text-foreground">Linked accounts</h2>
 					<p className="text-xs text-faint-foreground">Sign in with any provider linked here.</p>
 				</div>
 				<ul aria-label="Linked accounts" className="flex flex-col divide-y divide-border-subtle">
 					{linkableProviders.map(({ id, name, Icon }) => (
-						<li key={id} className="flex h-11 items-center justify-between gap-3">
+						<li key={id} className="flex h-10 items-center justify-between gap-3 sm:h-11">
 							<span className="flex items-center gap-2.5 text-sm font-medium text-foreground">
 								<Icon aria-hidden="true" className="size-4 shrink-0" />
 								<span>{name}</span>
@@ -246,12 +246,12 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 	};
 
 	return (
-		<div data-sb-view="security" className="flex flex-col gap-5">
+		<div data-sb-view="security" className="flex flex-col gap-3 sm:gap-5">
 			<h1 className="sr-only">Security</h1>
 			{props.stepUpSlot}
 
 			<Card data-sb-first-content="" padding="md">
-				<div className="flex flex-col gap-3">
+				<div className="flex flex-col gap-2.5 sm:gap-3">
 					<div className="flex items-start justify-between gap-3">
 						<div>
 							<h2 className="text-sm font-semibold text-foreground">
@@ -475,9 +475,14 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 				</div>
 			</Card>
 
-			<div className={cn('grid gap-4', isPhone ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2')}>
+			<div
+				className={cn(
+					'grid gap-3 sm:gap-4',
+					isPhone ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2',
+				)}
+			>
 				<Card padding="md">
-					<div className="flex flex-col gap-3">
+					<div className="flex flex-col gap-2.5 sm:gap-3">
 						<div className="flex items-center justify-between gap-2">
 							<h2 className="text-sm font-semibold text-foreground">Authenticator App</h2>
 							{totpStatus === 'loading' ? (
@@ -552,7 +557,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 				</Card>
 
 				<Card padding="md">
-					<div className="flex flex-col gap-3">
+					<div className="flex flex-col gap-2.5 sm:gap-3">
 						<div className="flex items-center justify-between gap-2">
 							<h2 className="text-sm font-semibold text-foreground">Recovery Codes</h2>
 							{props.recoveryCodesRemaining !== undefined ? (

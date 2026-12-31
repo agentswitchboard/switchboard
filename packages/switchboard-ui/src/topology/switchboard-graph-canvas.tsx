@@ -10,10 +10,11 @@ import {
 	type Node,
 	type NodeProps,
 	type NodeTypes,
+	type ReactFlowInstance,
 } from '@xyflow/react';
 import { cn } from 'cn';
 import { Maximize2Icon, MaximizeIcon, Minimize2Icon, MinusIcon, PlusIcon } from 'lucide-react';
-import { useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import type { SemanticTone } from '../tokens/semantic-tones';
 import { Badge } from '../ui/badge';
@@ -137,6 +138,44 @@ export function SwitchboardGraphCanvas({
 	className,
 }: SwitchboardGraphCanvasProps): ReactElement {
 	const [expanded, setExpanded] = useState(false);
+	const flowInstanceRef = useRef<ReactFlowInstance<
+		SwitchboardGraphNode,
+		SwitchboardGraphEdge
+	> | null>(null);
+	const observeCanvasResize = useCallback(
+		(node: HTMLDivElement | null): (() => void) | undefined => {
+			if (node === null || typeof ResizeObserver === 'undefined') return undefined;
+			const initialRect = node.getBoundingClientRect();
+			let lastWidth = Math.round(initialRect.width);
+			let lastHeight = Math.round(initialRect.height);
+			let frameId: number | null = null;
+			const observer = new ResizeObserver((entries): void => {
+				const entry = entries.at(-1);
+				if (entry === undefined) return;
+				const nextWidth = Math.round(entry.contentRect.width);
+				const nextHeight = Math.round(entry.contentRect.height);
+				if (nextWidth <= 0 || nextHeight <= 0) return;
+				if (nextWidth === lastWidth && nextHeight === lastHeight) return;
+				lastWidth = nextWidth;
+				lastHeight = nextHeight;
+				if (typeof requestAnimationFrame === 'function') {
+					if (frameId !== null) cancelAnimationFrame(frameId);
+					frameId = requestAnimationFrame((): void => {
+						frameId = null;
+						void flowInstanceRef.current?.fitView(FIT_VIEW_OPTIONS);
+					});
+					return;
+				}
+				void flowInstanceRef.current?.fitView(FIT_VIEW_OPTIONS);
+			});
+			observer.observe(node);
+			return (): void => {
+				if (frameId !== null) cancelAnimationFrame(frameId);
+				observer.disconnect();
+			};
+		},
+		[],
+	);
 	const flowNodes = useMemo(() => [...nodes], [nodes]);
 	const flowEdges = useMemo(() => [...edges], [edges]);
 	const graph = (
@@ -149,6 +188,9 @@ export function SwitchboardGraphCanvas({
 			minZoom={0.35}
 			maxZoom={1.5}
 			proOptions={{ hideAttribution: true }}
+			onInit={(instance): void => {
+				flowInstanceRef.current = instance;
+			}}
 			onNodeClick={(_event, node): void => {
 				if (node.data.interactive === true) {
 					onSelectNode?.(node.id);
@@ -163,6 +205,7 @@ export function SwitchboardGraphCanvas({
 	return (
 		<Dialog.Root open={expanded} onOpenChange={setExpanded}>
 			<div
+				ref={observeCanvasResize}
 				data-sb-topology-canvas=""
 				className={cn(GRAPH_FRAME_CLASS, 'h-full min-h-80 w-full flex-1', className)}
 			>
@@ -182,6 +225,7 @@ export function SwitchboardGraphCanvas({
 				<Dialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-xs" />
 				<Dialog.Viewport className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-6">
 					<Dialog.Popup
+						ref={observeCanvasResize}
 						data-sb-topology-canvas=""
 						className={cn(GRAPH_FRAME_CLASS, 'pointer-events-auto h-4/5 w-4/5')}
 					>

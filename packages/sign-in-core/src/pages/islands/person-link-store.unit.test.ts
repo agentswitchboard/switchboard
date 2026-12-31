@@ -433,6 +433,8 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 	const central = scriptedCentral({
 		reply: ({ call }) => {
 			switch (call) {
+				case 'listOrganizationMachines':
+					return { kind: 'answer', body: { machines: [], next: null } };
 				case 'listPersonApprovals':
 					return { kind: 'answer', body: { kind: 'page', items: [], next: null } };
 				case 'personSessionApproval':
@@ -518,6 +520,7 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 			).toEqual(['waiting']),
 		);
 		await app.router.navigate({ to: '/organization-admin' });
+		await vi.dynamicImportSettled();
 		await vi.waitFor(() =>
 			expect(central.sent.map((item) => item.call)).toContain('fetchPersonInbox'),
 		);
@@ -531,6 +534,7 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 		);
 		if (!(manage instanceof HTMLElement)) throw new Error('Missing Manage tab');
 		manage.click();
+		await vi.dynamicImportSettled();
 		await vi.waitFor(() =>
 			expect(document.querySelector('#workspaces')?.textContent).toContain('Lab'),
 		);
@@ -1190,6 +1194,62 @@ it('only catches up active stale or failed reads in this session and organizatio
 		expect(other).not.toHaveBeenCalled();
 	} finally {
 		for (const stop of stops) stop();
+		store.close();
+	}
+});
+
+it('refetches active pending machine logins on visibility pong even when fresh, and on visible reconnect recovery, never while hidden', async () => {
+	const { store, setVisible, acknowledge, tick } = keeperHarness();
+	const { sessionGeneration } = store.getSnapshot();
+	const readLogins = vi.fn(async () => [{ userCode: 'NEW1-CODE', machineLabel: 'studio-mac' }]);
+	const otherGenerationRead = vi.fn(async () => []);
+	const loginsObserver = new QueryObserver(store.queryClient, {
+		queryKey: ['sign-in', sessionGeneration, 'pending-machine-logins', {}],
+		initialData: [],
+		staleTime: 15_000,
+		queryFn: readLogins,
+	});
+	const otherObserver = new QueryObserver(store.queryClient, {
+		queryKey: ['sign-in', sessionGeneration + 1, 'pending-machine-logins', {}],
+		initialData: [],
+		staleTime: 15_000,
+		queryFn: otherGenerationRead,
+	});
+	const stopLogins = loginsObserver.subscribe(() => {});
+	const stopOther = otherObserver.subscribe(() => {});
+	try {
+		store.preconnect();
+		const first = await acknowledge(0);
+		expect(readLogins).not.toHaveBeenCalled();
+
+		// Tab hides and returns within 15s (still fresh): wake pong must refetch pending logins unconditionally.
+		setVisible(false);
+		await tick(2_000);
+		expect(readLogins).not.toHaveBeenCalled();
+		setVisible(true);
+		await tick();
+		expect(first.sent.at(-1)).toBe('ping');
+		expect(readLogins).not.toHaveBeenCalled();
+		first.receive('pong');
+		await tick();
+		expect(readLogins).toHaveBeenCalledTimes(1);
+		expect(loginsObserver.getCurrentResult().data).toEqual([
+			{ userCode: 'NEW1-CODE', machineLabel: 'studio-mac' },
+		]);
+
+		// Disconnect while hidden: nothing fires until visible reconnect recovers.
+		setVisible(false);
+		first.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+		await tick(10_000);
+		expect(readLogins).toHaveBeenCalledTimes(1);
+
+		setVisible(true);
+		await acknowledge(1);
+		expect(readLogins).toHaveBeenCalledTimes(2);
+		expect(otherGenerationRead).not.toHaveBeenCalled();
+	} finally {
+		stopLogins();
+		stopOther();
 		store.close();
 	}
 });

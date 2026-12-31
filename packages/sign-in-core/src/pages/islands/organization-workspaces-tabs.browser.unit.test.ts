@@ -218,6 +218,7 @@ function mountWorkspacesPage(
 					initialTab,
 					manage: createElement(ManageStandIn),
 					organizationId,
+					viewerPersonId: personId,
 					workspaces: [{ workspaceId, name: 'staging' }],
 					ports: central.ports,
 					...(options.extraTabs === undefined ? {} : { extraTabs: options.extraTabs }),
@@ -254,7 +255,7 @@ afterEach(async () => {
 });
 
 describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
-	it('aligns the portaled Workspaces underline and triggers with the desktop shell', async (): Promise<void> => {
+	it('mounts the segmented Workspaces switcher inside topbarTitleSlot beside the page title', async (): Promise<void> => {
 		await page.viewport(1440, 900);
 		const state = signedInAppStateSchema.parse({
 			kind: 'signed-in-app',
@@ -283,26 +284,27 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			await expect.element(list).toBeVisible();
 			const element = list.element();
 			const bar = element.closest('[data-sb-top-bar="desktop"]');
+			const titleSlot = element.closest('[data-sb-topbar-title-slot]');
+			const pageTitle = bar?.querySelector('[data-sb-page-title]');
 			const indicator = element.querySelector('[data-slot="tabs-indicator"]');
-			if (!bar || !indicator) throw new Error('Missing desktop top bar or indicator');
+			if (!bar || !titleSlot || !pageTitle || !indicator)
+				throw new Error('Missing desktop top bar, title slot, page title, or indicator');
 			expect(
 				element.matches(
-					'[data-workspaces-switch] [data-slot="tabs-list"][data-placement="topbar"]',
+					'[data-sb-topbar-title-slot] [data-workspaces-switch] [data-slot="tabs-list"][data-variant="segmented"][data-layout="fit"]',
 				),
 			).toBe(true);
-			expect(getComputedStyle(element).borderBottomWidth).toBe('0px');
-			const bounds = bar.getBoundingClientRect();
-			expect(bounds.height).toBe(52);
-			const height = element.getBoundingClientRect().height;
-			expect(Math.abs(height - bounds.height)).toBeLessThanOrEqual(1);
+			expect(element.closest('[data-sb-topbar-right]')).toBeNull();
+			expect(pageTitle.nextElementSibling).toBe(titleSlot);
+			expect(indicator.classList.contains('tabs-sliding-indicator')).toBe(true);
 			const triggers = list.getByRole('tab').elements();
 			expect(triggers.map((trigger) => trigger.textContent)).toEqual(['Boards & Inbox', 'Manage']);
 			await expect.element(list.getByRole('tab', { name: 'Signing keys' })).not.toBeInTheDocument();
-			for (const trigger of triggers)
-				expect(Math.abs(trigger.getBoundingClientRect().height - height)).toBeLessThanOrEqual(1);
-			await expect
-				.poll(() => Math.abs(indicator.getBoundingClientRect().bottom - bounds.bottom))
-				.toBeLessThanOrEqual(1);
+			const titleRect = pageTitle.getBoundingClientRect();
+			const listRect = element.getBoundingClientRect();
+			expect(listRect.left).toBeGreaterThanOrEqual(titleRect.right);
+			expect(Math.abs(listRect.height - 28)).toBeLessThanOrEqual(1);
+			await expect.poll(() => indicator.getBoundingClientRect().width).toBeGreaterThan(0);
 		} finally {
 			root.unmount();
 			open.mockRestore();
@@ -361,7 +363,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
 		{ label: 'phone', viewport: PHONE_VIEWPORT },
 	])(
-		'titles the standalone page once with a full-width underline below it ($label)',
+		'titles the standalone page once with a segmented view switcher ($label)',
 		async ({ viewport }) => {
 			await page.viewport(viewport.width, viewport.height);
 			mountWorkspacesPage(boardCentral(), 'boards');
@@ -370,15 +372,9 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			await expect.element(heading).toBeVisible();
 			await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
 			expect(document.querySelectorAll('h1')).toHaveLength(1);
-			const headingBox = heading.element().getBoundingClientRect();
 			const tabsBox = page.getByRole('tablist', { name: 'Workspaces view' }).element();
-			const tabsRect = tabsBox.getBoundingClientRect();
-			const rowRect = tabsBox.parentElement?.getBoundingClientRect();
-			expect(tabsBox.getAttribute('data-underline-placement')).toBe('page');
-			expect(rowRect).toBeDefined();
-			expect(Math.abs((rowRect?.right ?? 0) - tabsRect.right)).toBeLessThanOrEqual(1);
-			expect(Math.abs((rowRect?.left ?? 0) - tabsRect.left)).toBeLessThanOrEqual(1);
-			expect(tabsRect.top).toBeGreaterThanOrEqual(headingBox.bottom);
+			expect(tabsBox.getAttribute('data-variant')).toBe('segmented');
+			expect(tabsBox.getAttribute('data-layout')).toBe('fit');
 			expect(document.documentElement.scrollWidth - window.innerWidth).toBeLessThanOrEqual(0);
 		},
 	);
@@ -434,6 +430,14 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await expect
 			.poll(() => document.querySelector(`[data-board-post="${postedPostId}"]`)?.textContent)
 			.toContain('Shipping it');
+		const confirmedPost = document.querySelector(`[data-board-post="${postedPostId}"]`);
+		expect(confirmedPost?.textContent).toContain('You');
+		expect(confirmedPost?.textContent).not.toContain('Person …');
+		expect(
+			confirmedPost
+				?.querySelector('[data-board-post-surface="card"]')
+				?.getAttribute('data-board-post-accent'),
+		).toBe('viewer');
 		expect(posts.element().querySelectorAll('[data-board-post]')).toHaveLength(2);
 		expect(countSent(central, 'postToThread')).toBe(1);
 		expect(countSent(central, 'listThreadPosts')).toBe(2);
@@ -503,17 +507,46 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		const central = boardCentral();
 		mountWorkspacesPage(central, 'boards');
 		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
-		await userEvent.click(page.getByRole('button', { name: 'Nudge builder-agent' }));
+		await userEvent.click(
+			page
+				.getByRole('region', { name: 'Seated agents' })
+				.getByRole('button', { name: 'Nudge builder-agent' }),
+		);
+		await expect
+			.poll(() =>
+				document
+					.querySelector('[data-boards-compose-slot] [data-sb-compose-state="open"]')
+					?.getAttribute('data-sb-compose-placement'),
+			)
+			.toBe('pane-bottom');
+		const openComposerSection = document.querySelector('[data-sb-compose-state="open"]');
+		expect(openComposerSection).not.toBeNull();
 		await userEvent.click(page.getByRole('textbox', { name: 'Nudge message' }));
 		await userEvent.keyboard('Rebase please');
 		await expect.poll(() => draftStore().load()?.markdown).toBe('Rebase please');
 
 		await userEvent.click(page.getByRole('tab', { name: 'Manage' }));
+		await expect
+			.poll(() =>
+				document
+					.querySelector('[data-sb-compose-state="open"]')
+					?.getAttribute('data-sb-compose-placement'),
+			)
+			.toBe('floating');
+		expect(document.querySelector('[data-sb-compose-state="open"]')).toBe(openComposerSection);
 		await userEvent.click(page.getByRole('tab', { name: 'Boards & Inbox' }));
 
 		await expect
 			.element(page.getByRole('list', { name: 'Posts on Release checklist' }))
 			.toBeVisible();
+		await expect
+			.poll(() =>
+				document
+					.querySelector('[data-boards-compose-slot] [data-sb-compose-state="open"]')
+					?.getAttribute('data-sb-compose-placement'),
+			)
+			.toBe('pane-bottom');
+		expect(document.querySelector('[data-sb-compose-state="open"]')).toBe(openComposerSection);
 		await expect
 			.element(page.getByRole('textbox', { name: 'Nudge message' }))
 			.toHaveTextContent('Rebase please');
@@ -523,7 +556,69 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		expect(central.sent.some((frame) => frame.request.call === 'sendPersonDirectNudge')).toBe(
 			false,
 		);
+
+		await userEvent.click(page.getByRole('button', { name: 'Discard draft' }));
+		await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
+		expect(document.querySelector('[data-boards-compose-slot]')?.childElementCount).toBe(0);
+		const listBottom = document
+			.querySelector('[data-wb-pane="list"]')
+			?.getBoundingClientRect().bottom;
+		const readerBottom = document
+			.querySelector('[data-wb-pane="reader"]')
+			?.getBoundingClientRect().bottom;
+		const inspectorBottom = document
+			.querySelector('[data-wb-pane="inspector"]')
+			?.getBoundingClientRect().bottom;
+		if (listBottom === undefined || readerBottom === undefined || inspectorBottom === undefined) {
+			throw new Error('Expected desktop workbench panes');
+		}
+		expect(Math.abs(readerBottom - listBottom)).toBeLessThanOrEqual(0.5);
+		expect(Math.abs(readerBottom - inspectorBottom)).toBeLessThanOrEqual(0.5);
 	});
+
+	it.each([1100, 1280, 1440])(
+		'keeps SeatedAgentRow Copy session ID hit-testable without colliding with Nudge and aligns pane bottoms at %dpx',
+		async (width) => {
+			await page.viewport(width, 900);
+			mountWorkspacesPage(boardCentral(), 'boards');
+			await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+			const seatedRegion = page.getByRole('region', { name: 'Seated agents' });
+			const copyButton = seatedRegion.getByRole('button', { name: 'Copy session ID' });
+			const nudgeButton = seatedRegion.getByRole('button', { name: 'Nudge builder-agent' });
+			await expect.element(copyButton).toBeVisible();
+			await expect.element(nudgeButton).toBeVisible();
+
+			const listBottom = document
+				.querySelector('[data-wb-pane="list"]')
+				?.getBoundingClientRect().bottom;
+			const readerBottom = document
+				.querySelector('[data-wb-pane="reader"]')
+				?.getBoundingClientRect().bottom;
+			const inspectorBottom = document
+				.querySelector('[data-wb-pane="inspector"]')
+				?.getBoundingClientRect().bottom;
+			if (listBottom === undefined || readerBottom === undefined || inspectorBottom === undefined) {
+				throw new Error('Expected desktop workbench panes');
+			}
+			expect(Math.abs(readerBottom - listBottom)).toBeLessThanOrEqual(0.5);
+			expect(Math.abs(readerBottom - inspectorBottom)).toBeLessThanOrEqual(0.5);
+
+			const copyRect = copyButton.element().getBoundingClientRect();
+			const nudgeRect = nudgeButton.element().getBoundingClientRect();
+			const overlaps =
+				copyRect.left < nudgeRect.right &&
+				copyRect.right > nudgeRect.left &&
+				copyRect.top < nudgeRect.bottom &&
+				copyRect.bottom > nudgeRect.top;
+			expect(overlaps).toBe(false);
+
+			const hit = document.elementFromPoint(
+				copyRect.left + copyRect.width / 2,
+				copyRect.top + copyRect.height / 2,
+			);
+			expect(hit?.closest('button')).toBe(copyButton.element());
+		},
+	);
 
 	it('adds a host tab after Boards & Inbox and Manage in one inline row and switches to it and back', async () => {
 		// Arrange
@@ -538,7 +633,9 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		});
 		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
 		const tabList = page.getByRole('tablist', { name: 'Workspaces view' }).element();
-		expect(tabList.classList.contains('flex')).toBe(true);
+		expect(tabList.getAttribute('data-variant')).toBe('segmented');
+		expect(tabList.getAttribute('data-layout')).toBe('inline');
+		expect(tabList.classList.contains('inline-grid')).toBe(true);
 		expect(tabList.classList.contains('w-fit')).toBe(false);
 		const tabTops = ['Boards & Inbox', 'Manage', 'Portal'].map((name) =>
 			Math.round(page.getByRole('tab', { name }).element().getBoundingClientRect().top),
@@ -564,12 +661,14 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		expect(document.querySelector('[data-sb-view="boards-inbox"]')?.checkVisibility()).toBe(true);
 	});
 
-	it('keeps the two built-in tabs in a full-width page list when the host adds none', async () => {
+	it('keeps the two built-in tabs in a fitted segmented list when the host adds none', async () => {
 		mountWorkspacesPage(boardCentral(), 'boards');
 
 		await expect.element(page.getByRole('tab', { name: 'Manage' })).toBeVisible();
 		const tabList = page.getByRole('tablist', { name: 'Workspaces view' });
-		expect(tabList.element().classList.contains('w-full')).toBe(true);
+		expect(tabList.element().getAttribute('data-variant')).toBe('segmented');
+		expect(tabList.element().getAttribute('data-layout')).toBe('fit');
+		expect(tabList.element().classList.contains('w-fit')).toBe(true);
 		expect(tabList.getByRole('tab').elements()).toHaveLength(2);
 	});
 

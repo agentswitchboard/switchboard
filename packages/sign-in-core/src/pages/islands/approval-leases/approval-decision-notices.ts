@@ -1,4 +1,4 @@
-import type { PersonApprovalDecisionOutcome } from './person-approvals-calls';
+import type { PersonApprovalDecisionOutcome } from '../person-approvals-calls';
 const unreadAfterDecisionWords =
 	'Its latest state could not be loaded right now. Refresh to try again.';
 

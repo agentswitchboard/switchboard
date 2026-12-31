@@ -15,6 +15,8 @@ import {
 import type { AppWorkerBindings } from '#app-host-cloudflare/worker-configuration';
 import { createAppRequestObserver } from '#app-host-cloudflare/worker-tracer';
 
+import { signInStylesheetPath } from '../../sign-in-core/__generated__/sign-in-page-assets.js';
+
 vi.mock('cloudflare:workers', () => ({ tracing: undefined }));
 const now = 2_208_988_800_000;
 const appOrigin = 'https://app.example.invalid';
@@ -533,4 +535,31 @@ it('enables persisted traces and invocation logs on the private app Worker templ
 			logs: { enabled: true, head_sampling_rate: 1, invocation_logs: true },
 		},
 	});
+});
+
+it('serves immutable app assets on cache miss and hit without BFF traffic', async () => {
+	const { bindings, calls } = fixture();
+	const writes: Promise<unknown>[] = [];
+	const handler = createAppRequestHandler(bindings, {
+		crypto,
+		now: () => now,
+		waitUntil: (work) => {
+			writes.push(work);
+		},
+	});
+	const match = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(new Response('hit'));
+	const put = vi.fn(async () => undefined);
+	vi.stubGlobal('caches', { default: { match, put } });
+	try {
+		const request = new Request(appOrigin + signInStylesheetPath);
+		const first = await handler(request);
+		expect(first.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+		expect(first.headers.has('server-timing')).toBe(false);
+		await Promise.all(writes);
+		expect(put).toHaveBeenCalledOnce();
+		expect(await (await handler(request)).text()).toBe('hit');
+		expect(calls).not.toHaveBeenCalled();
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

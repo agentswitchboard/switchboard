@@ -129,6 +129,7 @@ function mintEdge(allowGuard = false): {
 		fleetCalls: () => fleetCalls,
 		mint: async ({ client, headers, body }) =>
 			respondToPersonLinkMint({
+				secret: 'test-only-provider-secret-'.repeat(3),
 				request: new Request(
 					`${issuer}/api/fleet/organizations/${organizationId}/ws/${client}-token`,
 					{ method: 'POST', headers, body, duplex: 'half' },
@@ -350,7 +351,8 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 	vi.spyOn(context.internalAdapter, 'reserveVerificationValue').mockResolvedValue(true);
 	const subjectId = '019a3dce-2000-7000-8000-000000000011';
 	const sessionExpiresAt = epochMillisecondsSchema.parse((now + 3600) * 1000);
-	vi.spyOn(edge.store.authorizations, 'readPersonFleetSnapshot').mockResolvedValue({
+	const readSnapshot = vi.spyOn(edge.store.authorizations, 'readCliOrSessionPersonFleetSnapshot');
+	readSnapshot.mockResolvedValue({
 		kind: 'available',
 		value: {
 			sessionExpiresAt,
@@ -426,6 +428,13 @@ it('signs a pinned gateway token only for a proof over the gateway mint URL', as
 		token_profile: 'person-ws-tui-gateway',
 		target_machine_id: targetMachineId,
 	});
+	// The key goes along, so a token from before 0009 finds its own login and not another Mac's.
+	expect(readSnapshot).toHaveBeenLastCalledWith(
+		'019a3dce-2000-7000-8000-000000000012',
+		'019a3dce-2000-7000-8000-000000000013',
+		organizationId,
+		await calculateJwkThumbprint(key.publicJwk),
+	);
 	expect(edge.fleetCalls()).toBe(1);
 });
 

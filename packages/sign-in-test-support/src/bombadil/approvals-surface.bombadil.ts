@@ -46,7 +46,7 @@ type ApprovalCardView = {
 	readonly requestId: string;
 	readonly status: string;
 	readonly workspace: string | null;
-	/** Enabled controls other than the details toggle and the workspace filter badge. */
+	/** Enabled controls other than the details toggle, read-only ID copy buttons, and the workspace filter badge. */
 	readonly enabledDecisionControls: number;
 };
 
@@ -91,6 +91,7 @@ const approvalCards = extract((state): ApprovalCardView[] =>
 		].filter(
 			(control) =>
 				control.getAttribute('aria-expanded') === null &&
+				control.getAttribute('data-slot') !== 'copyable-id-button' &&
 				!(control.getAttribute('aria-label') ?? '').startsWith('Filter by workspace:') &&
 				control.getAttribute('aria-disabled') !== 'true' &&
 				!(
@@ -135,6 +136,7 @@ const clickTargets = extract((state): LabelledClickTarget[] => {
 		[...card.querySelectorAll('button')].filter(
 			(button) =>
 				button.getAttribute('aria-expanded') === null &&
+				button.getAttribute('data-slot') !== 'copyable-id-button' &&
 				!(button.getAttribute('aria-label') ?? '').startsWith('Filter by workspace:'),
 		),
 	);
@@ -197,7 +199,7 @@ export const tabCountConservation = always(() => {
 	return waiting === null || decided === null || all === null || waiting + decided === all;
 });
 
-/** Terminal cards are receipts: only the details toggle stays live (m2 approvals, D119). */
+/** Terminal cards are receipts: only the details toggle, read-only ID copy buttons, and workspace filter stay live (m2 approvals, D119). */
 export const terminalCardsLocked = always(() =>
 	approvalCards.current
 		.filter((card) => card.status !== 'waiting')

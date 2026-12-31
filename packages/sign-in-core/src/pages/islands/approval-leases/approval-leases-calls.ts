@@ -8,13 +8,13 @@ import type {
 	RevokeApprovalLeaseReply,
 } from '#sign-in-core/person-link/person-link-calls';
 
-import type { OrganizationAdminLink } from './organization-admin-calls';
+import type { OrganizationAdminLink } from '../organization-admin-calls';
 import {
 	maxPersonApprovalPages,
 	declineSecondFactor,
 	personApprovalsFailureOf,
 	type PersonApprovalsFailure,
-} from './person-approval-lists';
+} from '../person-approval-lists';
 
 type LeaseListing =
 	| {

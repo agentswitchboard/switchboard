@@ -125,8 +125,6 @@ interface ShellProps {
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
-	/** Present when this document's CSP allows the Central link. */
-	readonly readPendingLoginCount?: (signal: AbortSignal) => Promise<number>;
 	/**
 	 * The banner's element ID (default `status`). A page whose own content owns `id="status"`
 	 * (`/organization-admin`'s `WorkspacesPanel`) names another, so the document has one `#status`.
@@ -148,7 +146,7 @@ interface ShellProps {
 
 // Route views publish their toolbar and agent bindings to the persistent frame.
 // Standalone consumers still own their frame.
-type RouteShellSlots = Omit<ShellProps, 'children' | 'defaultFullBleed' | 'readPendingLoginCount'>;
+type RouteShellSlots = Omit<ShellProps, 'children' | 'defaultFullBleed'>;
 type RouteShellStore = PagePublication<RouteShellSlots>;
 
 const slotFields: readonly (keyof RouteShellSlots)[] = [
@@ -224,7 +222,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const [status] = useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
 	);
-	const { readPendingLoginCount } = frame;
+	const readPendingLogins = session?.readPendingLogins;
 	const sharedStore = usePersonLinkStore();
 	const [observedApprovals, setObservedApprovals] = useState<WaitingApprovalCount>({
 		kind: 'unknown',
@@ -238,7 +236,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const subscribeWaitingApprovals = useCallback((): (() => void) => {
 		if (
 			waitingForFocus ||
-			readPendingLoginCount === undefined ||
+			readPendingLogins === undefined ||
 			sharedStore?.getSnapshot().organizationId !== activeOrganizationId
 		)
 			return () => {};
@@ -250,9 +248,12 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 				stop = observeWaitingApprovals({
 					store: sharedStore,
 					...(canApproveMachines
-						? navigation.pendingDevices === undefined
-							? { readPendingLoginCount }
-							: { pendingLoginCount: navigation.pendingDevices.length }
+						? {
+								readPendingLogins,
+								...(navigation.pendingDevices
+									? { initialPendingLogins: navigation.pendingDevices }
+									: {}),
+							}
 						: {}),
 					onCount: (next): void =>
 						setObservedApprovals((current) =>
@@ -270,7 +271,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 		waitingForFocus,
 		navigation.pendingDevices,
 		canApproveMachines,
-		readPendingLoginCount,
+		readPendingLogins,
 		sharedStore,
 		activeOrganizationId,
 	]);

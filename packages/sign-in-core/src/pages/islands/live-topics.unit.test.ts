@@ -315,3 +315,61 @@ it('defers pending and new notices after a drop until the keeper reopens', async
 		test.close();
 	}
 });
+
+it('invalidates and refreshes pending machine logins on machines notices, deferred while hidden, and never on approvals notices', async () => {
+	const queryClient = createSignedInQueryClient();
+	let visible = true;
+	const topics = createLiveTopics({
+		queryClient,
+		scope,
+		isActive: () => true,
+		isVisible: () => visible,
+	});
+	const loginsKey = ['sign-in', scope.sessionGeneration, 'pending-machine-logins', {}] as const;
+	const otherGenerationKey = [
+		'sign-in',
+		scope.sessionGeneration + 1,
+		'pending-machine-logins',
+		{},
+	] as const;
+	queryClient.setQueryData(otherGenerationKey, ['stale-other']);
+	let count = 0;
+	const observer = new QueryObserver(queryClient, {
+		queryKey: loginsKey,
+		initialData: ['initial'],
+		staleTime: Infinity,
+		queryFn: async () => [`read-${++count}`],
+	});
+	const stop = observer.subscribe(() => {});
+	try {
+		// Approvals notices must not touch pending machine logins.
+		topics.markChanged(['approvals']);
+		await drain();
+		expect(count).toBe(0);
+		expect(queryClient.getQueryState(loginsKey)?.isInvalidated).toBe(false);
+
+		// Hidden machines notices mark stale without fetching until visible again.
+		visible = false;
+		topics.markChanged(['machines']);
+		await drain();
+		expect(count).toBe(0);
+		expect(queryClient.getQueryState(loginsKey)?.isInvalidated).toBe(true);
+		expect(queryClient.getQueryState(otherGenerationKey)?.isInvalidated).toBe(false);
+
+		visible = true;
+		topics.onVisible();
+		await drain();
+		expect(count).toBe(1);
+		expect(observer.getCurrentResult().data).toEqual(['read-1']);
+
+		// Visible machines notices refresh immediately.
+		topics.markChanged(['machines']);
+		await drain();
+		expect(count).toBe(2);
+		expect(observer.getCurrentResult().data).toEqual(['read-2']);
+	} finally {
+		stop();
+		topics.close();
+		queryClient.clear();
+	}
+});

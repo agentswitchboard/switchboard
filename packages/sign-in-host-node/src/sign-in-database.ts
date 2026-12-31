@@ -16,6 +16,7 @@ import { z } from 'zod';
 export interface NodeSignInDatabase {
 	readonly openDatabase: SignInDatabaseFactory;
 	readonly runAtomically: AtomicRunner;
+	readonly runReadBatch: AtomicRunner;
 	readonly close: () => void;
 }
 
@@ -48,19 +49,26 @@ export async function openNodeSignInDatabase(props: {
 					new URL('../drizzle/', import.meta.resolve('@agent-collaboration/sign-in-core')),
 				),
 		});
-		const runAtomically: AtomicRunner = async (statements) => {
-			try {
-				const execute = connection.transaction(() =>
-					statements.map((statement) => z.array(z.unknown()).parse(statement.all())),
-				);
-				return { kind: 'committed', rows: execute.immediate() };
-			} catch {
-				return { kind: 'failed', reason: 'database-error' };
-			}
-		};
+		const runBatch =
+			(mode: 'deferred' | 'immediate'): AtomicRunner =>
+			async (statements) => {
+				try {
+					const execute = connection.transaction(() =>
+						statements.map((statement) => z.array(z.unknown()).parse(statement.all())),
+					);
+					return { kind: 'committed', rows: execute[mode]() };
+				} catch {
+					return { kind: 'failed', reason: 'database-error' };
+				}
+			};
 		return {
 			kind: 'available',
-			database: { openDatabase, runAtomically, close: () => connection.close() },
+			database: {
+				openDatabase,
+				runAtomically: runBatch('immediate'),
+				runReadBatch: runBatch('deferred'),
+				close: () => connection.close(),
+			},
 		};
 	} catch {
 		nativeDatabase?.close();

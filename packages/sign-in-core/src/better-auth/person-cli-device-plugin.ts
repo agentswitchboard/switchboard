@@ -1,5 +1,4 @@
 import type { BetterAuthPlugin } from '@better-auth/core';
-import { createDpopReplayStore, isDpopProofError, verifyDpopProof } from '@better-auth/core/oauth2';
 import {
 	DEVICE_CODE_GRANT_TYPE,
 	extendOAuthProvider,
@@ -13,18 +12,24 @@ import { z } from 'zod';
 import { redeemMachineDeviceGrant } from '#sign-in-core/better-auth/machine-login-plugin';
 import type { MachineLoginProviderProps } from '#sign-in-core/better-auth/machine-login-provider-context';
 import { personCliDeviceEndpoints } from '#sign-in-core/better-auth/person-cli-device-decisions';
-import { personFleetAccessTokenClaims } from '#sign-in-core/better-auth/person-fleet-token-claims';
-import { replayStoreCoveringLastAcceptedSecond } from '#sign-in-core/better-auth/person-link-mint-edge';
 import type { SignInProviderProps } from '#sign-in-core/better-auth/provider-configuration';
+import {
+	invalidGrantError,
+	issueSlidingPersonCliClaims,
+	newPersonCliCredential,
+	refreshTemporarilyUnavailableError,
+	signPersonCliAccessToken,
+	verifyPersonCliTokenProof,
+} from '#sign-in-core/better-auth/refresh-chains/person-cli-access-token';
 import {
 	PERSON_CLI_DEVICE_SCOPE,
 	personCliDeviceTokenRequestSchema,
 } from '#sign-in-core/cli-device-login/person-cli-device-contracts';
 import { decidePersonCliDevicePoll } from '#sign-in-core/cli-device-login/person-cli-device-rules';
+import { redeemDeviceCodeIntoPersonCliLogin } from '#sign-in-core/refresh-chains/person-cli-login-creation';
 import {
 	readPersonCliDeviceCodeByDeviceCode,
 	recordPersonCliDevicePoll,
-	redeemPersonCliDeviceCodeAtomically,
 } from '#sign-in-core/storage/person-cli-device-code-store';
 
 export function createPersonCliDevicePlugin(
@@ -74,21 +79,10 @@ async function redeemPersonCliDeviceGrant(
 	const { client: calling } = await provider.authenticateClient({ requireCredentials: false });
 	if (calling.clientId !== configuration.ownerFleetCliClientId || calling.disabled)
 		throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
-	const proofJwt = ctx.headers?.get('dpop')?.trim();
-	if (!proofJwt || proofJwt.includes(','))
-		throw new APIError('BAD_REQUEST', { error: 'invalid_dpop_proof' });
-	const verified = await verifyDpopProof({
-		proofJwt,
-		method: 'POST',
-		url: new URL('/api/auth/oauth2/token', configuration.issuer).href,
-		nowSeconds: Math.floor(platform.clock.now() / 1000),
-		signingAlgorithms: ['ES256'],
-		replayStore: replayStoreCoveringLastAcceptedSecond(
-			createDpopReplayStore(ctx.context.internalAdapter),
-		),
-	}).catch((error: unknown) => {
-		if (isDpopProofError(error)) throw new APIError('BAD_REQUEST', { error: 'invalid_dpop_proof' });
-		throw error;
+	const dpopJkt = await verifyPersonCliTokenProof({
+		context: ctx,
+		issuer: configuration.issuer,
+		platform,
 	});
 	const record = await readPersonCliDeviceCodeByDeviceCode(openDatabase, parsed.data.device_code);
 	const now = platform.clock.now();
@@ -114,34 +108,62 @@ async function redeemPersonCliDeviceGrant(
 	}
 	if (!record.userId || !record.approverSessionId)
 		throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-	// The same coherent session read and issuance policy used by the claims contributor.
-	// No organization override: switching the browser session invalidates this grant.
-	const claims = await personFleetAccessTokenClaims({
-		personId: record.userId,
-		sessionId: record.approverSessionId,
-		store: props.store,
-		clock: platform.clock,
+	// The approving session is read once, here: the login it creates no longer needs it.
+	const snapshotAt = platform.clock.now();
+	const authority = await props.store.authorizations.readPersonFleetSnapshot(
+		record.userId,
+		record.approverSessionId,
+	);
+	if (authority.kind === 'store-unavailable') throw refreshTemporarilyUnavailableError();
+	const snapshot = authority.value;
+	const { claims, loginExpiresAtMs } = issueSlidingPersonCliClaims({
+		snapshot,
+		snapshotAt,
 		accessTokenSeconds: configuration.accessTokenSeconds,
 	});
-	if (claims.organization_id !== record.organizationId)
-		throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-	const user = await ctx.context.internalAdapter.findUserById(record.userId);
-	if (!user?.emailVerified) throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-	const redeemed = await redeemPersonCliDeviceCodeAtomically({
+	// No organization override: switching the browser session invalidates this grant.
+	if (snapshot === null || claims.organization_id !== record.organizationId)
+		throw invalidGrantError();
+	// Everything is prepared before the one write that takes the code.
+	const loginId = platform.ids.nextId();
+	const refreshToken = newPersonCliCredential(platform);
+	const scopes = ['fleet:admin', 'offline_access'];
+	const signed = await signPersonCliAccessToken({
+		context: ctx,
+		configuration,
+		platform,
+		personId: record.userId,
+		loginId,
+		dpopJkt,
+		scopes,
+		claims,
+	});
+	const outcome = await redeemDeviceCodeIntoPersonCliLogin({
 		openDatabase,
-		id: record.id,
-		clientId: calling.clientId,
-		now: platform.clock.now(),
+		platform,
+		deviceCodeId: record.id,
+		login: {
+			id: loginId,
+			userId: record.userId,
+			clientId: calling.clientId,
+			organizationId: record.organizationId,
+			dpopJkt,
+			confirmation: snapshot.confirmation,
+			approvingSessionId: record.approverSessionId,
+			sourceDeviceCodeId: record.id,
+			expiresAtMs: loginExpiresAtMs,
+			createdAtMs: snapshotAt,
+		},
+		refreshToken: {
+			id: platform.ids.nextId(),
+			digest: await provider.hashToken(refreshToken, 'refresh_token'),
+			resources: [configuration.centralAdminAudience],
+			scopes,
+			createdAtMs: signed.issuedAt * 1000,
+		},
+		nowMs: platform.clock.now(),
 	});
-	if (!redeemed) throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-	props.requestState.cliDeviceOrganizationId = record.organizationId;
-	return provider.issueTokens({
-		client: calling,
-		user,
-		sessionId: record.approverSessionId,
-		scopes: ['fleet:admin', 'offline_access'],
-		resources: [configuration.centralAdminAudience],
-		originalResources: [configuration.centralAdminAudience],
-		confirmation: { jkt: verified.jkt },
-	});
+	if (outcome === 'failed') throw refreshTemporarilyUnavailableError();
+	if (outcome === 'refused') throw invalidGrantError();
+	return { ...signed.body, refresh_token: refreshToken, id_token: undefined };
 }

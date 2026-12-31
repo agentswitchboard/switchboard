@@ -75,7 +75,7 @@ export async function checkBoardsPublication(page: Page, model: ScriptedModel): 
 	const desktop = viewport.width >= 640;
 	const tabs = page.getByRole('tablist', { name: 'Workspaces view' });
 	await tabs.waitFor();
-	expect(await tabs.evaluate((list) => Boolean(list.closest('[data-sb-topbar-right]')))).toBe(
+	expect(await tabs.evaluate((list) => Boolean(list.closest('[data-sb-topbar-title-slot]')))).toBe(
 		desktop,
 	);
 	expect(
@@ -429,7 +429,10 @@ export async function checkContextualBoards(page: Page, model: ScriptedModel): P
 			await composer.locator('[data-sb-offline-guard]').waitFor();
 			expect(await send.isDisabled()).toBe(true);
 			await composer.getByRole('button', { name: 'Switch to board post' }).click();
-			await composer.getByText('default-test · Staging rollout').waitFor();
+			await expect.poll(() => composer.locator('header').textContent()).toContain('default-test');
+			await expect
+				.poll(() => composer.locator('header').textContent())
+				.toContain('Staging rollout');
 			await expect
 				.poll(() => composer.getByRole('button', { name: 'Post to Board' }).isEnabled())
 				.toBe(true);

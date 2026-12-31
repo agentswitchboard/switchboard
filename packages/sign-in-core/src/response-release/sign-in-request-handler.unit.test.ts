@@ -22,6 +22,7 @@ const ports: SignInResponseReleasePorts = {
 	readWorkspaceResource: async () => null,
 	isPersonSessionActive: async () => false,
 	isPersonOrganizationSessionActive: async () => false,
+	checkPersonFleetReleaseAuthority: async () => 'inactive',
 	deleteSession: async () => {},
 	cleanupUnboundPerson: async () => {},
 };
@@ -60,6 +61,15 @@ describe('public organization lookup validation response', () => {
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		expect(response.headers.getSetCookie()).toEqual(clearingCookies);
 		expect(response.headers.has('content-length')).toBe(false);
+	});
+});
+
+describe('command-line sign-out route', () => {
+	it('offers revocation to POST alone, whether or not machine login is on', () => {
+		for (const machineLogin of [false, true]) {
+			expect(isPublicSignInRoute('/api/auth/oauth2/revoke', 'POST', machineLogin)).toBe(true);
+			expect(isPublicSignInRoute('/api/auth/oauth2/revoke', 'GET', machineLogin)).toBe(false);
+		}
 	});
 });
 

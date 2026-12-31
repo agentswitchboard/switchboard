@@ -177,4 +177,4 @@ export {
 export {
 	TimedApprovalPassesDrawer,
 	type TimedApprovalPassesDrawerProps,
-} from './timed-approval-passes-drawer';
+} from './timed-passes/timed-approval-passes-drawer';

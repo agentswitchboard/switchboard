@@ -151,11 +151,11 @@ function QueueFilter(props: {
 		<div
 			data-filter={label}
 			className={cn(
-				'inline-flex h-phone-control min-w-0 items-center rounded-md border text-xs',
+				'inline-flex h-phone-control min-w-0 items-center rounded-md border text-xs font-medium',
 				narrowed
 					? 'border-wb-border-selected bg-primary-tint text-primary-text'
 					: 'border-border-strong text-muted-foreground hover:bg-wb-hover',
-				clearable ? '' : 'shrink-0 font-semibold text-foreground',
+				clearable ? '' : 'shrink-0 text-foreground',
 			)}
 		>
 			<DropdownMenu>
@@ -167,7 +167,7 @@ function QueueFilter(props: {
 					{props.icon}
 					<span className="truncate">{chosen === undefined ? label : chosen.label}</span>
 					{clearable || chosen?.count === undefined ? null : (
-						<span className="font-mono tabular-nums opacity-75">{chosen.count}</span>
+						<span className="tabular-nums opacity-75">{chosen.count}</span>
 					)}
 					{narrowed ? null : <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />}
 				</DropdownMenuTrigger>
@@ -249,11 +249,14 @@ function queueMetadataParts(item: ApprovalWorkbenchItem): readonly QueueMetadata
 	}
 	// The row's own line already says who calls.
 	if (item.kind === 'portalToolApproval') return machine === null ? [] : [{ text: machine }];
-	const parts: string[] = [];
-	if (item.harness && requester?.startsWith('…')) parts.push(item.harness);
-	if (requester && requester !== parts.at(-1)) parts.push(requester);
-	if (machine && machine !== parts.at(-1)) parts.push(machine);
-	return parts.map((text) => ({ text }));
+	const parts: QueueMetadataPart[] = [];
+	if (item.harness && requester?.startsWith('…')) parts.push({ text: item.harness });
+	if (requester && requester !== parts.at(-1)?.text) {
+		const isShortId = requester.startsWith('…');
+		parts.push({ text: requester, mono: isShortId, preserve: isShortId });
+	}
+	if (machine && machine !== parts.at(-1)?.text) parts.push({ text: machine });
+	return parts;
 }
 
 export function formatQueueExpiryLabel(expiresLabel: string): string {
@@ -331,7 +334,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 				<div
 					role="group"
 					aria-label="Filter approvals"
-					className="flex min-w-0 flex-wrap items-center gap-1.5"
+					className="flex min-w-0 flex-wrap items-center gap-1"
 				>
 					<QueueFilter
 						label="Status"
@@ -372,7 +375,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 				<div
 					role="group"
 					aria-label="Approval type"
-					className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-5 sm:gap-y-1.5"
+					className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-5 sm:gap-y-1.5"
 				>
 					{TYPE_FILTERS.map(({ value, label }) => {
 						const count = unavailableCounts
@@ -393,7 +396,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 							>
 								{label}
 								{count === undefined ? null : (
-									<span className="font-mono tabular-nums opacity-75">{count}</span>
+									<span className="tabular-nums opacity-75">{count}</span>
 								)}
 							</Button>
 						);
@@ -463,12 +466,6 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 										item.kind === 'portalToolApproval' && 'border-l-2 border-l-portal-accent',
 									)}
 								>
-									{selected ? (
-										<span
-											aria-hidden="true"
-											className="absolute top-2.5 bottom-2.5 -left-px w-selection-bar rounded-full bg-primary"
-										/>
-									) : null}
 									<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1">
 										<span className="inline-flex min-w-0 items-center gap-1">
 											<ApprovalKindPill item={item} />

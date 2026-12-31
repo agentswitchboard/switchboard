@@ -740,7 +740,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				subprotocols: ['switchboard.v1', 'bearer.<token>'],
 				bearerClaims: { token_profile: 'person-ws-web', organization_id: organizationId },
 			});
-			// Wait for both initial lists. History stays idle until a status tab requests it.
+			// The directory reads run alongside the three lists. History stays idle until requested.
 			await proof.page
 				.getByRole('button', { name: 'Refresh', exact: true, disabled: false })
 				.first()
@@ -775,11 +775,29 @@ async function proveInbox(host: SignInHost): Promise<void> {
 					},
 				},
 			];
+			const operationId = expect.stringMatching(
+				/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+			);
+			const startupCalls = [
+				...loadCalls,
+				{
+					call: 'listOrganizationMachines',
+					target: organizationId,
+					body: { operationId, stateFilter: 'all', limit: 50 },
+				},
+				{
+					call: 'listOrganizationWorkspaces',
+					target: organizationId,
+					body: { operationId, limit: 100 },
+				},
+			];
 			const byCall = (a: { call: string }, b: { call: string }): number =>
 				a.call.localeCompare(b.call);
-			expect(
-				central.calls.map(({ call, target, body }) => ({ call, target, body })).toSorted(byCall),
-			).toEqual(loadCalls.toSorted(byCall));
+			await expect
+				.poll(() =>
+					central.calls.map(({ call, target, body }) => ({ call, target, body })).toSorted(byCall),
+				)
+				.toEqual(startupCalls.toSorted(byCall));
 			const inbox = proof.page.locator('[data-sb-view="m2-approvals-inbox"]');
 			await inbox.getByRole('button', { name: 'Status: Waiting 3' }).waitFor();
 			const allowDeclineCard = proof.page.locator(`[data-sb-approval-card="${allowDeclineId}"]`);
@@ -850,7 +868,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				},
 			]);
 			expect(new Set(decisionBodies.map(({ operationId }) => operationId)).size).toBe(3);
-			const afterLoad = central.calls.slice(loadCalls.length);
+			const afterLoad = central.calls.slice(startupCalls.length);
 			// Every save refreshes the three live lists. History remains lazy.
 			const liveReads = afterLoad.filter(
 				({ call, body }) =>
@@ -1067,12 +1085,22 @@ it.each(hosts)('grants, revokes and remembers timed passes on %s', async (host) 
 		const trigger = page.locator('[data-sb-topbar-right] [data-sb-timed-passes-trigger]');
 		expect(await trigger.innerText()).toBe('Timed passes');
 		await trigger.waitFor();
+		const directoryCalls = (): typeof central.calls =>
+			central.calls.filter(({ call }) => call === 'listOrganizationWorkspaces');
+		await expect.poll(directoryCalls).toHaveLength(1);
 		expect(leaseAssets).toEqual([]);
 		expect(central.calls.some((row) => row.call === 'listApprovalLeases')).toBe(false);
 		await trigger.click();
 		const drawer = page.getByRole('dialog', { name: 'Timed approval passes' });
 		await drawer.getByText('No active timed passes.').waitFor();
 		expect(leaseAssets).toHaveLength(1);
+		expect(directoryCalls()).toHaveLength(1);
+		expect(
+			central.calls.filter(({ call }) => call === 'listApprovalLeases').map(({ body }) => body),
+		).toEqual([
+			{ includeEnded: false, limit: 50 },
+			{ includeEnded: true, limit: 50 },
+		]);
 		await drawer.getByRole('combobox', { name: 'Workspace' }).selectOption(approvalId);
 		await drawer.getByRole('button', { name: '8h', exact: true }).click();
 		await drawer.getByRole('button', { name: 'Start timed pass' }).click();
@@ -1111,11 +1139,16 @@ it.each(hosts)('grants, revokes and remembers timed passes on %s', async (host) 
 		await page.reload();
 		const phoneBar = page.locator('[data-sb-top-bar="phone"]');
 		const compact = phoneBar.getByRole('button', { name: 'Passes', exact: true });
+		// The Waiting fallback replaces its topbar when the inbox is ready. Measure one settled pair.
+		const phoneRefresh = phoneBar.getByRole('button', {
+			name: 'Refresh',
+			exact: true,
+			disabled: false,
+		});
+		await phoneRefresh.waitFor();
 		await compact.waitFor();
 		const bounds = await compact.boundingBox();
-		const refresh = await phoneBar
-			.getByRole('button', { name: 'Refresh', exact: true })
-			.boundingBox();
+		const refresh = await phoneRefresh.boundingBox();
 		if (!bounds || !refresh) throw new Error('Missing phone approvals controls');
 		expect(bounds.width).toBeGreaterThanOrEqual(44);
 		expect(Math.abs(bounds.y + bounds.height / 2 - refresh.y - refresh.height / 2)).toBeLessThan(1);

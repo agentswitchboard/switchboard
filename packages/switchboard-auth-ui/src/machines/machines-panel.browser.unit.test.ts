@@ -149,17 +149,17 @@ const longMachine: OrganizationMachineSummary = {
 		},
 	],
 };
-function checkChipHitboxes(): void {
-	const chips = Array.from(
-		row(longMachine).element().querySelectorAll('[data-slot="toggle-chip"]'),
+function checkWorkspaceHitboxes(): void {
+	const actions = Array.from(
+		row(longMachine).element().querySelectorAll('[data-machine-workspace-row] button'),
 	);
-	expect(chips.length).toBeGreaterThanOrEqual(3);
-	const boxes = chips.map((chip: Element): DOMRect => {
-		expect(chip.classList).toContain('sb-phone-hitbox');
-		const hitbox = getComputedStyle(chip, '::after');
+	expect(actions.length).toBeGreaterThanOrEqual(3);
+	const boxes = actions.map((action: Element): DOMRect => {
+		expect(action.classList).toContain('sb-phone-hitbox');
+		const hitbox = getComputedStyle(action, '::after');
 		expect(hitbox.minWidth).toBe('44px');
 		expect(hitbox.minHeight).toBe('44px');
-		const rect = chip.getBoundingClientRect();
+		const rect = action.getBoundingClientRect();
 		const hitWidth = Math.max(44, rect.width);
 		const hitHeight = Math.max(44, rect.height);
 		return new DOMRect(
@@ -182,7 +182,7 @@ function checkChipHitboxes(): void {
 	}
 }
 
-it('keeps 44px chip targets separate in a forced phone frame on desktop', async (): Promise<void> => {
+it('keeps 44px action targets separate in a forced phone frame on desktop', async (): Promise<void> => {
 	await page.viewport(1280, 800);
 	mount(
 		(props: MachinesPanelProps): ReactElement =>
@@ -198,10 +198,11 @@ it('keeps 44px chip targets separate in a forced phone frame on desktop', async 
 		},
 	);
 	await expect.element(page.getByText(longMachine.label)).toBeVisible();
-	checkChipHitboxes();
+	checkWorkspaceHitboxes();
 });
 
 const sizes = [
+	{ width: 1440, height: 900 },
 	{ width: 1280, height: 800 },
 	{ width: 390, height: 844 },
 ];
@@ -221,7 +222,7 @@ it.each(sizes)(
 		});
 		await expect.element(page.getByText(longMachine.label)).toBeVisible();
 		if (width === 390) {
-			checkChipHitboxes();
+			checkWorkspaceHitboxes();
 			const title = row(longMachine).getByRole('heading', { name: longMachine.label }).element();
 			const icon = title.previousElementSibling;
 			if (!(icon instanceof SVGSVGElement)) throw new Error('Missing machine icon');
@@ -271,6 +272,17 @@ it('filters the loaded page by state and copies full IDs from compact labels', a
 	await expect
 		.element(page.getByRole('tab', { name: 'Active (2)' }))
 		.toHaveAttribute('aria-selected', 'true');
+	for (const [name, count] of [
+		['Active (2)', '2'],
+		['Revoked (1)', '1'],
+		['All (3)', '3'],
+	] as const) {
+		const tab = page.getByRole('tab', { name, exact: true }).element();
+		expect(tab.textContent).toBe(name);
+		const digits = tab.querySelector('.tabular-nums');
+		expect(digits?.textContent).toBe(count);
+		expect(digits?.closest('.font-mono')).toBeNull();
+	}
 	await expect.element(page.getByText('…12345678')).toBeVisible();
 	await userEvent.click(row().getByRole('button', { name: 'Copy machine ID' }));
 	await userEvent.click(row().getByRole('button', { name: 'Copy enrollment ID' }));
@@ -299,7 +311,7 @@ it('leaves controlled filters with the host and requests the next page once', as
 		pageTitleFromHost: true,
 	});
 	await expect.element(page.getByRole('heading', { name: 'Machines' })).not.toBeInTheDocument();
-	// One machine under its chip: clearing it, or choosing another state, is the host's to apply.
+	// One machine under its action: clearing it, or choosing another state, is the host's to apply.
 	await expect.element(row()).toBeVisible();
 	expect(document.querySelectorAll('li')).toHaveLength(1);
 	await expect.element(page.getByText(`Filtered: ${laptop.label}`)).toBeVisible();
@@ -412,8 +424,14 @@ it.each(sizes)(
 		await expect.element(graph.getByText('Research', { exact: true })).not.toBeInTheDocument();
 		await expect.element(graph.getByText(desktop.label, { exact: true })).not.toBeInTheDocument();
 		await expect.element(inspector).toHaveTextContent(laptop.label);
-		await userEvent.click(inspector.getByRole('button', { name: 'Design', exact: true }));
-		await userEvent.click(inspector.getByRole('button', { name: 'Support', exact: true }));
+		for (const [name, label, confirmation] of [
+			['Design', 'Withdraw access', 'Confirm withdraw'],
+			['Support', 'Grant access', 'Confirm grant'],
+		] as const) {
+			const workspace = inspector.getByRole('listitem', { name, exact: true });
+			await userEvent.click(workspace.getByRole('button', { name: label }));
+			await userEvent.click(workspace.getByRole('button', { name: confirmation }));
+		}
 		expect(onToggleWorkspaceAllowance.mock.calls).toEqual([
 			[{ enrollmentId: laptop.enrollmentId, workspaceId: 'w1', nextState: 'withdrawn' }],
 			[{ enrollmentId: laptop.enrollmentId, workspaceId: 'w2', nextState: 'active' }],
@@ -432,6 +450,44 @@ it.each(sizes)(
 		expect(document.querySelector('[data-sb-topology-canvas]')).toBeNull();
 	},
 );
+
+it('refits readable topology nodes into the canvas when resized from 1280px desktop to 390px phone without remounting', async (): Promise<void> => {
+	await page.viewport(1280, 800);
+	const studio: OrganizationMachineSummary = {
+		...desktop,
+		machineId: 'studio',
+		enrollmentId: 'enr-studio',
+		label: 'Studio',
+	};
+	panel({
+		view: { kind: 'ready', machines: [desktop, studio], knownWorkspaces: [] },
+		renderTopologyMap,
+		onRevoke: vi.fn(),
+		onToggleWorkspaceAllowance: vi.fn(),
+	});
+	const tabs = page.getByRole('tablist', { name: 'Machines view' });
+	await userEvent.click(tabs.getByRole('tab', { name: 'Map' }));
+	const graph = page.getByRole('region', { name: 'Machines topology map' });
+	await expect.element(graph.getByText(desktop.label, { exact: true })).toBeVisible();
+
+	function countReadableNodesInCanvas(): number {
+		const canvas = document.querySelector('[data-sb-topology-canvas]');
+		if (canvas === null) return 0;
+		const canvasRect = canvas.getBoundingClientRect();
+		let readable = 0;
+		for (const node of canvas.querySelectorAll('.react-flow__node')) {
+			const rect = node.getBoundingClientRect();
+			const width = Math.min(rect.right, canvasRect.right) - Math.max(rect.left, canvasRect.left);
+			const height = Math.min(rect.bottom, canvasRect.bottom) - Math.max(rect.top, canvasRect.top);
+			if (width >= 100 && height >= 40) readable += 1;
+		}
+		return readable;
+	}
+
+	await expect.poll(countReadableNodesInCanvas).toBeGreaterThanOrEqual(2);
+	await page.viewport(390, 844);
+	await expect.poll(countReadableNodesInCanvas).toBeGreaterThanOrEqual(2);
+});
 
 async function armPicker(): Promise<void> {
 	await userEvent.click(button('Revoke selected machine'));
@@ -494,11 +550,25 @@ it('guards retry with both confirmation steps and withdraws it when the target d
 it('changes exactly one workspace, locks every mutation while pending and retries only current targets', async (): Promise<void> => {
 	const onToggleWorkspaceAllowance = vi.fn();
 	const render = panel({ onToggleWorkspaceAllowance, onRevoke: vi.fn() });
-	const toggle = (name: string): Locator => row().getByRole('button', { name, exact: true });
-	await expect.element(toggle('Design')).toHaveAttribute('aria-pressed', 'true');
-	await expect.element(toggle('Support')).toHaveAttribute('aria-pressed', 'false');
-	await userEvent.click(toggle('Design'));
-	await userEvent.click(toggle('Research'));
+	const workspace = (name: string): Locator => row().getByRole('listitem', { name, exact: true });
+	const action = (name: string, label: string): Locator =>
+		workspace(name).getByRole('button', { name: label, exact: true });
+	await expect.element(workspace('Design')).toHaveTextContent('Granted');
+	await expect.element(workspace('Support')).toHaveTextContent('No access');
+	const withdraw = action('Design', 'Withdraw access');
+	await userEvent.click(withdraw);
+	await userEvent.keyboard('{Escape}');
+	await userEvent.click(withdraw);
+	await userEvent.keyboard('{Tab}');
+	await userEvent.click(withdraw);
+	await userEvent.click(action('Research', 'Grant access'));
+	await expect.element(withdraw).toBeVisible();
+	expect(onToggleWorkspaceAllowance).not.toHaveBeenCalled();
+	await userEvent.click(withdraw);
+	await userEvent.click(action('Design', 'Confirm withdraw'));
+	await userEvent.click(action('Research', 'Grant access'));
+	expect(onToggleWorkspaceAllowance).toHaveBeenCalledOnce();
+	await userEvent.click(action('Research', 'Confirm grant'));
 	const remove = {
 		enrollmentId: laptop.enrollmentId,
 		workspaceId: 'w1',
@@ -511,8 +581,8 @@ it('changes exactly one workspace, locks every mutation while pending and retrie
 	} satisfies MachineAllowanceChange;
 	expect(onToggleWorkspaceAllowance.mock.calls).toEqual([[remove], [grant]]);
 	render({ operation: { kind: 'updating_allowance', ...grant } });
-	await expect.element(toggle('Research').getByRole('status')).toBeVisible();
-	expect(document.querySelectorAll('[aria-pressed]:enabled')).toHaveLength(0);
+	await expect.element(workspace('Research').getByText('Granting…')).toBeVisible();
+	expect(document.querySelectorAll('[data-machine-workspace-row] button:enabled')).toHaveLength(0);
 	await expect.element(row().getByRole('button', { name: 'Revoke' })).toBeDisabled();
 	const operation = {
 		kind: 'failed',
@@ -521,6 +591,8 @@ it('changes exactly one workspace, locks every mutation while pending and retrie
 	} satisfies MachinesPanelProps['operation'];
 	render({ operation });
 	await userEvent.click(button('Retry'));
+	expect(onToggleWorkspaceAllowance).toHaveBeenCalledTimes(2);
+	await userEvent.click(button('Confirm grant'));
 	expect(onToggleWorkspaceAllowance.mock.calls).toEqual([[remove], [grant], [grant]]);
 	render({ operation, view: { ...view, knownWorkspaces: [] } });
 	await expect.element(button('Retry')).not.toBeInTheDocument();
@@ -552,10 +624,10 @@ it('distinguishes loading, failure, empty list, read-only access and passkey ver
 	await expect.element(page.getByText('Read-only access')).toBeVisible();
 	await expect.element(button('Retry')).not.toBeInTheDocument();
 	await expect.element(row().getByRole('button', { name: 'Revoke' })).toBeDisabled();
-	expect(document.querySelectorAll('[aria-pressed]:enabled')).toHaveLength(0);
+	expect(document.querySelectorAll('[data-machine-workspace-row] button:enabled')).toHaveLength(0);
 	render({ view, authority: stepUp, stepUpSlot: createElement('p', null, 'Passkey prompt') });
 	await expect.element(page.getByText('Passkey prompt')).toBeVisible();
-	await expect.element(row().getByRole('button', { name: 'Design' })).toBeDisabled();
+	await expect.element(row().getByRole('button', { name: 'Withdraw access' })).toBeDisabled();
 	await userEvent.click(button('Verify with passkey'));
 	expect(onRequestStepUp).toHaveBeenCalledOnce();
 	render({ view, operation: { kind: 'succeeded', summary: 'Updated access' } });
@@ -643,4 +715,49 @@ it('validates manual IDs, rejects known revoked machines and requires explicit c
 	expect(onRevoke).not.toHaveBeenCalled();
 	await userEvent.click(button('Revoke machine'));
 	expect(onRevoke).toHaveBeenCalledExactlyOnceWith('external');
+});
+
+function advanceArmTimer(milliseconds: number): void {
+	flushSync(() => {
+		vi.advanceTimersByTime(milliseconds);
+	});
+}
+
+it('rejects a rapid grant double press and forgets a completed arm when the row becomes disabled', async () => {
+	const onToggleWorkspaceAllowance = vi.fn();
+	const render = panel({ armDelayMs: 180, onToggleWorkspaceAllowance });
+	const grant = row().getByRole('listitem', { name: 'Research', exact: true }).getByRole('button');
+	await expect.element(grant).toHaveTextContent('Grant access');
+	const control = grant.element();
+	if (!(control instanceof HTMLButtonElement)) throw new Error('Missing grant control');
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	try {
+		const press = (): void => flushSync(() => control.click());
+
+		press();
+		press();
+		expect(control.dataset['sbConfirmPhase']).toBe('arming');
+		expect(onToggleWorkspaceAllowance).not.toHaveBeenCalled();
+		advanceArmTimer(180);
+		expect(control.dataset['sbConfirmPhase']).toBe('armed');
+		render({ operation: busy });
+		expect(control.disabled).toBe(true);
+		expect(control.dataset['sbConfirmPhase']).toBe('idle');
+		render({ operation: { kind: 'idle' } });
+		expect(control.disabled).toBe(false);
+		expect(control.textContent).toContain('Grant access');
+		press();
+		advanceArmTimer(179);
+		press();
+		expect(onToggleWorkspaceAllowance).not.toHaveBeenCalled();
+		advanceArmTimer(1);
+		press();
+		expect(onToggleWorkspaceAllowance).toHaveBeenCalledExactlyOnceWith({
+			enrollmentId: laptop.enrollmentId,
+			workspaceId: 'w3',
+			nextState: 'active',
+		});
+	} finally {
+		vi.useRealTimers();
+	}
 });

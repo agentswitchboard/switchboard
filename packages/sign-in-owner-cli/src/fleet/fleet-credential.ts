@@ -34,13 +34,15 @@ export interface FleetCliSession {
 	readonly key: PersonProofKey;
 }
 
-/** The token endpoint said no; `error` is its OAuth error code. */
+/** The token endpoint said no: its HTTP status, and `error`, its OAuth error code. */
 export class FleetCliTokenRefusal extends Error {
-	// An explicit field: the delivered entry point runs under Node's type stripping.
+	// Explicit fields: the delivered entry point runs under Node's type stripping.
 	readonly error: string;
-	constructor(error: string) {
+	readonly status: number;
+	constructor(error: string, status: number) {
 		super(`Fleet sign-in refused (${error})`);
 		this.error = error;
+		this.status = status;
 	}
 }
 
@@ -88,6 +90,7 @@ async function exchangeWithKey(props: {
 	if (!response.ok)
 		throw new FleetCliTokenRefusal(
 			z.object({ error: z.string() }).catch({ error: 'unavailable' }).parse(body).error,
+			response.status,
 		);
 	const tokens = tokenResponseSchema.parse(body);
 	const claims = issuedClaimsSchema.parse(decodePayload(tokens.access_token));
@@ -133,7 +136,9 @@ export async function signInFleetCli(props: {
 
 /**
  * A fresh access token from the stored key and refresh credential, keeping the rotated
- * credential. Returns null when there is none or the issuer refuses it, so the caller signs in.
+ * credential. Returns null when there is none, or when the issuer has ended it (`400 invalid_grant`,
+ * the only answer that removes it), so the caller signs in. Any other refusal or fault keeps the
+ * saved credential and throws, so the next command can use it.
  */
 export async function refreshFleetCli(props: {
 	readonly target: FleetTarget;
@@ -151,13 +156,20 @@ export async function refreshFleetCli(props: {
 		await props.store.save({ key: stored.key, refreshToken: issued.refreshToken });
 		return { accessToken: issued.accessToken, key: stored.key };
 	} catch (error) {
-		if (!(error instanceof FleetCliTokenRefusal)) throw error;
+		const grantEnded =
+			error instanceof FleetCliTokenRefusal &&
+			error.status === 400 &&
+			error.error === 'invalid_grant';
+		if (!grantEnded) throw error;
 		await props.store.remove();
 		return null;
 	}
 }
 
-/** Refresh when a credential is held; otherwise, or when it is refused, sign in again. */
+/**
+ * Refresh when a credential is held; sign in again when there is none or the issuer has ended it.
+ * Any other refusal throws with the credential kept, and never opens the browser.
+ */
 export async function fleetCliSession(props: {
 	readonly target: FleetTarget;
 	readonly store: ProofKeyStore;

@@ -50,8 +50,8 @@ export {
 	type DecidedByLease,
 } from './approval-schema';
 
-export type { TimedApprovalPassesDrawerProps } from './timed-approval-passes-drawer';
+export type { TimedApprovalPassesDrawerProps } from './timed-passes/timed-approval-passes-drawer';
 // The queue imports this entry eagerly. Keep the drawer and its controls off that path.
 export const TimedApprovalPassesDrawer = lazyChunk(async () => ({
-	default: (await import('./timed-approval-passes-drawer')).TimedApprovalPassesDrawer,
+	default: (await import('./timed-passes/timed-approval-passes-drawer')).TimedApprovalPassesDrawer,
 }));

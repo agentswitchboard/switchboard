@@ -232,3 +232,18 @@ export {
 export { TopbarRefreshButton, type TopbarRefreshButtonProps } from './shell/topbar-refresh-button';
 
 export { ChunkErrorBoundary, lazyChunk } from './primitives/chunk-error-boundary';
+export {
+	CopyableId,
+	formatCopyableShortId,
+	transitionCopyIdState,
+	type CopyableIdProps,
+	type CopyIdEvent,
+	type CopyIdState,
+} from './primitives/copyable-id';
+export {
+	formatShortcutAccessibleLabel,
+	ShortcutHint,
+	type ShortcutHintProps,
+	type ShortcutHintVariant,
+	type ShortcutKeyToken,
+} from './primitives/shortcut-hint';

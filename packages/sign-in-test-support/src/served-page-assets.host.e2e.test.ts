@@ -12,7 +12,9 @@ it('serves the sign-in stylesheet through the production host with panel tokens,
 		const response = await harness.auth('/sign-in');
 		expect(response.status).toBe(200);
 		const html = await response.text();
-		const stylesheetPath = /<link rel="stylesheet" href="([^"]+)"/u.exec(html)?.[1];
+		const stylesheetPath = /<link rel="stylesheet" fetchpriority="high" href="([^"]+)"/u.exec(
+			html,
+		)?.[1];
 		if (stylesheetPath === undefined) throw new Error('The served page has no stylesheet');
 		expect(stylesheetPath).toMatch(/^\/assets\/sign-in-[a-f0-9]+\.css$/u);
 		const stylesheet = await harness.auth(stylesheetPath);
@@ -21,10 +23,10 @@ it('serves the sign-in stylesheet through the production host with panel tokens,
 		expect(stylesheet.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
 		expect(stylesheet.headers.get('x-content-type-options')).toBe('nosniff');
 		const css = await stylesheet.text();
-		// Canonical Switchboard palette tokens (D14 / V1).
-		expect(css).toContain('--sb-bg-rail:#191b1f');
-		expect(css).toContain('--sb-bg-canvas:#1c2026');
-		expect(css).toContain('--sb-bg-surface:#20242a');
+		// Canonical Switchboard palette tokens (D14 / V1 — Soft Blue Focus).
+		expect(css).toContain('--sb-bg-rail:#15171a');
+		expect(css).toContain('--sb-bg-canvas:#15171a');
+		expect(css).toContain('--sb-bg-surface:#252a34');
 		expect(css).toContain('.bg-primary');
 		expect(css).toContain('.rounded-md');
 		expect(css).not.toMatch(/@import\b|url\(["']?https?:/u);
@@ -67,7 +69,7 @@ it('mounts island pages through a nonce-carrying inline bootstrap that imports t
 		expect(html).not.toMatch(/<script[^>]*\bsrc="\/assets\/[^"]+\.js"/u);
 		const bootstraps = [
 			...html.matchAll(
-				/<script nonce="([a-f0-9]+)" type="module">import \{ mountSignInIslands \} from "(\/assets\/ceremony-island-[a-f0-9]{16}\.js)"; mountSignInIslands\(document\);<\/script>/gu,
+				/<script nonce="([a-f0-9]+)" type="module" fetchpriority="high">import \{ mountSignInIslands \} from "(\/assets\/ceremony-island-[a-f0-9]{16}\.js)"; mountSignInIslands\(document\);<\/script>/gu,
 			),
 		];
 		expect(bootstraps).toHaveLength(1);

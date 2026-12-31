@@ -10,7 +10,7 @@ import {
 	postTextSchema,
 	type PersonBoardRefusalReason,
 	type PersonDirectNudgeRefusalReason,
-} from '#sign-in-core/person-link/person-link-calls';
+} from '#sign-in-core/person-link/workspace-boards-wire';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 /** Why a send did not land, in the floating composer's own terms. */

@@ -1,11 +1,13 @@
 import { expect, it } from 'vitest';
 
-import { approvalLeaseCalls } from '#sign-in-core/person-link/approval-leases-wire';
+import { approvalLeaseCalls } from '#sign-in-core/person-link/approval-leases/approval-leases-wire';
 
 import {
 	createStandInApprovalLeases,
 	orderedLeaseRows,
-} from '../../../../sign-in-test-support/src/test-fixtures/stand-in-approval-leases';
+} from '../../../../../sign-in-test-support/src/test-fixtures/stand-in-approval-leases';
+import { standInCentral, organizationId } from '../live-approvals-test-harness';
+import { createOrganizationAdminLink } from '../organization-admin-calls';
 import {
 	formatLeaseRemaining,
 	loadApprovalLeases,
@@ -17,8 +19,6 @@ import {
 	revokeLeaseOutcomeWords,
 	mapWireApprovalLeaseToRecord,
 } from './approval-leases-calls';
-import { standInCentral, organizationId } from './live-approvals-test-harness';
-import { createOrganizationAdminLink } from './organization-admin-calls';
 
 const now = '2026-11-23T12:00:00Z';
 

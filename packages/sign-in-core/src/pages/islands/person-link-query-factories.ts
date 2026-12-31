@@ -67,6 +67,7 @@ const decidePersonApproval = 'decidePersonApproval';
 const postToThread = 'postToThread';
 const sendPersonDirectNudge = 'sendPersonDirectNudge';
 const mcpPerson = 'mcpPerson';
+export const pendingMachineLoginsEndpoint = 'pending-machine-logins';
 
 const centralReadOptions = { staleTime: 15_000, gcTime: 300_000 } as const;
 const options = {
@@ -84,6 +85,13 @@ export function semanticParams(params: object): object {
 	return Object.fromEntries(
 		Object.entries(params).filter(([name]) => name !== 'operationId' && name !== 'correlationId'),
 	);
+}
+
+export interface RouteReadOptions<Data> {
+	readonly queryKey: ReturnType<typeof centralQueryKey> | ReturnType<typeof signInQueryKey>;
+	readonly staleTime: number;
+	readonly retryOnMount?: boolean;
+	readonly queryFn: () => Promise<Data>;
 }
 
 type CentralKey = readonly ['central', number, OrganizationId, PersonLinkCallName, object];

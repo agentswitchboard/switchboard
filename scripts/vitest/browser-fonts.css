@@ -1,0 +1,19 @@
+/* Load the shipped self-hosted variable fonts in Vitest browser unit tests.
+ * packages/sign-in-core/__generated__/sign-in.css retains runtime __SB_FONT_*__
+ * placeholders substituted by embed-page-assets.ts when serving HTTP. */
+@font-face {
+	font-family: 'Inter';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: block;
+	src: url('../../packages/switchboard-ui/dist/fonts/inter-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
+	font-family: 'JetBrains Mono';
+	font-style: normal;
+	font-weight: 100 800;
+	font-display: block;
+	src: url('../../packages/switchboard-ui/dist/fonts/jetbrains-mono-latin-wght-normal.woff2')
+		format('woff2');
+}

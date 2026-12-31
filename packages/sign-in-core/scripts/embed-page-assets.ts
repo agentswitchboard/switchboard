@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, unlink, readdir, readFile, writeFile } from 'node:fs/promises';
 import { posix, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { build } from 'tsdown';
 import ts from 'typescript';
 
 import { signInRouteBundleKeys } from '../src/contracts/sign-in-route-bundles.ts';
@@ -69,6 +70,146 @@ function moduleSpecifiers(
 	return specifiers;
 }
 
+// Group the tree-shaken graph, not source barrels that also export deferred UI.
+const parts = new URL('island-parts/', generatedDirectory);
+const depth = new Map<string, number>();
+const groups = new Map<string, string>();
+const entries = ['sign-in-pages-island', ...signInRouteBundleKeys.map((key) => key + '-island')];
+await build({
+	config: false,
+	inputOptions: { preserveEntrySignatures: 'allow-extension' },
+	entry: Object.fromEntries(
+		entries.map((name) => [name, fileURLToPath(new URL(name + '.js', parts))]),
+	),
+	platform: 'browser',
+	format: 'esm',
+	clean: true,
+	dts: false,
+	minify: true,
+	outDir: '__generated__/islands',
+	outExtensions: () => ({ js: '.js' }),
+	outputOptions: {
+		codeSplitting: {
+			includeDependenciesRecursively: false,
+			groups: [
+				{
+					name(id, graph): string | null {
+						if (groups.has(id)) return groups.get(id) ?? null;
+						const roots = new Set<string>();
+						const visited = new Set([id]);
+						for (const path of visited) {
+							const info = graph.getModuleInfo(path);
+							if (!info) continue;
+							const route =
+								/\/(approvals-island|machines-island|people-island|me-island|organization-admin-island|workspace-boards-tab)-[\w-]+\.js$/u.exec(
+									path,
+								)?.[1];
+							if (path === id && route) return route;
+							if (route || info.isEntry) {
+								roots.add(route ?? posix.basename(path, '.js'));
+								continue;
+							}
+							for (const importer of info.importers) visited.add(importer);
+						}
+						roots.delete('sign-in-pages-island');
+						if (!roots.size || graph.getModuleInfo(id)?.isEntry) return null;
+						if (roots.has('signed-in-app-island')) {
+							for (const root of roots)
+								if (!['signed-in-app-island', 'device-island', 'ceremony-island'].includes(root))
+									roots.delete(root);
+						}
+						// Keep importers above lazy children. Merging across a lazy edge can create
+						// cycles, making it impossible to fingerprint dependencies before importers.
+						const level = (path: string): number => {
+							const known = depth.get(path);
+							if (known !== undefined) return known;
+							const info = graph.getModuleInfo(path);
+							if (!info) return 0;
+							const value = Math.max(
+								0,
+								...info.importedIds.map(level),
+								...info.dynamicallyImportedIds.map((dep) => level(dep) + 1),
+							);
+							depth.set(path, value);
+							return value;
+						};
+						if (
+							roots.has('signed-in-app-island') &&
+							level(id) === 0 &&
+							(!roots.has('device-island') || roots.has('ceremony-island'))
+						) {
+							roots.add('ceremony-island');
+							roots.add('device-island');
+						}
+						if (roots.has('signed-in-app-island') && level(id) === 1) roots.add('device-island');
+						if (
+							roots.size >= 4 &&
+							level(id) === 0 &&
+							!roots.has('ceremony-island') &&
+							!roots.has('device-island')
+						) {
+							roots.clear();
+							roots.add('device-island');
+							roots.add('signed-in-app-island');
+						}
+						// Tiny leaf helpers used on the same screens share a request with the
+						// existing common controls. Keep route-specific and deferred code separate.
+						if (level(id) === 0) {
+							if (roots.has('me-island') && roots.has('people-island') && roots.size === 2)
+								roots.add('ceremony-island');
+							if (roots.has('approvals-island') && roots.has('ceremony-island')) {
+								roots.clear();
+								roots.add('ceremony-island');
+								roots.add('device-island');
+								roots.add('signed-in-app-island');
+							} else if (
+								roots.has('approvals-island') &&
+								roots.has('workspace-boards-tab') &&
+								!roots.has('me-island') &&
+								!roots.has('people-island') &&
+								!roots.has('signed-in-app-island')
+							) {
+								// Tiny leaf helpers shared by Approvals and Boards (short IDs, UUID check)
+								// ride with shared-ap-de-l0 instead of spawning 85–224 B requests.
+								roots.clear();
+								roots.add('approvals-island');
+								roots.add('device-island');
+							}
+						}
+						// The queue and the shell badge both request the list reader and its leaf codecs.
+						if (roots.size === 1 && roots.has('approvals-island') && level(id) <= 1)
+							return 'approval-reads';
+						const names = [...roots].toSorted();
+						const group =
+							'shared-' +
+							names
+								.map((name) => (name === 'signed-in-app-island' ? 'shell' : name.slice(0, 2)))
+								.join('-') +
+							'-l' +
+							(level(id) === 2 && roots.has('signed-in-app-island') ? 3 : level(id));
+
+						groups.set(id, group);
+						return group;
+					},
+				},
+			],
+		},
+	},
+	plugins: [
+		{
+			name: 'coalesced-notices',
+			renderChunk(code: string): string {
+				const notices = new Set<string>();
+				return code.replace(/\/\*\*[\s\S]*?\*\//gu, (notice: string): string => {
+					if (!notice.includes('@license lucide-react')) return notice;
+					if (notices.has(notice)) return '';
+					notices.add(notice);
+					return notice;
+				});
+			},
+		},
+	],
+});
 const islandDirectory = new URL('islands/', generatedDirectory);
 const islandDirectoryPath = fileURLToPath(islandDirectory);
 const islandFiles = (await readdir(islandDirectory, { recursive: true, withFileTypes: true }))
@@ -204,6 +345,31 @@ await writeFile(
 		`export const jetbrainsMonoFontPath = ${JSON.stringify(jetbrainsMonoFontPath)};`,
 		'',
 	].join('\n'),
+);
+
+const publicRoot = new URL('public/', generatedDirectory);
+await mkdir(new URL('assets/fonts/', publicRoot), { recursive: true });
+const publicAssets = new Map<string, string | Uint8Array>([
+	...signInPageJsAssets,
+	[`/assets/sign-in-${fingerprintOf(stylesheet)}.css`, stylesheet],
+	[topologyStylesheetPath, topologyStylesheet],
+	[interFontPath, interFontBytes],
+	[jetbrainsMonoFontPath, jetbrainsMonoFontBytes],
+]);
+for (const relativePath of await readdir(new URL('assets/', publicRoot), { recursive: true })) {
+	if (
+		/-[a-f0-9]{16}\.(?:js|css|woff2)$/u.test(relativePath) &&
+		!publicAssets.has('/assets/' + relativePath)
+	) {
+		await unlink(new URL('assets/' + relativePath, publicRoot));
+	}
+}
+await Promise.all(
+	[...publicAssets].map(async ([path, bytes]) => writeFile(new URL('.' + path, publicRoot), bytes)),
+);
+await writeFile(
+	new URL('_headers', publicRoot),
+	'/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n  X-Content-Type-Options: nosniff\n',
 );
 await writeFile(
 	new URL('sign-in-page-assets.d.ts', generatedDirectory),

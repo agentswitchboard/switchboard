@@ -1,4 +1,6 @@
 import { createAuthEndpoint } from 'better-auth/api';
+import { getCookies, parseCookies } from 'better-auth/cookies';
+import { constantTimeEqual, makeSignature } from 'better-auth/crypto';
 
 import type { OrganizationSessionView } from '#sign-in-core/organizations/person-organization-context';
 import type { PersonSessionRecords } from '#sign-in-core/storage/models/person-session-records';
@@ -38,4 +40,21 @@ export function createShellSessionPlugin(
 			),
 		},
 	};
+}
+
+/** Verify the native cookie before opening a provider, whose initialization seeds OAuth clients. */
+export async function verifiedSessionCookie(
+	headers: Headers,
+	issuer: string,
+	secret: string,
+): Promise<string | null> {
+	const name = getCookies({ baseURL: issuer }).sessionToken.name;
+	const value = parseCookies(headers.get('cookie') ?? '').get(name);
+	if (!value) return null;
+	const separator = value.lastIndexOf('.');
+	if (separator < 1) return null;
+	const token = value.slice(0, separator);
+	const signature = value.slice(separator + 1);
+	if (signature.length !== 44 || !signature.endsWith('=')) return null;
+	return constantTimeEqual(signature, await makeSignature(token, secret)) ? token : null;
 }

@@ -23,6 +23,7 @@ const ports: SignInResponseReleasePorts = {
 	readWorkspaceResource: async () => null,
 	isPersonSessionActive: async () => true,
 	isPersonOrganizationSessionActive: async () => true,
+	checkPersonFleetReleaseAuthority: async () => 'active',
 	deleteSession: async () => {},
 	cleanupUnboundPerson: async () => {},
 };

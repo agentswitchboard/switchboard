@@ -30,7 +30,7 @@
 		}
 	},
 	"scripts": {
-		"build": "tsdown",
+		"build": "tsdown && cp -R ../sign-in-core/__generated__/public dist/",
 		"typecheck": "pnpm types:check && tsc -p tsconfig.json --noEmit",
 		"types:generate": "wrangler types worker-configuration.gen.d.ts --config wrangler.example.jsonc --env-interface AuthWorkerEnv --strict-vars=false",
 		"types:check": "wrangler types worker-configuration.gen.d.ts --config wrangler.example.jsonc --env-interface AuthWorkerEnv --strict-vars=false --check"

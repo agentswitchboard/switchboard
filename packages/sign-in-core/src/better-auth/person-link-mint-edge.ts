@@ -10,7 +10,7 @@ import { z } from 'zod';
 
 import { fleetPermissionsForRole } from '#sign-in-core/better-auth/fleet-permission-policy';
 import type { SignInProvider } from '#sign-in-core/better-auth/provider-configuration';
-import { personSessionPorts } from '#sign-in-core/better-auth/store-result-adapters';
+import { verifiedSessionCookie } from '#sign-in-core/better-auth/shell-session-plugin';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import { personFleetTokenClaimsSchema } from '#sign-in-core/contracts/person-fleet-token';
 import {
@@ -54,6 +54,7 @@ const personLinkMintProofAlgorithms = ['ES256'] as const;
 /** Both mint families authenticate against the same live session and proof stores. */
 export interface PersonMintEdge {
 	readonly request: Request;
+	readonly secret: string;
 	readonly configuration: SignInConfiguration;
 	readonly platform: Pick<SignInPlatform, 'clock' | 'ids'>;
 	readonly store: Pick<SignInStore, 'persons' | 'authorizations'>;
@@ -66,32 +67,28 @@ export function createPersonMintPorts(props: PersonMintEdge): PersonLinkMintPort
 	const { request, configuration, platform } = props;
 	const tracer = props.tracer ?? noopSignInTracer;
 	const spanAttributes = { 'url.route': scrubSignInSpanRoute(new URL(request.url).pathname) };
-	const persons = personSessionPorts(props.store.persons);
+
 	return {
 		clock: platform.clock,
 		ids: platform.ids,
 		permissionsForRole: fleetPermissionsForRole,
-		authenticateBrowserSession: (): Promise<PersonLinkBrowserAuthentication> =>
+		authenticateBrowserSession: (organizationId): Promise<PersonLinkBrowserAuthentication> =>
 			runSignInTracedOperation(
 				async () => {
 					try {
-						const current = await props.provider.api.getSession({
-							headers: request.headers,
-							query: { disableCookieCache: true, disableRefresh: true },
-						});
-						if (
-							current === null ||
-							!current.user.emailVerified ||
-							!(await persons.isPersonSessionActive(current.user.id, current.session.id))
-						)
-							return { kind: 'refused' };
-						return {
-							kind: 'authenticated',
-							caller: {
-								personId: personIdSchema.parse(current.user.id),
-								sessionId: uuid7Schema.parse(current.session.id),
-							},
-						};
+						const token = await verifiedSessionCookie(
+							request.headers,
+							configuration.issuer,
+							props.secret,
+						);
+						if (!token) return { kind: 'refused' };
+						const result = await props.store.authorizations.readBrowserPersonFleetSnapshotByToken(
+							token,
+							organizationId,
+						);
+						if (result.kind === 'store-unavailable') return { kind: 'unavailable' };
+						if (!result.value) return { kind: 'refused' };
+						return { kind: 'authenticated', ...result.value };
 					} catch {
 						return { kind: 'unavailable' };
 					}
@@ -146,17 +143,28 @@ export function createPersonMintPorts(props: PersonMintEdge): PersonLinkMintPort
 			return personId.success && sessionId.success
 				? {
 						kind: 'authenticated',
-						caller: { personId: personId.data, sessionId: sessionId.data },
+						caller: {
+							personId: personId.data,
+							sessionId: sessionId.data,
+							dpopJkt: claims.data.cnf.jkt,
+						},
 						organizationId: claims.data.organization_id,
 					}
 				: { kind: 'refused' };
 		},
 		async readAuthorizationSnapshot(caller, organizationId) {
-			return props.store.authorizations.readPersonFleetSnapshot(
-				caller.personId,
-				caller.sessionId,
-				organizationId,
-			);
+			return caller.dpopJkt === undefined
+				? props.store.authorizations.readPersonFleetSnapshot(
+						caller.personId,
+						caller.sessionId,
+						organizationId,
+					)
+				: props.store.authorizations.readCliOrSessionPersonFleetSnapshot(
+						caller.personId,
+						caller.sessionId,
+						organizationId,
+						caller.dpopJkt,
+					);
 		},
 	};
 }

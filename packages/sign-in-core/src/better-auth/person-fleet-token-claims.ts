@@ -15,7 +15,9 @@ import type { SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 export async function personFleetAccessTokenClaims(props: {
 	readonly personId: string;
 	readonly sessionId: string;
-	readonly store: Pick<SignInStore, 'authorizations'>;
+	readonly store: {
+		readonly authorizations: Pick<SignInStore['authorizations'], 'readPersonFleetSnapshot'>;
+	};
 	readonly clock: SignInClock;
 	readonly accessTokenSeconds: number;
 }): Promise<PersonFleetApplicationClaims> {

@@ -1,3 +1,4 @@
+import { CopyableId } from '@agent-collaboration/switchboard-ui';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { MessageSquareIcon, ArrowRightIcon } from 'lucide-react';
@@ -57,36 +58,43 @@ function SeatedAgentRow(props: {
 	return (
 		<li
 			data-seated-agent={agent.actorId}
-			className="flex min-w-0 items-center gap-2.5 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2"
+			className="flex min-w-0 flex-col gap-1 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2"
 		>
-			<LivenessDot liveness={liveness} />
-			<div className="flex min-w-0 flex-col">
-				<span className="min-w-0 truncate text-xs font-bold text-foreground">
+			<div className="flex min-w-0 items-center gap-2">
+				<LivenessDot liveness={liveness} />
+				<span className="min-w-0 flex-1 truncate text-xs font-bold text-foreground">
 					{agent.displayName}
 				</span>
-				<span className="min-w-0 truncate text-xs text-faint-foreground">
+				{onNudge === undefined ? null : (
+					<div className="ml-auto shrink-0">
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							aria-label={nudgeButtonAccessibleName(agent, agents)}
+							onPointerEnter={props.onPrefetchComposer}
+							onFocus={props.onPrefetchComposer}
+							onTouchStart={props.onPrefetchComposer}
+							onClick={(): void => {
+								onNudge(nudgeTargetOfSeatedAgent({ ...agent, liveness }, thread));
+							}}
+						>
+							<MessageSquareIcon className="size-3.5" aria-hidden="true" />
+							{visibleLabel}
+						</Button>
+					</div>
+				)}
+			</div>
+			<div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-faint-foreground">
+				<span className="min-w-0 truncate">
 					{`${machineLabel(agent.machineId, props.machineLabels)} · ${LIVENESS_BADGES[liveness].label}`}
 				</span>
+				{agent.sessionId.length > 0 ? (
+					<span className="shrink-0">
+						<CopyableId id={agent.sessionId} label="session ID" />
+					</span>
+				) : null}
 			</div>
-			{onNudge === undefined ? null : (
-				<div className="ml-auto shrink-0">
-					<Button
-						type="button"
-						variant="outline"
-						size="xs"
-						aria-label={nudgeButtonAccessibleName(agent, agents)}
-						onPointerEnter={props.onPrefetchComposer}
-						onFocus={props.onPrefetchComposer}
-						onTouchStart={props.onPrefetchComposer}
-						onClick={(): void => {
-							onNudge(nudgeTargetOfSeatedAgent({ ...agent, liveness }, thread));
-						}}
-					>
-						<MessageSquareIcon className="size-3.5" aria-hidden="true" />
-						{visibleLabel}
-					</Button>
-				</div>
-			)}
 		</li>
 	);
 }
@@ -156,7 +164,7 @@ function LinkedApprovalCard(props: { readonly approval: BoardLinkedApprovalView 
 			<div className="flex items-center justify-between gap-2">
 				<Badge variant="warning">Waiting</Badge>
 				{approval.onReview === undefined ? null : (
-					<Button type="button" size="xs" onClick={approval.onReview}>
+					<Button type="button" variant="secondary" size="xs" onClick={approval.onReview}>
 						<ArrowRightIcon className="size-3.5" aria-hidden="true" />
 						Review
 					</Button>

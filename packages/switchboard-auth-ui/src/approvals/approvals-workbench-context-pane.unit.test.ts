@@ -86,10 +86,13 @@ function paneWithItems(
 	});
 }
 
-function visibleDecisions(): readonly (string | null)[] {
-	return screen
-		.queryAllByRole('listitem')
-		.map((row: HTMLElement): string | null => row.textContent);
+function visibleDecisions(): readonly string[] {
+	return screen.queryAllByRole('listitem').map((row: HTMLElement): string => {
+		const badge = row.querySelector('[data-slot="badge"]');
+		const question = badge?.previousElementSibling?.textContent ?? '';
+		const outcome = badge?.textContent ?? '';
+		return `${question} · ${outcome}`;
+	});
 }
 
 function expectEarlierDecisions(count: number): void {
@@ -234,12 +237,64 @@ it('orders decided Portal calls among the other decisions by their time', () => 
 	const [item] = items;
 	if (item === undefined) throw new Error('Missing Portal item');
 	render(createElement(ApprovalsWorkbenchContextPane, { item, items, onSelectWorkspace: vi.fn() }));
-	expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+	expect(visibleDecisions()).toEqual([
 		'Admit local chat session to workspace? · Approved',
 		'linear_prod / create_issue · Declined',
 		'Admit local chat session to workspace? · Approved',
 	]);
-	expect(screen.getByText('Agent …94c1')).toBeDefined();
+	expect(screen.getAllByText('Agent …94c1')).toHaveLength(2);
+});
+
+it('renders flush grouped earlier decisions without mono metadata, deduplicates machine, and invokes onSelectDecision', (): void => {
+	const onSelectDecision = vi.fn<(requestId: string) => void>();
+	const items = buildApprovalWorkbenchItems({
+		requests: [
+			{
+				...approval('first', 'waiting'),
+				workspaceId: 'workspace-research',
+				workspace: 'Research',
+				originKind: 'machine_session',
+				machineId: 'mac-1',
+			},
+			{
+				...approval('decided-1', 'declined'),
+				workspaceId: 'workspace-research',
+				workspace: 'Research',
+				originKind: 'machine_session',
+				machineId: 'mac-1',
+				decidedAt: '2026-12-23T09:05:00Z',
+			},
+		],
+		machineLabels: new Map([['mac-1', 'Lab Mac']]),
+	});
+	const [item] = items;
+	if (item === undefined) throw new Error('Missing item');
+	const { container } = render(
+		createElement(ApprovalsWorkbenchContextPane, {
+			item,
+			items,
+			machineOnline: true,
+			nowMs: Date.parse('2026-12-23T09:10:00Z'),
+			onSelectDecision,
+			onSelectWorkspace: vi.fn(),
+		}),
+	);
+
+	// Machine is integrated inside the Requested by card instead of a standalone Machine section.
+	expect(screen.queryByRole('heading', { name: 'Machine' })).toBeNull();
+	expect(screen.getByText('Lab Mac')).toBeTruthy();
+	expect(screen.getByText('online')).toBeTruthy();
+	expect(screen.getByRole('button', { name: 'Copy request ID' })).toBeTruthy();
+
+	const card = container.querySelector('[data-earlier-decisions-card]');
+	expect(card).not.toBeNull();
+	expect(card?.querySelector('.font-mono')).toBeNull();
+	expect(card?.textContent).toContain('5m ago');
+
+	const decisionButton = card?.querySelector('button');
+	expect(decisionButton).not.toBeNull();
+	if (decisionButton) fireEvent.click(decisionButton);
+	expect(onSelectDecision).toHaveBeenCalledExactlyOnceWith('decided-1');
 });
 
 it.each([false, true])(

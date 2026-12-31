@@ -78,6 +78,11 @@ export interface WorkbenchShellProps {
 	 */
 	readonly paneSlot?: ReactNode;
 	/**
+	 * Rendered at the bottom of the reader column, directly after the reader pane; an empty slot
+	 * collapses via `[data-wb-bottom-pane-slot]:empty { display: none; }`.
+	 */
+	readonly bottomPaneSlot?: ReactNode;
+	/**
 	 * Replaces the inspector column (full tier) and the inspector drawer's content (medium tier)
 	 * while present. The inspector's open state and the pane split are kept, so removing it
 	 * restores the inspector as it was.
@@ -312,7 +317,9 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 			className={
 				docked
 					? 'h-full min-h-0 w-full min-w-0 flex-1 bg-wb-backdrop p-wb-gap'
-					: 'flex min-w-0 flex-1 flex-col bg-wb-pane'
+					: props.hasSelection
+						? 'flex min-w-0 flex-1 flex-col bg-wb-pane'
+						: 'flex min-w-0 flex-1 flex-col bg-wb-list'
 			}
 		>
 			{tier === 'phone' && isPresentNode(props.phoneBanner) && props.phoneBanner !== '' ? (
@@ -327,7 +334,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 				</div>
 			) : null}
 			{showList ? (
-				<div data-wb-pane="list" className={cn(paneClassName, 'bg-wb-list')}>
+				<div data-wb-pane="list" className={cn(paneClassName, 'bg-wb-list', !docked && 'flex-1')}>
 					{props.list}
 				</div>
 			) : null}
@@ -395,6 +402,11 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 							</>
 						)}
 					</div>
+					{isPresentNode(props.bottomPaneSlot) ? (
+						<div data-wb-bottom-pane-slot="" className="min-w-0 shrink-0">
+							{props.bottomPaneSlot}
+						</div>
+					) : null}
 				</div>
 			) : null}
 			{hasInspectorColumn ? (
@@ -430,7 +442,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 							data-wb-pane="inspector"
 							data-wb-surface="inspector"
 							aria-label={inspectorLabel}
-							className={cn(paneClassName, 'bg-wb-pane')}
+							className={cn(paneClassName, 'bg-wb-list')}
 						>
 							{props.inspector}
 						</aside>

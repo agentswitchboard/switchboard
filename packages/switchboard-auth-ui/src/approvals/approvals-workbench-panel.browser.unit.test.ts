@@ -264,7 +264,8 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(header.textContent).toContain('Tool approval');
 	expect(header.textContent).toContain('Publish report');
 	expect(context.querySelector('h3')?.textContent).toBe('Source');
-	expect(context.textContent).toContain('Previous publish · Declined');
+	expect(context.textContent).toContain('Previous publish');
+	expect(context.textContent).toContain('Declined');
 	expect(context.textContent).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
 	checkWidth();
 	await chooseStatus('Decided');
@@ -705,7 +706,7 @@ it.each([
 		} else {
 			const context = element('[data-wb-pane="inspector"]');
 			expect(context.querySelector('h3')?.textContent).toBe('Requested by');
-			expect(context.textContent).toContain('codex · …000000a1');
+			expect(context.textContent).toContain('codex');
 			expect(context.querySelector(`[title="${sessionId}"]`)?.textContent).toBe('…000000b2');
 			expect(context.querySelector(`[title="${machineLabel}"]`)?.textContent).toBe('…000000a1');
 		}
@@ -718,6 +719,19 @@ it.each([
 			expect(card.innerText).toContain(sessionId);
 			expect(card.innerText).toContain(machineLabel);
 			expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+			if (width === 390) {
+				const copyButtons = [...card.querySelectorAll('button[data-slot="copyable-id-button"]')];
+				expect(copyButtons.length).toBeGreaterThanOrEqual(2);
+				for (const button of copyButtons) {
+					button.scrollIntoView({ block: 'center' });
+					const rect = button.getBoundingClientRect();
+					const cx = rect.left + rect.width / 2;
+					const cy = rect.top + rect.height / 2;
+					for (const dy of [-18, 0, 18]) {
+						expect(document.elementFromPoint(cx, cy + dy)?.closest('button')).toBe(button);
+					}
+				}
+			}
 		}
 		await checkTechnicalDetails('join');
 		await checkTechnicalDetails('admit');
@@ -959,33 +973,17 @@ it.each([
 	},
 );
 
-it.each([360, 390])('shows complete Workspace and Machine labels at %i px', async (width) => {
-	await page.viewport(width, 844);
-	mount();
-	checkWidth();
-	checkFilterRowsFit();
-	expect(
-		document.querySelector('[data-approvals-filter-bar] [data-sb-timed-passes-trigger]'),
-	).toBeNull();
-	for (const name of ['Workspace', 'Machine']) {
-		const label = element('[data-filter="' + name + '"] button span');
-		expect(label.textContent).toBe(name);
-		expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
-	}
-});
-it('keeps the filter icons inside their buttons in a narrow desktop queue', async () => {
+it('preserves the keyboard focus ring on a selected approval row', async (): Promise<void> => {
 	await page.viewport(1440, 900);
 	mount();
-	const bar = element('[data-approvals-filter-bar]');
-	bar.style.width = '248px';
-	checkFilterRowsFit();
-	expect(bar.querySelector('[data-sb-timed-passes-trigger]')).toBeNull();
-	for (const name of ['Workspace', 'Machine']) {
-		const filter = element('[data-filter="' + name + '"] button');
-		const bounds = filter.getBoundingClientRect();
-		const icon = filter.querySelector('svg')?.getBoundingClientRect();
-		expect(icon?.right).toBeLessThanOrEqual(bounds.right);
-		expect(icon?.left).toBeGreaterThanOrEqual(bounds.left);
-		expect(bounds.width).toBeGreaterThan(24);
-	}
+	const row = element('[data-approval-row="first"]');
+	const unfocusedSelectedShadow = getComputedStyle(row).boxShadow;
+	await userEvent.click(element('[data-approval-row="row-0"]'));
+	await userEvent.tab({ shift: true });
+	await userEvent.keyboard('{Enter}');
+	expect(row.getAttribute('aria-pressed')).toBe('true');
+	expect(row.matches(':focus-visible')).toBe(true);
+	const focusedSelectedShadow = getComputedStyle(row).boxShadow;
+	expect(focusedSelectedShadow).not.toBe(unfocusedSelectedShadow);
+	expect(focusedSelectedShadow).toContain('2px');
 });

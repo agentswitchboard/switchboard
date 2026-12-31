@@ -232,7 +232,7 @@ describe('selected thread', () => {
 		const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
 		const controls = vi
 			.spyOn(composeNudge, 'useComposeNudge')
-			.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+			.mockReturnValue({ openComposer, lastConfirmedBoardPost: null, setBottomSlot: vi.fn() });
 		let confirmed = false;
 		let tailReads = 0;
 		const refresh = await mountBoards((threadId, after) => {
@@ -249,6 +249,7 @@ describe('selected thread', () => {
 		controls.mockReturnValue({
 			openComposer,
 			lastConfirmedBoardPost: { workspaceId, threadId: threadA, operationId: cursor },
+			setBottomSlot: vi.fn(),
 		});
 		await refresh();
 		await until('confirmed reply', () => visiblePosts().includes('Confirmed'));
@@ -309,7 +310,7 @@ describe('selected thread', () => {
 			const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
 			const controls = vi
 				.spyOn(composeNudge, 'useComposeNudge')
-				.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+				.mockReturnValue({ openComposer, lastConfirmedBoardPost: null, setBottomSlot: vi.fn() });
 			const renderBoards = await mountWithPorts(central.ports);
 			await selectThread(threadB);
 			await selectThread(threadA);
@@ -322,6 +323,7 @@ describe('selected thread', () => {
 				controls.mockReturnValue({
 					openComposer,
 					lastConfirmedBoardPost: { workspaceId, threadId: threadA, operationId: cursor },
+					setBottomSlot: vi.fn(),
 				});
 				await renderBoards();
 			}

@@ -109,10 +109,10 @@ describe('LoadMoreFooter', () => {
 
 describe('BoardsInboxPanel pagination', () => {
 	it.each([
-		{ threads: false, inbox: false, expected: ['Inbox 1', '@Mentions 1', 'All 1'] },
-		{ threads: true, inbox: false, expected: ['Inbox 1+', '@Mentions 1', 'All 1+'] },
-		{ threads: false, inbox: true, expected: ['Inbox 1+', '@Mentions 1+', 'All 1'] },
-		{ threads: true, inbox: true, expected: ['Inbox 1+', '@Mentions 1+', 'All 1+'] },
+		{ threads: false, inbox: false, expected: ['Inbox 1', 'Mentions 1', 'All 1'] },
+		{ threads: true, inbox: false, expected: ['Inbox 1+', 'Mentions 1', 'All 1+'] },
+		{ threads: false, inbox: true, expected: ['Inbox 1+', 'Mentions 1+', 'All 1'] },
+		{ threads: true, inbox: true, expected: ['Inbox 1+', 'Mentions 1+', 'All 1+'] },
 	])(
 		'counts only incomplete segments (threads $threads, mentions $inbox)',
 		({ threads, inbox, expected }) => {
@@ -164,7 +164,7 @@ describe('BoardsInboxPanel pagination', () => {
 				inboxPagination: { hasMore: true, onLoadMore: loadMentions },
 			};
 			const { rerender } = render(board(props));
-			expect(segmentLabels()).toEqual(['Inbox 0+', '@Mentions 0+', 'All 0+']);
+			expect(segmentLabels()).toEqual(['Inbox 0+', 'Mentions 0+', 'All 0+']);
 			expect(screen.getByText(empty)).toBeTruthy();
 			fireEvent.click(screen.getByRole('button', { name: `Load more ${label}` }));
 			expect(loadThreads).toHaveBeenCalledTimes(myInboxOnly ? 0 : 1);
@@ -172,13 +172,13 @@ describe('BoardsInboxPanel pagination', () => {
 
 			const partial = { ...props, workspaceFailures: [failure], inboxFailures: [failure] };
 			rerender(board(partial));
-			expect(segmentLabels()).toEqual(['Inbox —', '@Mentions —', 'All —']);
+			expect(segmentLabels()).toEqual(['Inbox —', 'Mentions —', 'All —']);
 			expect(screen.getByRole('alert').textContent).toContain('Ops');
 			expect(screen.queryByText(empty)).toBeNull();
 			expect(screen.queryByRole('button', { name: /Load more/u })).toBeNull();
 
 			rerender(board({ ...partial, filter: { ...allBoardsFilter, myInboxOnly } }));
-			expect(segmentLabels()).toEqual(['Inbox 1+', '@Mentions 1+', 'All 1+']);
+			expect(segmentLabels()).toEqual(['Inbox 1+', 'Mentions 1+', 'All 1+']);
 			expect(screen.getByRole('alert').textContent).toContain('Ops');
 			expect(screen.getByRole('button', { name: `Load more ${label}` })).toBeTruthy();
 		},
@@ -194,10 +194,10 @@ describe('BoardsInboxPanel pagination', () => {
 				threadPostsPagination: pagination,
 			};
 			const { rerender } = render(board({ ...props, threads: read }));
-			expect(segmentLabels()).toEqual(['Inbox —', '@Mentions 1+', 'All —']);
+			expect(segmentLabels()).toEqual(['Inbox —', 'Mentions 1+', 'All —']);
 			expect(screen.queryByRole('button', { name: 'Load more threads' })).toBeNull();
 			rerender(board({ ...props, inbox: read, filter: mentionsFilter }));
-			expect(segmentLabels()).toEqual(['Inbox —', '@Mentions —', 'All 1+']);
+			expect(segmentLabels()).toEqual(['Inbox —', 'Mentions —', 'All 1+']);
 			expect(screen.queryByRole('button', { name: 'Load more mentions' })).toBeNull();
 			rerender(board({ ...props, selectedThreadId: thread.threadId, threadPosts: read }));
 			expect(screen.queryByRole('button', { name: 'Load more posts' })).toBeNull();
@@ -245,10 +245,39 @@ describe('BoardsInboxPanel pagination', () => {
 			'listitem',
 		);
 		expect(posts.map((post) => post.getAttribute('data-board-post'))).toEqual(['brief', 'reply']);
-		// Both authors are sessions, but only a reply shows the session's liveness.
-		expect(posts[0]?.querySelector('[data-liveness-dot]')).toBeNull();
+		expect(posts[0]?.querySelector('[data-liveness-dot="active"]')).toBeTruthy();
 		expect(posts[1]?.querySelector('[data-liveness-dot="active"]')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Load more posts' })).toBeNull();
+	});
+
+	it('marks the loaded reply divider count with + only while more post pages exist', () => {
+		const secondReply: BoardPostView = { ...mention, postId: 'reply-2', createdAtMs: 3000 };
+		const { rerender } = render(
+			board({
+				selectedThreadId: thread.threadId,
+				threadPosts: { kind: 'loaded', value: [opening, mention] },
+				threadPostsPagination: { hasMore: true, onLoadMore: vi.fn() },
+			}),
+		);
+		expect(screen.getByText('1+ reply')).toBeTruthy();
+
+		rerender(
+			board({
+				selectedThreadId: thread.threadId,
+				threadPosts: { kind: 'loaded', value: [opening, mention, secondReply] },
+				threadPostsPagination: { hasMore: true, onLoadMore: vi.fn() },
+			}),
+		);
+		expect(screen.getByText('2+ replies')).toBeTruthy();
+
+		rerender(
+			board({
+				selectedThreadId: thread.threadId,
+				threadPosts: { kind: 'loaded', value: [opening, mention, secondReply] },
+				threadPostsPagination: { hasMore: false, onLoadMore: vi.fn() },
+			}),
+		);
+		expect(screen.getByText('2 replies')).toBeTruthy();
 	});
 });
 

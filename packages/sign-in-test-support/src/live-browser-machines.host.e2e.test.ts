@@ -168,6 +168,23 @@ async function capture(
 		if (view === 'map') {
 			const inspector = page.locator('ul[aria-label="Selected machine"]');
 			await inspector.waitFor();
+			await expect
+				.poll(async () =>
+					section.evaluate((canvas) => {
+						const canvasRect = canvas.getBoundingClientRect();
+						let readable = 0;
+						for (const node of canvas.querySelectorAll('.react-flow__node')) {
+							const rect = node.getBoundingClientRect();
+							const width =
+								Math.min(rect.right, canvasRect.right) - Math.max(rect.left, canvasRect.left);
+							const height =
+								Math.min(rect.bottom, canvasRect.bottom) - Math.max(rect.top, canvasRect.top);
+							if (width >= 100 && height >= 40) readable += 1;
+						}
+						return readable;
+					}),
+				)
+				.toBeGreaterThanOrEqual(2);
 			if (viewport === phone) {
 				const box = await section.boundingBox();
 				expect(box?.height).toBeGreaterThanOrEqual(380);
@@ -207,10 +224,14 @@ async function exerciseMap(proof: PlaywrightBrowserPage, central: Directory): Pr
 	const inspector = page.getByRole('list', { name: 'Selected machine' });
 	await inspector.locator('[data-machine-row="' + enrollmentId + '"]').waitFor();
 	await capture(proof, 'map');
-	const toggle = inspector.getByRole('button', { name: workspaceName, exact: true });
-	expect(await toggle.getAttribute('aria-pressed')).toBe('false');
+	const workspace = inspector.getByRole('listitem', { name: workspaceName, exact: true });
+	await workspace.getByText('No access', { exact: true }).waitFor();
 	const before = central.passages.length;
-	await toggle.click();
+	await workspace.getByRole('button', { name: 'Grant access' }).click();
+	expect(
+		central.calls.filter((frame) => frame.call === 'setMachineWorkspaceAllowance'),
+	).toHaveLength(0);
+	await workspace.getByRole('button', { name: 'Confirm grant' }).click();
 	const dialog = page
 		.locator('[data-sb-step-up-dialog]')
 		.filter({ hasText: 'Confirm workspace access change' });
@@ -223,7 +244,7 @@ async function exerciseMap(proof: PlaywrightBrowserPage, central: Directory): Pr
 		dialog.locator('#step-up-passkey').click(),
 	]);
 	expect(confirmation.status()).toBe(200);
-	await inspector.locator('button[aria-pressed="true"][aria-label="Design"]').waitFor();
+	await workspace.getByText('Granted', { exact: true }).waitFor();
 	expect(central.passages).toHaveLength(before + 1);
 	const sent = writes();
 	expect(sent).toHaveLength(2);
@@ -300,18 +321,30 @@ async function exerciseNavigation(
 		.then((socket) => socket.waitForEvent('framereceived'));
 	await page.goto(issuer + '/approvals');
 	await firstSocket;
+	const reads = (): Directory['calls'] =>
+		central.calls.filter((item) => item.call === 'listOrganizationMachines');
+	const inventoryRead = {
+		operationId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+		limit: 50,
+		stateFilter: 'all',
+	};
+	// Approvals loads labels. Machines owns a separately paged inventory.
+	await expect.poll(() => reads().map((frame) => frame.body)).toEqual([inventoryRead]);
 	expect(assets).toEqual([]);
 	await page.locator('[data-sb-rail] a[href="/machines"]').click();
 	await ready.waitFor();
 	expect(assets).toEqual([]);
-	const reads = (): Directory['calls'] =>
-		central.calls.filter((item) => item.call === 'listOrganizationMachines');
-	expect(reads().map((frame) => frame.body)).toEqual([
-		{ operationId: expect.stringMatching(/^[0-9a-f-]{36}$/u), limit: 50, stateFilter: 'all' },
-	]);
+	expect(reads().map((frame) => frame.body)).toEqual([inventoryRead, inventoryRead]);
+	expect(
+		new Set(
+			reads().map(
+				(frame) => personLinkCalls.listOrganizationMachines.body.parse(frame.body).operationId,
+			),
+		).size,
+	).toBe(2);
 	await page.locator('[data-sb-rail] a[href="/organization-admin"]').click();
 	await page.locator('[data-sb-view="boards-inbox"]').waitFor();
-	expect(reads()).toHaveLength(1);
+	expect(reads()).toHaveLength(2);
 	await openManage(page);
 	await capture(proof, 'manage');
 	await open.click();

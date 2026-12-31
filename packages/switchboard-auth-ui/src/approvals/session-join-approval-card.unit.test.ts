@@ -188,7 +188,10 @@ describe('SessionJoinApprovalCard', () => {
 		expect(technical?.open).toBe(false);
 		fireEvent.click(scope.getByText('Technical details'));
 		expect(technical?.open).toBe(true);
-		expect(technical?.querySelector('dd')?.title).toBe(request.sessionId);
+		expect(
+			technical?.querySelector('dd [data-slot="copyable-id-button"]')?.getAttribute('aria-label'),
+		).toBe('Copy Session ID');
+		expect(technical?.querySelector('dd [title]')).toBeNull();
 		expect(requireDetailValue(card, 'Harness')).toBe('claude-code');
 		expect(requireDetailValue(card, 'Session ID')).toBe('ses-019a3dce-direct-01');
 		expect(requireDetailValue(card, 'Machine')).toBe('mac-studio-01');

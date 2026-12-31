@@ -116,7 +116,7 @@ function boards(
 	store = createPersonLinkStore({ organizationId, ports: central.ports });
 	const controls = vi.spyOn(composeNudge, 'useComposeNudge');
 	const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
-	controls.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+	controls.mockReturnValue({ openComposer, lastConfirmedBoardPost: null, setBottomSlot: vi.fn() });
 	const render = async (): Promise<void> => {
 		await act(async () =>
 			root.render(
@@ -138,6 +138,7 @@ function boards(
 					threadId: workspace === alpha ? threadA : threadB,
 					operationId,
 				},
+				setBottomSlot: vi.fn(),
 			});
 			await render();
 		},

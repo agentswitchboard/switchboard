@@ -6,7 +6,12 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { useComposeNudge, prefetchFloatingComposer } from './live-compose-nudge';
-import { LiveSwitchboardShell } from './live-switchboard-shell';
+import { LiveSwitchboardShell, signedInPersonLink } from './live-switchboard-shell';
+import {
+	scriptedCentral,
+	organizationId,
+	type ScriptedCentral,
+} from './organization-admin-test-harness';
 import { signedInAppStateSchema, type SignedInAppState } from './sign-in-island-state';
 import { createSignedInApp } from './signed-in-app-factory';
 
@@ -178,11 +183,16 @@ it('keeps the first request anchor when two SPA loaders share an in-flight appro
 		requested.resolve();
 		return response.promise;
 	});
-	vi.stubGlobal('fetch', async (input: string): Promise<Response> =>
-		new URL(input, location.origin).searchParams.get('route') === '/people'
-			? Response.json(people)
-			: fetchApprovals(),
-	);
+	vi.stubGlobal('fetch', async (input: string): Promise<Response> => {
+		const url = new URL(input, location.origin);
+		if (url.pathname === '/api/auth/organization/people-list')
+			return Response.json({ kind: 'unavailable' });
+		if (url.pathname !== '/api/fleet/signed-in-route-context')
+			throw new Error('Unexpected request');
+		if (url.searchParams.get('route') === '/people') return Response.json(people);
+		expect(url.searchParams.get('route')).toBe('/approvals');
+		return fetchApprovals();
+	});
 	const history = createMemoryHistory({ initialEntries: ['/people'] });
 	const app = createSignedInApp({
 		initialState: people,
@@ -199,7 +209,14 @@ it('keeps the first request anchor when two SPA loaders share an in-flight appro
 			now = 45_000;
 			const queries = vi.spyOn(app.queryClient, 'fetchQuery');
 			const second = app.router.navigate({ to: '/approvals' });
-			await vi.waitFor(() => expect(queries).toHaveBeenCalledTimes(1));
+			// Page reads use the same client. Count only the second loader's admission request.
+			await vi.waitFor(() =>
+				expect(
+					queries.mock.calls.filter(
+						([options]) => options.queryKey[2] === '/api/fleet/signed-in-route-context',
+					),
+				).toHaveLength(1),
+			);
 			expect(fetchApprovals).toHaveBeenCalledTimes(1);
 			response.resolve(Response.json(initialState));
 			await Promise.all([first, second]);
@@ -219,19 +236,31 @@ it('keeps the first request anchor when two SPA loaders share an in-flight appro
 it('warms Boards on navigation intent and the editor only on reply intent without preauthorizing a refused visit', async () => {
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	vi.stubGlobal('scrollTo', vi.fn());
+	const central = observeRouteCalls();
 	const admission = vi.fn(async () => Response.json({ kind: 'refused' }, { status: 403 }));
-	vi.stubGlobal('fetch', admission);
+	const peopleRead = vi.fn(async () => Response.json({ kind: 'unavailable' }));
+	vi.stubGlobal('fetch', async (input: string) =>
+		new URL(input, location.origin).pathname === '/api/auth/organization/people-list'
+			? peopleRead()
+			: admission(),
+	);
 	const history = createMemoryHistory({ initialEntries: ['/people'] });
 	const app = createSignedInApp({
-		initialState: { ...initialState, navigation: { ...initialState.navigation, page: '/people' } },
+		initialState: routeState('/people', '/people'),
 		history,
 	});
 	const root = createRoot(document.body.appendChild(document.createElement('div')));
 	try {
 		await act(async () => root.render(createElement(RouterProvider, { router: app.router })));
-		await vi.dynamicImportSettled();
+		await act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		const badgeCalls = central.sent.slice();
+		expect(badgeCalls.length).toBeGreaterThan(0);
+		vi.mocked(signedInPersonLink.openPersonLink).mockClear();
 		const link = document.querySelector<HTMLAnchorElement>('[data-sb-rail-item="workspaces"]');
 		if (!link) throw new Error('Missing Workspaces navigation');
+		const beforeHover = peopleRead.mock.calls.length;
 		expect(routeProbe.boards).not.toHaveBeenCalled();
 		expect(routeProbe.editor).not.toHaveBeenCalled();
 		await act(async () => {
@@ -246,6 +275,8 @@ it('warms Boards on navigation intent and the editor only on reply intent withou
 			{ timeout: 5_000 },
 		);
 
+		expect(signedInPersonLink.openPersonLink).not.toHaveBeenCalled();
+		expect(central.sent).toEqual(badgeCalls);
 		const reply = document.querySelector<HTMLButtonElement>('#open-board-draft');
 		if (!reply) throw new Error('Missing draft trigger');
 		await act(async () => {
@@ -268,6 +299,7 @@ it('warms Boards on navigation intent and the editor only on reply intent withou
 			document.querySelector<HTMLButtonElement>('[aria-label="Discard draft"]')?.click();
 		});
 		expect(history.location.pathname).toBe('/people');
+		expect(peopleRead.mock.calls).toHaveLength(beforeHover);
 		expect(admission).not.toHaveBeenCalled();
 		await act(async () => app.router.navigate({ to: '/organization-admin' }));
 		expect(admission).toHaveBeenCalledOnce();
@@ -279,6 +311,117 @@ it('warms Boards on navigation intent and the editor only on reply intent withou
 		history.destroy();
 	}
 });
+
+const approvalId = '019f0000-0000-7000-8000-0000000000a2';
+function observeRouteCalls(): ScriptedCentral {
+	const central = scriptedCentral({
+		reply: ({ call }) => {
+			switch (call) {
+				case 'listPersonApprovals':
+					return { kind: 'answer', body: { kind: 'page', items: [], next: null } };
+				case 'personSessionApproval':
+					return { kind: 'answer', body: { result: 'page', approvals: [], next: null } };
+				case 'mcpPerson':
+					return { kind: 'answer', body: { result: 'approvals', approvals: [], next: null } };
+				case 'readPersonApproval':
+					return { kind: 'answer', body: { kind: 'notVisible' } };
+				case 'listOrganizationWorkspaces':
+					return { kind: 'answer', body: { workspaces: [], next: null } };
+				case 'listOrganizationMachines':
+					return { kind: 'answer', body: { machines: [], next: null } };
+				default:
+					throw new Error('Unexpected call ' + call);
+			}
+		},
+	});
+	vi.spyOn(signedInPersonLink, 'openPersonLink').mockImplementation(central.ports.openPersonLink);
+	return central;
+}
+function routeState(href: string, page: SignedInAppState['navigation']['page']): SignedInAppState {
+	const activeOrganization = { ...organization, organizationId };
+	return signedInAppStateSchema.parse({
+		...initialState,
+		centralWebSocketOrigin: 'wss://central.example.invalid',
+		navigation: {
+			...initialState.navigation,
+			page,
+			activeOrganization,
+			choices: [activeOrganization],
+			...(href.startsWith('/approvals/') ? { focusedApprovalId: approvalId } : {}),
+		},
+		...(page === '/organization-admin'
+			? { initialRouteContext: { kind: 'organization-admin', operationId: organizationId } }
+			: {}),
+	});
+}
+
+// Keep the shell and page unmounted so only the committed route can start a read.
+for (const entry of ['cold', 'loader'] as const) {
+	it.each([
+		[
+			'/approvals',
+			'/approvals',
+			[
+				'listPersonApprovals',
+				'personSessionApproval',
+				'mcpPerson',
+				'listOrganizationMachines',
+				'listOrganizationWorkspaces',
+			],
+		],
+		['/approvals/' + approvalId, '/approvals', ['readPersonApproval']],
+		['/machines', '/machines', ['listOrganizationMachines', 'listOrganizationWorkspaces']],
+		['/organization-admin', '/organization-admin', ['listOrganizationWorkspaces']],
+		['/organization-admin?tab=manage', '/organization-admin', []],
+		['/organization-admin?tab=signing-keys', '/organization-admin', []],
+		['/organization-admin?createWorkspace=1', '/organization-admin', []],
+		['/people', '/people', []],
+	] as const)(
+		entry + ' prefetches only the admitted reads for %s',
+		async (href, page, expected) => {
+			const state = routeState(href, page);
+			const central = observeRouteCalls();
+			vi.stubGlobal('fetch', async (input: string) =>
+				new URL(input, location.origin).pathname === '/api/auth/organization/people-list'
+					? Response.json({ kind: 'unavailable' })
+					: Response.json(state),
+			);
+			const history = createMemoryHistory({ initialEntries: [href] });
+			const app = createSignedInApp({
+				history,
+				...(entry === 'cold' ? { initialState: state } : {}),
+			});
+			try {
+				if (entry === 'loader') {
+					await app.router.load();
+					expect(app.router.state.matches.at(-1)?.loaderData).toMatchObject({
+						kind: 'signed-in-app',
+						navigation: { page },
+					});
+				}
+				await vi.dynamicImportSettled();
+				await vi.waitFor(() => expect(app.queryClient.isFetching()).toBe(0));
+				expect(central.sent).toHaveLength(expected.length);
+				expect(central.sent.map(({ call }) => call)).toEqual(expect.arrayContaining([...expected]));
+				if (href.startsWith('/approvals/'))
+					expect(central.sent[0]?.body).toMatchObject({ requestId: approvalId });
+				const people = app.queryClient
+					.getQueryCache()
+					.findAll()
+					.filter(
+						({ queryKey }) =>
+							queryKey[0] === 'sign-in' && queryKey[2] === '/api/auth/organization/people-list',
+					);
+				expect(people.map(({ queryKey }) => queryKey[3])).toEqual(
+					page === '/people' ? [{ organizationId, offset: 0 }] : [],
+				);
+			} finally {
+				app.dispose();
+				history.destroy();
+			}
+		},
+	);
+}
 
 function MountedPage(props: {
 	readonly navigation: SignedInAppState['navigation'];
@@ -292,7 +435,6 @@ function MountedPage(props: {
 	);
 }
 
-const approvalId = '019f0000-0000-7000-8000-0000000000a2';
 it.each([
 	['/approvals', '/approvals', true],
 	[`/approvals/${approvalId}`, '/approvals', true],

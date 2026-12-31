@@ -1,6 +1,6 @@
-import { formatShortId } from '../admin/format-short-id';
-import type { ApprovalRequestRecord, DecidedByLease } from './approval-schema';
-import { autoApproved } from './approval-status-presentation';
+import { formatShortId } from '../../admin/format-short-id';
+import type { ApprovalRequestRecord, DecidedByLease } from '../approval-schema';
+import { autoApproved } from '../approval-status-presentation';
 
 export function passScope(kind: DecidedByLease['targetKind']): string {
 	return kind === 'topSession' ? 'Session pass' : 'Workspace pass';

@@ -8,9 +8,17 @@ import {
 	TabsTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { InboxIcon, SlidersHorizontalIcon } from 'lucide-react';
-import { startTransition, useState, Suspense, type ReactNode, type ReactElement } from 'react';
+import {
+	startTransition,
+	useContext,
+	useState,
+	Suspense,
+	type ReactNode,
+	type ReactElement,
+} from 'react';
 import { createPortal } from 'react-dom';
 
+import { AgentBoardsActive } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
@@ -91,7 +99,7 @@ function BoardsLoading(): ReactElement {
 }
 
 /**
- * Workspaces' page title with its underlined `Boards & Inbox | Manage` (and any host-added tabs)
+ * Workspaces' page title with its segmented `Boards & Inbox | Manage` (and any host-added tabs)
  * beside it. The title is the page's only `<h1>`: Manage is rendered with `pageTitleFromHost` so
  * it adds none of its own. Manage (the existing panel) stays mounted under
  * either tab, so its listing (which supplies Boards its workspaces), sheets and `#status` keep their
@@ -106,6 +114,8 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	/** The phone top bar's place for the same switch. */
 	readonly phoneTopbarSlot?: HTMLElement | null;
 	readonly organizationId: OrganizationId;
+	/** The signed-in viewer's person ID, forwarded to Boards so own posts highlight as "You". */
+	readonly viewerPersonId?: string;
 	/** The workspaces Manage listed; null until its listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
 	readonly ports: PersonLinkCallPorts;
@@ -114,6 +124,7 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	readonly onTabChange?: (tab: WorkspacesSubTab | ExtraTabId) => void;
 }): ReactElement {
 	const extraTabs = props.extraTabs ?? [];
+	const parentBoardsActive = useContext(AgentBoardsActive);
 	const [localTab, setTab] = useState<WorkspacesSubTab | ExtraTabId>(props.initialTab);
 	const tab = props.activeTab ?? localTab;
 	const [boardsOpened, setBoardsOpened] = useState(props.initialTab === 'boards');
@@ -146,8 +157,8 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	const switcher = (
 		<TabsList
 			aria-label="Workspaces view"
-			variant="underline"
-			placement={inShell && !phone ? 'topbar' : 'page'}
+			variant="segmented"
+			layout={extraTabs.length > 0 ? 'inline' : 'fit'}
 		>
 			<TabsTrigger phoneHitbox size="sm" value="boards">
 				<InboxIcon className="size-3.5" aria-hidden="true" />
@@ -201,11 +212,16 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 			)}
 			<TabsContent value="boards" keepMounted data-workspaces-boards="">
 				{boardsOpened || tab === 'boards' ? (
-					<BoardsContent
-						organizationId={props.organizationId}
-						workspaces={props.workspaces}
-						ports={props.ports}
-					/>
+					<AgentBoardsActive.Provider value={parentBoardsActive && tab === 'boards'}>
+						<BoardsContent
+							organizationId={props.organizationId}
+							{...(props.viewerPersonId === undefined
+								? {}
+								: { viewerPersonId: props.viewerPersonId })}
+							workspaces={props.workspaces}
+							ports={props.ports}
+						/>
+					</AgentBoardsActive.Provider>
 				) : null}
 			</TabsContent>
 			<TabsContent value="manage" keepMounted>

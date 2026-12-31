@@ -8,7 +8,6 @@ import {
 	decidedWorkspaceLabelClass,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
-import { passAttribution, passScope } from './approval-pass-attribution';
 import { ApprovalOriginBadges } from './approval-request-badges';
 import {
 	isTerminalApprovalStatus,
@@ -16,6 +15,7 @@ import {
 	type OfferedOption,
 } from './approval-schema';
 import { requestPresentation } from './approval-status-presentation';
+import { passAttribution, passScope } from './timed-passes/approval-pass-attribution';
 import type { ApprovalCollapsePhase } from './use-approval-confirmation';
 import { visibleLiteralText } from './visible-literal-text';
 

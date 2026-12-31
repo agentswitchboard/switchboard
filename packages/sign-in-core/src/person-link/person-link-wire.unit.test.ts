@@ -56,7 +56,7 @@ it.each([
 	'./person-link-calls.ts',
 	'./mcp-person-wire.ts',
 	'./person-approval-wire.ts',
-	'./approval-leases-wire.ts',
+	'./approval-leases/approval-leases-wire.ts',
 	'./session-approvals-wire.ts',
 	'./workspace-boards-wire.ts',
 	'./workspace-membership-wire.ts',

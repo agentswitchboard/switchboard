@@ -87,6 +87,7 @@ function replyQueue(): {
 export interface StandInCentral {
 	readonly ports: PersonLinkCallPorts;
 	readonly calls: readonly SentCall[];
+	readonly approvalCalls: readonly SentCall[];
 	readonly sessionCalls: readonly (SentCall & { readonly link: number })[];
 	/** Portal approval calls (`mcpPerson`), kept apart for the same reason. */
 	readonly portalCalls: readonly SentCall[];
@@ -186,7 +187,7 @@ export function standInCentral(props: {
 			case 'decidePersonApproval':
 				return props.decide?.(sent.body) ?? { kind: 'answer', body: { kind: 'tooLate' } };
 			case 'listOrganizationMachines':
-				return props.listMachines?.() ?? { kind: 'refuse', reason: { kind: 'notPermitted' } };
+				return props.listMachines?.() ?? { kind: 'answer', body: { machines: [], next: null } };
 			case 'listOrganizationWorkspaces':
 				return props.listWorkspaces?.() ?? { kind: 'answer', body: { workspaces: [], next: null } };
 			default:
@@ -259,6 +260,9 @@ export function standInCentral(props: {
 	return {
 		ports,
 		calls,
+		get approvalCalls() {
+			return calls.filter(({ call }) => call !== 'listOrganizationMachines');
+		},
 		sessionCalls,
 		workspaceCalls,
 		portalCalls,

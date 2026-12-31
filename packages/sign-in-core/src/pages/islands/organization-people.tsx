@@ -4,6 +4,7 @@ import {
 	type MemberRemovalState,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
 import { TopbarRefreshButton } from '@agent-collaboration/switchboard-ui/shell';
+import { useSuspenseQuery } from '@tanstack/react-query';
 import {
 	useRef,
 	useState,
@@ -35,6 +36,10 @@ import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store'
 
 import { containsEmailText, type AgentLocalSearchItem } from './agent-surface/agent-local-search';
 import { usePublishedValue, createIslandStore } from './island-subscriptions';
+import { peopleListPageQuery } from './people-list-query';
+import { usePersonLinkStore, type PersonLinkStore } from './person-link-store';
+import { RouteDataBoundary } from './route-data-boundary';
+import { RouteTransitionSkeleton } from './route-transition-skeleton';
 
 const listRequestSchema = organizationPeopleListRequestSchema.extend({
 	knownTotal: z.number().int().nonnegative().nullable(),
@@ -196,7 +201,11 @@ interface OrganizationPeopleProps {
 	readonly Location?: ComponentType<LoadedPeople>;
 }
 
-function OrganizationPeopleContent(props: OrganizationPeopleProps): ReactElement {
+function OrganizationPeopleContent(
+	props: OrganizationPeopleProps & {
+		readonly initialReply?: z.infer<typeof organizationPeopleListReplySchema> | 'failed';
+	},
+): ReactElement {
 	const [people] = useState(() => {
 		const result = listLifecycle.transition(
 			{ kind: 'idle', generation: 0 },
@@ -404,7 +413,23 @@ function OrganizationPeopleContent(props: OrganizationPeopleProps): ReactElement
 		(notify: () => void) => {
 			mounted.current = true;
 			const unsubscribe = people.subscribe(notify);
-			void readList(people.getSnapshot().list);
+			const listState = people.getSnapshot().list;
+			if (
+				listState.kind === 'pending' &&
+				listState.generation === 1 &&
+				props.initialReply !== undefined
+			) {
+				const reply = props.initialReply;
+				applyList(
+					reply === 'failed'
+						? { kind: 'failed', generation: listState.generation }
+						: {
+								kind: 'reply',
+								generation: listState.generation,
+								reply: reply.kind === 'available' ? { ...reply, offset: 0 } : reply,
+							},
+				);
+			} else if (props.initialReply === undefined) void readList(listState);
 			return () => {
 				mounted.current = false;
 				unsubscribe();
@@ -419,7 +444,7 @@ function OrganizationPeopleContent(props: OrganizationPeopleProps): ReactElement
 				});
 			};
 		},
-		[people, readList],
+		[people, readList, applyList, props.initialReply],
 	);
 	const { list, lookup } = useSyncExternalStore(
 		subscribePeople,
@@ -557,5 +582,28 @@ function OrganizationPeopleContent(props: OrganizationPeopleProps): ReactElement
 
 /** A different organization gets fresh instances; cleanup disposes the old ones. */
 export function OrganizationPeople(props: OrganizationPeopleProps): ReactElement {
-	return <OrganizationPeopleContent key={props.organizationId} {...props} />;
+	const store = usePersonLinkStore();
+	if (!store) return <OrganizationPeopleContent key={props.organizationId} {...props} />;
+	return (
+		<RouteDataBoundary
+			key={props.organizationId}
+			pending={<RouteTransitionSkeleton label="Loading people…" />}
+			renderFailure={() => <OrganizationPeopleContent {...props} initialReply="failed" />}
+		>
+			<PeopleFirstPage store={store} people={props} />
+		</RouteDataBoundary>
+	);
+}
+function PeopleFirstPage({
+	store,
+	people,
+}: {
+	readonly store: PersonLinkStore;
+	readonly people: OrganizationPeopleProps;
+}): ReactElement {
+	const { data } = useSuspenseQuery(
+		peopleListPageQuery(store, people.transport.list),
+		store.queryClient,
+	);
+	return <OrganizationPeopleContent {...people} initialReply={data} />;
 }

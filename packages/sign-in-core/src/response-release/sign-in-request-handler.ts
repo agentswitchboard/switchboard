@@ -25,6 +25,7 @@ import {
 import {
 	releaseSignInResponse,
 	type IssuedPersonSession,
+	type ReleasedTokenGrant,
 	type SignInResponseReleasePorts,
 } from '#sign-in-core/response-release/sign-in-response-release';
 
@@ -46,6 +47,8 @@ export function isPublicSignInRoute(
 		].includes(pathname)
 	)
 		return method === 'POST';
+	// The person CLI signs out here too, so it does not depend on machine login.
+	if (pathname === '/api/auth/oauth2/revoke') return method === 'POST';
 	if (machineLoginEnabled && isMachineLoginRoute(pathname, method)) return true;
 	if (pathname === connectorOAuthCallbackPath) return method === 'GET';
 	if (pathname === switchboardSignOutPath) return method === 'POST';
@@ -174,11 +177,18 @@ export async function handleSignInRequest(props: {
 		if (resendRequested)
 			return Response.json({ error: 'invitation-resend-not-allowed' }, { status: 400 });
 	}
-	let tokenGrant: 'client_credentials' | 'person' | 'introspection' | 'none' = 'none';
+	let tokenGrant: ReleasedTokenGrant = 'none';
 	if (pathname === '/api/auth/oauth2/introspect') tokenGrant = 'introspection';
 	if (pathname === '/api/auth/oauth2/token' && props.request.method === 'POST') {
 		const body = new URLSearchParams(await props.request.clone().text());
-		tokenGrant = body.get('grant_type') === 'client_credentials' ? 'client_credentials' : 'person';
+		const grantType = body.get('grant_type');
+		tokenGrant =
+			grantType === 'client_credentials'
+				? 'client_credentials'
+				: // The provider trims the grant before it dispatches.
+					grantType?.trim() === 'refresh_token'
+					? 'person-refresh'
+					: 'person';
 	}
 	const response = await props.providerHandler(props.request);
 	if (props.releaseMachineToken !== undefined) return props.releaseMachineToken(response);

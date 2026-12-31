@@ -8,20 +8,23 @@ import {
 	type OrganizationRosterBackfill,
 	type OrganizationRosterCompleteness,
 	runAuthorizationRevisionBackfill,
+	runPersonCliLoginBackfill,
 } from '@agent-collaboration/sign-in-core';
 import {
-	pageAssetResponse,
+	serveCachedPageAsset,
 	createProviderRequestState,
 	createSignInProvider,
 	createSignInHttpHandler,
 	createSignInManagementBinding,
 	readSignInJwksResponse,
-	signInUnavailableResponse,
+	signInStartupUnavailableResponse,
 	type ComposerProxyTarget,
+	type StartupTokenClients,
 	type VaultOAuthCallbackClient,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
+import { ensurePersonCliLoginsAdopted } from '#sign-in-host-cloudflare/refresh-chains/worker-person-cli-login-backfill';
 import { workerClientAddressHeaders } from '#sign-in-host-cloudflare/worker-client-address';
 import { resolveWorkerComposeRateLimit } from '#sign-in-host-cloudflare/worker-compose-rate-limit';
 import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
@@ -92,6 +95,16 @@ export class AgentClientManagement extends WorkerEntrypoint<AuthWorkerEnv> {
 			platform: configuration.platform,
 		});
 	}
+
+	/** The same one-time adoption each isolate requires before serving; a deploy may run it first. */
+	async backfillPersonCliLogins(): ReturnType<typeof runPersonCliLoginBackfill> {
+		const configuration = signInWorkerConfiguration(this.env);
+		return runPersonCliLoginBackfill({
+			openDatabase: configuration.openDatabase,
+			platform: configuration.platform,
+		});
+	}
+
 	async humanCheckStatus(): ReturnType<
 		ReturnType<typeof createSignInManagementBinding>['humanCheckStatus']
 	> {
@@ -193,11 +206,23 @@ export default {
 		bindings: AuthWorkerEnv,
 		context: Pick<ExecutionContext, 'waitUntil'>,
 	): Promise<Response> {
-		const asset = pageAssetResponse(request);
+		const asset = await serveCachedPageAsset(
+			request,
+			typeof caches !== 'undefined' && 'default' in caches ? caches.default : undefined,
+			(work) => context.waitUntil(work),
+		);
 		if (asset !== null) return asset;
 		const observation = observeRequest(request);
 		let response: Response;
+		let tokenClients: StartupTokenClients = {};
 		try {
+			const configuration = signInWorkerConfiguration(bindings);
+			const { ownerFleetCliClientId, machineLogin } = configuration.configuration;
+			tokenClients = { ownerFleetCliClientId, machineRouterClientId: machineLogin?.routerClientId };
+			if ((await ensurePersonCliLoginsAdopted(bindings)) !== 'ready')
+				return observation.finish(
+					await signInStartupUnavailableResponse({ ...tokenClients, request }),
+				);
 			const composerProxy = optionalComposerProxyTarget(bindings);
 			const checkComposeRateLimit = resolveWorkerComposeRateLimit(bindings);
 			// Sign-in serves no WebSocket: people and machines dial central's own routes directly.
@@ -208,7 +233,7 @@ export default {
 					'url.route': observation.route,
 				},
 				async () =>
-					createSignInHttpHandler(signInWorkerConfiguration(bindings), {
+					createSignInHttpHandler(configuration, {
 						// A committed fence change drains after the response; a lost hint drains on the next Fleet call.
 						deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work),
 						vaultOAuthCallback: optionalVaultOAuthCallbackClient(bindings),
@@ -222,7 +247,7 @@ export default {
 				new Request(request, { headers: workerClientAddressHeaders(request.headers) }),
 			);
 		} catch {
-			response = signInUnavailableResponse();
+			response = await signInStartupUnavailableResponse({ ...tokenClients, request });
 		}
 		return observation.finish(response);
 	},

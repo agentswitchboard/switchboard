@@ -64,6 +64,7 @@ const ports: SignInResponseReleasePorts = {
 			: null,
 	isPersonSessionActive: async () => active,
 	isPersonOrganizationSessionActive: async () => active,
+	checkPersonFleetReleaseAuthority: async () => (active ? 'active' : 'inactive'),
 	deleteSession: async () => {},
 	cleanupUnboundPerson: async () => {},
 };

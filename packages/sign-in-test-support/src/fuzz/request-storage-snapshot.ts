@@ -48,6 +48,7 @@ export const signInSchemaRestoreOrder = [
 	'oauthClient',
 	'oauthClientResource',
 	'oauthConsent',
+	'personCliLogin',
 	'oauthRefreshToken',
 	'oauthAccessToken',
 ] as const satisfies readonly SignInSchemaTableKey[];

@@ -6,6 +6,7 @@ import {
 	recheckFirstPartyWebGrant,
 	type FirstPartyWebAuthorization,
 } from '#sign-in-core/better-auth/first-party-web-authorization';
+import { fleetPermissionsForRole } from '#sign-in-core/better-auth/fleet-permission-policy';
 import { releaseMachineTokenResponse } from '#sign-in-core/better-auth/machine-token-release';
 import type { SignInProvider } from '#sign-in-core/better-auth/provider-configuration';
 import {
@@ -22,6 +23,11 @@ import {
 } from '#sign-in-core/better-auth/store-result-adapters';
 import type { PersonTokenHeader_Deserialize } from '#sign-in-core/central-link/generated/central-sign-in.gen';
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
+import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-permission-policy-digest';
+import {
+	decidePersonFleetIssuance,
+	personFleetRefusalCause,
+} from '#sign-in-core/organizations/person-fleet-issuance';
 import { handleSignInRequest } from '#sign-in-core/response-release/sign-in-request-handler';
 import {
 	accessTokenReleaseClaimsSchema,
@@ -122,6 +128,27 @@ export async function releaseProviderRequest(
 					organizationId,
 				),
 			),
+		// The decision that signed the token, taken again on what the store holds now.
+		checkPersonFleetReleaseAuthority: async (personId, sid, organizationId) => {
+			const snapshotAt = configuration.platform.clock.now();
+			const current = await configuration.store.authorizations.readCliOrSessionPersonFleetSnapshot(
+				personId,
+				sid,
+				organizationId,
+			);
+			if (current.kind === 'store-unavailable') return 'unavailable';
+			const issuance = decidePersonFleetIssuance({
+				snapshot: current.value,
+				snapshotAt,
+				tokenLifetimeMilliseconds: configuration.configuration.accessTokenSeconds * 1000,
+				loadedPolicyDigest: fleetPermissionPolicyDigest,
+				permissionsForRole: fleetPermissionsForRole,
+			});
+			if (issuance.kind === 'issue') return 'active';
+			return personFleetRefusalCause(issuance.reason) === 'authority-ended'
+				? 'inactive'
+				: 'unavailable';
+		},
 		deleteSession: async (sessionId) => {
 			recordCommittedFences(state, await persons.deleteSession(sessionId));
 		},

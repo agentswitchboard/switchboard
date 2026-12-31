@@ -20,7 +20,7 @@ export {
 
 import type { z } from 'zod';
 
-import { approvalLeaseCalls } from '#sign-in-core/person-link/approval-leases-wire';
+import { approvalLeaseCalls } from '#sign-in-core/person-link/approval-leases/approval-leases-wire';
 import { mcpPersonCalls } from '#sign-in-core/person-link/mcp-person-wire';
 import { organizationTicketSigningKeysCalls } from '#sign-in-core/person-link/organization-ticket-signing-keys-wire';
 import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
@@ -49,7 +49,7 @@ export {
 	type RevokeApprovalLeaseReply,
 	type ListApprovalLeasesReply,
 	type WireApprovalLeaseView,
-} from '#sign-in-core/person-link/approval-leases-wire';
+} from '#sign-in-core/person-link/approval-leases/approval-leases-wire';
 export {
 	approvalLeaseTargetKindSchema,
 	approvalDecideReplySchema,

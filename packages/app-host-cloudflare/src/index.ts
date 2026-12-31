@@ -1,7 +1,7 @@
 import { personIdSchema, uuid7Schema } from '@agent-collaboration/sign-in-core';
 import type { AuthBffRefusal } from '@agent-collaboration/sign-in-core/better-auth';
 import {
-	pageAssetResponse,
+	serveCachedPageAsset,
 	renderSignedInAppContext,
 	mintPageNonce,
 } from '@agent-collaboration/sign-in-core/better-auth';
@@ -70,6 +70,7 @@ export function createAppRequestHandler(
 	runtime: {
 		readonly crypto: Crypto;
 		readonly now: () => number;
+		readonly waitUntil?: (work: Promise<unknown>) => void;
 		readonly highResNow?: () => number;
 		readonly observeRequest?: typeof observeRequest;
 	} = { crypto, now: Date.now },
@@ -109,7 +110,11 @@ export function createAppRequestHandler(
 					{ error: 'not-allowed' },
 					{ status: 403, headers: { 'cache-control': 'no-store' } },
 				);
-			const asset = pageAssetResponse(request);
+			const asset = await serveCachedPageAsset(
+				request,
+				typeof caches !== 'undefined' && 'default' in caches ? caches.default : undefined,
+				(work) => runtime.waitUntil?.(work),
+			);
 			if (asset !== null) return asset;
 			const oauth = await respondToAppOAuth(request, context);
 			if (oauth !== null) return oauth;
@@ -202,9 +207,17 @@ export function createAppRequestHandler(
 	};
 }
 export default {
-	async fetch(request: Request, bindings: AppWorkerBindings): Promise<Response> {
+	async fetch(
+		request: Request,
+		bindings: AppWorkerBindings,
+		execution?: Pick<ExecutionContext, 'waitUntil'>,
+	): Promise<Response> {
 		try {
-			return await createAppRequestHandler(bindings)(request);
+			return await createAppRequestHandler(bindings, {
+				crypto,
+				now: Date.now,
+				waitUntil: (work) => execution?.waitUntil(work),
+			})(request);
 		} catch {
 			return Response.json(
 				{ kind: 'unavailable' },

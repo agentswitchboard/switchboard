@@ -1,4 +1,5 @@
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
@@ -165,16 +166,25 @@ function RetryAction({
 				(row) => row.workspaceId === workspaceId,
 			);
 			if (!workspace || workspace.state === nextState) return null;
+			const granting = nextState === 'active';
 			return (
-				<Button
-					type="button"
+				<ArmedActionButton
+					key={`${enrollmentId}:${workspaceId}:${nextState}`}
+					label="Retry"
+					armedLabel={granting ? 'Confirm grant' : 'Confirm withdraw'}
+					pendingLabel={granting ? 'Granting…' : 'Withdrawing…'}
+					confirmedLabel={granting ? 'Granted' : 'Withdrawn'}
 					variant="secondary"
+					armedVariant={granting ? 'default' : 'destructive'}
+					tone={granting ? 'positive' : 'destructive'}
 					size="sm"
-					onClick={(): void => onToggleWorkspaceAllowance({ enrollmentId, workspaceId, nextState })}
-				>
-					<RefreshCwIcon className="size-3.5" aria-hidden="true" />
-					Retry
-				</Button>
+					phoneHitbox
+					icon={<RefreshCwIcon className="size-3.5" aria-hidden="true" />}
+					{...(armDelayMs === undefined ? {} : { armDelayMs })}
+					onConfirm={(): void =>
+						onToggleWorkspaceAllowance({ enrollmentId, workspaceId, nextState })
+					}
+				/>
 			);
 		}
 		default:
@@ -335,15 +345,21 @@ function MachineList(props: PanelActions): ReactElement {
 								<TabsList layout="workbench" aria-label="Machine state">
 									<TabsTrigger size="sm" value="active">
 										<CheckCircle2Icon className="size-3.5" aria-hidden="true" />
-										Active ({counts.active})
+										<span>
+											Active (<span className="tabular-nums">{counts.active}</span>)
+										</span>
 									</TabsTrigger>
 									<TabsTrigger size="sm" value="revoked">
 										<ShieldOffIcon className="size-3.5" aria-hidden="true" />
-										Revoked ({counts.revoked})
+										<span>
+											Revoked (<span className="tabular-nums">{counts.revoked}</span>)
+										</span>
 									</TabsTrigger>
 									<TabsTrigger size="sm" value="all">
 										<CpuIcon className="size-3.5" aria-hidden="true" />
-										All ({counts.all})
+										<span>
+											All (<span className="tabular-nums">{counts.all}</span>)
+										</span>
 									</TabsTrigger>
 								</TabsList>
 							</Tabs>
@@ -494,7 +510,7 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 		props.onEnrollMachine !== undefined && !(view.kind === 'ready' && view.machines.length === 0);
 	const showsPanelControls = showsViewSwitch || showsRefresh || showsEnroll;
 	return (
-		<section className="flex min-w-0 flex-col gap-4 wrap-anywhere">
+		<section className="flex w-full min-w-0 flex-col gap-4 wrap-anywhere">
 			{pageTitleFromHost && !showsPanelControls ? null : (
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					{pageTitleFromHost ? null : (
