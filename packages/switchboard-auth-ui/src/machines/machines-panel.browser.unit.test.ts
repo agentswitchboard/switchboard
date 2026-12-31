@@ -266,6 +266,65 @@ it.each(sizes)(
 	},
 );
 
+it('renders each machine as a separated card with workspace access above metadata and keeps workspace names on one line at 440px', async (): Promise<void> => {
+	await page.viewport(440, 956);
+	const studio: OrganizationMachineSummary = {
+		...laptop,
+		label: 'Studio Mac',
+		enrollmentId: 'enr-studio-card',
+		allowedWorkspaces: [
+			{
+				workspaceId: 'ws-sunstack',
+				workspaceName: 'Sunstack Workflows',
+				state: 'active',
+				updatedAtMillis: 2,
+			},
+			{
+				workspaceId: 'ws-sb',
+				workspaceName: 'Switchboard',
+				state: 'withdrawn',
+				updatedAtMillis: 1,
+			},
+		],
+	};
+	panel({
+		view: { kind: 'ready', machines: [studio, desktop], knownWorkspaces: [] },
+		onToggleWorkspaceAllowance: vi.fn(),
+		onRevoke: vi.fn(),
+		onCopyId: vi.fn(),
+	});
+
+	const list = page.getByRole('list', { name: 'Machines' }).element();
+	expect(list.closest('[data-slot="card"]')).toBeNull();
+	const studioCard = row(studio).element();
+	const desktopCard = row(desktop).element();
+	expect(Number.parseFloat(getComputedStyle(studioCard).borderTopWidth)).toBeGreaterThan(0);
+	expect(desktopCard.getBoundingClientRect().top).toBeGreaterThan(
+		studioCard.getBoundingClientRect().bottom,
+	);
+
+	// Workspace access sits above the enrollment metadata footer.
+	const workspaceSection = studioCard.querySelector('[data-machine-workspace-access]');
+	const metadataFooter = studioCard.querySelector('[data-machine-metadata]');
+	if (!workspaceSection || !metadataFooter)
+		throw new Error('Missing workspace access or metadata footer');
+	expect(workspaceSection.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+		metadataFooter.getBoundingClientRect().top + 1,
+	);
+
+	// Workspace name "Sunstack Workflows" stays on one single line at 440px phone width.
+	const wsRow = row(studio).getByRole('listitem', { name: 'Sunstack Workflows', exact: true });
+	const wsLabel = wsRow.getByText('Sunstack Workflows', { exact: true }).element();
+	const range = document.createRange();
+	range.selectNodeContents(wsLabel);
+	expect(range.getClientRects()).toHaveLength(1);
+	await expect.element(wsRow).toHaveTextContent('Granted');
+	await expect
+		.element(row(studio).getByRole('listitem', { name: 'Switchboard', exact: true }))
+		.toHaveTextContent('No access');
+	checkWidths();
+});
+
 it('filters the loaded page by state and copies full IDs from compact labels', async (): Promise<void> => {
 	const onCopyId = vi.fn();
 	panel({ onCopyId });
@@ -401,6 +460,8 @@ it.each(sizes)(
 		await userEvent.click(tabs.getByRole('tab', { name: 'Map' }));
 		const inspector = page.getByRole('list', { name: 'Selected machine' });
 		await expect.element(inspector).toHaveTextContent(laptop.label);
+		// Selected machine sits inside its outer Card without double-bordering the row itself.
+		expect(Number.parseFloat(getComputedStyle(row(laptop).element()).borderTopWidth)).toBe(0);
 		const canvas = document.querySelector('[data-sb-topology-canvas]');
 		if (!canvas) throw new Error('Missing topology canvas');
 		const graph = page.getByRole('region', { name: 'Machines topology map' });

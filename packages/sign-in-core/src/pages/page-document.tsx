@@ -40,10 +40,26 @@ function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
 const interFontBytes = decodeBase64ToBytes(interFontBase64);
 const jetbrainsMonoFontBytes = decodeBase64ToBytes(jetbrainsMonoFontBase64);
 
-/** Fingerprinted page assets (CSS, JS, self-hosted .woff2 fonts), served from memory on both hosts. */
+export const signInFaviconPath = '/assets/favicon-v1.svg';
+
+const signInFaviconSvg = [
+	'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">',
+	'<rect width="32" height="32" rx="7" fill="#2563eb"/>',
+	'<text x="16" y="23" text-anchor="middle" font-family="system-ui,-apple-system,sans-serif" font-size="21" font-weight="700" fill="#ffffff">S</text>',
+	'</svg>',
+].join('');
+
+const immutableAssetCacheControl = 'public, max-age=31536000, immutable';
+const faviconIcoCacheControl = 'public, max-age=86400';
+
+/** Fingerprinted page assets (CSS, JS, SVG favicon, self-hosted .woff2 fonts) and `/favicon.ico`, served from memory on both hosts. */
 const pageAssets: ReadonlyMap<
 	string,
-	{ readonly body: string | Uint8Array<ArrayBuffer>; readonly contentType: string }
+	{
+		readonly body: string | Uint8Array<ArrayBuffer>;
+		readonly contentType: string;
+		readonly cacheControl?: string;
+	}
 > = new Map([
 	[
 		signInTopologyStylesheetPath,
@@ -55,6 +71,15 @@ const pageAssets: ReadonlyMap<
 	),
 	[interFontPath, { body: interFontBytes, contentType: 'font/woff2' }],
 	[jetbrainsMonoFontPath, { body: jetbrainsMonoFontBytes, contentType: 'font/woff2' }],
+	[signInFaviconPath, { body: signInFaviconSvg, contentType: 'image/svg+xml; charset=utf-8' }],
+	[
+		'/favicon.ico',
+		{
+			body: signInFaviconSvg,
+			contentType: 'image/svg+xml; charset=utf-8',
+			cacheControl: faviconIcoCacheControl,
+		},
+	],
 ]);
 
 export function pageAssetResponse(
@@ -72,7 +97,7 @@ export function pageAssetResponse(
 	return new Response(request.method === 'HEAD' ? null : asset.body, {
 		headers: {
 			'content-type': asset.contentType,
-			'cache-control': 'public, max-age=31536000, immutable',
+			'cache-control': asset.cacheControl ?? immutableAssetCacheControl,
 			'x-content-type-options': 'nosniff',
 		},
 	});
@@ -319,6 +344,7 @@ export function pageDocument(props: {
 		'<meta charset="utf-8" />',
 		'<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />',
 		`<title>${escapeHtml(props.title)}</title>`,
+		`<link rel="icon" type="image/svg+xml" href="${escapeHtml(signInFaviconPath)}" />`,
 		// Start the token request before a blocking stylesheet can hold up the dial.
 		withNonce(preboot),
 		`<link rel="preload" as="font" type="font/woff2" href="${escapeHtml(interFontPath)}" crossorigin />`,

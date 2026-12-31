@@ -167,7 +167,10 @@ function QueueFilter(props: {
 					{props.icon}
 					<span className="truncate">{chosen === undefined ? label : chosen.label}</span>
 					{clearable || chosen?.count === undefined ? null : (
-						<span className="tabular-nums opacity-75">{chosen.count}</span>
+						<>
+							{' '}
+							<span className="tabular-nums opacity-75">{chosen.count}</span>
+						</>
 					)}
 					{narrowed ? null : <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />}
 				</DropdownMenuTrigger>
@@ -396,7 +399,10 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 							>
 								{label}
 								{count === undefined ? null : (
-									<span className="tabular-nums opacity-75">{count}</span>
+									<>
+										{' '}
+										<span className="tabular-nums opacity-75">{count}</span>
+									</>
 								)}
 							</Button>
 						);

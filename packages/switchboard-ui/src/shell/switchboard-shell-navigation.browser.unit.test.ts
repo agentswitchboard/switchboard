@@ -545,6 +545,19 @@ describe('SwitchboardShell phone bars', (): void => {
 		},
 	);
 
+	it('renders the phone Approvals tab badge with an opaque solid fill and rail cutout ring', async (): Promise<void> => {
+		await page.viewport(390, 844);
+		mountShell({ activeRoute: 'machines', pendingApprovalCount: 3 });
+		const badge = requireElement('[data-sb-tab-badge]');
+		const style = getComputedStyle(badge);
+		// Solid opaque rgb(...) (never translucent rgba(..., 0.14)) so the icon never bleeds through.
+		expect(style.backgroundColor).toMatch(/^rgb\(/u);
+		expect(style.boxShadow).not.toBe('none');
+		expect(badge.classList).toContain('bg-warning-solid');
+		expect(badge.classList).toContain('text-warning-foreground');
+		expect(badge.classList).toContain('ring-rail');
+	});
+
 	it.each(
 		phones.flatMap((viewport) =>
 			(['closed', 'minimized'] as const).map((composeState) => ({ ...viewport, composeState })),

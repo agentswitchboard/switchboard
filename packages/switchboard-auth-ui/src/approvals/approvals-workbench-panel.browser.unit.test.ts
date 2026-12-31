@@ -320,9 +320,18 @@ it('counts the waiting login it shows when only a decided request identifies its
 	await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
 	await userEvent.click(page.getByRole('menuitemradio', { name: 'Laptop', exact: true }));
 	await expect.poll(shown).toEqual(['A+B']);
-	expect(
-		Array.from(document.querySelectorAll('[data-approval-type]'), (pill) => pill.textContent),
-	).toEqual(['All1', 'Portal0', 'Agent0', 'Sessions0', 'Machines1']);
+	const pills = [...document.querySelectorAll('[data-approval-type]')];
+	expect(pills.map((pill) => pill.textContent)).toEqual([
+		'All 1',
+		'Portal 0',
+		'Agent 0',
+		'Sessions 0',
+		'Machines 1',
+	]);
+	for (const el of [element('[data-filter="Status"] button'), ...pills]) {
+		const visible = (el.textContent ?? '').replace(/\s+/gu, ' ').trim().toLowerCase();
+		expect(el.getAttribute('aria-label')?.toLowerCase()).toContain(visible);
+	}
 });
 
 it('shows N+ on Status and every type pill while more approvals are available', async () => {

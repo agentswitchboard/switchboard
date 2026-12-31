@@ -318,10 +318,11 @@ function MachineList(props: PanelActions): ReactElement {
 				);
 			const selectedMachine =
 				filtered.find((machine) => machine.enrollmentId === selectedId) ?? filtered[0];
-			const renderRow = (machine: OrganizationMachineSummary): ReactElement => (
+			const renderRow = (machine: OrganizationMachineSummary, embedded: boolean): ReactElement => (
 				<MachineRow
 					key={machine.enrollmentId}
 					machine={machine}
+					embedded={embedded}
 					knownWorkspaces={view.knownWorkspaces}
 					operation={operation}
 					authority={authority}
@@ -403,20 +404,14 @@ function MachineList(props: PanelActions): ReactElement {
 										<div className="border-b border-border-subtle px-4 py-2.5 text-xs font-medium text-muted-foreground">
 											Selected machine
 										</div>
-										<ul aria-label="Selected machine">{renderRow(selectedMachine)}</ul>
+										<ul aria-label="Selected machine">{renderRow(selectedMachine, true)}</ul>
 									</Card>
 								) : null}
 							</>
 						) : (
-							<Card padding="flush">
-								<ul
-									data-sb-first-content=""
-									aria-label="Machines"
-									className="divide-y divide-border-subtle"
-								>
-									{filtered.map(renderRow)}
-								</ul>
-							</Card>
+							<ul data-sb-first-content="" aria-label="Machines" className="flex flex-col gap-3">
+								{filtered.map((machine): ReactElement => renderRow(machine, false))}
+							</ul>
 						)
 					) : (
 						<Card padding="md">

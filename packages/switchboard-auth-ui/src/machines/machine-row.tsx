@@ -41,6 +41,7 @@ export interface MachineAllowanceChange {
 export interface MachineRowProps {
 	readonly machine: OrganizationMachineSummary;
 	readonly authority: MachinesAuthority;
+	readonly embedded?: boolean;
 	readonly operation?: MachinesOperationState;
 	readonly knownWorkspaces?: readonly MachineWorkspaceOption[] | undefined;
 	readonly armDelayMs?: number;
@@ -154,21 +155,33 @@ function WorkspaceAccess({
 								key={workspaceId}
 								data-machine-workspace-row={workspaceId}
 								aria-label={workspaceName}
-								className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2"
+								className="flex min-w-0 items-center justify-between gap-3 px-3 py-2"
 							>
-								<div className="flex min-w-0 flex-1 basis-40 items-center gap-2">
-									<LayersIcon
-										className="size-3.5 shrink-0 text-muted-foreground"
-										aria-hidden="true"
-									/>
-									<span className="min-w-0 font-mono text-sm text-foreground wrap-anywhere">
-										{workspaceName}
-									</span>
-									<Badge variant={active ? 'positive' : 'neutral'}>
-										{active ? 'Granted' : 'No access'}
-									</Badge>
+								<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+									<div className="flex min-w-0 items-start gap-1.5">
+										<LayersIcon
+											className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+											aria-hidden="true"
+										/>
+										<span className="min-w-0 font-mono text-sm font-medium text-foreground wrap-anywhere">
+											{workspaceName}
+										</span>
+									</div>
+									<div className="flex items-center gap-1.5 text-xs">
+										<span
+											aria-hidden="true"
+											className={
+												active
+													? 'size-1.5 shrink-0 rounded-full bg-positive'
+													: 'size-1.5 shrink-0 rounded-full bg-muted-foreground/50'
+											}
+										/>
+										<span className={active ? 'text-positive' : 'text-muted-foreground'}>
+											{active ? 'Granted' : 'No access'}
+										</span>
+									</div>
 								</div>
-								<div className="flex min-h-11 items-center">
+								<div className="flex min-h-11 shrink-0 items-center">
 									<ArmedActionButton
 										key={`${machine.enrollmentId}:${workspaceId}:${active ? 'withdraw' : 'grant'}`}
 										label={active ? 'Withdraw access' : 'Grant access'}
@@ -236,16 +249,20 @@ export function RevokeButton({
 }
 
 export function MachineRow(props: MachineRowProps): ReactElement {
-	const { machine, onCopyId } = props;
+	const { machine, embedded = false, onCopyId } = props;
 	const { label, variant, Icon } = MACHINE_STATE_PRESENTATION[machine.state];
 	return (
 		<li
 			aria-label={machine.label}
 			data-machine-row={machine.enrollmentId}
-			className="flex min-w-0 flex-col gap-3 p-4 wrap-anywhere sm:p-5"
+			className={
+				embedded
+					? 'flex min-w-0 flex-col gap-3 p-4 wrap-anywhere sm:p-5'
+					: 'flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4 wrap-anywhere sm:p-5'
+			}
 		>
-			<div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-				<div className="flex min-w-0 flex-1 basis-64 flex-col gap-1.5">
+			<div className="flex min-w-0 items-start justify-between gap-3">
+				<div className="flex min-w-0 flex-1 flex-col gap-1.5">
 					<div className="flex min-w-0 items-start gap-2">
 						<CpuIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 						<h4 className="min-w-0 text-sm font-semibold wrap-anywhere text-foreground">
@@ -259,25 +276,30 @@ export function MachineRow(props: MachineRowProps): ReactElement {
 							{label}
 						</Badge>
 					</div>
-					<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-						<span>Enrollment gen {machine.enrollmentGeneration}</span>
-						<MachineIdentifier
-							key={`machine-${machine.machineId}`}
-							label="Machine"
-							id={machine.machineId}
-							onCopyId={onCopyId}
-						/>
-						<MachineIdentifier
-							key={`enrollment-${machine.enrollmentId}`}
-							label="Enrollment"
-							id={machine.enrollmentId}
-							onCopyId={onCopyId}
-						/>
-					</div>
 				</div>
-				<RevokeButton {...props} />
+				<div className="shrink-0">
+					<RevokeButton {...props} />
+				</div>
 			</div>
 			<WorkspaceAccess {...props} />
+			<div
+				data-machine-metadata=""
+				className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-subtle pt-2.5 text-xs text-faint-foreground"
+			>
+				<span>Enrollment gen {machine.enrollmentGeneration}</span>
+				<MachineIdentifier
+					key={`machine-${machine.machineId}`}
+					label="Machine"
+					id={machine.machineId}
+					onCopyId={onCopyId}
+				/>
+				<MachineIdentifier
+					key={`enrollment-${machine.enrollmentId}`}
+					label="Enrollment"
+					id={machine.enrollmentId}
+					onCopyId={onCopyId}
+				/>
+			</div>
 		</li>
 	);
 }
