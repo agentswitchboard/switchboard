@@ -661,11 +661,13 @@ function ApprovalSources(
 	if (!waitingSourceLoading && waitingAnsweredFor !== loadedFor) setWaitingAnsweredFor(loadedFor);
 	const initialWaitingLoading =
 		focusedApprovalId === undefined && waitingSourceLoading && waitingAnsweredFor !== loadedFor;
+	const portalFocusUnavailable = portal.focusedStatus === 'unavailable';
 	const durableCountsIncomplete =
 		sessionApprovals.hasMore ||
 		sessionApprovals.listing.kind === 'unavailable' ||
 		portal.hasMore ||
-		portalUnavailable;
+		portalUnavailable ||
+		portalFocusUnavailable;
 	const sessionsUnavailable = sessionApprovalsUnavailable(sessionApprovals.listing);
 	const pendingApprovalsState = derivePendingApprovalsState({
 		central,
@@ -837,7 +839,10 @@ function ApprovalSources(
 				unavailable={
 					central.kind === 'not-permitted' ||
 					central.kind === 'unavailable' ||
-					((sessionsUnavailable || portalUnavailable || pendingLoginsUnavailable) &&
+					((sessionsUnavailable ||
+						portalUnavailable ||
+						pendingLoginsUnavailable ||
+						portalFocusUnavailable) &&
 						waitingCount === 0 &&
 						pendingLogins.length === 0)
 				}
