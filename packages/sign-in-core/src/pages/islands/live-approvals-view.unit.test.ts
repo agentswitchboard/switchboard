@@ -6,7 +6,9 @@ import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
+	AgentLocationProvider,
 	publicAgentLocation,
+	useCurrentAgentLocation,
 	type PublishedAgentLocation,
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
@@ -1938,3 +1940,219 @@ it.each(['person', 'portal', 'person with Waiting unavailable'])(
 		});
 	},
 );
+
+it('seeds pending machine logins with zero mount fetches, updates them live on Refresh and machines notices, and keeps cached cards with incomplete count on background failure', async () => {
+	const fixedTime = Date.parse('2026-11-23T12:00:30Z');
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(fixedTime);
+	const central = standInCentral({
+		views: [],
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const topics = createLiveTopics({
+		queryClient: store.queryClient,
+		scope: store.getSnapshot(),
+		isActive: store.isActive,
+		isVisible: () => true,
+	});
+	let devices: readonly { readonly userCode: string; readonly machineLabel: string }[] = [
+		{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
+		{ userCode: 'KLMN-PQRS', machineLabel: 'studio-mac' },
+	];
+	let failNext = false;
+	const readPendingLogins = vi.fn(async () => {
+		if (failNext) throw new Error('Pending machine logins unavailable');
+		return devices;
+	});
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(LiveApprovalsView, {
+						organizationId,
+						organizationName: 'Research',
+						personLink: central.ports,
+						pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }],
+						readPendingLogins,
+						now: () => fixedTime,
+					}),
+				),
+			),
+		);
+		await React.act(async () => {
+			await vi.dynamicImportSettled();
+		});
+		expect(readPendingLogins).not.toHaveBeenCalled();
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		expect(card('KLMN-PQRS')).toBeNull();
+		expect(shownStatus()).toBe('Waiting 1');
+
+		// Explicit Refresh fetches updated pending device cards live.
+		await click(pageButton('Refresh'));
+		expect(readPendingLogins).toHaveBeenCalledTimes(1);
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		expect(card('KLMN-PQRS')).not.toBeNull();
+		expect(shownStatus()).toBe('Waiting 2');
+
+		// Background refetch failure preserves cached device cards and marks count incomplete (2+).
+		failNext = true;
+		await React.act(async () => {
+			topics.markChanged(['machines']);
+			await vi.dynamicImportSettled();
+		});
+		expect(readPendingLogins).toHaveBeenCalledTimes(2);
+		expect(card('WDJB-MJHT')).not.toBeNull();
+		expect(card('KLMN-PQRS')).not.toBeNull();
+		expect(shownStatus()).toBe('Waiting 2+');
+
+		// Live machines notice after enrollment clears resolved device cards.
+		failNext = false;
+		devices = [{ userCode: 'KLMN-PQRS', machineLabel: 'studio-mac' }];
+		await React.act(async () => {
+			topics.markChanged(['machines']);
+			await vi.dynamicImportSettled();
+		});
+		expect(readPendingLogins).toHaveBeenCalledTimes(3);
+		expect(card('WDJB-MJHT')).toBeNull();
+		expect(card('KLMN-PQRS')).not.toBeNull();
+		expect(shownStatus()).toBe('Waiting 1');
+	} finally {
+		vi.useRealTimers();
+		await React.act(async () => root.unmount());
+		topics.close();
+		store.close();
+		container.remove();
+	}
+});
+
+function ApprovalsLocationCapture(props: {
+	readonly onRead: (read: () => PublishedAgentLocation | null) => void;
+}): null {
+	const read = useCurrentAgentLocation();
+	const { onRead } = props;
+	React.useImperativeHandle(
+		(current: (() => PublishedAgentLocation | null) | null) => {
+			if (current) onRead(current);
+		},
+		() => read,
+		[read],
+	);
+	return null;
+}
+
+it('shows unavailable banner, partial assistant state, and hides cached pending logins on explicit Refresh failure (0 and 1 cached rows) while preserving B4 on background notice failure', async () => {
+	const fixedTime = Date.parse('2026-11-23T12:00:30Z');
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(fixedTime);
+	const unavailableMessage =
+		'Pending machine logins are unavailable right now. Refresh to try again.';
+
+	async function runCase(
+		initialDevices: readonly { readonly userCode: string; readonly machineLabel: string }[],
+	): Promise<void> {
+		const central = standInCentral({
+			views: [],
+			sessionApproval: () => ({
+				kind: 'answer',
+				body: { result: 'page', approvals: [], next: null },
+			}),
+		});
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		const topics = createLiveTopics({
+			queryClient: store.queryClient,
+			scope: store.getSnapshot(),
+			isActive: store.isActive,
+			isVisible: () => true,
+		});
+		let failNext = false;
+		const nextDevices =
+			initialDevices.length > 0
+				? initialDevices
+				: [{ userCode: 'NEWD-1234', machineLabel: 'fresh-mac' }];
+		const readPendingLogins = vi.fn(async () => {
+			if (failNext) throw new Error('Pending machine logins unavailable');
+			return nextDevices;
+		});
+		let readLocation: (() => PublishedAgentLocation | null) | undefined;
+		const container = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(container);
+		try {
+			await React.act(async () =>
+				root.render(
+					React.createElement(
+						PersonLinkStoreProvider,
+						{ value: store },
+						React.createElement(
+							AgentLocationProvider,
+							null,
+							React.createElement(ApprovalsLocationCapture, {
+								onRead: (reader) => {
+									readLocation = reader;
+								},
+							}),
+							React.createElement(LiveApprovalsView, {
+								organizationId,
+								organizationName: 'Research',
+								personLink: central.ports,
+								pendingLogins: initialDevices,
+								readPendingLogins,
+								now: () => fixedTime,
+							}),
+						),
+					),
+				),
+			);
+			await React.act(async () => {
+				await vi.dynamicImportSettled();
+			});
+			expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+
+			if (initialDevices.length > 0) {
+				// Negative control (B4): background machines notice failure keeps cached card, no unavailable banner, Waiting 1+.
+				failNext = true;
+				await React.act(async () => {
+					topics.markChanged(['machines']);
+					await vi.dynamicImportSettled();
+				});
+				expect(card('WDJB-MJHT')).not.toBeNull();
+				expect(document.body.textContent).not.toContain(unavailableMessage);
+				expect(shownStatus()).toBe('Waiting 1+');
+			}
+
+			// Explicit Refresh fails -> shows unavailable banner, never shows "Nothing is waiting on you.", hides cached card, assistant state is partial.
+			failNext = true;
+			await click(pageButton('Refresh'));
+			expect(document.body.textContent).toContain(unavailableMessage);
+			expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
+			for (const device of initialDevices) expect(card(device.userCode)).toBeNull();
+			expect(readLocation?.()?.pendingApprovalsState).toBe('partial');
+
+			// Subsequent successful Refresh restores pending device card, clears banner, and returns assistant state to loaded.
+			failNext = false;
+			await click(pageButton('Refresh'));
+			expect(document.body.textContent).not.toContain(unavailableMessage);
+			for (const device of nextDevices) expect(card(device.userCode)).not.toBeNull();
+			expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+		} finally {
+			await React.act(async () => root.unmount());
+			topics.close();
+			store.close();
+			container.remove();
+		}
+	}
+
+	try {
+		await runCase([]);
+		await runCase([{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }]);
+	} finally {
+		vi.useRealTimers();
+	}
+});

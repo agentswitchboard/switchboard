@@ -13,7 +13,9 @@ import {
 import type { McpToolApproval } from '#sign-in-core/person-link/mcp-tool-approval-wire';
 
 import {
+	AgentLocationProvider,
 	publicAgentLocation,
+	useCurrentAgentLocation,
 	type PublishedAgentLocation,
 } from './agent-surface/use-agent-location';
 import {
@@ -572,5 +574,393 @@ it('finds Portal approvals in the browser and tells the assistant’s model none
 	]) {
 		expect(JSON.stringify(published)).not.toContain(secret);
 		expect(JSON.stringify(published)).not.toContain('ops@acme.example');
+	}
+});
+
+function PortalLocationCapture(props: {
+	readonly onRead: (read: () => PublishedAgentLocation | null) => void;
+}): null {
+	const read = useCurrentAgentLocation();
+	const { onRead } = props;
+	React.useImperativeHandle(
+		(current: (() => PublishedAgentLocation | null) | null) => {
+			if (current) onRead(current);
+		},
+		() => read,
+		[read],
+	);
+	return null;
+}
+
+it('hides a focused Portal approval on isolated read failure across Refresh, held Retry, and transport close even when waiting list succeeds, and recovers without list rows', async () => {
+	const fixedNow = Date.parse('2026-11-23T12:00:00Z');
+	let focusReply: ScriptedReply = answer({ result: 'approval', approval: shared });
+	let waitingReply: ScriptedReply = page([shared]);
+	const central = portalCentral(
+		[],
+		{
+			readMcpToolApproval: () => focusReply,
+			listMcpToolApprovals: () => waitingReply,
+		},
+		{
+			sessionApproval: () => ({
+				kind: 'answer',
+				body: { result: 'page', approvals: [], next: null },
+			}),
+		},
+	);
+	const { createLiveTopics } = await import('./live-topics');
+	const { createPersonLinkStore, PersonLinkStoreProvider } = await import('./person-link-store');
+	const { LiveApprovalsView } = await import('./live-approvals-view');
+	await import('./focused-approval-panel');
+	const { organizationId } = await import('./live-approvals-test-harness');
+	const { createRoot } = await import('react-dom/client');
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const topics = createLiveTopics({
+		queryClient: store.queryClient,
+		scope: store.getSnapshot(),
+		isActive: store.isActive,
+		isVisible: () => true,
+	});
+	let readLocation: (() => PublishedAgentLocation | null) | undefined;
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(
+						AgentLocationProvider,
+						null,
+						React.createElement(PortalLocationCapture, {
+							onRead: (reader) => {
+								readLocation = reader;
+							},
+						}),
+						React.createElement(LiveApprovalsView, {
+							organizationId,
+							organizationName: 'Research',
+							personLink: central.ports,
+							pendingLogins: [],
+							focusedApprovalId: shared.approvalId,
+							now: () => fixedNow,
+						}),
+					),
+				),
+			),
+		);
+		await settle();
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(1);
+		expect(shownStatus()).toBe('All 1');
+		expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+
+		// Negative control (B4): background notice centralFault keeps the focused card visible.
+		focusReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+		await React.act(async () => {
+			topics.markChanged(['approvals']);
+			await vi.dynamicImportSettled();
+		});
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(2);
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+		expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+
+		// Case 1a: ONLY readMcpToolApproval fails on explicit Refresh while listMcpToolApprovals still succeeds with [shared].
+		// rows.delete(focusedApprovalId) hides the card, suppresses empty queue copy / invented 0 counts, and marks assistant state partial.
+		waitingReply = page([shared]);
+		focusReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+		await click(pageButton('Refresh'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(3);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+		expect(shownStatus()).toBe('All');
+		expect(document.body.textContent).not.toContain('No approvals yet.');
+		expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
+		expect(readLocation?.()?.pendingApprovalsState).toBe('partial');
+
+		await chooseFilter('Status', 'Waiting');
+		expect(shownStatus()).toBe('Waiting');
+		expect(document.body.textContent).not.toContain('No approvals yet.');
+		expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
+		expect(readLocation?.()?.pendingApprovalsState).toBe('partial');
+		await chooseFilter('Status', 'All');
+
+		// Case 1b: hold Try again open -> direct read increments, card stays null in flight (no stale flicker), then rejects with centralFault.
+		const heldFault = Promise.withResolvers<ScriptedReply>();
+		focusReply = { kind: 'held', release: heldFault.promise };
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(4);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+		await React.act(async () => {
+			heldFault.resolve({ kind: 'refuse', reason: { kind: 'centralFault' } });
+			await vi.dynamicImportSettled();
+		});
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Case 1c: transport close ({ kind: 'unavailable' }) on Try again while waiting list still succeeds -> stays hidden & unavailable.
+		focusReply = { kind: 'close' };
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(5);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Case 1d: recovery on Try again with empty listMcpToolApprovals (proving recovery comes from the direct read, not a list row).
+		const readsBeforeRetryRecover = sentTo(central, 'readMcpToolApproval').length;
+		waitingReply = page([]);
+		focusReply = answer({ result: 'approval', approval: shared });
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval').length).toBeGreaterThan(readsBeforeRetryRecover);
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+		expect(shownStatus()).toBe('All 1');
+		expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+
+		// Case 1e: explicit Refresh transport close with waiting list succeeding -> hides card, then recovers via explicit Refresh with empty list.
+		const readsBeforeRefreshClose = sentTo(central, 'readMcpToolApproval').length;
+		waitingReply = page([shared]);
+		focusReply = { kind: 'close' };
+		await click(pageButton('Refresh'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(readsBeforeRefreshClose + 1);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+		expect(shownStatus()).toBe('All');
+		expect(readLocation?.()?.pendingApprovalsState).toBe('partial');
+		const readsBeforeRefreshRecover = sentTo(central, 'readMcpToolApproval').length;
+		waitingReply = page([]);
+		focusReply = answer({ result: 'approval', approval: shared });
+		await click(pageButton('Refresh'));
+		expect(sentTo(central, 'readMcpToolApproval').length).toBeGreaterThan(
+			readsBeforeRefreshRecover,
+		);
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+		expect(shownStatus()).toBe('All 1');
+		expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+	} finally {
+		await React.act(async () => root.unmount());
+		topics.close();
+		store.close();
+		container.remove();
+	}
+});
+
+it('keeps sibling Portal approvals visible with an incomplete count and partial assistant state when the focused Portal approval fails Refresh, then restores exact counts on recovery', async () => {
+	const fixedNow = Date.parse('2026-11-23T12:00:00Z');
+	let focusReply: ScriptedReply = answer({ result: 'approval', approval: shared });
+	const central = portalCentral([], {
+		readMcpToolApproval: () => focusReply,
+		listMcpToolApprovals: () => page([shared, personal]),
+	});
+	const { createPersonLinkStore, PersonLinkStoreProvider } = await import('./person-link-store');
+	const { LiveApprovalsView } = await import('./live-approvals-view');
+	const { organizationId } = await import('./live-approvals-test-harness');
+	const { createRoot } = await import('react-dom/client');
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	let readLocation: (() => PublishedAgentLocation | null) | undefined;
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(
+						AgentLocationProvider,
+						null,
+						React.createElement(PortalLocationCapture, {
+							onRead: (reader) => {
+								readLocation = reader;
+							},
+						}),
+						React.createElement(LiveApprovalsView, {
+							organizationId,
+							organizationName: 'Research',
+							personLink: central.ports,
+							pendingLogins: [],
+							focusedApprovalId: shared.approvalId,
+							now: () => fixedNow,
+						}),
+					),
+				),
+			),
+		);
+		await settle();
+		expect(card(shared.approvalId)).not.toBeNull();
+		expect(card(personal.approvalId)).not.toBeNull();
+		expect(shownStatus()).toBe('All 2');
+		expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+
+		// Explicit Refresh fails on focused shared while list still returns [shared, personal].
+		focusReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+		await click(pageButton('Refresh'));
+		expect(card(shared.approvalId)).toBeNull();
+		expect(card(personal.approvalId)).not.toBeNull();
+		expect(shownStatus()).toBe('All 1+');
+		expect(readLocation?.()?.pendingApprovalsState).toBe('partial');
+
+		// Recovery restores focused card, exact count, and loaded assistant state.
+		focusReply = answer({ result: 'approval', approval: shared });
+		await click(pageButton('Try again'));
+		expect(card(shared.approvalId)).not.toBeNull();
+		expect(card(personal.approvalId)).not.toBeNull();
+		expect(shownStatus()).toBe('All 2');
+		expect(readLocation?.()?.pendingApprovalsState).toBe('loaded');
+	} finally {
+		await React.act(async () => root.unmount());
+		store.close();
+		container.remove();
+	}
+});
+
+it.each(['notice', 'Refresh'] as const)(
+	'immediately hides a loaded focused Portal approval when Central answers notFound on %s even if cached in waiting',
+	async (trigger) => {
+		let missing = false;
+		const central = portalCentral([shared], {
+			readMcpToolApproval: () =>
+				missing ? refused('notFound') : answer({ result: 'approval', approval: shared }),
+			listMcpToolApprovals: () => page([shared]),
+		});
+		const { createLiveTopics } = await import('./live-topics');
+		const { createPersonLinkStore, PersonLinkStoreProvider } = await import('./person-link-store');
+		const { LiveApprovalsView } = await import('./live-approvals-view');
+		const { organizationId } = await import('./live-approvals-test-harness');
+		const { createRoot } = await import('react-dom/client');
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		const topics = createLiveTopics({
+			queryClient: store.queryClient,
+			scope: store.getSnapshot(),
+			isActive: store.isActive,
+			isVisible: () => true,
+		});
+		const container = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(container);
+		try {
+			await React.act(async () =>
+				root.render(
+					React.createElement(
+						PersonLinkStoreProvider,
+						{ value: store },
+						React.createElement(LiveApprovalsView, {
+							organizationId,
+							organizationName: 'Research',
+							personLink: central.ports,
+							pendingLogins: [],
+							focusedApprovalId: shared.approvalId,
+							now: () => Date.parse('2026-11-23T12:00:00Z'),
+						}),
+					),
+				),
+			);
+			await settle();
+			expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+			expect(card(shared.approvalId)).not.toBeNull();
+
+			missing = true;
+			if (trigger === 'notice') {
+				await React.act(async () => {
+					topics.markChanged(['approvals']);
+					await vi.dynamicImportSettled();
+				});
+			} else {
+				await click(pageButton('Refresh'));
+			}
+			expect(document.querySelector('[data-sb-focused-approval="not-visible"]')).not.toBeNull();
+			expect(card(shared.approvalId)).toBeNull();
+		} finally {
+			await React.act(async () => root.unmount());
+			topics.close();
+			store.close();
+			container.remove();
+		}
+	},
+);
+
+it('does not flicker a never-succeeded focused Portal approval back to live during a held Try again when the waiting list holds the row', async () => {
+	const fixedNow = Date.parse('2026-11-23T12:00:00Z');
+	let focusReply: ScriptedReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+	let waitingReply: ScriptedReply = page([shared]);
+	const central = portalCentral(
+		[],
+		{
+			readMcpToolApproval: () => focusReply,
+			listMcpToolApprovals: () => waitingReply,
+		},
+		{
+			sessionApproval: () => ({
+				kind: 'answer',
+				body: { result: 'page', approvals: [], next: null },
+			}),
+		},
+	);
+	const { createPersonLinkStore, PersonLinkStoreProvider } = await import('./person-link-store');
+	const { LiveApprovalsView } = await import('./live-approvals-view');
+	const { organizationId } = await import('./live-approvals-test-harness');
+	const { createRoot } = await import('react-dom/client');
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(LiveApprovalsView, {
+						organizationId,
+						organizationName: 'Research',
+						personLink: central.ports,
+						pendingLogins: [],
+						focusedApprovalId: shared.approvalId,
+						now: () => fixedNow,
+					}),
+				),
+			),
+		);
+		await settle();
+		// Initial direct read never succeeded, so waiting list keeps the card visible on initial load.
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(1);
+		expect(card(shared.approvalId)).not.toBeNull();
+
+		// Explicit Refresh fails -> hides the card and shows unavailable even though waiting list succeeded.
+		await click(pageButton('Refresh'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(2);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Hold Try again open: query transitions back to pending (no prior data), yet card MUST stay null (no flicker!).
+		const heldRetry = Promise.withResolvers<ScriptedReply>();
+		focusReply = { kind: 'held', release: heldRetry.promise };
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(3);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Resolve held retry to failure -> stays hidden & unavailable.
+		await React.act(async () => {
+			heldRetry.resolve({ kind: 'refuse', reason: { kind: 'centralFault' } });
+			await vi.dynamicImportSettled();
+		});
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Next Try again succeeds with empty waiting list -> card recovers to live.
+		waitingReply = page([]);
+		focusReply = answer({ result: 'approval', approval: shared });
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(4);
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+	} finally {
+		await React.act(async () => root.unmount());
+		store.close();
+		container.remove();
 	}
 });

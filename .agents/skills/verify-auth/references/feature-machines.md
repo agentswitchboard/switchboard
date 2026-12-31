@@ -12,6 +12,7 @@ SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --config vitest.config.ts --pr
 | --- | --- |
 | [joining and staying joined](machine-login.md) | approval and denial work in the browser, and refresh survives repeats, races and faults |
 | the Machines page | the map loads, and a confirmed change is shown |
+| [Live sync](journeys.md#live-sync) (`live-sync.host.e2e.test.ts` on both `node` and `cloudflare`) | grants and revocations update the other window without losing the draft, and a simulated enrollment notice clears pending `/device` login cards and the badge |
 
 On staging, a real Router joins that deployment and reports that it is connected.
 

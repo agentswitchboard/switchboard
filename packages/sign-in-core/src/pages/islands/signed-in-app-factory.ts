@@ -35,6 +35,7 @@ import {
 	approvalsDeeplinkPath,
 	parseApprovalsDeeplinkPath,
 	isSignedInNavigationPath,
+	type PendingApprovalDevice,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
@@ -48,6 +49,7 @@ import { hasPrebootTokenForOrganization } from './browser-person-link-ports';
 import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
 import {
 	createSignedInQueryClient,
+	pendingMachineLoginsEndpoint,
 	signInQueryOptions,
 	signInQueryKey,
 } from './person-link-query-factories';
@@ -268,16 +270,18 @@ export async function loadSignedInRoute({
 }
 
 /** Only `/approvals` carries the pending machine logins, so other pages read its route context. */
-async function readPendingLoginCount(signal: AbortSignal): Promise<number> {
-	const response = await fetch(
-		signedInRouteContextPath + '?route=' + encodeURIComponent('/approvals'),
-		{ credentials: 'same-origin', cache: 'no-store', redirect: 'manual', signal },
-	);
+async function readPendingLogins(signal: AbortSignal): Promise<readonly PendingApprovalDevice[]> {
+	const response = await fetch(signedInRouteContextPath + '?route=%2Fapprovals', {
+		credentials: 'same-origin',
+		cache: 'no-store',
+		redirect: 'manual',
+		signal,
+	});
 	// Leaving a signed-out session belongs to route admission above, never to a badge.
-	if (response.status !== 200) throw new Error('Pending machine logins unavailable');
-	const answer = signedInRouteAnswerSchema.parse(await response.json());
-	if (answer.kind !== 'signed-in-app') throw new Error('Pending machine logins unavailable');
-	return answer.navigation.pendingDevices?.length ?? 0;
+	const answer =
+		response.status === 200 ? signedInRouteAnswerSchema.parse(await response.json()) : null;
+	if (answer?.kind !== 'signed-in-app') throw new Error('Pending machine logins unavailable');
+	return answer.navigation.pendingDevices ?? [];
 }
 
 function isPrimaryClick(event: MouseEvent): boolean {
@@ -376,12 +380,25 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			navigation,
 			ports: signedInPersonLink,
 			queryClient,
+			// The document's CSP admits Central only when it was served with Central's origin.
+			...(initialState?.centralWebSocketOrigin === null ? {} : { readPendingLogins }),
 			assignDocument,
 			replaceDocument,
 			pathname: () => router.state.location.pathname,
 			returnTo: () => router.state.location.pathname + router.state.location.searchStr,
 			...(authOrigin === undefined ? {} : { authOrigin }),
 		});
+	}
+	function seedPendingLogins(navigation: SignedInNavigationState): void {
+		if (session === undefined || navigation.pendingDevices === undefined) return;
+		queryClient.setQueryData(
+			signInQueryKey(
+				session.store.getSnapshot().sessionGeneration,
+				pendingMachineLoginsEndpoint,
+				{},
+			),
+			navigation.pendingDevices,
+		);
 	}
 	function revalidate(event: PageTransitionEvent): void {
 		if (!event.persisted) return;
@@ -540,8 +557,6 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				...(authOrigin === undefined ? {} : { authOrigin }),
 				...(appOrigin === undefined ? {} : { appOrigin }),
 				personLink: signedInPersonLink,
-				// The document's CSP admits Central only when it was served with Central's origin.
-				...(initialState?.centralWebSocketOrigin === null ? {} : { readPendingLoginCount }),
 				onPreloadRoute: preloadRouteChunks,
 				onNavigate,
 				...(extraNavItems.length > 0 ? { extraNavItems } : {}),
@@ -666,13 +681,15 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 					session?.switchOrganization();
 					return { kind: 'refused' };
 				}
-				if (answer.kind === 'signed-in-app')
+				if (answer.kind === 'signed-in-app') {
+					seedPendingLogins(answer.navigation);
 					prefetchSignedInRouteData({
 						state: answer,
 						session,
 						nextId: signedInPersonLink.nextId,
 						search: destination.searchStr,
 					});
+				}
 				return answer;
 			},
 		}),
@@ -737,6 +754,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	);
 	if (initialState) {
 		session = start(initialState.navigation);
+		seedPendingLogins(initialState.navigation);
 		if (
 			initialState.centralWebSocketOrigin !== null &&
 			hasPrebootTokenForOrganization(initialState.navigation.activeOrganization.organizationId)

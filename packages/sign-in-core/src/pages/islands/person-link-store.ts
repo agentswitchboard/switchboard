@@ -28,6 +28,7 @@ import {
 	createQueryLink,
 	evictProtectedReads,
 	createSignedInQueryClient,
+	pendingMachineLoginsEndpoint,
 } from './person-link-query-factories';
 
 export type PersonLinkStatus = LinkState | 'step-up-pending';
@@ -196,9 +197,17 @@ export function createPersonLinkStore(props: {
 		// A failed refresh may still have recent data. Join reads started by a notice during the ping.
 		void queryClient.refetchQueries(
 			{
-				queryKey: ['central', snapshot.sessionGeneration, snapshot.organizationId],
 				type: 'active',
-				predicate: (query) => query.isStale() || query.state.status === 'error',
+				predicate: (query) => {
+					const [root, generation, scope] = query.queryKey;
+					return (
+						generation === snapshot.sessionGeneration &&
+						((root === 'central' &&
+							scope === snapshot.organizationId &&
+							(query.isStale() || query.state.status === 'error')) ||
+							(root === 'sign-in' && scope === pendingMachineLoginsEndpoint))
+					);
+				},
 			},
 			{ cancelRefetch: false },
 		);

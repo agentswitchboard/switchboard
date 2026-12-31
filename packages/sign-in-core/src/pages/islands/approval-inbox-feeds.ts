@@ -1,12 +1,17 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
+import type { PendingApprovalDevice } from '#sign-in-core/contracts/sign-in-navigation';
 import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
 import { approvalDeadlineTickIntervalMs } from '#sign-in-core/second-factors/second-factor-step-up';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { approvalsMachineLabelsQuery } from './approval-directory-queries';
-import { personApprovalsListQuery, type LoadedPersonApprovals } from './approval-list-queries';
+import {
+	pendingMachineLoginsQuery,
+	personApprovalsListQuery,
+	type LoadedPersonApprovals,
+} from './approval-list-queries';
 import { useApprovalStepUpFreshness } from './approval-step-up-freshness';
 import { createIslandStore } from './island-subscriptions';
 import { machinesKnownWorkspacesQuery } from './known-workspaces-query';
@@ -71,6 +76,10 @@ interface ApprovalFeeds {
 	readonly portal: ReturnType<typeof useLiveMcpToolApprovals>;
 	readonly history: UseQueryResult<LoadedPersonApprovals>;
 	readonly personHistoryFailed: boolean;
+	readonly pendingLoginsQuery: UseQueryResult<readonly PendingApprovalDevice[]>;
+	readonly pendingLogins: readonly PendingApprovalDevice[];
+	readonly pendingLoginsUnavailable: boolean;
+	readonly setExplicitPendingLoginsRefreshFailed: Setter<boolean>;
 }
 /** These observers and in-flight decisions outlive the Waiting fallback and its retry. */
 export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
@@ -115,6 +124,8 @@ export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
 	// `⌘K` can load the history to search it while the queue stays on Waiting.
 	const [historyRequested, setHistoryRequested] = useState(false);
 	const [explicitHistoryRefreshFailed, setExplicitHistoryRefreshFailed] = useState(false);
+	const [explicitPendingLoginsRefreshFailed, setExplicitPendingLoginsRefreshFailed] =
+		useState(false);
 	const [personHistoryHadError, setPersonHistoryHadError] = useState(false);
 	const historyEnabled = activeStatusFilter !== 'waiting' || historyRequested;
 	// Keep the local confirmation visible when the waiting-only refresh omits it.
@@ -142,6 +153,7 @@ export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
 		setHistoryRequested(false);
 		setFailedFocusId(null);
 		setExplicitHistoryRefreshFailed(false);
+		setExplicitPendingLoginsRefreshFailed(false);
 		setPersonHistoryHadError(false);
 		setNotice(null);
 		setBusyRequestIds(new Set());
@@ -197,6 +209,30 @@ export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
 		machinesKnownWorkspacesQuery(connection, personLink.nextId),
 		queryClient,
 	);
+	const [initialPendingLoginsUpdatedAt] = useState(now);
+	const { readPendingLogins } = props;
+	const pendingLoginsQuery = useQuery(
+		{
+			...pendingMachineLoginsQuery(
+				connection,
+				readPendingLogins ?? (() => Promise.resolve(props.pendingLogins)),
+				{ data: props.pendingLogins, updatedAt: initialPendingLoginsUpdatedAt },
+			),
+			enabled: readPendingLogins !== undefined,
+		},
+		queryClient,
+	);
+	if (pendingLoginsQuery.isSuccess && explicitPendingLoginsRefreshFailed)
+		setExplicitPendingLoginsRefreshFailed(false);
+	const pendingLoginsUnavailable =
+		readPendingLogins !== undefined &&
+		pendingLoginsQuery.isError &&
+		explicitPendingLoginsRefreshFailed;
+	const pendingLogins = pendingLoginsUnavailable
+		? []
+		: readPendingLogins === undefined
+			? props.pendingLogins
+			: (pendingLoginsQuery.data ?? props.pendingLogins);
 	return {
 		labels,
 		workspaces,
@@ -231,5 +267,9 @@ export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
 		portal,
 		history,
 		personHistoryFailed,
+		pendingLoginsQuery,
+		pendingLogins,
+		pendingLoginsUnavailable,
+		setExplicitPendingLoginsRefreshFailed,
 	};
 }
