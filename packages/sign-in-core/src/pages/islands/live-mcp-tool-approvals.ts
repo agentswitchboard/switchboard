@@ -142,7 +142,7 @@ export function useLiveMcpToolApprovals(props: {
 	if (historyEnabled && history.isError && !history.data && !historyHadError)
 		setHistoryHadError(true);
 	if (history.isSuccess && historyHadError) setHistoryHadError(false);
-	if (failedFocusId !== null && (failedFocusId !== focusedApprovalId || !focus.isError))
+	if (failedFocusId !== null && (failedFocusId !== focusedApprovalId || focus.isSuccess))
 		setFailedFocusId(null);
 
 	// A failed continuation leaves the earlier pages valid.
@@ -166,7 +166,7 @@ export function useLiveMcpToolApprovals(props: {
 	const focusRefusal = focus.isError ? refusalOf(focus.error) : null;
 	const focusGone = focusRefusal === 'notFound' || focusRefusal === 'notPermitted';
 	const focusRefreshFailed =
-		focusedApprovalId !== undefined && focus.isError && failedFocusId === focusedApprovalId;
+		focusedApprovalId !== undefined && !focus.isSuccess && failedFocusId === focusedApprovalId;
 	const focused = focusGone || focusRefreshFailed ? undefined : focus.data?.approval;
 	const approvals = useMemo((): readonly McpToolApproval[] => {
 		const rows = new Map<string, McpToolApproval>();

@@ -316,6 +316,8 @@ function ApprovalSources(
 		personHistoryFailed,
 		pendingLoginsQuery,
 		pendingLogins,
+		pendingLoginsUnavailable,
+		setExplicitPendingLoginsRefreshFailed,
 	} = props.feeds;
 	const [overlay, dispatchRefresh] = useReducer(
 		transitionWaitingRefreshOverlay,
@@ -671,6 +673,7 @@ function ApprovalSources(
 		hasLoadedDurableList: sessionApprovals.listing.kind === 'loaded' || portal.listing === 'loaded',
 		durableCountsIncomplete,
 		sessionsUnavailable,
+		pendingLoginsUnavailable,
 	});
 	const statusBanner = deriveApprovalsStatusBanner({
 		sessionNotice: sessionApprovals.notice,
@@ -679,11 +682,14 @@ function ApprovalSources(
 		centralKind: central.kind,
 		sessionsUnavailable,
 		portalUnavailable,
+		pendingLoginsUnavailable,
 		notPermittedMessage: notPermittedWords,
 		centralUnavailableMessage: unavailableWords,
 		sessionsUnavailableMessage:
 			'Session approvals are unavailable right now. Refresh to try again.',
 		portalUnavailableMessage: 'Portal approvals are unavailable right now. Refresh to try again.',
+		pendingLoginsUnavailableMessage:
+			'Pending machine logins are unavailable right now. Refresh to try again.',
 	});
 	const historyFailed = personHistoryFailed || portal.historyFailed;
 	// The main unavailable notice already covers person history when its queue failed.
@@ -738,7 +744,11 @@ function ApprovalSources(
 		});
 		reloadSessions();
 		portal.reload();
-		if (props.readPendingLogins !== undefined) void pendingLoginsQuery.refetch();
+		if (props.readPendingLogins !== undefined)
+			void pendingLoginsQuery.refetch().then((result) => {
+				if (connection.isActive() && linkRef.current === link && result.isError)
+					setExplicitPendingLoginsRefreshFailed(true);
+			});
 		if (workspaces.data) void workspaces.refetch();
 		if (historyEnabled) refreshPersonHistory();
 		void labels.refetch();
@@ -827,7 +837,7 @@ function ApprovalSources(
 				unavailable={
 					central.kind === 'not-permitted' ||
 					central.kind === 'unavailable' ||
-					((sessionsUnavailable || portalUnavailable) &&
+					((sessionsUnavailable || portalUnavailable || pendingLoginsUnavailable) &&
 						waitingCount === 0 &&
 						pendingLogins.length === 0)
 				}

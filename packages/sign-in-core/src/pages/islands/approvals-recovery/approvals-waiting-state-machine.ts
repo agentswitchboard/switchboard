@@ -132,6 +132,7 @@ interface PendingApprovalsInput {
 	readonly hasLoadedDurableList: boolean;
 	readonly durableCountsIncomplete: boolean;
 	readonly sessionsUnavailable: boolean;
+	readonly pendingLoginsUnavailable?: boolean;
 }
 
 export function derivePendingApprovalsState(
@@ -140,7 +141,10 @@ export function derivePendingApprovalsState(
 	if (input.waitingSourceLoading) return 'loading';
 	if (input.central.kind !== 'loaded')
 		return input.hasLoadedDurableList ? 'partial' : 'unavailable';
-	return input.central.hasMoreWaiting || input.durableCountsIncomplete || input.sessionsUnavailable
+	return input.central.hasMoreWaiting ||
+		input.durableCountsIncomplete ||
+		input.sessionsUnavailable ||
+		input.pendingLoginsUnavailable === true
 		? 'partial'
 		: 'loaded';
 }
@@ -158,10 +162,12 @@ export interface ApprovalsStatusBannerInput {
 	readonly centralKind: CentralApprovalsState['kind'];
 	readonly sessionsUnavailable: boolean;
 	readonly portalUnavailable: boolean;
+	readonly pendingLoginsUnavailable?: boolean;
 	readonly notPermittedMessage: string;
 	readonly centralUnavailableMessage: string;
 	readonly sessionsUnavailableMessage: string;
 	readonly portalUnavailableMessage: string;
+	readonly pendingLoginsUnavailableMessage?: string;
 }
 
 export function deriveApprovalsStatusBanner(
@@ -182,6 +188,8 @@ export function deriveApprovalsStatusBanner(
 				return { kind: 'unavailable', message: input.sessionsUnavailableMessage };
 			if (input.portalUnavailable)
 				return { kind: 'unavailable', message: input.portalUnavailableMessage };
+			if (input.pendingLoginsUnavailable && input.pendingLoginsUnavailableMessage !== undefined)
+				return { kind: 'unavailable', message: input.pendingLoginsUnavailableMessage };
 			return { kind: 'none' };
 		default:
 			return input.centralKind satisfies never;

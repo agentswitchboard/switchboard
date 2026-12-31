@@ -5,6 +5,7 @@ import { PersonLinkQueryFailure } from '../person-link-query-factories';
 import {
 	classifyWaitingQueryError,
 	deriveApprovalsStatusBanner,
+	derivePendingApprovalsState,
 	deriveWaitingFeedState,
 	evaluateMountWaitingRecovery,
 	initialWaitingRefreshOverlayState,
@@ -209,4 +210,52 @@ it('retains data through background errors, hides it on explicit failure and res
 	expect(deriveWaitingFeedState({ ...cached, overlay: failed, isError: false })).toEqual(ready);
 	const restored = transitionWaitingRefreshOverlay(failed, { type: 'query-succeeded' });
 	expect(deriveWaitingFeedState({ ...cached, overlay: restored })).toEqual(ready);
+});
+
+it('reports partial assistant state and an unavailable banner when pending machine logins fail an explicit Refresh', (): void => {
+	const central = {
+		kind: 'loaded',
+		views: [],
+		hasMoreWaiting: false,
+		hasMoreHistory: false,
+		historyFailed: false,
+	} as const;
+	expect(
+		derivePendingApprovalsState({
+			central,
+			waitingSourceLoading: false,
+			hasLoadedDurableList: true,
+			durableCountsIncomplete: false,
+			sessionsUnavailable: false,
+			pendingLoginsUnavailable: false,
+		}),
+	).toBe('loaded');
+	expect(
+		derivePendingApprovalsState({
+			central,
+			waitingSourceLoading: false,
+			hasLoadedDurableList: true,
+			durableCountsIncomplete: false,
+			sessionsUnavailable: false,
+			pendingLoginsUnavailable: true,
+		}),
+	).toBe('partial');
+
+	const bannerInput: ApprovalsStatusBannerInput = {
+		sessionNotice: null,
+		portalNotice: null,
+		decisionNotice: null,
+		centralKind: 'loaded',
+		sessionsUnavailable: false,
+		portalUnavailable: false,
+		...bannerMessages,
+		pendingLoginsUnavailableMessage: 'Pending logins unavailable',
+	};
+	expect(deriveApprovalsStatusBanner({ ...bannerInput, pendingLoginsUnavailable: false })).toEqual(
+		noBanner,
+	);
+	expect(deriveApprovalsStatusBanner({ ...bannerInput, pendingLoginsUnavailable: true })).toEqual({
+		kind: 'unavailable',
+		message: 'Pending logins unavailable',
+	});
 });

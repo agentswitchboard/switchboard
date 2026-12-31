@@ -78,6 +78,8 @@ interface ApprovalFeeds {
 	readonly personHistoryFailed: boolean;
 	readonly pendingLoginsQuery: UseQueryResult<readonly PendingApprovalDevice[]>;
 	readonly pendingLogins: readonly PendingApprovalDevice[];
+	readonly pendingLoginsUnavailable: boolean;
+	readonly setExplicitPendingLoginsRefreshFailed: Setter<boolean>;
 }
 /** These observers and in-flight decisions outlive the Waiting fallback and its retry. */
 export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
@@ -122,6 +124,8 @@ export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
 	// `⌘K` can load the history to search it while the queue stays on Waiting.
 	const [historyRequested, setHistoryRequested] = useState(false);
 	const [explicitHistoryRefreshFailed, setExplicitHistoryRefreshFailed] = useState(false);
+	const [explicitPendingLoginsRefreshFailed, setExplicitPendingLoginsRefreshFailed] =
+		useState(false);
 	const [personHistoryHadError, setPersonHistoryHadError] = useState(false);
 	const historyEnabled = activeStatusFilter !== 'waiting' || historyRequested;
 	// Keep the local confirmation visible when the waiting-only refresh omits it.
@@ -149,6 +153,7 @@ export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
 		setHistoryRequested(false);
 		setFailedFocusId(null);
 		setExplicitHistoryRefreshFailed(false);
+		setExplicitPendingLoginsRefreshFailed(false);
 		setPersonHistoryHadError(false);
 		setNotice(null);
 		setBusyRequestIds(new Set());
@@ -217,8 +222,15 @@ export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
 		},
 		queryClient,
 	);
-	const pendingLogins =
-		readPendingLogins === undefined
+	if (pendingLoginsQuery.isSuccess && explicitPendingLoginsRefreshFailed)
+		setExplicitPendingLoginsRefreshFailed(false);
+	const pendingLoginsUnavailable =
+		readPendingLogins !== undefined &&
+		pendingLoginsQuery.isError &&
+		explicitPendingLoginsRefreshFailed;
+	const pendingLogins = pendingLoginsUnavailable
+		? []
+		: readPendingLogins === undefined
 			? props.pendingLogins
 			: (pendingLoginsQuery.data ?? props.pendingLogins);
 	return {
@@ -257,5 +269,7 @@ export function useApprovalFeeds(props: FeedProps): ApprovalFeeds {
 		personHistoryFailed,
 		pendingLoginsQuery,
 		pendingLogins,
+		pendingLoginsUnavailable,
+		setExplicitPendingLoginsRefreshFailed,
 	};
 }

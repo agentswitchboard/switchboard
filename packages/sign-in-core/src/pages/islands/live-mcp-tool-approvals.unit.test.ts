@@ -756,3 +756,76 @@ it.each(['notice', 'Refresh'] as const)(
 		}
 	},
 );
+
+it('does not flicker a never-succeeded focused Portal approval back to live during a held Try again when the waiting list holds the row', async () => {
+	const fixedNow = Date.parse('2026-11-23T12:00:00Z');
+	let focusReply: ScriptedReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+	let waitingReply: ScriptedReply = page([shared]);
+	const central = portalCentral([], {
+		readMcpToolApproval: () => focusReply,
+		listMcpToolApprovals: () => waitingReply,
+	});
+	const { createPersonLinkStore, PersonLinkStoreProvider } = await import('./person-link-store');
+	const { LiveApprovalsView } = await import('./live-approvals-view');
+	const { organizationId } = await import('./live-approvals-test-harness');
+	const { createRoot } = await import('react-dom/client');
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		await React.act(async () =>
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(LiveApprovalsView, {
+						organizationId,
+						organizationName: 'Research',
+						personLink: central.ports,
+						pendingLogins: [],
+						focusedApprovalId: shared.approvalId,
+						now: () => fixedNow,
+					}),
+				),
+			),
+		);
+		await settle();
+		// Initial direct read never succeeded, so waiting list keeps the card visible on initial load.
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(1);
+		expect(card(shared.approvalId)).not.toBeNull();
+
+		// Explicit Refresh fails -> hides the card and shows unavailable even though waiting list succeeded.
+		await click(pageButton('Refresh'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(2);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Hold Try again open: query transitions back to pending (no prior data), yet card MUST stay null (no flicker!).
+		const heldRetry = Promise.withResolvers<ScriptedReply>();
+		focusReply = { kind: 'held', release: heldRetry.promise };
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(3);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Resolve held retry to failure -> stays hidden & unavailable.
+		await React.act(async () => {
+			heldRetry.resolve({ kind: 'refuse', reason: { kind: 'centralFault' } });
+			await vi.dynamicImportSettled();
+		});
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Next Try again succeeds with empty waiting list -> card recovers to live.
+		waitingReply = page([]);
+		focusReply = answer({ result: 'approval', approval: shared });
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(4);
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+	} finally {
+		await React.act(async () => root.unmount());
+		store.close();
+		container.remove();
+	}
+});
