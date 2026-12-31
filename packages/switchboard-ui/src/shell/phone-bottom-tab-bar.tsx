@@ -163,7 +163,7 @@ function PendingCountBadge(props: { readonly label: string }): ReactElement {
 	return (
 		<span
 			data-sb-tab-badge=""
-			className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-warning-border bg-warning-tint px-1 text-xs leading-none font-bold text-warning tabular-nums ring-2 ring-rail"
+			className="absolute -top-2 -right-2.5 inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-warning-solid px-1 text-xs leading-none font-bold text-warning-foreground tabular-nums ring-2 ring-rail"
 		>
 			{props.label}
 		</span>
