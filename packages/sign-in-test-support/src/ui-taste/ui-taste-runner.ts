@@ -354,7 +354,7 @@ async function waitForRoute(page: Page, journey: JourneyName): Promise<void> {
 			await page.locator('[data-sb-view="boards-inbox"]').waitFor();
 			await page
 				.locator('[data-sb-view="boards-inbox"] [data-boards-segment="Inbox"]')
-				.filter({ hasText: /Inbox\s*0$/u })
+				.filter({ hasText: /Inbox\s*15$/u })
 				.waitFor();
 			await page
 				.locator(`[data-board-workspace-group="${designWorkspaceId}"] [data-board-thread]`)
