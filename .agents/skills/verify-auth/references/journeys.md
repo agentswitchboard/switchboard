@@ -52,9 +52,12 @@ SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --config vitest.config.ts --pr
 
 - **Approvals** appear in two windows. Answering a request or letting it expire removes it from the other window and clears the shell badge.
 - **Machines** refreshes all three loaded pages after a revocation. A workspace grant appears in the other window. The unsent compose draft survives both changes, and a member subscribed only to approvals receives no machine notices.
-- **Pending machine logins** add zero route-context requests on a cold `/approvals` load. A simulated return to the tab shows the first pending `/device` login. Refresh shows the second. The badge on Machines updates as that tab becomes visible again.
+- **Pending machine logins** add zero route-context requests on a cold `/approvals` load. The test uses the local Sign-in HTTP endpoints.
+  1. `POST /api/auth/device/code` starts a login. While the code is unclaimed, simulated tab return and Refresh must leave the card and badge absent.
+  2. The test verifies each code with `GET /api/auth/device?user_code=…` using the owner's session. Returning to Approvals shows the first verified login. Refresh shows the second. The badge on Machines shows one, then two, as that tab becomes visible again.
+  3. The test approves both logins with `POST /api/auth/machine-login/approve`. A Central stand-in answers the enrollment requests. After both approvals settle, the test sends a synthetic `machines` notice. Both cards and the badge must disappear without reloading Approvals.
 
-The fixture assigns the logins to the owner and marks them approved in the database. A `machines` notice from the Central stand-in simulates the enrollment notification and clears both cards and the badge without reloading Approvals. This checks the browser response only. Real enrollment and push delivery from Sign-in through Central, including new or denied logins while the tab stays visible, need separate proof.
+Verify live Central push separately, including whether an enrollment notice can arrive before Sign-in saves the approval. Push updates for new or denied logins while the tab stays visible also need separate proof.
 
 ## Routes that do not run
 
