@@ -810,7 +810,7 @@ it.each([
 	{ width: 390, height: 844 },
 	{ width: 440, height: 956 },
 ])(
-	'keeps granted Sunstack Workflows on one unclipped line beside Withdraw access inside SwitchboardShell at $width px in list and map views',
+	'keeps granted Release Operations on one unclipped line beside Withdraw access inside SwitchboardShell at $width px in list and map views',
 	async ({ width, height }): Promise<void> => {
 		await page.viewport(width, height);
 		const machine = {
@@ -822,8 +822,8 @@ it.each([
 			presence: { kind: 'connected', connectedSinceMillis: 1 },
 			allowedWorkspaces: [
 				{
-					workspaceId: 'ws-sunstack',
-					workspaceName: 'Sunstack Workflows',
+					workspaceId: 'ws-release-ops',
+					workspaceName: 'Release Operations',
 					state: 'active',
 					updatedAtMillis: 2,
 				},
@@ -876,12 +876,14 @@ it.each([
 				expect(Number.parseFloat(getComputedStyle(outerCard).borderTopWidth)).toBeGreaterThan(0);
 				expect(Number.parseFloat(getComputedStyle(rowEl).borderTopWidth)).toBe(0);
 			}
-			const wsRow = rowEl.querySelector<HTMLElement>('[data-machine-workspace-row="ws-sunstack"]');
-			if (!wsRow) throw new Error('Missing Sunstack Workflows row');
-			const wsLabel = Array.from(wsRow.querySelectorAll<HTMLElement>('span')).find(
-				(span) => span.textContent === 'Sunstack Workflows',
+			const wsRow = rowEl.querySelector<HTMLElement>(
+				'[data-machine-workspace-row="ws-release-ops"]',
 			);
-			if (!wsLabel) throw new Error('Missing Sunstack Workflows label');
+			if (!wsRow) throw new Error('Missing Release Operations row');
+			const wsLabel = Array.from(wsRow.querySelectorAll<HTMLElement>('span')).find(
+				(span) => span.textContent === 'Release Operations',
+			);
+			if (!wsLabel) throw new Error('Missing Release Operations label');
 			const range = document.createRange();
 			range.selectNodeContents(wsLabel);
 			const withdrawButton = wsRow.querySelector('button');

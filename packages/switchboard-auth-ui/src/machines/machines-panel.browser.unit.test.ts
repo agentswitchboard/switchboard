@@ -274,8 +274,8 @@ it('renders each machine as a separated card with workspace access above metadat
 		enrollmentId: 'enr-studio-card',
 		allowedWorkspaces: [
 			{
-				workspaceId: 'ws-sunstack',
-				workspaceName: 'Sunstack Workflows',
+				workspaceId: 'ws-release-ops',
+				workspaceName: 'Release Operations',
 				state: 'active',
 				updatedAtMillis: 2,
 			},
@@ -314,9 +314,9 @@ it('renders each machine as a separated card with workspace access above metadat
 		metadataFooter.getBoundingClientRect().top + 1,
 	);
 
-	// Workspace name "Sunstack Workflows" stays on one single line at 440px phone width.
-	const wsRow = row(studio).getByRole('listitem', { name: 'Sunstack Workflows', exact: true });
-	const wsLabel = wsRow.getByText('Sunstack Workflows', { exact: true }).element();
+	// Workspace name "Release Operations" stays on one single line at 440px phone width.
+	const wsRow = row(studio).getByRole('listitem', { name: 'Release Operations', exact: true });
+	const wsLabel = wsRow.getByText('Release Operations', { exact: true }).element();
 	const range = document.createRange();
 	range.selectNodeContents(wsLabel);
 	expect(range.getClientRects()).toHaveLength(1);
