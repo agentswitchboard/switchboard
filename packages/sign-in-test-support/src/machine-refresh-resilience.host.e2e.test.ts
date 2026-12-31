@@ -106,23 +106,29 @@ beforeAll(async () => {
 	await harness.settleDeferredWork();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
 	decision = healthyDecision;
 	mintCalls = 0;
+	// A case may sleep past the owner's browser session, which approves the next case's machine.
+	await setSignInClock(Number(controlledSignInClock.now()));
 });
 
 afterAll(async () => {
 	await harness?.close();
 });
 
-async function advanceSignInClock(seconds: number): Promise<void> {
-	milliseconds += seconds * 1000;
+async function setSignInClock(nextMilliseconds: number): Promise<void> {
+	milliseconds = nextMilliseconds;
 	const moved = await harness.auth('/__auth-proof/set-clock', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify({ milliseconds }),
 	});
 	expect(moved.status).toBe(200);
+}
+
+function advanceSignInClock(seconds: number): Promise<void> {
+	return setSignInClock(milliseconds + seconds * 1000);
 }
 
 function publicForm(body: Readonly<Record<string, string>>): RequestInit {
@@ -358,7 +364,7 @@ it('V2 preserves the active token on clock, signing and atomic write failures', 
 it('V2 preserves the active token when the enrollment classification read fails', async (): Promise<void> => {
 	const original = await enrollMachine();
 	const before = await familyRows(original);
-	expect(before).toMatchObject([{ revoked: null }]);
+	expect(before).toMatchObject([{ revoked: null, legacyAdoptionState: null }]);
 
 	// This host owns an isolated database. Restoring the table also restores its FK references.
 	await harness.database.run(sql`ALTER TABLE oauthClient RENAME TO oauthClient_probe_hidden`);
@@ -374,9 +380,10 @@ it('V2 preserves the active token when the enrollment classification read fails'
 				refresh_token: 'unused-test-only-credential',
 			}),
 		);
+		// The person CLI's refresh gets the same retryable answer, so it keeps its login too.
 		expect(ownerFailure.status).toBe(503);
-		expect(ownerFailure.headers.get('retry-after')).toBeNull();
-		expect(await ownerFailure.json()).toEqual({ error: 'sign-in-unavailable' });
+		expect(ownerFailure.headers.get('retry-after')).toBe('5');
+		expect(await ownerFailure.json()).toEqual({ error: 'temporarily_unavailable' });
 	} finally {
 		await harness.database.run(sql`ALTER TABLE oauthClient_probe_hidden RENAME TO oauthClient`);
 	}
@@ -429,13 +436,39 @@ it('V4 converges two overlapping refreshes onto one active successor', async ():
 	await checkedMachineClaims(await successfulTokens(await refresh(left)));
 });
 
-it('V5a wipes the family when the predecessor is reused after five minutes', async (): Promise<void> => {
+it('V5a answers a retry with the unused successor after hours asleep and past the predecessor’s own expiry', async (): Promise<void> => {
+	const day = 24 * 60 * 60;
 	const original = await enrollMachine();
-	const successor = await successfulTokens(await refresh(original));
-	await advanceSignInClock(301);
+	const enrolledAt = milliseconds;
+	const lost = await successfulTokens(await refresh(original));
+	await advanceSignInClock(12 * 60 * 60);
+	const afterSleep = await successfulTokens(await refresh(original));
+	expect(afterSleep.refresh_token).toBe(lost.refresh_token);
+	await checkedMachineClaims(afterSleep);
+	// Each replay slides the successor, so it is still live once the predecessor has expired.
+	await advanceSignInClock(29 * day);
+	await successfulTokens(await refresh(original));
+	await advanceSignInClock(2 * day);
+	const predecessor = (await familyRows(original)).find((row) => row.revoked !== null);
+	expect(predecessor?.expiresAt.getTime()).toBeLessThan(milliseconds);
+	const late = await successfulTokens(await refresh(original));
+	expect(late.refresh_token).toBe(lost.refresh_token);
+	expect(milliseconds - enrolledAt).toBeGreaterThan(31 * day * 1000);
+	const next = await successfulTokens(await refresh(late));
+	// The first use of the successor proves it arrived, so the older record of it is erased later.
+	await successfulTokens(await refresh(next));
+	const spent = (await familyRows(original)).filter((row) => row.rotationReplayResponse !== null);
+	expect(spent.map((row) => row.rotationReplayResponse)).toEqual([
+		expect.stringMatching(/^v1:[\w-]+$/u),
+	]);
+});
+
+it('V5a ends the family once the unused successor itself has expired', async (): Promise<void> => {
+	const original = await enrollMachine();
+	await successfulTokens(await refresh(original));
+	await advanceSignInClock(30 * 24 * 60 * 60);
 	await requireRefusal(await refresh(original));
 	expect(await familyRows(original)).toEqual([]);
-	await requireRefusal(await refresh(successor));
 });
 
 it('V5b wipes the family when a predecessor is replayed after its successor was spent', async (): Promise<void> => {
@@ -445,6 +478,15 @@ it('V5b wipes the family when a predecessor is replayed after its successor was 
 	await requireRefusal(await refresh(original));
 	expect(await familyRows(original)).toEqual([]);
 	await requireRefusal(await refresh(latest));
+});
+
+it('V5b ends one machine’s family and leaves the same owner’s other machine refreshing', async (): Promise<void> => {
+	const replayed = await enrollMachine();
+	const sibling = await enrollMachine();
+	await successfulTokens(await refresh(await successfulTokens(await refresh(replayed))));
+	await requireRefusal(await refresh(replayed));
+	expect(await familyRows(replayed)).toEqual([]);
+	await checkedMachineClaims(await successfulTokens(await refresh(sibling)));
 });
 
 it.each(['enrollmentNotActive', 'superseded', 'idleExpired'] as const)(

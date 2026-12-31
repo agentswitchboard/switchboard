@@ -16,6 +16,26 @@ it.each(['better-sqlite3', 'd1-workerd'] as const)(
 				validPairs: 1,
 				invalidGrants: 2,
 				finalStatus: 'redeemed',
+				logins: 1,
+				refreshTokens: 1,
+				loginNamedByCode: true,
+			});
+		} finally {
+			await host.close();
+		}
+	},
+);
+
+it.each(['better-sqlite3', 'd1-workerd'] as const)(
+	'answers a failed login write as retryable and keeps the approved code redeemable on %s',
+	async (leg) => {
+		const host = await createStorageTestHost(leg);
+		try {
+			expect(await host.runCommand({ kind: 'person-cli-device-redemption-outage' })).toEqual({
+				failed: { status: 503, retryAfter: '5', body: { error: 'temporarily_unavailable' } },
+				afterFailure: { codeStatus: 'approved', logins: 0, refreshTokens: 0 },
+				retriedStatus: 200,
+				afterRetry: { codeStatus: 'redeemed', logins: 1, refreshTokens: 1 },
 			});
 		} finally {
 			await host.close();

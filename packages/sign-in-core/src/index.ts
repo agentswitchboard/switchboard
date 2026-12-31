@@ -53,6 +53,11 @@ export {
 	runAuthorizationRevisionBackfill,
 	type AuthorizationRevisionBackfill,
 } from '#sign-in-core/storage/authorization-revision-backfill';
+export {
+	backfillClearPersonCliLogins,
+	runPersonCliLoginBackfill,
+	type PersonCliLoginBackfill,
+} from '#sign-in-core/refresh-chains/person-cli-login-backfill';
 export { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 export {
 	deliverOrganizationRevisions,

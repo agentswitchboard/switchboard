@@ -73,6 +73,7 @@ export function createDatabaseReadHold(hold: DatabaseReadHold): {
 	readonly afterRead: (call: PreparedDriverCall) => Promise<void>;
 } {
 	let organizationReadHeld = false;
+	let fleetSnapshotHeld = false;
 	let registrationReads = 0;
 	let ownerReads = 0;
 	let confirmation:
@@ -136,7 +137,9 @@ export function createDatabaseReadHold(hold: DatabaseReadHold): {
 				return;
 			}
 			if (hold.kind === 'fleet-snapshot') {
-				if (!isPersonFleetSnapshotRead(call)) return;
+				// The release fence reads the same authorities again, after signing.
+				if (fleetSnapshotHeld || !isPersonFleetSnapshotRead(call)) return;
+				fleetSnapshotHeld = true;
 				if (hold.probe.mode === 'advance')
 					hold.clock.advance(hold.clock.now() + hold.probe.milliseconds);
 				else

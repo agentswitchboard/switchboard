@@ -313,6 +313,8 @@ export async function startLocalAuthHarness(
 			pathname: string,
 			init?: RequestInit,
 		) => Promise<Response>;
+		/** Gives a request made without the browser, such as a CLI's, a client address of its own. */
+		readonly clientAddressHeaders: (clientKey: string) => Readonly<Record<string, string>>;
 		readonly clearBrowserSession: () => void;
 		readonly googleExchanges: () => number;
 		readonly snapshotSocialProviders: () => SocialProviderProtocolSnapshot;
@@ -1400,6 +1402,9 @@ export async function startLocalAuthHarness(
 		browserAddressMapCounts: browserAddresses.mapCounts,
 		lastForwardedClientAddress: (): string | null => lastForwardedClientAddress,
 		authAsBrowser,
+		clientAddressHeaders: (clientKey) => ({
+			'x-auth-proof-browser': browserAddresses.transportFor(clientKey),
+		}),
 		clearBrowserSession: browser.clear,
 		googleExchanges: providers.google.exchanges,
 		snapshotSocialProviders: providers.snapshotState,

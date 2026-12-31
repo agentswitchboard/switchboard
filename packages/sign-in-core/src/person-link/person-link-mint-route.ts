@@ -67,7 +67,10 @@ export type PersonLinkMintDecision =
 /** Who a credential names: the person and the live session it belongs to. */
 export interface PersonLinkCaller {
 	readonly personId: PersonId;
+	/** The browser session, or the CLI login its token's `sid` names. */
 	readonly sessionId: Uuid7;
+	/** The proof key a CLI token is bound to. A browser session has none. */
+	readonly dpopJkt?: string;
 }
 export type PersonLinkBrowserAuthentication =
 	| {

@@ -251,6 +251,8 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 		// Owner decision (12 Nov): these cookie-bound page reads open only GET.
 		'GET /api/auth/get-session',
 		'GET /api/auth/list-accounts',
+		// The person CLI signs out here with its own refresh token: probed below with each bearer.
+		'POST /api/auth/oauth2/revoke',
 		// S1 opens exactly these passkey methods; every other method remains in the refusal matrix.
 		'GET /api/auth/passkey/generate-authenticate-options',
 		'POST /api/auth/passkey/verify-authentication',
@@ -580,6 +582,25 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 				const retryBody = await refusedRetry.text();
 				const retryPayload: unknown = retryBody === '' ? null : JSON.parse(retryBody);
 				expectNoIssuedCredentials(retryPayload);
+				// Naming the agent client without its secret revokes nothing: neither the bearer
+				// nor the owner's cookie stands in for client authentication.
+				const refusedRevocation = await harness.authAsBrowser(
+					browserKey,
+					'/api/auth/oauth2/revoke',
+					{
+						method: 'POST',
+						headers: {
+							authorization: `Bearer ${token}`,
+							cookie: withCookie ? cookieSnapshot : '',
+							'content-type': 'application/x-www-form-urlencoded',
+						},
+						body: new URLSearchParams({ client_id: registeredClientId, token }),
+					},
+				);
+				expect({
+					status: refusedRevocation.status,
+					body: await refusedRevocation.json(),
+				}).toEqual({ status: 401, body: { error: 'invalid_client' } });
 			}),
 		),
 	);

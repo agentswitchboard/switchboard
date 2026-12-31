@@ -7,7 +7,10 @@ import { z } from 'zod';
 export async function prepareBaselineMigrations(props: {
 	readonly currentFolder: string;
 	readonly runtimeDirectory: string;
-	readonly through?: '0004_organization_stamp_record' | '0007_sign_in_signing_keys';
+	readonly through?:
+		| '0004_organization_stamp_record'
+		| '0007_sign_in_signing_keys'
+		| '0008_person_cli_device_code';
 }): Promise<string> {
 	const baselineFolder = path.join(props.runtimeDirectory, 'baseline-migrations');
 	await mkdir(path.join(baselineFolder, 'meta'), { recursive: true });

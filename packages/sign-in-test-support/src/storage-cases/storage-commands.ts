@@ -5,6 +5,25 @@ import {
 import { z } from 'zod';
 
 import {
+	exerciseFailedCutover,
+	exerciseRepeatedCutover,
+	interruptLoopbackExchange,
+} from '#sign-in-test-support/refresh-chains/person-cli-cutover-cases';
+import {
+	exercisePersonCliLogin,
+	personCliLoginScenarioSchema,
+} from '#sign-in-test-support/refresh-chains/person-cli-login-storage-cases';
+import {
+	exerciseLateAmbiguousSuccessor,
+	exerciseLateSuccessorRefresh,
+	exerciseRollingDeploy,
+} from '#sign-in-test-support/refresh-chains/person-cli-rolling-deploy-case';
+import { exerciseUpgradedCliLogins } from '#sign-in-test-support/refresh-chains/person-cli-upgrade-case';
+import {
+	cliUpgradeSeedSchema,
+	seedCliLoginsAt0008,
+} from '#sign-in-test-support/refresh-chains/person-cli-upgrade-seed';
+import {
 	seedBaselineUpgrade,
 	readBaselineUpgrade,
 	readUpgradeAdditions,
@@ -39,7 +58,10 @@ import {
 	readStampAfterRestart,
 	stampRestartStateSchema,
 } from '#sign-in-test-support/storage-cases/organization-stamp-restart';
-import { racePersonCliDeviceRedemption } from '#sign-in-test-support/storage-cases/person-cli-device-redemption-race';
+import {
+	failPersonCliDeviceRedemption,
+	racePersonCliDeviceRedemption,
+} from '#sign-in-test-support/storage-cases/person-cli-device-redemption-race';
 import {
 	seedClientsBeforeDeviceLogin,
 	readDeviceLoginClients,
@@ -64,6 +86,35 @@ export const storageCommandSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('case'), name: z.string() }),
 	z.strictObject({ kind: z.literal('device-code-constraints') }),
 	z.strictObject({ kind: z.literal('person-cli-device-redemption-race') }),
+	z.strictObject({ kind: z.literal('person-cli-device-redemption-outage') }),
+	z.strictObject({
+		kind: z.literal('person-cli-login'),
+		scenario: personCliLoginScenarioSchema,
+	}),
+	z.strictObject({ kind: z.literal('seed-cli-logins-0008') }),
+	z.strictObject({
+		kind: z.enum([
+			'exercise-upgraded-cli-logins',
+			'exercise-failed-cutover',
+			'exercise-repeated-cutover',
+			'exercise-late-ambiguous-successor',
+		]),
+		seed: cliUpgradeSeedSchema,
+	}),
+	z.strictObject({
+		kind: z.literal('exercise-rolling-deploy'),
+		overlap: z.enum(['before-adoption', 'after-adoption']),
+		seed: cliUpgradeSeedSchema,
+	}),
+	z.strictObject({
+		kind: z.literal('exercise-late-successor-refresh'),
+		circumstance: z.enum(['undisturbed', 'adoption-fails-once', 'used-meanwhile']),
+		seed: cliUpgradeSeedSchema,
+	}),
+	z.strictObject({
+		kind: z.literal('interrupt-loopback-exchange'),
+		interruption: z.enum(['adoption', 'browser-session-ended']),
+	}),
 	z.strictObject({ kind: z.literal('seed-baseline') }),
 	z.strictObject({ kind: z.literal('read-upgrade') }),
 	z.strictObject({
@@ -128,6 +179,26 @@ export async function executeStorageCommand(
 			return readBaselineUpgrade(context);
 		case 'person-cli-device-redemption-race':
 			return racePersonCliDeviceRedemption(context);
+		case 'person-cli-device-redemption-outage':
+			return failPersonCliDeviceRedemption(context);
+		case 'person-cli-login':
+			return exercisePersonCliLogin(context, command.scenario);
+		case 'seed-cli-logins-0008':
+			return seedCliLoginsAt0008(context);
+		case 'exercise-upgraded-cli-logins':
+			return exerciseUpgradedCliLogins(context, command.seed);
+		case 'exercise-failed-cutover':
+			return exerciseFailedCutover(context, command.seed);
+		case 'exercise-repeated-cutover':
+			return exerciseRepeatedCutover(context, command.seed);
+		case 'exercise-rolling-deploy':
+			return exerciseRollingDeploy(context, command.seed, command.overlap);
+		case 'exercise-late-successor-refresh':
+			return exerciseLateSuccessorRefresh(context, command.seed, command.circumstance);
+		case 'exercise-late-ambiguous-successor':
+			return exerciseLateAmbiguousSuccessor(context, command.seed);
+		case 'interrupt-loopback-exchange':
+			return interruptLoopbackExchange(context, command.interruption);
 		case 'device-redemption-race':
 			return raceNativeDeviceRedemption(context, command.schedule);
 		case 'seed-device-code-0004':

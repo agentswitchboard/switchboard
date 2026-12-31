@@ -30,6 +30,12 @@ import {
 	recordCommittedFences,
 	type ProviderRequestState,
 } from '#sign-in-core/better-auth/provider-request-state';
+import { bindLoopbackCliLogin } from '#sign-in-core/better-auth/refresh-chains/loopback-cli-login';
+import type { PersonCliTokenResponse } from '#sign-in-core/better-auth/refresh-chains/person-cli-access-token';
+import {
+	handleAtomicPersonCliRefresh,
+	handlePersonCliRevocation,
+} from '#sign-in-core/better-auth/refresh-chains/person-cli-refresh-rotation';
 import { createSecondFactorProviderPlugin } from '#sign-in-core/better-auth/second-factor-provider-plugin';
 import { sessionReadWithoutToken } from '#sign-in-core/better-auth/session-read-without-token';
 import { createShellSessionPlugin } from '#sign-in-core/better-auth/shell-session-plugin';
@@ -171,6 +177,14 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 					requestState: props.requestState,
 					providerOptions: () => oauthProviderPlugin.options,
 				};
+	const personCli = {
+		configuration: props.configuration,
+		platform: props.platform,
+		openDatabase: props.openDatabase,
+		store: props.store,
+		secret: props.secret,
+		providerOptions: (): typeof oauthProviderPlugin.options => oauthProviderPlugin.options,
+	};
 	const options: SignInProviderOptions = {
 		rateLimit: {
 			enabled: true,
@@ -291,9 +305,14 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 			before: createAuthMiddleware(
 				async (
 					context,
-				): Promise<void | {
-					readonly context: { readonly context: { readonly session: LiveOwnerSession | null } };
-				}> => {
+				): Promise<
+					| void
+					| {
+							readonly context: { readonly context: { readonly session: LiveOwnerSession | null } };
+					  }
+					| PersonCliTokenResponse
+					| Response
+				> => {
 					if (machineLogin !== undefined && context.path === '/oauth2/revoke')
 						await refuseMachineRevocation({
 							context,
@@ -301,6 +320,18 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 							routerClientId: machineLogin.routerClientId,
 							openDatabase: props.openDatabase,
 						});
+					if (context.path === '/oauth2/revoke') {
+						const revoked = await handlePersonCliRevocation(context, personCli);
+						if (revoked !== undefined) return revoked;
+					}
+					if (context.path === '/oauth2/token') {
+						const refreshed = await handleAtomicPersonCliRefresh(context, personCli);
+						if (refreshed !== undefined) {
+							context.setHeader('cache-control', 'no-store');
+							context.setHeader('pragma', 'no-cache');
+							return refreshed;
+						}
+					}
 					if (isOrganizationMembershipReadPath(context.path)) {
 						return organizationReadSessionBeforeHook(context);
 					}
@@ -341,6 +372,8 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 						personId: candidate.user.id,
 						sessionId: candidate.session.id,
 					});
+				if (context.path === '/oauth2/token')
+					return bindLoopbackCliLogin(context, personCli, context.context.returned);
 				// Covers every get-session path (stored, refreshed): the token stays in the cookie.
 				if (context.path === '/get-session' || context.path === '/passkey/verify-authentication') {
 					const read = sessionReadWithoutToken(context.context.returned);

@@ -4,11 +4,15 @@ export interface RetiredMachineRefreshToken {
 	readonly successorToken: string;
 }
 
+/** A refresh token lives thirty days from its issue, or from the last replay that returned it. */
+export const machineRefreshLifetimeSec = 30 * 24 * 60 * 60;
+
 export interface MachineRefreshStateModel {
 	readonly enrollmentId: string;
 	readonly machineId: string;
 	readonly nowSec: number;
 	readonly activeToken: string | null;
+	readonly activeExpiresAtSec: number;
 	readonly retiredTokens: readonly RetiredMachineRefreshToken[];
 	readonly clientDisabled: boolean;
 	readonly familyWiped: boolean;
@@ -35,6 +39,7 @@ export type MachineRefreshOutcome =
 	| { readonly kind: 'retry' }
 	| { readonly kind: 'reuse' }
 	| { readonly kind: 'unknown-token' }
+	| { readonly kind: 'expired-token' }
 	| { readonly kind: 'disabled-client' }
 	| { readonly kind: 'revoked'; readonly reason: CentralRevocation; readonly wipeFamily: boolean };
 
@@ -62,12 +67,12 @@ export function classifyRetiredReplay(
 	attempt: MachineRefreshAttempt & {
 		readonly tokenRecord: RetiredMachineRefreshToken;
 		readonly activeToken: string;
-		readonly nowSec: number;
+		readonly activeExpired: boolean;
 	},
 ): MachineRefreshOutcome {
-	const { tokenRecord, activeToken, nowSec } = attempt;
-	if (nowSec - tokenRecord.rotatedAtSec > 300 || tokenRecord.successorToken !== activeToken)
-		return { kind: 'reuse' };
+	const { tokenRecord, activeToken, activeExpired } = attempt;
+	// However long ago the rotation was: only a used or expired successor makes this a second holder.
+	if (activeExpired || tokenRecord.successorToken !== activeToken) return { kind: 'reuse' };
 	const outcome = classifyActiveRefresh(attempt);
 	if (outcome.kind === 'rotate')
 		return { kind: 'converge', ttlSec: outcome.ttlSec, successorToken: activeToken };
@@ -81,14 +86,18 @@ export function classifyMachineRefresh(
 	attempt: MachineRefreshAttempt,
 ): MachineRefreshOutcome {
 	if (model.clientDisabled) return { kind: 'disabled-client' };
-	if (model.activeToken === token) return classifyActiveRefresh(attempt);
+	const activeExpired = model.nowSec >= model.activeExpiresAtSec;
+	if (model.activeToken === token)
+		return activeExpired && attempt.faultKind.kind !== 'classification'
+			? { kind: 'expired-token' }
+			: classifyActiveRefresh(attempt);
 	const tokenRecord = model.retiredTokens.find((retired) => retired.token === token);
 	if (tokenRecord === undefined || model.activeToken === null) return { kind: 'unknown-token' };
 	return classifyRetiredReplay({
 		...attempt,
 		tokenRecord,
 		activeToken: model.activeToken,
-		nowSec: model.nowSec,
+		activeExpired,
 	});
 }
 
@@ -100,10 +109,24 @@ export function recordMachineRefreshRotation(
 	return {
 		...model,
 		activeToken: successor,
+		activeExpiresAtSec: model.nowSec + machineRefreshLifetimeSec,
 		retiredTokens: [
 			...model.retiredTokens,
 			{ token: predecessor, rotatedAtSec: model.nowSec, successorToken: successor },
 		],
+	};
+}
+
+/** A replay moves the unused successor's expiry forward, never back. */
+export function recordMachineRefreshReplay(
+	model: MachineRefreshStateModel,
+): MachineRefreshStateModel {
+	return {
+		...model,
+		activeExpiresAtSec: Math.max(
+			model.activeExpiresAtSec,
+			model.nowSec + machineRefreshLifetimeSec,
+		),
 	};
 }
 

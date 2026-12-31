@@ -28,7 +28,9 @@ import {
 } from '#sign-in-test-support/fuzz/fuzz-settings';
 import {
 	classifyMachineRefresh,
+	machineRefreshLifetimeSec,
 	recordMachineRefreshRefusal,
+	recordMachineRefreshReplay,
 	recordMachineRefreshRotation,
 	type CentralRevocation,
 	type MachineRefreshAttempt,
@@ -67,14 +69,17 @@ type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 type RefreshRow = typeof oauthRefreshToken.$inferSelect;
 
 const requiredOutcomes = [
-	'inWindowAfter30s',
-	'exact300sConverge',
-	'outOfWindowActiveReuse',
+	'replayAfter30s',
+	'replayAfter12h',
+	'replayPastPredecessorExpiry',
+	'expiredSuccessorReuse',
 	'spentSuccessorReuse',
 	'concurrentRace',
 	'preClassificationFault',
 	'commitFault',
 	'signingFault',
+	'replayCommitFault',
+	'replaySigningFault',
 	'centralUnavailable',
 	'activeRevocation',
 	'replayRevocation',
@@ -308,6 +313,7 @@ async function enrollMachine(coverage: SequenceCoverage): Promise<SequenceState>
 			machineId,
 			nowSec,
 			activeToken: tokens.refreshToken,
+			activeExpiresAtSec: nowSec + machineRefreshLifetimeSec,
 			retiredTokens: [],
 			clientDisabled: false,
 			familyWiped: false,
@@ -349,7 +355,11 @@ function digest(token: string): string {
 	return createHash('sha256').update(token).digest('base64url');
 }
 
-function assertRetiredRow(rows: readonly RefreshRow[], retired: RetiredMachineRefreshToken): void {
+function assertRetiredRow(
+	rows: readonly RefreshRow[],
+	retired: RetiredMachineRefreshToken,
+	isLatest: boolean,
+): void {
 	const row = rows.find((candidate) => candidate.token === digest(retired.token));
 	expect(row?.revoked?.getTime(), 'predecessor revoked on commit').toBe(
 		retired.rotatedAtSec * 1000,
@@ -357,10 +367,11 @@ function assertRetiredRow(rows: readonly RefreshRow[], retired: RetiredMachineRe
 	expect(row?.rotatedAt?.getTime(), 'predecessor rotated on commit').toBe(
 		retired.rotatedAtSec * 1000,
 	);
-	expect(row?.rotationReplayExpiresAt?.getTime(), '300-second replay window').toBe(
-		(retired.rotatedAtSec + 300) * 1000,
+	// Only the latest predecessor still names an unused successor; older records are erased.
+	expect(row?.rotationReplayExpiresAt?.getTime(), 'replay record lifetime').toBe(
+		isLatest ? (retired.rotatedAtSec + machineRefreshLifetimeSec) * 1000 : undefined,
 	);
-	expect(Boolean(row?.rotationReplayResponse), 'committed replay envelope').toBe(true);
+	expect(Boolean(row?.rotationReplayResponse), 'committed replay envelope').toBe(isLatest);
 }
 
 async function assertStoredFamily({ model, userId }: SequenceState): Promise<void> {
@@ -386,7 +397,11 @@ async function assertStoredFamily({ model, userId }: SequenceState): Promise<voi
 		model.activeToken !== null && active[0]?.token === digest(model.activeToken),
 		'committed active credential matches model',
 	).toBe(true);
-	for (const retired of model.retiredTokens) assertRetiredRow(rows, retired);
+	expect(active[0]?.expiresAt.getTime(), 'active credential expiry').toBe(
+		model.activeExpiresAtSec * 1000,
+	);
+	for (const retired of model.retiredTokens)
+		assertRetiredRow(rows, retired, retired === model.retiredTokens.at(-1));
 }
 
 async function withInjectedFault(
@@ -406,10 +421,15 @@ async function withInjectedFault(
 			await harness.database.run(sql`CREATE TRIGGER hegel_fail_machine_refresh_insert
 				BEFORE INSERT ON oauthRefreshToken
 				BEGIN SELECT RAISE(ABORT, 'forced successor insert failure'); END`);
+			// A replay inserts nothing: its one write moves the unused successor's expiry.
+			await harness.database.run(sql`CREATE TRIGGER hegel_fail_machine_refresh_slide
+				BEFORE UPDATE ON oauthRefreshToken WHEN NEW.revoked IS NULL
+				BEGIN SELECT RAISE(ABORT, 'forced successor slide failure'); END`);
 			try {
 				return await refresh(state.model, token);
 			} finally {
 				await harness.database.run(sql`DROP TRIGGER hegel_fail_machine_refresh_insert`);
+				await harness.database.run(sql`DROP TRIGGER hegel_fail_machine_refresh_slide`);
 			}
 		case 'signing': {
 			const { jwks } = signInSchema;
@@ -451,6 +471,7 @@ async function checkRefreshOutcome(
 					tokens.refreshToken === outcome.successorToken,
 					'replay returns the committed successor',
 				).toBe(true);
+				state.model = recordMachineRefreshReplay(state.model);
 			} else {
 				expect(tokens.refreshToken !== token, 'rotation changes the credential').toBe(true);
 				state.model = recordMachineRefreshRotation(state.model, token, tokens.refreshToken);
@@ -464,6 +485,7 @@ async function checkRefreshOutcome(
 			expect(await response.json()).toEqual({ error: 'temporarily_unavailable' });
 			return;
 		case 'unknown-token':
+		case 'expired-token':
 		case 'disabled-client':
 			await requireRefusal(
 				response,
@@ -506,6 +528,10 @@ async function runRefresh(
 		}
 		const faultBucket = retryFaultCoverage[attempt.faultKind.kind];
 		if (outcome.kind === 'retry' && faultBucket !== undefined) coverage.mark(faultBucket);
+		if (outcome.kind === 'retry' && !presentedActive) {
+			if (attempt.faultKind.kind === 'commit') coverage.mark('replayCommitFault');
+			if (attempt.faultKind.kind === 'signing') coverage.mark('replaySigningFault');
+		}
 		if (presentedActive && attempt.faultKind.kind === 'none') {
 			const boundary = activeSkewBoundaries.find(
 				(entry) => entry.skewSec === attempt.skewSec && entry.outcome === outcome.kind,
@@ -525,15 +551,18 @@ async function replayRetiredToken(
 ): Promise<void> {
 	const age = state.model.nowSec - retired.rotatedAtSec;
 	const hasActiveSuccessor = retired.successorToken === state.model.activeToken;
+	const successorExpired = state.model.nowSec >= state.model.activeExpiresAtSec;
 	const outcome = await runRefresh(state, retired.token, attempt);
 	if (outcome.kind === 'converge') {
-		if (age > 30 && age < 300) state.coverage.mark('inWindowAfter30s');
-		if (age === 300) state.coverage.mark('exact300sConverge');
+		if (age > 30 && age <= 3600) state.coverage.mark('replayAfter30s');
+		if (age >= 43_200) state.coverage.mark('replayAfter12h');
+		// The predecessor was issued no later than its rotation, so it has expired by now.
+		if (age >= machineRefreshLifetimeSec) state.coverage.mark('replayPastPredecessorExpiry');
 	}
-	if (outcome.kind === 'reuse') {
-		if (age > 300 && hasActiveSuccessor) state.coverage.mark('outOfWindowActiveReuse');
-		if (age <= 300 && !hasActiveSuccessor) state.coverage.mark('spentSuccessorReuse');
-	}
+	if (outcome.kind === 'reuse')
+		state.coverage.mark(
+			hasActiveSuccessor && successorExpired ? 'expiredSuccessorReuse' : 'spentSuccessorReuse',
+		);
 }
 
 async function rotateForReplay(state: SequenceState): Promise<RetiredMachineRefreshToken> {
@@ -556,6 +585,17 @@ async function replayDroppedResponse(
 	await replayRetiredToken(state, retired, attempt);
 }
 
+/** The client asks again while the successor lives, then once more after its own token expired. */
+async function replayPastPredecessorExpiry(state: SequenceState): Promise<void> {
+	const day = 24 * 60 * 60;
+	const retired = await rotateForReplay(state);
+	await advanceClock(state, machineRefreshLifetimeSec - day);
+	await replayRetiredToken(state, retired, healthyGrant);
+	await assertStoredFamily(state);
+	await advanceClock(state, 2 * day);
+	await replayRetiredToken(state, retired, healthyGrant);
+}
+
 async function replaySpentSuccessor(state: SequenceState, delay: number): Promise<void> {
 	const retired = await rotateForReplay(state);
 	await rotateForReplay(state);
@@ -569,7 +609,8 @@ function activeToken(state: SequenceState): string {
 }
 
 function isLive(state: SequenceState): boolean {
-	return !state.model.clientDisabled && !state.model.familyWiped;
+	const { clientDisabled, familyWiped, activeExpiresAtSec } = state.model;
+	return !clientDisabled && !familyWiped && state.model.nowSec < activeExpiresAtSec;
 }
 
 /**
@@ -580,6 +621,8 @@ function isLive(state: SequenceState): boolean {
 async function ensureLiveEnrollment(testCase: hegel.TestCase, state: SequenceState): Promise<void> {
 	if (isLive(state)) return;
 	testCase.note('Re-enrolling after the previous lifecycle ended');
+	// The next machine starts at the owner's sign-in time, whose session approves it.
+	await setClock(initialNowSec);
 	const enrolled = await enrollMachine(state.coverage);
 	await assertStoredFamily(state);
 	expect(enrolled.model.enrollmentId).not.toBe(state.model.enrollmentId);
@@ -628,20 +671,18 @@ const replayGrants = [
 	{ ...healthyGrant, skewSec: 2 },
 	{ ...healthyGrant, skewSec: 10 },
 	{ ...healthyGrant, faultKind: { kind: 'unavailable' } },
+	{ ...healthyGrant, faultKind: { kind: 'commit' } },
+	{ ...healthyGrant, faultKind: { kind: 'signing' } },
 ] satisfies readonly MachineRefreshAttempt[];
 
 function revocationAttempt(reason: CentralRevocation): MachineRefreshAttempt {
 	return { ...healthyGrant, faultKind: { kind: 'revoked', reason } };
 }
 
-/**
- * A replay delay drawn per side of the 300-second window first, so the closing edge and the
- * out-of-window side are each a third of the draws rather than one or two values of eight.
- */
-const replayWindowDelay = generators.oneOf(
-	generators.sampledFrom([0, 31, 35, 150, 299]),
-	generators.sampledFrom([300]),
-	generators.sampledFrom([301, 3600]),
+/** Drawn by scale first, so a machine that slept for hours is half of the draws. */
+const replayDelay = generators.oneOf(
+	generators.sampledFrom([0, 31, 35, 300, 301, 3600]),
+	generators.sampledFrom([43_200, machineRefreshLifetimeSec - 1, machineRefreshLifetimeSec]),
 );
 
 function drawReplayAttempt(testCase: hegel.TestCase): MachineRefreshAttempt {
@@ -681,8 +722,18 @@ const machine: hegel.stateful.StateMachine<SequenceState> = {
 		},
 		'dropped-response-replay': async (testCase, state): Promise<void> => {
 			await ensureLiveEnrollment(testCase, state);
-			const delay = testCase.draw(replayWindowDelay);
+			const delay = testCase.draw(replayDelay);
 			await replayDroppedResponse(state, delay, drawReplayAttempt(testCase));
+		},
+		'replay-past-predecessor-expiry': async (testCase, state): Promise<void> => {
+			await ensureLiveEnrollment(testCase, state);
+			await replayPastPredecessorExpiry(state);
+		},
+		// Its own rule: as one draw of the delay above, a short run can miss the expired side entirely.
+		'replay-after-successor-expiry': async (testCase, state): Promise<void> => {
+			await ensureLiveEnrollment(testCase, state);
+			const lateness = testCase.draw(generators.sampledFrom([0, 1, 3600]));
+			await replayDroppedResponse(state, machineRefreshLifetimeSec + lateness, healthyGrant);
 		},
 		'replay-spent-successor': async (testCase, state): Promise<void> => {
 			await ensureLiveEnrollment(testCase, state);
@@ -730,8 +781,7 @@ const machine: hegel.stateful.StateMachine<SequenceState> = {
 			await ensureLiveEnrollment(testCase, state);
 			const active = activeToken(state);
 			const replayable = state.model.retiredTokens.filter(
-				(retired) =>
-					retired.successorToken === active && state.model.nowSec - retired.rotatedAtSec <= 300,
+				(retired) => retired.successorToken === active,
 			);
 			const token = testCase.draw(
 				generators.sampledFrom([active, ...replayable.map((retired) => retired.token)]),
@@ -785,7 +835,7 @@ async function exerciseRequiredCoverage(coverage: SequenceCoverage): Promise<voi
 	});
 
 	const dropped = await initializeSequence(coverage);
-	for (const delay of [35, 300, 301]) {
+	for (const delay of [35, 43_200, machineRefreshLifetimeSec]) {
 		await witness(
 			`dropped-response replay after ${delay}s with an active successor`,
 			async (): Promise<void> => {
@@ -794,11 +844,27 @@ async function exerciseRequiredCoverage(coverage: SequenceCoverage): Promise<voi
 			},
 		);
 	}
+	await witness('replay while it cannot be stored or signed', async (): Promise<void> => {
+		const faulted = await initializeSequence(coverage);
+		const retired = await rotateForReplay(faulted);
+		await advanceClock(faulted, 3600);
+		for (const kind of ['commit', 'signing'] as const) {
+			await replayRetiredToken(faulted, retired, { ...healthyGrant, faultKind: { kind } });
+			await assertStoredFamily(faulted);
+		}
+		await replayRetiredToken(faulted, retired, healthyGrant);
+		await assertStoredFamily(faulted);
+	});
+	await witness('replay past the predecessor expiry', async (): Promise<void> => {
+		const asleep = await initializeSequence(coverage);
+		await replayPastPredecessorExpiry(asleep);
+		await assertStoredFamily(asleep);
+	});
 	await witness('spent-successor replay at 300s', async (): Promise<void> => {
 		await replaySpentSuccessor(await initializeSequence(coverage), 300);
 	});
 	await witness(
-		'retired credential revocation within the replay window',
+		'retired credential revocation while its successor is unused',
 		async (): Promise<void> => {
 			await replayDroppedResponse(
 				await initializeSequence(coverage),
@@ -811,7 +877,7 @@ async function exerciseRequiredCoverage(coverage: SequenceCoverage): Promise<voi
 
 // Deterministic pins run outside any Hegel loop and keep their own census: they document each
 // boundary, but they never count toward the generated campaign's reach.
-it('exercises all 15 deterministic machine-refresh boundary witnesses', async (): Promise<void> => {
+it('exercises all 18 deterministic machine-refresh boundary witnesses', async (): Promise<void> => {
 	const pinnedCoverage = createReachTracker(requiredOutcomes);
 	await exerciseRequiredCoverage(pinnedCoverage);
 	process.stdout.write(
@@ -821,7 +887,7 @@ it('exercises all 15 deterministic machine-refresh boundary witnesses', async ()
 });
 
 it('preserves machine refresh resilience across generated lifecycles', async (): Promise<void> => {
-	// Swarm testing enables a random subset of the fourteen rules per case, so the budget is sized
+	// Swarm testing enables a random subset of the sixteen rules per case, so the budget is sized
 	// for every required outcome to be generated on any seed, not just on average.
 	const defaultCases = 40;
 	const stepCount = 15;
