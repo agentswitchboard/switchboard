@@ -804,3 +804,108 @@ it.each(phones)(
 		expectPageFits();
 	},
 );
+
+it.each([
+	{ width: 360, height: 800 },
+	{ width: 390, height: 844 },
+	{ width: 440, height: 956 },
+])(
+	'keeps granted Sunstack Workflows on one unclipped line beside Withdraw access inside SwitchboardShell at $width px in list and map views',
+	async ({ width, height }): Promise<void> => {
+		await page.viewport(width, height);
+		const machine = {
+			machineId: '019a3dce-2000-7000-8000-0000000000b1',
+			enrollmentId: '019a3dce-2000-7000-8000-0000000000e1',
+			enrollmentGeneration: 2,
+			label: 'Studio Mac',
+			state: 'active',
+			presence: { kind: 'connected', connectedSinceMillis: 1 },
+			allowedWorkspaces: [
+				{
+					workspaceId: 'ws-sunstack',
+					workspaceName: 'Sunstack Workflows',
+					state: 'active',
+					updatedAtMillis: 2,
+				},
+				{
+					workspaceId: 'ws-sb',
+					workspaceName: 'Switchboard',
+					state: 'withdrawn',
+					updatedAtMillis: 1,
+				},
+			],
+			createdAtMillis: 1,
+			updatedAtMillis: 2,
+		} as const;
+		const second = {
+			...machine,
+			machineId: '019a3dce-2000-7000-8000-0000000000b2',
+			enrollmentId: '019a3dce-2000-7000-8000-0000000000e2',
+			label: 'Laptop',
+			allowedWorkspaces: [],
+		} as const;
+		for (const viewMode of ['list', 'map'] as const) {
+			root?.unmount();
+			document.body.replaceChildren();
+			mount(
+				createElement(
+					SwitchboardShell,
+					{ ...shellProps, activeRoute: 'machines', pendingApprovalCount: 8 },
+					createElement(MachinesPanel, {
+						authority: { kind: 'can_manage' },
+						viewMode,
+						selectedEnrollmentId: machine.enrollmentId,
+						renderTopologyMap: (): ReactElement => createElement('div', null, 'Topology'),
+						view: { kind: 'ready', machines: [machine, second], knownWorkspaces: [] },
+						onToggleWorkspaceAllowance: vi.fn(),
+						onRevoke: vi.fn(),
+						onCopyId: vi.fn(),
+					}),
+				),
+			);
+			await document.fonts.ready;
+			const rowEl = requiredElement(`[data-machine-row="${machine.enrollmentId}"]`);
+			if (viewMode === 'list') {
+				const secondRowEl = requiredElement(`[data-machine-row="${second.enrollmentId}"]`);
+				expect(Number.parseFloat(getComputedStyle(rowEl).borderTopWidth)).toBeGreaterThan(0);
+				expect(Number.parseFloat(getComputedStyle(secondRowEl).borderTopWidth)).toBeGreaterThan(0);
+				expect(Number.parseFloat(getComputedStyle(rowEl).borderTopLeftRadius)).toBeGreaterThan(0);
+			} else {
+				const outerCard = rowEl.closest('[data-slot="card"]');
+				if (!outerCard) throw new Error('Missing outer Card around map Selected machine');
+				expect(Number.parseFloat(getComputedStyle(outerCard).borderTopWidth)).toBeGreaterThan(0);
+				expect(Number.parseFloat(getComputedStyle(rowEl).borderTopWidth)).toBe(0);
+			}
+			const wsRow = rowEl.querySelector<HTMLElement>('[data-machine-workspace-row="ws-sunstack"]');
+			if (!wsRow) throw new Error('Missing Sunstack Workflows row');
+			const wsLabel = Array.from(wsRow.querySelectorAll<HTMLElement>('span')).find(
+				(span) => span.textContent === 'Sunstack Workflows',
+			);
+			if (!wsLabel) throw new Error('Missing Sunstack Workflows label');
+			const range = document.createRange();
+			range.selectNodeContents(wsLabel);
+			const withdrawButton = wsRow.querySelector('button');
+			if (!withdrawButton) throw new Error('Missing Withdraw access button');
+			expect(range.getClientRects(), `${viewMode} at ${String(width)}px`).toHaveLength(1);
+			expect(
+				wsLabel.scrollWidth,
+				`${viewMode} label clipped at ${String(width)}px`,
+			).toBeLessThanOrEqual(wsLabel.clientWidth);
+			const statusText = Array.from(wsRow.querySelectorAll('span')).find(
+				(span) => span.textContent === 'Granted',
+			);
+			if (!statusText) throw new Error('Missing Granted status label');
+			const statusDot = statusText.previousElementSibling;
+			if (!statusDot) throw new Error('Missing Granted status dot');
+			expect(statusDot.classList).toContain('bg-positive');
+			expect(wsLabel.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+				statusText.getBoundingClientRect().top + 1,
+			);
+			expect(withdrawButton.textContent).toContain('Withdraw access');
+			expect(wsLabel.getBoundingClientRect().right).toBeLessThanOrEqual(
+				withdrawButton.getBoundingClientRect().left,
+			);
+			expectPageFits();
+		}
+	},
+);

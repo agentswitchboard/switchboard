@@ -58,11 +58,21 @@ it('serves the sign-in stylesheet through the production host with panel tokens,
 		expect(svgFavicon.headers.get('x-content-type-options')).toBe('nosniff');
 		expect(await svgFavicon.text()).toContain('<svg');
 
+		const svgHead = await harness.auth('/assets/favicon-v1.svg', { method: 'HEAD' });
+		expect(svgHead.status).toBe(200);
+		expect(svgHead.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+		expect(svgHead.headers.get('x-content-type-options')).toBe('nosniff');
+		expect(await svgHead.text()).toBe('');
+
 		const icoFavicon = await harness.auth('/favicon.ico');
 		expect(icoFavicon.status).toBe(200);
+		expect(icoFavicon.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
 		expect(icoFavicon.headers.get('cache-control')).toBe('public, max-age=86400');
 		expect(icoFavicon.headers.get('cache-control')).not.toContain('immutable');
 		expect(icoFavicon.headers.get('x-content-type-options')).toBe('nosniff');
+		const icoBody = await icoFavicon.text();
+		expect(icoBody).toContain('<svg');
+		expect(icoBody).toContain('>S<');
 
 		const icoHead = await harness.auth('/favicon.ico', { method: 'HEAD' });
 		expect(icoHead.status).toBe(200);

@@ -140,7 +140,7 @@ function WorkspaceAccess({
 				<ul
 					data-machine-workspace-access=""
 					aria-label="Workspace access"
-					className="divide-y divide-border-subtle rounded-md border border-border-subtle"
+					className="divide-y divide-border-subtle border-t border-border-subtle sm:rounded-md sm:border"
 				>
 					{visible.map(({ workspaceId, workspaceName, state }): ReactElement => {
 						const active = state === 'active';
@@ -155,7 +155,7 @@ function WorkspaceAccess({
 								key={workspaceId}
 								data-machine-workspace-row={workspaceId}
 								aria-label={workspaceName}
-								className="flex min-w-0 items-center justify-between gap-3 px-3 py-2"
+								className="flex min-w-0 items-center justify-between gap-2 py-2 sm:gap-3 sm:px-3"
 							>
 								<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 									<div className="flex min-w-0 items-start gap-1.5">
@@ -163,7 +163,7 @@ function WorkspaceAccess({
 											className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
 											aria-hidden="true"
 										/>
-										<span className="min-w-0 font-mono text-sm font-medium text-foreground wrap-anywhere">
+										<span className="min-w-0 text-sm font-medium text-foreground wrap-anywhere">
 											{workspaceName}
 										</span>
 									</div>

@@ -550,9 +550,15 @@ describe('SwitchboardShell phone bars', (): void => {
 		mountShell({ activeRoute: 'machines', pendingApprovalCount: 3 });
 		const badge = requireElement('[data-sb-tab-badge]');
 		const style = getComputedStyle(badge);
-		// Solid opaque rgb(...) (never translucent rgba(..., 0.14)) so the icon never bleeds through.
-		expect(style.backgroundColor).toMatch(/^rgb\(/u);
-		expect(style.boxShadow).not.toBe('none');
+		// Exact opaque --sb-warning-solid (#b45309) + white text + --sb-bg-rail (#15171a) ring cutout.
+		expect(style.backgroundColor).toBe('rgb(180, 83, 9)');
+		expect(style.color).toBe('rgb(255, 255, 255)');
+		expect(style.boxShadow).toContain('rgb(21, 23, 26)');
+		// h-4.5 (1.125rem) at Switchboard's 14px root font-size resolves to 15.75px.
+		expect(badge.getBoundingClientRect().height).toBeGreaterThanOrEqual(15.75);
+		for (let node: Element | null = badge; node !== null; node = node.parentElement) {
+			expect(getComputedStyle(node).opacity).toBe('1');
+		}
 		expect(badge.classList).toContain('bg-warning-solid');
 		expect(badge.classList).toContain('text-warning-foreground');
 		expect(badge.classList).toContain('ring-rail');

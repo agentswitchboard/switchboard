@@ -328,7 +328,9 @@ it('counts the waiting login it shows when only a decided request identifies its
 		'Sessions 0',
 		'Machines 1',
 	]);
-	for (const el of [element('[data-filter="Status"] button'), ...pills]) {
+	const statusTrigger = element('[data-filter="Status"] button');
+	expect(statusTrigger.textContent?.replace(/\s+/gu, ' ').trim()).toBe('Waiting 1');
+	for (const el of [statusTrigger, ...pills]) {
 		const visible = (el.textContent ?? '').replace(/\s+/gu, ' ').trim().toLowerCase();
 		expect(el.getAttribute('aria-label')?.toLowerCase()).toContain(visible);
 	}

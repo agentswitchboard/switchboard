@@ -299,6 +299,8 @@ it('renders each machine as a separated card with workspace access above metadat
 	const studioCard = row(studio).element();
 	const desktopCard = row(desktop).element();
 	expect(Number.parseFloat(getComputedStyle(studioCard).borderTopWidth)).toBeGreaterThan(0);
+	expect(Number.parseFloat(getComputedStyle(desktopCard).borderTopWidth)).toBeGreaterThan(0);
+	expect(Number.parseFloat(getComputedStyle(studioCard).borderTopLeftRadius)).toBeGreaterThan(0);
 	expect(desktopCard.getBoundingClientRect().top).toBeGreaterThan(
 		studioCard.getBoundingClientRect().bottom,
 	);
@@ -460,7 +462,10 @@ it.each(sizes)(
 		await userEvent.click(tabs.getByRole('tab', { name: 'Map' }));
 		const inspector = page.getByRole('list', { name: 'Selected machine' });
 		await expect.element(inspector).toHaveTextContent(laptop.label);
-		// Selected machine sits inside its outer Card without double-bordering the row itself.
+		// Selected machine sits inside its bordered outer Card without double-bordering the row itself.
+		const outerCard = inspector.element().closest('[data-slot="card"]');
+		if (!outerCard) throw new Error('Missing outer Card for Selected machine');
+		expect(Number.parseFloat(getComputedStyle(outerCard).borderTopWidth)).toBeGreaterThan(0);
 		expect(Number.parseFloat(getComputedStyle(row(laptop).element()).borderTopWidth)).toBe(0);
 		const canvas = document.querySelector('[data-sb-topology-canvas]');
 		if (!canvas) throw new Error('Missing topology canvas');

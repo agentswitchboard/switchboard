@@ -150,9 +150,13 @@ it('emits the Switchboard SVG favicon link and serves both /assets/favicon-v1.sv
 
 	const icoGet = pageAssetResponse(new Request('https://sign-in.example.invalid/favicon.ico'));
 	expect(icoGet?.status).toBe(200);
+	expect(icoGet?.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
 	expect(icoGet?.headers.get('cache-control')).toBe('public, max-age=86400');
 	expect(icoGet?.headers.get('cache-control')).not.toContain('immutable');
 	expect(icoGet?.headers.get('x-content-type-options')).toBe('nosniff');
+	const icoBody = await icoGet?.text();
+	expect(icoBody).toContain('<svg');
+	expect(icoBody).toContain('>S<');
 
 	const icoHead = pageAssetResponse(
 		new Request('https://sign-in.example.invalid/favicon.ico', { method: 'HEAD' }),
