@@ -300,6 +300,9 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 		.poll(() => login.getBoundingClientRect().bottom <= stack.getBoundingClientRect().bottom)
 		.toBe(true);
 	expect(stack.scrollTop).toBeGreaterThan(0);
+	expect(getComputedStyle(stack).scrollbarWidth).toBe('thin');
+	const readerScroll = element('[data-wb-pane-scroll="reader"]');
+	expect(readerScroll.scrollHeight).toBeLessThanOrEqual(readerScroll.clientHeight + 1);
 	expect(login.querySelector('a')?.getAttribute('href')).toBe('/device?user_code=A%2BB');
 	expect(context.textContent).toContain('No related decisions found.');
 	render('all', true);

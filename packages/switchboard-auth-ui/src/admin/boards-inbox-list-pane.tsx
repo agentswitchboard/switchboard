@@ -52,7 +52,7 @@ function formatSegmentCount(
 }
 
 /**
- * The list's recessed segment bar: `Inbox | @Mentions | All`, or, while the agent has set the list's
+ * The list's recessed segment bar: `Inbox | Mentions | All`, or, while the agent has set the list's
  * filter, what it set, how many threads it leaves, and Reset.
  */
 function BoardsSegmentBar(props: {
@@ -423,9 +423,9 @@ function ThreadGroups(props: {
 }
 
 /**
- * The Workbench list pane: the `Inbox | @Mentions | All` segment bar (or the agent's filter with
- * Reset), then the threads grouped by workspace, or the posts naming the person on @Mentions.
- * @Mentions is the page's `myInboxOnly` filter; Inbox and All are this pane's own choice.
+ * The Workbench list pane: the `Inbox | Mentions | All` segment bar (or the agent's filter with
+ * Reset), then the threads grouped by workspace, or the posts naming the person on Mentions.
+ * Mentions is the page's `myInboxOnly` filter; Inbox and All are this pane's own choice.
  */
 export function BoardsInboxListPane(props: {
 	readonly threadsPagination?: LoadMorePaginationProps | undefined;
@@ -467,9 +467,6 @@ export function BoardsInboxListPane(props: {
 		inboxIncomplete,
 		inboxHasMore,
 	);
-	const attentionCount = inboxThreads.filter((thread) =>
-		props.attentionThreadIds.has(thread.threadId),
-	).length;
 
 	function selectSegment(next: BoardsListSegment): void {
 		if (next === 'mentions') {
@@ -485,10 +482,10 @@ export function BoardsInboxListPane(props: {
 			<BoardsSegmentBar
 				segment={segment}
 				inboxCountLabel={formatSegmentCount(
-					attentionCount,
-					threadsLoaded && inboxLoaded,
-					threadsIncomplete || inboxIncomplete,
-					threadsHasMore || inboxHasMore,
+					inboxThreads.length,
+					threadsLoaded,
+					threadsIncomplete,
+					threadsHasMore,
 				)}
 				mentionsCountLabel={mentionsCountLabel}
 				allCountLabel={formatSegmentCount(
