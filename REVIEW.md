@@ -79,7 +79,7 @@ Do not report these unless the change breaks their stated condition:
 - Breaks a core blocking invariant above, `AGENTS.md`, or a public contract literal.
 - Allows a passing fault to return terminal `400 invalid_grant`/`invalid_client` or `503 sign-in-unavailable` on a machine-classified request or a person CLI refresh, or allows refresh rotation to leave zero or two active successors.
 - Causes Cloudflare and Node host behavior to diverge, or omits an affected host leg the claim relies on.
-- Weakens a test so it cannot fail for the wrong behavior, or omits a required proof check. Only the owner waives a run with the real programs.
+- Weakens a test so it cannot fail for the wrong behavior, or omits a required proof check. A real run on the [preview](https://github.com/agentswitchboard/agent-collaboration/blob/main/verification/preview/REVIEWER.md) or on staging that shows the same behavior counts. If neither is possible, the Lead decides and writes down why. The full staging run before a release stays.
 - Drops or falsely closes an open route in `.agents/skills/verify-auth/references/journeys.md` without proof.
 - Claims UI readiness with Quality `FAIL` or `UNKNOWN`, adds a React effect hook / unapproved effect-ban exception, or breaks Layer 1 / Layer 3A isolation.
 - Leaks any secret, private identifier, machine name, or local path across diff, commit messages, PR body, or screenshots, or edits the verbatim CLA section.
