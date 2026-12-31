@@ -11,7 +11,7 @@ import {
 	runFleetAdminCommand,
 } from '#sign-in-owner-cli/fleet/fleet-admin-command';
 import { runFleetCommand } from '#sign-in-owner-cli/fleet/fleet-cli-commands';
-import type { FleetCliIo } from '#sign-in-owner-cli/fleet/fleet-credential';
+import { FleetCliTokenRefusal, type FleetCliIo } from '#sign-in-owner-cli/fleet/fleet-credential';
 import type { PersonLinkConnection } from '#sign-in-owner-cli/fleet/person-link-connection';
 import { createMemoryProofKeyStore } from '#sign-in-owner-cli/fleet/proof-key-store';
 
@@ -295,6 +295,35 @@ it('after a confirmed step-up it refreshes with the same key, opens a new link a
 	expect(retryProof['ath']).not.toBe(firstProof['ath']);
 });
 
+/** Sign-in's own answer when it cannot renew a login for the moment. */
+const cannotRenewNow: FleetCliIo['fetch'] = async () =>
+	Response.json(
+		{ error: 'temporarily_unavailable' },
+		{ status: 503, headers: { 'retry-after': '5' } },
+	);
+
+it('a refresh Sign-in cannot serve after a confirmed step-up ends the command, keeps the login and sends nothing more', async (): Promise<void> => {
+	// Arrange
+	const world = await scenario([refusedFactor]);
+	const saved = await world.store.load();
+
+	// Act
+	const refused: unknown = await runCreateWorkspaceCommand({
+		target,
+		store: world.store,
+		session: world.session,
+		body: createBody,
+		io: { ...world.io, fetch: cannotRenewNow },
+		confirmSecondFactor: async () => true,
+	}).catch((error: unknown) => error);
+
+	// Assert
+	expect(refused).toBeInstanceOf(FleetCliTokenRefusal);
+	expect(refused).toMatchObject({ status: 503, error: 'temporarily_unavailable' });
+	expect(await world.store.load()).toBe(saved);
+	expect(world.opened).toHaveLength(1);
+});
+
 it('a cancelled confirmation refreshes nothing and retries nothing', async (): Promise<void> => {
 	// Arrange
 	const world = await scenario([refusedFactor]);
@@ -569,6 +598,42 @@ const authTarget: AuthTarget = {
 	centralPublicOrigin: target.centralPublicOrigin,
 	ownerFleetCliClientId: target.ownerFleetCliClientId,
 };
+
+it('a command Sign-in cannot renew the login for keeps it, opens no browser and sends nothing', async (): Promise<void> => {
+	// Arrange
+	const world = await scenario([]);
+	const saved = await world.store.load();
+	const lines: string[] = [];
+	let browserVisits = 0;
+
+	// Act
+	const refused: unknown = await runFleetCommand({
+		command: 'fleet-create-workspace',
+		target: authTarget,
+		options: { 'operation-id': createBody.operationId, name: 'research' },
+		environment: {
+			io: {
+				...world.io,
+				fetch: cannotRenewNow,
+				browser: async () => {
+					browserVisits += 1;
+					throw new Error('no browser in this case');
+				},
+			},
+			store: () => world.store,
+			confirmSecondFactor: async () => false,
+			write: (line) => lines.push(line),
+		},
+	}).catch((error: unknown) => error);
+
+	// Assert
+	expect(refused).toBeInstanceOf(FleetCliTokenRefusal);
+	expect(refused).toMatchObject({ status: 503, error: 'temporarily_unavailable' });
+	expect(await world.store.load()).toBe(saved);
+	expect(browserVisits).toBe(0);
+	expect(world.mints).toEqual([]);
+	expect(lines).toEqual([]);
+});
 
 /** `fleet-create-workspace` through the real command entry: its printed lines and exit code. */
 async function createThroughCli(links: readonly LinkScript[]): Promise<{

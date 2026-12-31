@@ -7,13 +7,15 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import {
 	createMemoryProofKeyStore,
+	fleetCliSession,
+	FleetCliTokenRefusal,
 	refreshFleetCli,
 	runFleetAdminCommand,
 	selectProofKeyStore,
 	signInFleetCli,
 	type FleetCliSession,
 } from '@agent-collaboration/sign-in-owner-cli';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { calculateJwkThumbprint, decodeJwt, jwtVerify } from 'jose';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -23,6 +25,7 @@ import { observeCentral } from '#sign-in-test-support/test-fixtures/b2e/central-
 import { jointSelected } from '#sign-in-test-support/test-fixtures/b2e/joint-selection';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { expectNoIssuedCredentials } from '#sign-in-test-support/test-fixtures/credential-free-refusal';
+import { mintCliToken } from '#sign-in-test-support/test-fixtures/direct-person-link';
 import {
 	createRequest,
 	fakeSecurityRunner,
@@ -239,6 +242,67 @@ it('fleet CLI: once its login is revoked the refresh is invalid_grant with no cr
 		expectNoIssuedCredentials(raw.body);
 		expect(await refreshFleetCli({ target, store, io })).toBeNull();
 		expect(await store.load()).toBeNull();
+	} finally {
+		await harness.close();
+	}
+});
+
+it('fleet CLI: a login the issuer cannot renew for the moment stays saved, and the next command uses it', async () => {
+	const fixture = await setupFleetCli();
+	const { harness, target, io } = fixture;
+	harness.centralProvisioning.replyWith('provisioned');
+	try {
+		const store = createMemoryProofKeyStore(webSignInCrypto);
+		const signedIn = await signInFleetCli({ target, store, io });
+		const saved = await store.load();
+		const loginId = decodeJwt(signedIn.accessToken).sid;
+		expect(loginId).toBeTypeOf('string');
+		const refusals: Response[] = [];
+		const props = {
+			target,
+			store,
+			io: {
+				...io,
+				async fetch(input: URL | string, init?: RequestInit): Promise<Response> {
+					const response = await io.fetch(input, init);
+					if (!response.ok) refusals.push(response.clone());
+					return response;
+				},
+			},
+		};
+
+		// The issuer's own store fails while it renews the login.
+		await harness.database.run(sql`CREATE TRIGGER fail_cli_login_renewal
+			BEFORE UPDATE ON person_cli_login
+			BEGIN SELECT RAISE(ABORT, 'forced login renewal failure'); END`);
+		const refreshRefused: unknown = await refreshFleetCli(props).catch((error: unknown) => error);
+		const commandRefused: unknown = await fleetCliSession(props).catch((error: unknown) => error);
+		await harness.database.run(sql`DROP TRIGGER fail_cli_login_renewal`);
+
+		for (const error of [refreshRefused, commandRefused]) {
+			expect(error).toBeInstanceOf(FleetCliTokenRefusal);
+			expect(error).toMatchObject({ status: 503, error: 'temporarily_unavailable' });
+		}
+		expect(refusals.map((response) => response.headers.get('retry-after'))).toEqual(['5', '5']);
+		expect(await store.load()).toBe(saved);
+
+		const refreshed = await refreshFleetCli(props);
+		const rotated = await store.load();
+		const session = await fleetCliSession(props);
+
+		expect(decodeJwt(refreshed?.accessToken ?? '').sid).toBe(loginId);
+		expect(decodeJwt(session.accessToken).sid).toBe(loginId);
+		expect(rotated?.key).toBe(saved?.key);
+		expect(rotated?.refreshToken).not.toBe(saved?.refreshToken);
+		expect(fixture.browserVisits()).toBe(1);
+		const minted = await mintCliToken({
+			issuer: target.issuer,
+			organizationId: target.organizationId,
+			session,
+			nowMilliseconds: io.now(),
+			nextId: io.nextId,
+		});
+		expect(minted.status).toBe(200);
 	} finally {
 		await harness.close();
 	}
