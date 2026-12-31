@@ -86,6 +86,8 @@ export interface StoryboardOptions {
 
 const storyboardPortalApprovalId = '019a3dce-2000-7000-8000-000000009500';
 const designWorkspaceId = '019a3dce-2000-7000-8000-0000000000c1';
+const releaseWorkspaceId = '019a3dce-2000-7000-8000-0000000000c2';
+const releaseWorkspaceName = 'Release Operations';
 
 function waitingApprovals(): WireApprovalRequestView[] {
 	const sessionId = controlledSignInIds.nextId();
@@ -181,16 +183,62 @@ const designThreads = [
 	seatedActors: [],
 }));
 
+const releaseGrant = {
+	workspaceId: releaseWorkspaceId,
+	workspaceName: releaseWorkspaceName,
+	state: 'active',
+	updatedAtMillis: 2,
+};
+const designGrant = {
+	workspaceId: designWorkspaceId,
+	workspaceName: 'Design',
+	state: 'active',
+	updatedAtMillis: 1,
+};
+const storyboardMachines = [
+	{
+		machineId: '019a3dce-2000-7000-8000-0000000000b1',
+		enrollmentId: '019a3dce-2000-7000-8000-0000000000e1',
+		enrollmentGeneration: 2,
+		label: 'workstation-pro.local',
+		state: 'active',
+		presence: { kind: 'unknown' },
+		allowedWorkspaces: [releaseGrant, { ...designGrant, state: 'withdrawn' }],
+		createdAtMillis: 1,
+		updatedAtMillis: 2,
+	},
+	{
+		machineId: '019a3dce-2000-7000-8000-0000000000b2',
+		enrollmentId: '019a3dce-2000-7000-8000-0000000000e2',
+		enrollmentGeneration: 1,
+		label: 'build-runner.local',
+		state: 'active',
+		presence: { kind: 'unknown' },
+		allowedWorkspaces: [releaseGrant, designGrant],
+		createdAtMillis: 1,
+		updatedAtMillis: 2,
+	},
+];
+
 function answerDirectoryRead({ call, body }: { call: string; body: unknown }): StandInCallResult {
 	switch (call) {
+		case 'listWorkspaceThreads': {
+			const { workspaceId } = personLinkCalls.listWorkspaceThreads.body.parse(body);
+			return {
+				kind: 'handled',
+				body: personLinkCalls.listWorkspaceThreads.answer.parse({
+					threads: workspaceId === designWorkspaceId ? designThreads : [],
+					next: null,
+				}),
+			};
+		}
 		case 'listOrganizationMachines':
 		case 'listOrganizationWorkspaces':
 		case 'readOrganizationChangeRecords':
-		case 'fetchPersonInbox':
-		case 'listWorkspaceThreads': {
+		case 'fetchPersonInbox': {
 			personLinkCalls[call].body.parse(body);
 			const replies = {
-				listOrganizationMachines: { machines: [], next: null },
+				listOrganizationMachines: { machines: storyboardMachines, next: null },
 				listOrganizationWorkspaces: {
 					workspaces: [
 						{
@@ -202,12 +250,20 @@ function answerDirectoryRead({ call, body }: { call: string; body: unknown }): S
 							},
 							callerMembership: 'activeManager',
 						},
+						{
+							workspace: {
+								workspaceId: releaseWorkspaceId,
+								name: releaseWorkspaceName,
+								description: '',
+								state: 'active',
+							},
+							callerMembership: 'activeManager',
+						},
 					],
 					next: null,
 				},
 				readOrganizationChangeRecords: { result: 'records', records: [], next: null },
 				fetchPersonInbox: { items: [], next: null },
-				listWorkspaceThreads: { threads: designThreads, next: null },
 			};
 			return { kind: 'handled', body: personLinkCalls[call].answer.parse(replies[call]) };
 		}
@@ -375,12 +431,12 @@ async function waitForRoute(page: Page, journey: JourneyName): Promise<void> {
 				.getByText('No passkeys yet.', { exact: true })
 				.waitFor();
 			break;
-		case 'machines':
-			await page
-				.locator('main [aria-busy="false"]')
-				.getByText('No machines enrolled yet.', { exact: true })
-				.waitFor();
+		case 'machines': {
+			const rows = page.locator('main [aria-busy="false"] [data-machine-row]');
+			await rows.nth(1).waitFor();
+			await rows.first().getByText(releaseWorkspaceName, { exact: true }).waitFor();
 			break;
+		}
 	}
 	await page.waitForFunction(
 		() =>
