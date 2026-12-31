@@ -575,7 +575,8 @@ it('finds Portal approvals in the browser and tells the assistant’s model none
 	}
 });
 
-it('hides a focused Portal approval on failed explicit Refresh and Retry, then recovers on success, while keeping it on background centralFault', async () => {
+it('hides a focused Portal approval on isolated read failure across Refresh, held Retry, and transport close even when waiting list succeeds, and recovers without list rows', async () => {
+	const fixedNow = Date.parse('2026-11-23T12:00:00Z');
 	let focusReply: ScriptedReply = answer({ result: 'approval', approval: shared });
 	let waitingReply: ScriptedReply = page([shared]);
 	const central = portalCentral([], {
@@ -608,7 +609,7 @@ it('hides a focused Portal approval on failed explicit Refresh and Retry, then r
 						personLink: central.ports,
 						pendingLogins: [],
 						focusedApprovalId: shared.approvalId,
-						now: () => Date.parse('2026-11-23T12:00:00Z'),
+						now: () => fixedNow,
 					}),
 				),
 			),
@@ -616,43 +617,72 @@ it('hides a focused Portal approval on failed explicit Refresh and Retry, then r
 		await settle();
 		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
 		expect(card(shared.approvalId)).not.toBeNull();
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(1);
 
 		// Negative control (B4): background notice centralFault keeps the focused card visible.
 		focusReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
-		waitingReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
 		await React.act(async () => {
 			topics.markChanged(['approvals']);
 			await vi.dynamicImportSettled();
 		});
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(2);
 		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
 		expect(card(shared.approvalId)).not.toBeNull();
 
-		// Case 1a: explicit Refresh fails -> card hides and focused panel shows unavailable.
-		await click(pageButton('Refresh'));
-		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
-		expect(card(shared.approvalId)).toBeNull();
-
-		// Case 1b: explicit Retry ("Try again") also fails -> stays hidden & unavailable.
-		await click(pageButton('Try again'));
-		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
-		expect(card(shared.approvalId)).toBeNull();
-
-		// Recovery on next successful Retry.
-		focusReply = answer({ result: 'approval', approval: shared });
+		// Case 1a: ONLY readMcpToolApproval fails on explicit Refresh while listMcpToolApprovals still succeeds with [shared].
+		// rows.delete(focusedApprovalId) must still hide the card instead of letting waiting keep it rendered.
 		waitingReply = page([shared]);
-		await click(pageButton('Try again'));
-		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
-		expect(card(shared.approvalId)).not.toBeNull();
-
-		// Explicit Refresh failure followed by recovery via explicit Refresh.
 		focusReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
-		waitingReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
 		await click(pageButton('Refresh'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(3);
 		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
 		expect(card(shared.approvalId)).toBeNull();
+
+		// Case 1b: hold Try again open -> direct read increments, card stays null in flight (no stale flicker), then rejects with centralFault.
+		const heldFault = Promise.withResolvers<ScriptedReply>();
+		focusReply = { kind: 'held', release: heldFault.promise };
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(4);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+		await React.act(async () => {
+			heldFault.resolve({ kind: 'refuse', reason: { kind: 'centralFault' } });
+			await vi.dynamicImportSettled();
+		});
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Case 1c: transport close ({ kind: 'unavailable' }) on Try again while waiting list still succeeds -> stays hidden & unavailable.
+		focusReply = { kind: 'close' };
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(5);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+
+		// Case 1d: recovery on Try again with empty listMcpToolApprovals (proving recovery comes from the direct read, not a list row).
+		const readsBeforeRetryRecover = sentTo(central, 'readMcpToolApproval').length;
+		waitingReply = page([]);
 		focusReply = answer({ result: 'approval', approval: shared });
+		await click(pageButton('Try again'));
+		expect(sentTo(central, 'readMcpToolApproval').length).toBeGreaterThan(readsBeforeRetryRecover);
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(card(shared.approvalId)).not.toBeNull();
+
+		// Case 1e: explicit Refresh transport close with waiting list succeeding -> hides card, then recovers via explicit Refresh with empty list.
+		const readsBeforeRefreshClose = sentTo(central, 'readMcpToolApproval').length;
 		waitingReply = page([shared]);
+		focusReply = { kind: 'close' };
 		await click(pageButton('Refresh'));
+		expect(sentTo(central, 'readMcpToolApproval')).toHaveLength(readsBeforeRefreshClose + 1);
+		expect(document.querySelector('[data-sb-focused-approval="unavailable"]')).not.toBeNull();
+		expect(card(shared.approvalId)).toBeNull();
+		const readsBeforeRefreshRecover = sentTo(central, 'readMcpToolApproval').length;
+		waitingReply = page([]);
+		focusReply = answer({ result: 'approval', approval: shared });
+		await click(pageButton('Refresh'));
+		expect(sentTo(central, 'readMcpToolApproval').length).toBeGreaterThan(
+			readsBeforeRefreshRecover,
+		);
 		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
 		expect(card(shared.approvalId)).not.toBeNull();
 	} finally {

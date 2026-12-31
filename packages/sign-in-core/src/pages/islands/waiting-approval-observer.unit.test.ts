@@ -40,14 +40,21 @@ afterEach(() => {
 });
 
 const activeOrganization = { organizationId, organizationName: 'Research', role: 'owner' };
-function stateFor(page: string, pendingDevices?: readonly object[], showMachines = true): unknown {
+function stateFor(
+	page: string,
+	pendingDevices?: readonly object[],
+	showMachines = true,
+	role: 'owner' | 'member' = 'owner',
+): unknown {
+	const organization =
+		role === 'owner' ? activeOrganization : { ...activeOrganization, role: 'member' };
 	return {
 		kind: 'signed-in-app',
 		centralWebSocketOrigin: 'wss://central.example.invalid',
 		navigation: {
 			page,
-			activeOrganization,
-			choices: [activeOrganization],
+			activeOrganization: organization,
+			choices: [organization],
 			destinations: showMachines
 				? ['/approvals', '/machines', '/people', '/me']
 				: ['/approvals', '/me'],
@@ -68,6 +75,7 @@ interface Script {
 	readonly pendingDevices?: readonly object[];
 	readonly initialPendingDevices?: readonly object[];
 	readonly showMachines?: boolean;
+	readonly role?: 'owner' | 'member';
 	readonly holdReply?: Parameters<typeof scriptedCentral>[0]['holdReply'];
 }
 
@@ -208,6 +216,7 @@ async function openPage(
 }> {
 	vi.spyOn(Date, 'now').mockReturnValue(Date.parse(admissionApproval.createdAt));
 	const showMachines = script.showMachines ?? true;
+	const role = script.role ?? 'owner';
 	let approvalsContextFetches = 0;
 	const central = scriptedCentral({
 		reply: ({ call }) => {
@@ -242,6 +251,7 @@ async function openPage(
 				page,
 				page === '/approvals' ? (script.pendingDevices ?? []) : undefined,
 				showMachines,
+				role,
 			),
 		);
 	});
@@ -253,6 +263,7 @@ async function openPage(
 					? (script.initialPendingDevices ?? script.pendingDevices ?? [])
 					: undefined,
 				showMachines,
+				role,
 			),
 		),
 		history: createMemoryHistory({ initialEntries: [path] }),
@@ -534,10 +545,140 @@ it('never fetches pending machine logins for a member without machine approval p
 		personApprovals: noPersonApprovals,
 		sessionApprovals: oneSessionApproval,
 		showMachines: false,
+		role: 'member',
 	});
 	try {
 		await vi.waitFor(() => expect(badge()).toBe('1'));
 		expect(page.fetchApprovalsCount()).toBe(0);
+	} finally {
+		page.close();
+	}
+});
+
+it('replaces fresh cached pending machine logins with newer SPA /approvals route-context facts without an extra query fetch, and clears when empty', async () => {
+	const deviceA = { userCode: 'AAAA-1111', machineLabel: 'Alpha Mac' };
+	const deviceB = { userCode: 'BBBB-2222', machineLabel: 'Beta Studio' };
+	let currentDevices: readonly object[] = [deviceA];
+	const page = await openPage('/machines', {
+		personApprovals: noPersonApprovals,
+		sessionApprovals: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+		pendingLogins: async () => Response.json(stateFor('/approvals', currentDevices)),
+	});
+	try {
+		// On /machines, the shell badge fetches and caches fresh device A (15s staleTime).
+		await vi.waitFor(() => expect(badge()).toBe('1'));
+		expect(page.fetchApprovalsCount()).toBe(1);
+
+		// Within the 15s staleTime, SPA-navigate to /approvals where the loader answers device B.
+		currentDevices = [deviceB];
+		await page.app.router.navigate({ to: '/approvals' });
+		await vi.waitFor(() =>
+			expect(document.querySelector('[data-sb-approval-card="BBBB-2222"]')).not.toBeNull(),
+		);
+		expect(document.querySelector('[data-sb-approval-card="BBBB-2222"]')?.textContent).toContain(
+			'Beta Studio',
+		);
+		expect(document.querySelector('[data-sb-approval-card="AAAA-1111"]')).toBeNull();
+		expect(badge()).toBe('1');
+		// Only 1 more /approvals route-context load (for SPA nav) — 0 extra pending-machine-logins fetches.
+		expect(page.fetchApprovalsCount()).toBe(2);
+
+		// SPA-navigate /machines -> /approvals where the loader answers [] -> clears B in both view and badge.
+		await page.app.router.navigate({ to: '/machines' });
+		await vi.waitFor(() => expect(page.app.router.state.location.pathname).toBe('/machines'));
+		currentDevices = [];
+		await page.app.router.navigate({ to: '/approvals' });
+		await vi.waitFor(() => {
+			expect(page.app.router.state.location.pathname).toBe('/approvals');
+			expect(document.querySelector('[data-sb-approval-card="BBBB-2222"]')).toBeNull();
+			expect(badge()).toBeUndefined();
+		});
+		expect(page.fetchApprovalsCount()).toBe(3);
+	} finally {
+		page.close();
+	}
+});
+
+it('never fetches pending machine logins for a member mounted on /approvals even on explicit Refresh or visibility return', async () => {
+	const page = await openPage('/approvals', {
+		personApprovals: noPersonApprovals,
+		sessionApprovals: oneSessionApproval,
+		showMachines: false,
+		role: 'member',
+	});
+	try {
+		await vi.waitFor(() => expect(badge()).toBe('1'));
+		const refreshButton = await vi.waitFor(() => {
+			const button = Array.from(document.querySelectorAll('button')).find(
+				(candidate) => candidate.textContent?.trim() === 'Refresh' && !candidate.disabled,
+			);
+			expect(button).toBeDefined();
+			return button;
+		});
+		expect(page.fetchApprovalsCount()).toBe(0);
+
+		const centralReadsBeforeRefresh = page.central.sent.length;
+		refreshButton?.click();
+		await vi.waitFor(() =>
+			expect(page.central.sent.length).toBeGreaterThan(centralReadsBeforeRefresh),
+		);
+
+		const generation = page.app.session?.store.getSnapshot().sessionGeneration;
+		if (generation === undefined) throw new Error('Missing session');
+		await page.app.queryClient.invalidateQueries({
+			queryKey: ['sign-in', generation, 'pending-machine-logins'],
+		});
+		let visibility: DocumentVisibilityState = 'hidden';
+		Object.defineProperty(document, 'visibilityState', {
+			configurable: true,
+			get: () => visibility,
+		});
+		document.dispatchEvent(new Event('visibilitychange'));
+		visibility = 'visible';
+		document.dispatchEvent(new Event('visibilitychange'));
+		await vi.dynamicImportSettled();
+
+		expect(page.fetchApprovalsCount()).toBe(0);
+	} finally {
+		page.close();
+	}
+});
+
+it('updates both the rendered /approvals pending device cards and the shell badge simultaneously from one fetch', async () => {
+	const deviceA = { userCode: 'WDJB-MJHT', machineLabel: 'build-mac' };
+	const deviceB = { userCode: 'KLMN-PQRS', machineLabel: 'studio-mac' };
+	const page = await openPage('/approvals', {
+		personApprovals: noPersonApprovals,
+		sessionApprovals: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+		initialPendingDevices: [deviceA],
+		pendingLogins: async () => Response.json(stateFor('/approvals', [deviceA, deviceB])),
+	});
+	try {
+		await vi.waitFor(() => {
+			expect(document.querySelector('[data-sb-approval-card="WDJB-MJHT"]')).not.toBeNull();
+			expect(badge()).toBe('1');
+		});
+		expect(page.fetchApprovalsCount()).toBe(0);
+
+		const generation = page.app.session?.store.getSnapshot().sessionGeneration;
+		if (generation === undefined) throw new Error('Missing session');
+		await page.app.queryClient.invalidateQueries({
+			queryKey: ['sign-in', generation, 'pending-machine-logins'],
+		});
+		await vi.waitFor(() => {
+			expect(document.querySelector('[data-sb-approval-card="KLMN-PQRS"]')).not.toBeNull();
+			expect(badge()).toBe('2');
+		});
+		expect(document.querySelector('[data-sb-approval-card="KLMN-PQRS"]')?.textContent).toContain(
+			'studio-mac',
+		);
+		expect(page.fetchApprovalsCount()).toBe(1);
 	} finally {
 		page.close();
 	}
