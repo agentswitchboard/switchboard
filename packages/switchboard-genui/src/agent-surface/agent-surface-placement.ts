@@ -9,41 +9,51 @@ import {
 
 z.config({ jitless: true });
 
-/** Where the agent surface (E1) sits: the main view's top, floating over it, or docked right. */
-export const AgentSurfaceLocationSchema = z.enum(['pane', 'floating', 'docked']);
+/** Where the agent surface (E1) sits: the main view's top or docked right. */
+export const AgentSurfaceLocationSchema = z.enum(['pane', 'docked']);
 export type AgentSurfaceLocation = z.infer<typeof AgentSurfaceLocationSchema>;
 
 export const AgentSurfaceOpennessSchema = z.enum(['open', 'folded']);
 export type AgentSurfaceOpenness = z.infer<typeof AgentSurfaceOpennessSchema>;
 
-/** The floating surface's top-left corner as a percentage of the window (R4). */
-export const AgentSurfaceFloatingOriginSchema = z.strictObject({
-	xPercent: z.number().min(0).max(100),
-	yPercent: z.number().min(0).max(100),
-});
-export type AgentSurfaceFloatingOrigin = z.infer<typeof AgentSurfaceFloatingOriginSchema>;
-
 /** Stored under `switchboard:agent-surface:v1:${personId}:${organizationId}`. */
 export const AgentSurfacePlacementSchema = z.strictObject({
 	location: AgentSurfaceLocationSchema,
 	openness: AgentSurfaceOpennessSchema,
-	floatingOrigin: AgentSurfaceFloatingOriginSchema.nullable(),
 });
 export type AgentSurfacePlacement = z.infer<typeof AgentSurfacePlacementSchema>;
+
+const LegacyAgentSurfaceFloatingOriginSchema = z.strictObject({
+	xPercent: z.number().min(0).max(100),
+	yPercent: z.number().min(0).max(100),
+});
+
+const StoredAgentSurfacePlacementSchema = z.strictObject({
+	location: z.enum(['pane', 'floating', 'docked']),
+	openness: AgentSurfaceOpennessSchema,
+	floatingOrigin: LegacyAgentSurfaceFloatingOriginSchema.nullable().optional(),
+});
 
 export const defaultAgentSurfacePlacement: AgentSurfacePlacement = {
 	location: 'pane',
 	openness: 'folded',
-	floatingOrigin: null,
 };
 
-/** Parses a stored placement; anything malformed reads as no placement rather than throwing. */
+/**
+ * Parses a stored placement, migrating legacy v1 `'floating'` / `floatingOrigin` rows without
+ * dropping `openness` or `'docked'`. Anything malformed reads as no placement rather than throwing.
+ */
 export function parseStoredAgentSurfacePlacement(
 	serialized: string | null,
 ): AgentSurfacePlacement | null {
 	if (serialized === null) return null;
-	const parsed = AgentSurfacePlacementSchema.safeParse(parseStoredJson(serialized));
-	return parsed.success ? parsed.data : null;
+	const parsed = StoredAgentSurfacePlacementSchema.safeParse(parseStoredJson(serialized));
+	if (!parsed.success) return null;
+	const { location, openness } = parsed.data;
+	return {
+		location: location === 'floating' ? 'pane' : location,
+		openness,
+	};
 }
 
 export interface AgentSurfacePlacementStore {

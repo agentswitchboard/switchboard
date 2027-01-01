@@ -544,7 +544,6 @@ function AgentSurfaceHostScope(
 			{...(surfaceTitle === undefined ? {} : { title: surfaceTitle })}
 			location={location}
 			openness={placement.openness}
-			floatingOrigin={placement.floatingOrigin}
 			foldedLine={formatFoldedTaskLine(task, cardTitleFor)}
 			quickActions={
 				<>
@@ -656,9 +655,6 @@ function AgentSurfaceHostScope(
 			onFold={foldSurface}
 			onMove={(nextLocation): void => {
 				updatePlacement({ location: nextLocation });
-			}}
-			onFloatingOriginChange={(floatingOrigin): void => {
-				updatePlacement({ floatingOrigin });
 			}}
 			returnFocusTarget={returnFocusTarget}
 			{...(props.forcedTier === undefined ? {} : { forcedTier: props.forcedTier })}

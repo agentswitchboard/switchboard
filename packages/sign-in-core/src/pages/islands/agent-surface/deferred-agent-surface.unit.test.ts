@@ -39,7 +39,7 @@ function createInMemoryStorage(): Storage {
 	};
 }
 
-it.each(['transfer', 'submit', 'fold', 'pill'])(
+it.each(['transfer', 'submit', 'fold', 'legacy-floating'])(
 	'handles %s while the first ask is loading under StrictMode',
 	async (method) => {
 		let idSequence = 0;
@@ -57,7 +57,7 @@ it.each(['transfer', 'submit', 'fold', 'pill'])(
 		vi.stubGlobal('localStorage', storage);
 		const personId = 'person-synthetic-avery';
 		const placementKey = agentSurfacePlacementStorageKey(personId, organization.organizationId);
-		const folded = method === 'fold' || method === 'pill';
+		const folded = method === 'fold';
 		let lateEdit = false;
 		let tracking = false;
 		const commits: boolean[] = [];
@@ -81,13 +81,13 @@ it.each(['transfer', 'submit', 'fold', 'pill'])(
 			}
 		}
 		try {
-			if (method === 'pill') {
+			if (method === 'legacy-floating') {
 				storage.setItem(
 					placementKey,
 					JSON.stringify({
 						location: 'floating',
 						openness: 'folded',
-						floatingOrigin: null,
+						floatingOrigin: { xPercent: 42, yPercent: 24 },
 					}),
 				);
 			}
@@ -131,7 +131,7 @@ it.each(['transfer', 'submit', 'fold', 'pill'])(
 				boot.setRangeText('Explain this request');
 				boot.dispatchEvent(new Event('input', { bubbles: true }));
 			});
-			if (method !== 'transfer') {
+			if (method === 'submit' || method === 'fold') {
 				act(() => {
 					boot.dispatchEvent(
 						new KeyboardEvent('keydown', {
@@ -182,13 +182,12 @@ it.each(['transfer', 'submit', 'fold', 'pill'])(
 				expect(commits.length).toBeGreaterThan(0);
 				expect(commits.every(Boolean)).toBe(true);
 			}
-			if (method === 'pill') {
-				const pill = container.querySelector('[data-agent-surface-reopen]');
-				if (!(pill instanceof HTMLButtonElement)) throw new Error('Missing floating pill');
-				act(() => {
-					pill.click();
-					expect(document.activeElement).toBe(real);
-				});
+			if (method === 'legacy-floating') {
+				const mountedSurface = container.querySelector('[data-agent-surface]');
+				expect(mountedSurface?.getAttribute('data-agent-location')).toBe('pane');
+				expect(mountedSurface?.getAttribute('data-agent-presentation')).toBe('pane');
+				expect(mountedSurface?.hasAttribute('data-agent-x')).toBe(false);
+				expect(mountedSurface?.hasAttribute('data-agent-y')).toBe(false);
 			}
 			expect(answers.map(({ request }) => request.prompt)).toEqual(
 				method === 'submit' ? ['Explain this request'] : [],

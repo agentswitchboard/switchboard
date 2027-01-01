@@ -11,7 +11,6 @@ import {
 	ChevronDownIcon,
 	ChevronUpIcon,
 	LockIcon,
-	PlugIcon,
 	RefreshCwIcon,
 	XIcon,
 } from 'lucide-react';
@@ -25,7 +24,7 @@ import type {
 	PortalArgumentsState,
 } from './portal-approval-schema';
 import { formatArgumentsSize, summarizePortalArguments } from './portal-arguments-summary';
-import { OnlyYouBadge, PortalBadge } from './portal-badge';
+import { PortalBadge } from './portal-badge';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 import { visibleLiteralText } from './visible-literal-text';
 
@@ -41,8 +40,8 @@ export interface PortalApprovalCardProps {
 	readonly onDecide: (requestId: string, decision: PortalApprovalDecision) => void;
 }
 
-const accountWords = {
-	personal: 'Personal · Only you can decide',
+const accountHeadings = {
+	personal: 'Personal account · only you can decide',
 	shared: 'Shared account',
 	workspace: 'Workspace account',
 } as const satisfies Readonly<Record<PortalApprovalCardRecord['account'], string>>;
@@ -50,7 +49,6 @@ const accountWords = {
 const stepHeadingTones = {
 	neutral: 'text-faint-foreground',
 	personal: 'text-warning',
-	portal: 'text-portal-text',
 } as const;
 
 /** One step of the call. Its box shows only where the steps stand side by side. */
@@ -74,32 +72,26 @@ function PortalStep(props: {
 			<div className="portal-step-box">
 				<p
 					className={cn(
-						'flex items-center gap-1 text-xs font-semibold',
+						'flex items-center gap-1 text-xs font-medium',
 						stepHeadingTones[props.tone],
 					)}
 				>
 					{props.icon}
-					<span className="uppercase">{props.heading}</span>
+					<span>{props.heading}</span>
 				</p>
 				<div className="portal-step-text">
 					{/* Whole, on as many lines as it needs: this is what the person decides on. */}
 					<span
 						data-portal-step-primary=""
 						className={cn(
-							'min-w-0 text-sm font-semibold wrap-anywhere',
+							'min-w-0 text-sm font-semibold wrap-anywhere text-foreground',
 							props.monospace === true && 'font-mono',
-							props.tone === 'portal' ? 'text-portal-text' : 'text-foreground',
 						)}
 					>
 						{visibleLiteralText(props.primary)}
 					</span>
 					{props.secondary === null ? null : (
-						<span
-							className={cn(
-								'min-w-0 text-xs wrap-anywhere',
-								personal ? 'text-warning' : 'text-muted-foreground',
-							)}
-						>
+						<span className="min-w-0 text-xs wrap-anywhere text-muted-foreground">
 							{visibleLiteralText(props.secondary)}
 						</span>
 					)}
@@ -112,7 +104,7 @@ function PortalStep(props: {
 function StepArrow(): ReactElement {
 	return (
 		<span aria-hidden="true" className="portal-step-arrow">
-			<ArrowRightIcon className="size-4 text-portal-accent" />
+			<ArrowRightIcon className="size-4 text-faint-foreground" />
 		</span>
 	);
 }
@@ -160,7 +152,7 @@ function CompleteArguments(props: {
 				) : (
 					<p
 						data-sb-portal-arguments-summary=""
-						className="flex min-w-0 items-baseline gap-2 font-mono text-xs text-primary-text"
+						className="flex min-w-0 items-baseline gap-2 font-mono text-xs text-foreground"
 					>
 						<span className="min-w-0 truncate">{summary.text}</span>
 						{summary.omittedFields === 0 ? null : (
@@ -260,130 +252,124 @@ export function PortalApprovalCard(props: PortalApprovalCardProps): ReactElement
 		props.onDecide(requestId, decision);
 	}
 	return (
-		<div className="relative min-w-0">
-			<Card
-				emphasis="strong"
-				padding="md"
-				data-sb-approval-card={requestId}
-				data-sb-approval-kind="portalToolApproval"
-				data-sb-approval-status={request.status}
-				aria-busy={props.busy === true ? true : undefined}
-			>
-				<div className="@container flex min-w-0 flex-col gap-2.5 sm:gap-3.5">
-					<h2 className="sr-only">
-						{`Portal request: run ${visibleLiteralText(request.toolName)} with ${request.alias}`}
-					</h2>
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-							<PortalBadge />
-							<FilterableWorkspaceBadge
-								label={request.workspace}
-								title={request.workspaceId}
-								onSelect={
-									onSelectWorkspace === undefined
-										? undefined
-										: (): void => onSelectWorkspace(request.workspaceId)
-								}
-							/>
-							{account === 'personal' ? <OnlyYouBadge /> : null}
-						</div>
-						{settled ? (
-							<Badge variant={status.variant}>
-								<status.Icon className="size-3.5" aria-hidden="true" />
-								<span>{status.label}</span>
-							</Badge>
-						) : (
-							<span className="font-mono text-xs text-faint-foreground">
-								{request.expiresLabel}
-							</span>
-						)}
-					</div>
-					<div
-						role="group"
-						aria-label="Portal call"
-						className="portal-steps rounded-lg border border-portal-rail-border bg-input p-2.5 sm:p-3"
-					>
-						<PortalStep
-							step="caller"
-							tone="neutral"
-							heading="1 · Caller"
-							primary={request.caller.label}
-							secondary={request.caller.detail}
-						/>
-						<StepArrow />
-						<PortalStep
-							step="account"
-							tone={account === 'personal' ? 'personal' : 'neutral'}
-							{...(account === 'personal'
-								? { icon: <LockIcon className="size-3 shrink-0" aria-hidden="true" /> }
-								: {})}
-							heading={account === 'personal' ? '2 · Personal' : '2 · Account'}
-							primary={request.alias}
-							monospace
-							secondary={accountWords[account]}
-						/>
-						<StepArrow />
-						<PortalStep
-							step="tool"
-							tone="portal"
-							icon={<PlugIcon className="size-3 shrink-0" aria-hidden="true" />}
-							heading="3 · External tool"
-							primary={request.toolName}
-							monospace
-							secondary="Via Switchboard Tool Portal"
+		<Card
+			emphasis="strong"
+			padding="md"
+			data-sb-approval-card={requestId}
+			data-sb-approval-kind="portalToolApproval"
+			data-sb-approval-status={request.status}
+			aria-busy={props.busy === true ? true : undefined}
+		>
+			<div className="@container flex min-w-0 flex-col gap-2.5 sm:gap-3.5">
+				<h2 className="sr-only">
+					{`Portal request: run ${visibleLiteralText(request.toolName)} with ${request.alias}`}
+				</h2>
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+						<PortalBadge />
+						<FilterableWorkspaceBadge
+							label={request.workspace}
+							title={request.workspaceId}
+							onSelect={
+								onSelectWorkspace === undefined
+									? undefined
+									: (): void => onSelectWorkspace(request.workspaceId)
+							}
 						/>
 					</div>
-					<PortalArguments
-						state={argumentsState}
-						noticeId={noticeId}
-						waiting={waiting}
-						onRetry={props.onRetryArguments}
-					/>
 					{settled ? (
-						<p
-							role="status"
-							className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3 text-xs font-medium text-muted-foreground"
-						>
-							{request.status === 'expired' ? 'Expired · no decision' : status.label}
-							{request.decidedAt === null ? null : (
-								<time dateTime={request.decidedAt} className="font-mono text-faint-foreground">
-									{new Date(request.decidedAt).toLocaleString()}
-								</time>
-							)}
-						</p>
+						<Badge variant={status.variant}>
+							<status.Icon className="size-3.5" aria-hidden="true" />
+							<span>{status.label}</span>
+						</Badge>
 					) : (
-						<div className="flex items-center gap-2 border-t border-border-subtle pt-2.5 sm:pt-3">
-							<ConfirmActionButton
-								type="button"
-								variant="positive-solid"
-								phoneHitbox
-								state={confirmation.stateFor('approved')}
-								confirmedLabel="Approved"
-								disabled={!canApprove}
-								aria-describedby={argumentsState.kind === 'complete' ? undefined : noticeId}
-								onClick={(): void => decide('approve')}
-							>
-								<CheckIcon aria-hidden="true" />
-								<span>Approve once</span>
-							</ConfirmActionButton>
-							<ConfirmActionButton
-								type="button"
-								variant="outline"
-								tone="destructive"
-								phoneHitbox
-								state={confirmation.stateFor('declined')}
-								confirmedLabel="Declined"
-								disabled={!canDecline}
-								onClick={(): void => decide('decline')}
-							>
-								<XIcon aria-hidden="true" />
-								<span>Decline</span>
-							</ConfirmActionButton>
-						</div>
+						<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 					)}
 				</div>
-			</Card>
-			<span aria-hidden="true" className="portal-card-bar" />
-		</div>
+				<div
+					role="group"
+					aria-label="Portal call"
+					className="portal-steps rounded-lg border border-border-subtle bg-input p-2.5 sm:p-3"
+				>
+					<PortalStep
+						step="caller"
+						tone="neutral"
+						heading="Caller"
+						primary={request.caller.label}
+						secondary={request.caller.detail}
+					/>
+					<StepArrow />
+					<PortalStep
+						step="account"
+						tone={account === 'personal' ? 'personal' : 'neutral'}
+						{...(account === 'personal'
+							? { icon: <LockIcon className="size-3 shrink-0" aria-hidden="true" /> }
+							: {})}
+						heading={accountHeadings[account]}
+						primary={request.alias}
+						monospace
+						secondary={null}
+					/>
+					<StepArrow />
+					<PortalStep
+						step="tool"
+						tone="neutral"
+						heading="External tool"
+						primary={request.toolName}
+						monospace
+						secondary={null}
+					/>
+				</div>
+				<PortalArguments
+					state={argumentsState}
+					noticeId={noticeId}
+					waiting={waiting}
+					onRetry={props.onRetryArguments}
+				/>
+				{settled ? (
+					<p
+						role="status"
+						className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3 text-xs font-medium text-muted-foreground"
+					>
+						{request.status === 'expired' ? 'Expired · no decision' : status.label}
+						{request.decidedAt === null ? null : (
+							<time dateTime={request.decidedAt} className="font-mono text-faint-foreground">
+								{new Date(request.decidedAt).toLocaleString()}
+							</time>
+						)}
+					</p>
+				) : (
+					<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-2.5 sm:pt-3">
+						<ConfirmActionButton
+							type="button"
+							variant="destructive-outline"
+							tone="destructive"
+							phoneHitbox
+							state={confirmation.stateFor('declined')}
+							confirmedLabel="Declined"
+							disabled={!canDecline}
+							onClick={(): void => decide('decline')}
+						>
+							<XIcon aria-hidden="true" />
+							<span>Decline</span>
+						</ConfirmActionButton>
+						<ConfirmActionButton
+							type="button"
+							variant="positive"
+							tone="positive"
+							phoneHitbox
+							state={confirmation.stateFor('approved')}
+							confirmedLabel="Approved"
+							disabled={!canApprove}
+							aria-describedby={argumentsState.kind === 'complete' ? undefined : noticeId}
+							onClick={(): void => decide('approve')}
+						>
+							<CheckIcon aria-hidden="true" />
+							<span>Approve once</span>
+						</ConfirmActionButton>
+					</div>
+				)}
+			</div>
+		</Card>
 	);
 }

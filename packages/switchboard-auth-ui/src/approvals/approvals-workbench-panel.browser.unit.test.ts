@@ -948,13 +948,15 @@ it.each([
 		expect(row.textContent).toContain('Only you');
 		expect(row.textContent).toContain('14m left');
 		expect(row.textContent).toContain('ops');
-		expect(getComputedStyle(row).borderLeftColor).toBe('rgb(45, 212, 191)');
+		expect(getComputedStyle(row).borderLeftWidth).toBe('1px');
+		expect(getComputedStyle(row).borderLeftColor).toBe(getComputedStyle(row).borderTopColor);
+		expect(getComputedStyle(row).borderLeftColor).not.toBe('rgb(45, 212, 191)');
 		const shared = element('[data-approval-row="portal-shared"]');
 		expect(shared.textContent).toContain('Studio Mac');
 		expect(shared.textContent).not.toContain('Only you');
-		expect(getComputedStyle(element('[data-approval-row="first"]')).borderLeftColor).not.toBe(
-			'rgb(45, 212, 191)',
-		);
+		expect(getComputedStyle(shared).borderLeftWidth).toBe('1px');
+		expect(getComputedStyle(shared).borderLeftColor).toBe(getComputedStyle(shared).borderTopColor);
+		expect(getComputedStyle(shared).borderLeftColor).not.toBe('rgb(45, 212, 191)');
 		for (const item of document.querySelectorAll('[data-approval-row]'))
 			expect(item.scrollWidth).toBeLessThanOrEqual(item.clientWidth);
 		// The line shortens the call, never the arrow between caller and call.

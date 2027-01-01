@@ -76,7 +76,6 @@ export {
 	StoredAgentTaskSchema,
 	TaskTurnSchema,
 	type AgentSurfaceEnumerableStorage,
-	type AgentSurfaceFloatingOrigin,
 	type AgentSurfaceLocation,
 	type AgentSurfaceOpenness,
 	type AgentSurfacePlacement,

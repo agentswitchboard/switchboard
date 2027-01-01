@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	createAgentSurfacePlacementStore,
 	defaultAgentSurfacePlacement,
+	parseStoredAgentSurfacePlacement,
 } from './agent-surface-placement';
 import {
 	agentSurfacePlacementStorageKey,
@@ -176,7 +177,7 @@ describe('AgentTaskStore in memory: organization and person isolation (R7, D20)'
 			storage,
 			personId: PERSON_A,
 			organizationId: ORGANIZATION_A,
-		}).save({ location: 'docked', openness: 'open', floatingOrigin: null });
+		}).save({ location: 'docked', openness: 'open' });
 
 		// Assert
 		expect(storage.writtenKeys).toEqual([
@@ -204,9 +205,8 @@ describe('Sign-out clearing (R7)', () => {
 		] as const) {
 			storeIn(memory, personId, organizationId).startTask(newTaskFields(syntheticUuid(3), 'draft'));
 			createAgentSurfacePlacementStore({ storage, personId, organizationId }).save({
-				location: 'floating',
+				location: 'docked',
 				openness: 'folded',
-				floatingOrigin: { xPercent: 10, yPercent: 20 },
 			});
 		}
 		storeIn(memory, PERSON_A, ORGANIZATION_B).endTask(syntheticUuid(3));
@@ -348,13 +348,12 @@ describe('AgentSurfacePlacementStore storage fallbacks', () => {
 
 		// Act
 		placements.save({
-			location: 'floating',
+			location: 'docked',
 			openness: 'open',
-			floatingOrigin: { xPercent: 40, yPercent: 30 },
 		});
 
 		// Assert
-		expect(placements.load().location).toBe('floating');
+		expect(placements.load().location).toBe('docked');
 		expect(() =>
 			clearAgentSurfaceKeysForPerson(deniedStorage, PERSON_A, [ORGANIZATION_A]),
 		).not.toThrow();
@@ -373,7 +372,72 @@ describe('AgentSurfacePlacementStore storage fallbacks', () => {
 		}).load();
 
 		// Assert
-		expect(placement).toEqual({ location: 'pane', openness: 'folded', floatingOrigin: null });
+		expect(placement).toEqual({ location: 'pane', openness: 'folded' });
+	});
+
+	it('migrates legacy v1 floating and floatingOrigin stored placements without dropping openness or docked preference', () => {
+		expect(
+			parseStoredAgentSurfacePlacement(
+				JSON.stringify({
+					location: 'floating',
+					openness: 'open',
+					floatingOrigin: { xPercent: 42, yPercent: 24 },
+				}),
+			),
+		).toEqual({ location: 'pane', openness: 'open' });
+
+		expect(
+			parseStoredAgentSurfacePlacement(
+				JSON.stringify({
+					location: 'floating',
+					openness: 'folded',
+					floatingOrigin: null,
+				}),
+			),
+		).toEqual({ location: 'pane', openness: 'folded' });
+
+		expect(
+			parseStoredAgentSurfacePlacement(
+				JSON.stringify({
+					location: 'docked',
+					openness: 'folded',
+					floatingOrigin: null,
+				}),
+			),
+		).toEqual({ location: 'docked', openness: 'folded' });
+
+		expect(
+			parseStoredAgentSurfacePlacement(
+				JSON.stringify({
+					location: 'pane',
+					openness: 'open',
+					floatingOrigin: { xPercent: 10, yPercent: 20 },
+				}),
+			),
+		).toEqual({ location: 'pane', openness: 'open' });
+
+		expect(
+			parseStoredAgentSurfacePlacement(JSON.stringify({ location: 'docked', openness: 'open' })),
+		).toEqual({ location: 'docked', openness: 'open' });
+	});
+
+	it.each([
+		'not-json',
+		JSON.stringify({ location: 'sidebar', openness: 'open' }),
+		JSON.stringify({ location: 'pane', openness: 'minimized' }),
+		JSON.stringify({ location: 'pane', openness: 'open', unknownKey: true }),
+		JSON.stringify({
+			location: 'floating',
+			openness: 'open',
+			floatingOrigin: { xPercent: 150, yPercent: 20 },
+		}),
+		JSON.stringify({
+			location: 'docked',
+			openness: 'folded',
+			floatingOrigin: 'invalid',
+		}),
+	])('rejects malformed stored placement %s as null', (serialized) => {
+		expect(parseStoredAgentSurfacePlacement(serialized)).toBeNull();
 	});
 });
 

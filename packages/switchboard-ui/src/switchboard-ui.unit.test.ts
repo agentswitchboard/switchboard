@@ -171,6 +171,11 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 		expect(readToken('--sb-primary-foreground')).toBe('#0b111a');
 		expect(readToken('--sb-primary-solid')).toBe('#2563eb');
 		expect(readToken('--sb-primary-solid-foreground')).toBe('#ffffff');
+		expect(readToken('--sb-danger')).toBe('#ff8080');
+		expect(readToken('--sb-danger-solid')).toBe('#dc2626');
+		expect(readToken('--sb-danger-foreground')).toBe('#ffffff');
+		expect(readToken('--sb-danger-tint')).toBe('rgba(239, 68, 68, 0.12)');
+		expect(readToken('--sb-danger-border')).toBe('rgba(248, 113, 113, 0.34)');
 		expect(css.toLowerCase()).not.toContain('#282c34');
 	});
 
