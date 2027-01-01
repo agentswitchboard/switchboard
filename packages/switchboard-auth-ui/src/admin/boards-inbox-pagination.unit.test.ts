@@ -111,7 +111,7 @@ describe('BoardsInboxPanel pagination', () => {
 	it.each([
 		{ threads: false, inbox: false, expected: ['Inbox 1', 'Mentions 1', 'All 1'] },
 		{ threads: true, inbox: false, expected: ['Inbox 1+', 'Mentions 1', 'All 1+'] },
-		{ threads: false, inbox: true, expected: ['Inbox 1+', 'Mentions 1+', 'All 1'] },
+		{ threads: false, inbox: true, expected: ['Inbox 1', 'Mentions 1+', 'All 1'] },
 		{ threads: true, inbox: true, expected: ['Inbox 1+', 'Mentions 1+', 'All 1+'] },
 	])(
 		'counts only incomplete segments (threads $threads, mentions $inbox)',
@@ -197,7 +197,7 @@ describe('BoardsInboxPanel pagination', () => {
 			expect(segmentLabels()).toEqual(['Inbox —', 'Mentions 1+', 'All —']);
 			expect(screen.queryByRole('button', { name: 'Load more threads' })).toBeNull();
 			rerender(board({ ...props, inbox: read, filter: mentionsFilter }));
-			expect(segmentLabels()).toEqual(['Inbox —', 'Mentions —', 'All 1+']);
+			expect(segmentLabels()).toEqual(['Inbox 1+', 'Mentions —', 'All 1+']);
 			expect(screen.queryByRole('button', { name: 'Load more mentions' })).toBeNull();
 			rerender(board({ ...props, selectedThreadId: thread.threadId, threadPosts: read }));
 			expect(screen.queryByRole('button', { name: 'Load more posts' })).toBeNull();

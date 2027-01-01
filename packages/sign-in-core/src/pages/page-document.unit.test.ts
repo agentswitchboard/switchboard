@@ -8,7 +8,12 @@ import { pageNonceSchema } from '#sign-in-core/contracts/page-nonce';
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
-import { pageAssetResponse, pageDocument } from '#sign-in-core/pages/page-document';
+import {
+	pageAssetResponse,
+	pageDocument,
+	serveCachedPageAsset,
+	signInFaviconPath,
+} from '#sign-in-core/pages/page-document';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 import {
 	signInPageJsAssets,
@@ -117,6 +122,72 @@ const routes = [
 	readonly entry: string;
 	readonly state: SignInIslandState;
 }[];
+
+it('emits the Switchboard SVG favicon link and serves both /assets/favicon-v1.svg and /favicon.ico with proper caching', async () => {
+	expect(signInFaviconPath).toBe('/assets/favicon-v1.svg');
+	const { html } = pageDocument({ title: 'Approvals', state: approvals, nonce, challenge: 'none' });
+	const page = new DOMParser().parseFromString(html, 'text/html');
+	const icon = page.head.querySelector('link[rel="icon"]');
+	expect(icon?.getAttribute('type')).toBe('image/svg+xml');
+	expect(icon?.getAttribute('href')).toBe('/assets/favicon-v1.svg');
+
+	const svgGet = pageAssetResponse(
+		new Request('https://sign-in.example.invalid/assets/favicon-v1.svg'),
+	);
+	expect(svgGet?.status).toBe(200);
+	expect(svgGet?.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+	expect(svgGet?.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+	expect(svgGet?.headers.get('x-content-type-options')).toBe('nosniff');
+	const svgBody = await svgGet?.text();
+	expect(svgBody).toContain('<svg');
+	expect(svgBody).toContain('>S<');
+
+	const svgHead = pageAssetResponse(
+		new Request('https://sign-in.example.invalid/assets/favicon-v1.svg', { method: 'HEAD' }),
+	);
+	expect(svgHead?.status).toBe(200);
+	expect(await svgHead?.text()).toBe('');
+
+	const icoGet = pageAssetResponse(new Request('https://sign-in.example.invalid/favicon.ico'));
+	expect(icoGet?.status).toBe(200);
+	expect(icoGet?.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+	expect(icoGet?.headers.get('cache-control')).toBe('public, max-age=86400');
+	expect(icoGet?.headers.get('cache-control')).not.toContain('immutable');
+	expect(icoGet?.headers.get('x-content-type-options')).toBe('nosniff');
+	const icoBody = await icoGet?.text();
+	expect(icoBody).toContain('<svg');
+	expect(icoBody).toContain('>S<');
+
+	const icoHead = pageAssetResponse(
+		new Request('https://sign-in.example.invalid/favicon.ico', { method: 'HEAD' }),
+	);
+	expect(icoHead?.status).toBe(200);
+	expect(await icoHead?.text()).toBe('');
+
+	expect(
+		pageAssetResponse(
+			new Request('https://sign-in.example.invalid/favicon.ico', { method: 'POST' }),
+		),
+	).toBeNull();
+
+	// serveCachedPageAsset (Cloudflare Worker path) serves both favicon paths too.
+	const cachedIco = await serveCachedPageAsset(
+		new Request('https://sign-in.example.invalid/favicon.ico'),
+		undefined,
+		() => undefined,
+	);
+	expect(cachedIco?.status).toBe(200);
+	expect(cachedIco?.headers.get('cache-control')).toBe('public, max-age=86400');
+	expect(cachedIco?.headers.get('x-content-type-options')).toBe('nosniff');
+
+	const cachedSvg = await serveCachedPageAsset(
+		new Request('https://sign-in.example.invalid/assets/favicon-v1.svg'),
+		undefined,
+		() => undefined,
+	);
+	expect(cachedSvg?.status).toBe(200);
+	expect(cachedSvg?.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+});
 
 it('covers the safe area and locks app zoom to the initial scale', () => {
 	const { html } = pageDocument({ title: 'Approvals', state: approvals, nonce, challenge: 'none' });

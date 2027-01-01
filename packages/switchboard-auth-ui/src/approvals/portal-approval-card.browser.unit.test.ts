@@ -59,6 +59,28 @@ function button(name: string): HTMLButtonElement | undefined {
 const step = (name: string): HTMLElement => element(`[data-portal-step="${name}"]`);
 const boxOf = (selector: string): DOMRect => element(selector).getBoundingClientRect();
 
+function lineCountOf(target: HTMLElement): number {
+	const range = document.createRange();
+	range.selectNodeContents(target);
+	return range.getClientRects().length;
+}
+
+function constrainCardContainerWidth(targetContainerWidth: number): void {
+	const card = element('[data-sb-approval-card]');
+	const queryContainer = card.firstElementChild;
+	if (!(queryContainer instanceof HTMLElement)) {
+		throw new Error('Missing portal card @container wrapper');
+	}
+	const host = card.parentElement?.parentElement;
+	if (!(host instanceof HTMLElement)) {
+		throw new Error('Missing portal card mount container');
+	}
+	const chromeWidth =
+		host.getBoundingClientRect().width - queryContainer.getBoundingClientRect().width;
+	host.style.width = `${String(targetContainerWidth + chromeWidth)}px`;
+	expect(Math.round(queryContainer.getBoundingClientRect().width)).toBe(targetContainerWidth);
+}
+
 it('stands its three steps side by side on a calm neutral desktop card with right-aligned Decline then Approve once', async () => {
 	await page.viewport(desktop.width, desktop.height);
 	mount();
@@ -245,4 +267,49 @@ it('filters by the card’s workspace', async () => {
 	mount({ onSelectWorkspace });
 	await userEvent.click(page.getByRole('button', { name: 'Filter by workspace: ops' }));
 	expect(onSelectWorkspace.mock.calls).toEqual([['workspace-ops']]);
+});
+
+it('keeps gmail_personal on one line across the 456px landscape split and 540px horizontal widths', async () => {
+	await page.viewport(844, 390);
+	mount({ request: personalPortalRecord });
+	await document.fonts.ready;
+
+	const accountPrimary = element('[data-portal-step="account"] [data-portal-step-primary]');
+	expect(accountPrimary.textContent).toBe('gmail_personal');
+
+	// Narrow split-pane reader (~456px @container on 844x390 phone-landscape) stays vertical.
+	constrainCardContainerWidth(456);
+	const verticalSteps = ['caller', 'account', 'tool'].map((name) =>
+		step(name).getBoundingClientRect(),
+	);
+	expect({
+		stacked:
+			(verticalSteps[1]?.top ?? -Infinity) >= (verticalSteps[0]?.bottom ?? Infinity) &&
+			(verticalSteps[2]?.top ?? -Infinity) >= (verticalSteps[1]?.bottom ?? Infinity),
+		arrowDisplays: [...document.querySelectorAll('.portal-step-arrow')].map(
+			(arrow) => getComputedStyle(arrow).display,
+		),
+		aliasLines: lineCountOf(accountPrimary),
+	}).toEqual({
+		stacked: true,
+		arrowDisplays: ['none', 'none'],
+		aliasLines: 1,
+	});
+
+	// Narrow horizontal desktop/standalone width (540px @container) switches to the 3-column rail.
+	constrainCardContainerWidth(540);
+	const horizontalSteps = ['caller', 'account', 'tool'].map((name) =>
+		step(name).getBoundingClientRect(),
+	);
+	expect({
+		rowCount: new Set(horizontalSteps.map(({ top }) => top)).size,
+		arrowDisplays: [...document.querySelectorAll('.portal-step-arrow')].map(
+			(arrow) => getComputedStyle(arrow).display,
+		),
+		aliasLines: lineCountOf(accountPrimary),
+	}).toEqual({
+		rowCount: 1,
+		arrowDisplays: ['flex', 'flex'],
+		aliasLines: 1,
+	});
 });

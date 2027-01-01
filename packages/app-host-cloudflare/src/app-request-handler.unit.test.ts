@@ -257,7 +257,7 @@ for (const json of [true, false]) {
 	);
 }
 
-it.each(['/favicon.ico', '/robots.txt', '/unknown-static.png', '/unknown'])(
+it.each(['/robots.txt', '/unknown-static.png', '/unknown'])(
 	'rejects non-SPA document %s locally without private calls',
 	async (path) => {
 		const { bindings, calls } = fixture();
@@ -270,6 +270,19 @@ it.each(['/favicon.ico', '/robots.txt', '/unknown-static.png', '/unknown'])(
 		expect(calls).not.toHaveBeenCalled();
 	},
 );
+
+it.each([
+	['/assets/favicon-v1.svg', 'public, max-age=31536000, immutable'],
+	['/favicon.ico', 'public, max-age=86400'],
+] as const)('serves %s locally without private calls', async (path, expectedCacheControl) => {
+	const { bindings, calls } = fixture();
+	const handler = createAppRequestHandler(bindings, { crypto, now: () => now });
+	const response = await handler(new Request(appOrigin + path));
+	expect(response.status).toBe(200);
+	expect(response.headers.get('cache-control')).toBe(expectedCacheControl);
+	expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+	expect(calls).not.toHaveBeenCalled();
+});
 
 it('memoizes only parsed config by all three raw strings and retains current service bindings', async () => {
 	const { bindings } = fixture();

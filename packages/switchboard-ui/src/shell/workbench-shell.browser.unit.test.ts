@@ -652,4 +652,108 @@ describe('WorkbenchShell in real Chromium', () => {
 		rerender(shell({ bottomPaneSlot: undefined }));
 		expect(document.querySelector('[data-wb-bottom-pane-slot]')).toBeNull();
 	});
+
+	it.each([
+		{
+			tier: 'full',
+			viewport: { width: 1440, height: 900 },
+			panes: ['list', 'reader', 'inspector'] as const,
+		},
+		{
+			tier: 'medium',
+			viewport: { width: 900, height: 700 },
+			panes: ['list', 'reader'] as const,
+		},
+	])(
+		'keeps outer docked panes overflow-hidden and scrolls inner thin-scrollbar viewports at $tier width',
+		async ({ tier, viewport, panes }) => {
+			await page.viewport(viewport.width, viewport.height);
+			const tallPane = (label: string): ReactNode =>
+				createElement(
+					'div',
+					{ className: 'flex flex-col gap-3 p-4' },
+					Array.from({ length: 40 }, (_unused, index) =>
+						createElement(
+							'p',
+							{ key: `${label}-${String(index)}`, className: 'py-3 text-sm' },
+							`${label} row ${String(index + 1)}`,
+						),
+					),
+				);
+			mountInBrowser(
+				createElement(
+					'div',
+					{ className: 'flex h-dvh min-h-0 flex-col' },
+					shell({
+						list: tallPane('List'),
+						reader: tallPane('Reader'),
+						inspector: tallPane('Inspector'),
+					}),
+				),
+			);
+
+			await expect.element(page.getByText('Reader row 1', { exact: true })).toBeVisible();
+			expect(grid().dataset['sbWorkbenchTier']).toBe(tier);
+			for (const pane of panes) {
+				const outer = requireElement(
+					pane === 'inspector'
+						? '[data-wb-pane="inspector"][data-wb-surface="inspector"]'
+						: `[data-wb-pane="${pane}"]`,
+				);
+				const outerStyle = getComputedStyle(outer);
+				expect(outerStyle.overflowX, `${pane} outer overflowX`).toBe('hidden');
+				expect(outerStyle.overflowY, `${pane} outer overflowY`).toBe('hidden');
+
+				const scroller = requireElement(`[data-wb-pane-scroll="${pane}"]`);
+				expect(outer.contains(scroller)).toBe(true);
+				const scrollerStyle = getComputedStyle(scroller);
+				expect(scrollerStyle.scrollbarWidth, `${pane} scrollbarWidth`).toBe('thin');
+				expect(scroller.scrollHeight, `${pane} vertical overflow`).toBeGreaterThan(
+					scroller.clientHeight,
+				);
+				expect(scroller.scrollWidth, `${pane} horizontal overflow`).toBeLessThanOrEqual(
+					scroller.clientWidth,
+				);
+				scroller.scrollTop = 200;
+				expect(scroller.scrollTop, `${pane} scrollTop`).toBeGreaterThan(0);
+			}
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+		},
+	);
+
+	it('keeps dock-override overflow-hidden with no inner pane scroll wrapper and omits scroll wrappers on phone', async () => {
+		await page.viewport(1440, 900);
+		const rerender = mountInBrowser(
+			createElement(
+				'div',
+				{ className: 'flex h-dvh min-h-0 flex-col' },
+				shell({ hasSelection: true, dockOverrideSlot: textPane('Docked') }),
+			),
+		);
+
+		await expect.element(page.getByText('Docked content')).toBeVisible();
+		const dockOverride = requireElement(
+			'[data-wb-pane="inspector"][data-wb-surface="dock-override"]',
+		);
+		expect(getComputedStyle(dockOverride).overflowX).toBe('hidden');
+		expect(getComputedStyle(dockOverride).overflowY).toBe('hidden');
+		expect(dockOverride.querySelector('[data-wb-pane-scroll]')).toBeNull();
+
+		const dockedReaderNode = requireElement('[data-test-pane="Reader"]');
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		await expect.poll(() => grid().dataset['sbWorkbenchTier']).toBe('phone');
+		await expect.element(page.getByText('Reader content')).toBeVisible();
+		expect(document.querySelector('[data-wb-pane-scroll]')).toBeNull();
+		expect(requireElement('[data-test-pane="Reader"]')).toBe(dockedReaderNode);
+
+		rerender(
+			createElement(
+				'div',
+				{ className: 'flex h-dvh min-h-0 flex-col' },
+				shell({ hasSelection: false }),
+			),
+		);
+		await expect.element(page.getByText('List content')).toBeVisible();
+		expect(document.querySelector('[data-wb-pane-scroll]')).toBeNull();
+	});
 });

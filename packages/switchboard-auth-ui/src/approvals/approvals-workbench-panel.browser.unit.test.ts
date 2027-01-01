@@ -300,6 +300,9 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 		.poll(() => login.getBoundingClientRect().bottom <= stack.getBoundingClientRect().bottom)
 		.toBe(true);
 	expect(stack.scrollTop).toBeGreaterThan(0);
+	expect(getComputedStyle(stack).scrollbarWidth).toBe('thin');
+	const readerScroll = element('[data-wb-pane-scroll="reader"]');
+	expect(readerScroll.scrollHeight).toBeLessThanOrEqual(readerScroll.clientHeight + 1);
 	expect(login.querySelector('a')?.getAttribute('href')).toBe('/device?user_code=A%2BB');
 	expect(context.textContent).toContain('No related decisions found.');
 	render('all', true);
@@ -320,9 +323,15 @@ it('counts the waiting login it shows when only a decided request identifies its
 	await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
 	await userEvent.click(page.getByRole('menuitemradio', { name: 'Laptop', exact: true }));
 	await expect.poll(shown).toEqual(['A+B']);
-	expect(
-		Array.from(document.querySelectorAll('[data-approval-type]'), (pill) => pill.textContent),
-	).toEqual(['All1', 'Portal0', 'Agent0', 'Sessions0', 'Machines1']);
+	const pills = [...document.querySelectorAll('[data-approval-type]')];
+	const expectedPills = ['All 1', 'Portal 0', 'Agent 0', 'Sessions 0', 'Machines 1'];
+	expect(pills.map((pill) => pill.textContent)).toEqual(expectedPills);
+	const statusTrigger = element('[data-filter="Status"] button');
+	expect(statusTrigger.textContent?.replace(/\s+/gu, ' ').trim()).toBe('Waiting 1');
+	for (const el of [statusTrigger, ...pills]) {
+		const visible = (el.textContent ?? '').replace(/\s+/gu, ' ').trim().toLowerCase();
+		expect(el.getAttribute('aria-label')?.toLowerCase()).toContain(visible);
+	}
 });
 
 it('shows N+ on Status and every type pill while more approvals are available', async () => {
