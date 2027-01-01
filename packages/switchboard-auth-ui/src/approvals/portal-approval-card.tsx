@@ -342,6 +342,7 @@ export function PortalApprovalCard(props: PortalApprovalCardProps): ReactElement
 					<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-2.5 sm:pt-3">
 						<ConfirmActionButton
 							type="button"
+							size="sm-wrap"
 							variant="destructive-outline"
 							tone="destructive"
 							phoneHitbox
@@ -350,11 +351,12 @@ export function PortalApprovalCard(props: PortalApprovalCardProps): ReactElement
 							disabled={!canDecline}
 							onClick={(): void => decide('decline')}
 						>
-							<XIcon aria-hidden="true" />
+							<XIcon className="size-3.5" aria-hidden="true" />
 							<span>Decline</span>
 						</ConfirmActionButton>
 						<ConfirmActionButton
 							type="button"
+							size="sm-wrap"
 							variant="positive"
 							tone="positive"
 							phoneHitbox
@@ -364,7 +366,7 @@ export function PortalApprovalCard(props: PortalApprovalCardProps): ReactElement
 							aria-describedby={argumentsState.kind === 'complete' ? undefined : noticeId}
 							onClick={(): void => decide('approve')}
 						>
-							<CheckIcon aria-hidden="true" />
+							<CheckIcon className="size-3.5" aria-hidden="true" />
 							<span>Approve once</span>
 						</ConfirmActionButton>
 					</div>

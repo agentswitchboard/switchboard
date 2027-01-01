@@ -94,10 +94,20 @@ it('stands its three steps side by side on a calm neutral desktop card with righ
 	const decline = button('Decline');
 	const approve = button('Approve once');
 	if (decline === undefined || approve === undefined) throw new Error('Missing action buttons');
+	const actionRow = approve.parentElement;
+	if (actionRow === null) throw new Error('Missing action row');
+	expect(getComputedStyle(actionRow).justifyContent).toBe('flex-end');
+	expect(
+		Math.abs(actionRow.getBoundingClientRect().right - approve.getBoundingClientRect().right),
+	).toBeLessThanOrEqual(1);
 	expect(decline.getBoundingClientRect().right).toBeLessThanOrEqual(
 		approve.getBoundingClientRect().left,
 	);
 	expect(getComputedStyle(decline).color).toBe('rgb(255, 128, 128)');
+	expect(getComputedStyle(decline).fontSize).toBe('12px');
+	expect(getComputedStyle(approve).fontSize).toBe('12px');
+	expect(decline.getBoundingClientRect().height).toBeLessThanOrEqual(29);
+	expect(approve.getBoundingClientRect().height).toBeLessThanOrEqual(29);
 });
 
 it('stands its steps on one line down a phone, inside its width', async () => {

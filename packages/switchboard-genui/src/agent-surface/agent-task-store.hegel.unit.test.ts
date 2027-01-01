@@ -409,6 +409,16 @@ describe('AgentSurfacePlacementStore storage fallbacks', () => {
 		expect(
 			parseStoredAgentSurfacePlacement(
 				JSON.stringify({
+					location: 'docked',
+					openness: 'open',
+					floatingOrigin: { xPercent: 42, yPercent: 24 },
+				}),
+			),
+		).toEqual({ location: 'docked', openness: 'open' });
+
+		expect(
+			parseStoredAgentSurfacePlacement(
+				JSON.stringify({
 					location: 'pane',
 					openness: 'open',
 					floatingOrigin: { xPercent: 10, yPercent: 20 },
