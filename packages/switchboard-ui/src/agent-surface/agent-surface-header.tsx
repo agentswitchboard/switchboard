@@ -3,13 +3,12 @@ import {
 	ChevronDownIcon,
 	PanelRightIcon,
 	PanelTopIcon,
-	PictureInPicture2Icon,
 	SparklesIcon,
 	SquareMinusIcon,
 	XIcon,
 	type LucideIcon,
 } from 'lucide-react';
-import { useState, type PointerEvent, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 
 import {
 	DropdownMenu,
@@ -32,39 +31,22 @@ const PANE_CHOICE: AgentSurfaceLocationChoice = {
 	label: 'In pane',
 	icon: PanelTopIcon,
 };
-const FLOATING_CHOICE: AgentSurfaceLocationChoice = {
-	location: 'floating',
-	label: 'Float',
-	icon: PictureInPicture2Icon,
-};
 const DOCKED_CHOICE: AgentSurfaceLocationChoice = {
 	location: 'docked',
 	label: 'Dock',
 	icon: PanelRightIcon,
 };
-const LOCATION_CHOICES: readonly AgentSurfaceLocationChoice[] = [
-	PANE_CHOICE,
-	FLOATING_CHOICE,
-	DOCKED_CHOICE,
-];
+const LOCATION_CHOICES: readonly AgentSurfaceLocationChoice[] = [PANE_CHOICE, DOCKED_CHOICE];
 
 function locationChoiceFor(location: AgentSurfaceLocation): AgentSurfaceLocationChoice {
 	switch (location) {
 		case 'pane':
 			return PANE_CHOICE;
-		case 'floating':
-			return FLOATING_CHOICE;
 		case 'docked':
 			return DOCKED_CHOICE;
+		default:
+			return location satisfies never;
 	}
-}
-
-/** Pointer handlers that drag the floating surface by its header. */
-export interface AgentSurfaceHeaderDrag {
-	readonly dragging: boolean;
-	readonly onPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
-	readonly onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
-	readonly onPointerEnd: (event: PointerEvent<HTMLDivElement>) => void;
 }
 
 export interface AgentSurfaceHeaderProps {
@@ -72,13 +54,11 @@ export interface AgentSurfaceHeaderProps {
 	readonly location: AgentSurfaceLocation;
 	readonly onMove: (location: AgentSurfaceLocation) => void;
 	readonly onFold: () => void;
-	/** Present only while floating: the header is the surface's drag handle. */
-	readonly drag: AgentSurfaceHeaderDrag | null;
 	/** Phones have one placement, so the header offers no location control. */
 	readonly phone: boolean;
 }
 
-/** The location menu (In pane, Float, Dock), portalled to the document so nothing clips it. */
+/** The location menu (In pane, Dock), portalled to the document so nothing clips it. */
 function AgentSurfaceLocationMenu(props: {
 	readonly location: AgentSurfaceLocation;
 	readonly onMove: (location: AgentSurfaceLocation) => void;
@@ -137,20 +117,10 @@ const headerControlClass =
 	'grid shrink-0 place-items-center rounded-md border border-wb-border bg-elevated text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
 export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement {
-	const { drag, phone } = props;
+	const { phone } = props;
 	return (
 		<div
 			data-agent-header=""
-			{...(drag === null
-				? {}
-				: {
-						'data-agent-drag-handle': '',
-						'data-dragging': drag.dragging ? 'true' : 'false',
-						onPointerDown: drag.onPointerDown,
-						onPointerMove: drag.onPointerMove,
-						onPointerUp: drag.onPointerEnd,
-						onPointerCancel: drag.onPointerEnd,
-					})}
 			className="flex shrink-0 flex-col border-b border-wb-border py-2 pr-2.5 pl-3"
 		>
 			<div className="flex items-center gap-2.5">

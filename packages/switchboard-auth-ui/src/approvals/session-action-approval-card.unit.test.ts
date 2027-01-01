@@ -256,9 +256,13 @@ it.each([
 		expect(approve.className).not.toContain('destructive');
 		expect(screen.queryByText('Decline with your passkey to finish.')).toBeNull();
 		expect([...decline.classList]).toEqual(
-			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
+			expect.arrayContaining([
+				'bg-transparent',
+				'border-destructive-border',
+				'text-destructive-outline-text',
+			]),
 		);
-		expect(decline.classList.contains('bg-destructive-tint')).toBe(false);
+		expect(decline.classList.contains('bg-destructive-surface')).toBe(false);
 
 		fireEvent.click(approve);
 		expect(screen.getByRole('button', { name: 'Confirm with passkey' })).toBe(approve);
@@ -279,7 +283,7 @@ it.each([
 	{ stepUpMode: 'immediate', presses: 1 },
 	{ stepUpMode: 'armed-passkey', presses: 2 },
 ] as const)(
-	'in $stepUpMode mode, settles a confirmed Decline in tinted red before the card collapses',
+	'in $stepUpMode mode, settles a confirmed Decline in crimson red before the card collapses',
 	({ stepUpMode, presses }) => {
 		const onDecide = vi.fn();
 		const props = { stepUpMode, armDelayMs: 0, onDecide };
@@ -299,7 +303,7 @@ it.each([
 		const confirmed = container.querySelector('[data-confirm-state="confirmed"]');
 		expect(confirmed).toBe(decline);
 		expect(confirmed?.textContent).toBe('Declined');
-		expect(confirmed?.classList.contains('bg-destructive-tint')).toBe(true);
+		expect(confirmed?.classList.contains('bg-destructive-surface')).toBe(true);
 		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
 	},
 );

@@ -220,7 +220,7 @@ function PortalFlowLine(props: { readonly caller: string; readonly call: string 
 			className="flex w-full min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground"
 		>
 			<span className="max-w-1/2 shrink-0 truncate">{props.caller}</span>
-			<ArrowRightIcon className="size-3.5 shrink-0 text-portal-accent" aria-hidden="true" />
+			<ArrowRightIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
 			<span className="sr-only">calls</span>
 			<span className="min-w-0 truncate font-mono text-portal-text">{props.call}</span>
 		</span>
@@ -463,7 +463,6 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 											: urgent
 												? 'border-wb-border-attention bg-wb-list hover:bg-wb-raised'
 												: 'border-wb-border bg-wb-list hover:bg-wb-raised',
-										item.kind === 'portalToolApproval' && 'border-l-2 border-l-portal-accent',
 									)}
 								>
 									<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1">

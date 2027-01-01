@@ -777,7 +777,8 @@ describe('Switchboard auth-ui admin panels and agent sections', () => {
 
 		const removeAction = screen.getByRole('button', { name: 'Remove YubiKey 5C' });
 		expect(removeAction.textContent).toBe('Remove');
-		expect(removeAction.className).toContain('text-destructive');
+		expect(removeAction.className).toContain('bg-destructive-surface');
+		expect(removeAction.className).toContain('text-destructive-foreground');
 		expect(removeAction.querySelector('svg.lucide-trash-2')).not.toBeNull();
 		const inspectAction = screen.getByRole('button', { name: 'Inspect MacBook Touch ID' });
 		expect(inspectAction.textContent).toBe('Inspect');

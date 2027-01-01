@@ -6,7 +6,6 @@ import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-
 import { useWorkbenchTier, type WorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import {
 	agentSheetViewportAttributes,
-	quantizeAgentSurfaceOriginPercent,
 	resolveAgentSurfacePresentation,
 	surfaceChromeClassName,
 	useVisualViewportBottomInset,
@@ -90,9 +89,8 @@ function DeferredAgentAskShell(props: {
 	readonly pending: boolean;
 }): ReactElement {
 	const { inputRef, text } = props;
-	const { location, floatingOrigin } = props.placement;
+	const { location } = props.placement;
 	const presentation = resolveAgentSurfacePresentation(location, 'open', props.tier);
-	const origin = presentation === 'floating' ? floatingOrigin : null;
 	const keyboardViewport = useVisualViewportBottomInset();
 	return (
 		<section
@@ -102,8 +100,6 @@ function DeferredAgentAskShell(props: {
 			data-agent-openness="open"
 			data-agent-presentation={presentation}
 			data-agent-tier={props.tier}
-			data-agent-x={origin && quantizeAgentSurfaceOriginPercent(origin.xPercent)}
-			data-agent-y={origin && quantizeAgentSurfaceOriginPercent(origin.yPercent)}
 			{...agentSheetViewportAttributes(presentation, keyboardViewport)}
 			className={surfaceChromeClassName(presentation)}
 		>

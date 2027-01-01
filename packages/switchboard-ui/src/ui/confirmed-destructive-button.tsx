@@ -30,7 +30,7 @@ export interface ConfirmedDestructiveButtonProps {
 	readonly iconOnly?: boolean;
 	/** Resting state is icon-only below `sm` and icon + label from `sm` up. */
 	readonly phoneIconOnly?: boolean;
-	readonly variant?: 'destructive' | 'secondary' | 'default' | 'warning';
+	readonly variant?: 'destructive-outline' | 'destructive' | 'secondary' | 'default' | 'warning';
 	readonly armedVariant?: 'destructive-solid' | 'destructive' | 'warning-solid';
 	readonly size?: ButtonProps['size'];
 	readonly icon?: ReactNode;

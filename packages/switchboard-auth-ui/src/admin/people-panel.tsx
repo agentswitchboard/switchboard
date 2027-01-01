@@ -227,6 +227,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 													label={`Remove ${member.email}`}
 													armedLabel="Confirm remove"
 													pendingLabel="Removing…"
+													variant="destructive-outline"
 													iconOnly
 													wrap
 													phoneHitbox

@@ -5,11 +5,7 @@ import { SwitchboardShell } from '../shell/switchboard-shell';
 import { useWorkbenchTier } from '../shell/workbench-tier';
 import { MessageScrollerItem } from '../ui/message-scroller';
 import { AgentSurfaceFrame, type AgentSurfaceAnnouncement } from './agent-surface-frame';
-import type {
-	AgentSurfaceFloatingOrigin,
-	AgentSurfaceLocation,
-	AgentSurfaceOpenness,
-} from './agent-surface-layout';
+import type { AgentSurfaceLocation, AgentSurfaceOpenness } from './agent-surface-layout';
 import { AgentSurfaceSlotAnchor, useAgentSurfacePortalNode } from './agent-surface-portal';
 
 function renderTurn(index: number, replyText: string): ReactElement {
@@ -49,12 +45,11 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 	const triggerRef = useRef<HTMLButtonElement | null>(null);
 	const [location, setLocation] = useState<AgentSurfaceLocation>(props.initialLocation ?? 'pane');
 	const [openness, setOpenness] = useState<AgentSurfaceOpenness>('folded');
-	const [origin, setOrigin] = useState<AgentSurfaceFloatingOrigin | null>(null);
 	const [pageClicks, setPageClicks] = useState(0);
 
 	const anchor = <AgentSurfaceSlotAnchor node={portalNode} />;
 	const dockedColumn = location === 'docked' && tier === 'full';
-	const selfPlaced = location === 'floating' || (location === 'docked' && tier !== 'full');
+	const selfPlaced = location === 'docked' && tier !== 'full';
 
 	return (
 		<>
@@ -92,8 +87,6 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 						<AgentSurfaceFrame
 							location={location}
 							openness={openness}
-							floatingOrigin={origin}
-							foldedLine="Draft waiting · New workspace · ⌘K"
 							input={
 								<input
 									aria-label="Ask Switchboard"
@@ -127,14 +120,10 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 								)
 							}
 							announcement={props.announcement ?? null}
-							onOpen={(): void => {
-								setOpenness('open');
-							}}
 							onFold={(): void => {
 								setOpenness('folded');
 							}}
 							onMove={setLocation}
-							onFloatingOriginChange={setOrigin}
 							returnFocusTarget={(): HTMLElement | null =>
 								[...document.querySelectorAll<HTMLElement>('[data-sb-agent-trigger]')].find(
 									(trigger) => trigger.getClientRects().length > 0,

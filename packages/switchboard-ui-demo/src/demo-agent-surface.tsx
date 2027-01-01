@@ -13,7 +13,6 @@ import {
 	useAgentSurfacePortalNode,
 	useWorkbenchTier,
 	type AgentSurfaceAnnouncement,
-	type AgentSurfaceFloatingOrigin,
 	type AgentSurfaceLocation,
 	type AgentSurfaceOpenness,
 	type SwitchboardDestination,
@@ -79,7 +78,7 @@ export interface DemoAgentSurface {
 	/** The anchor in the shell's dock column (from 1100px). */
 	readonly dockSlot: ReactNode;
 	readonly dockFolded: boolean;
-	/** The anchor in the shell's floating layer (floating, or docked below 1100px). */
+	/** The anchor in the shell's overlay layer (docked below 1100px, or phone bottom sheet). */
 	readonly floatingSlot: ReactNode;
 	/** The one surface, portalled into whichever slot holds its anchor; render it once. */
 	readonly portal: ReactNode;
@@ -244,7 +243,6 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 	const [openness, setOpenness] = useState<AgentSurfaceOpenness>(
 		options.initialOpen ? 'open' : 'folded',
 	);
-	const [floatingOrigin, setFloatingOrigin] = useState<AgentSurfaceFloatingOrigin | null>(null);
 	const [ask, setAsk] = useState('');
 	const [turns, setTurns] = useState<readonly DemoAgentTurn[]>([]);
 	const [draft, setDraft] = useState<DemoWorkspaceDraft | null>(null);
@@ -378,15 +376,13 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 
 	const anchor = <AgentSurfaceSlotAnchor node={portalNode} />;
 	const dockedColumn = location === 'docked' && tier === 'full';
-	const selfPlaced = location === 'floating' || (location === 'docked' && tier !== 'full');
+	const selfPlaced = location === 'docked' && tier !== 'full';
 
 	const frame = (
 		<AgentSurfaceFrame
 			location={location}
 			openness={openness}
-			floatingOrigin={floatingOrigin}
 			title={draft === null ? 'Agent · Ask anything' : `Agent · ${DRAFT_TITLE}`}
-			foldedLine={draft === null ? 'Ask Switchboard · ⌘K' : `Draft waiting · ${DRAFT_TITLE} · ⌘K`}
 			input={
 				<form
 					className="rounded-lg bg-input"
@@ -444,10 +440,8 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 				)
 			}
 			announcement={announcement}
-			onOpen={open}
 			onFold={fold}
 			onMove={setLocation}
-			onFloatingOriginChange={setFloatingOrigin}
 			returnFocusTarget={(): HTMLElement | null => commandTriggerRef.current}
 			{...(options.forcedTier === undefined ? {} : { forcedTier: options.forcedTier })}
 		/>
