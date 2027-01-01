@@ -1093,6 +1093,12 @@ it.each(hosts)('grants, revokes and remembers timed passes on %s', async (host) 
 		await trigger.click();
 		const drawer = page.getByRole('dialog', { name: 'Timed approval passes' });
 		await drawer.getByText('No active timed passes.').waitFor();
+		const workspaceScopeWarning = drawer.locator('[data-sb-workspace-scope-warning]');
+		await workspaceScopeWarning.waitFor({ state: 'visible' });
+		expect(await workspaceScopeWarning.getAttribute('role')).toBe('note');
+		expect(await workspaceScopeWarning.innerText()).toBe(
+			'Covers every agent session on every Mac allowed in this workspace for the selected duration. Choose Session to limit auto-approval to one top-level session and its delegates.',
+		);
 		expect(leaseAssets).toHaveLength(1);
 		expect(directoryCalls()).toHaveLength(1);
 		expect(

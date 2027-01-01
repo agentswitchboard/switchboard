@@ -275,7 +275,15 @@ function GrantPass(props: TimedApprovalPassesDrawerProps): ReactElement {
 						Includes prompts this session escalates from delegates and sub-agents.
 					</p>
 				</>
-			) : null}
+			) : (
+				<Alert variant="warning" role="note" data-sb-workspace-scope-warning="">
+					<AlertDescription>
+						Covers every agent session on every Mac allowed in this workspace for the selected
+						duration. Choose Session to limit auto-approval to one top-level session and its
+						delegates.
+					</AlertDescription>
+				</Alert>
+			)}
 			<div role="group" aria-label="Duration" className="flex flex-wrap gap-2">
 				{approvalLeaseDurationPresetSchema.options.map((preset) => (
 					<ToggleChip

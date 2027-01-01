@@ -108,6 +108,20 @@ it.each([
 	}
 	mount(createElement(Form));
 	await expect.element(page.getByText('No active timed passes.')).toBeVisible();
+	const scopeWarning = page.getByRole('note');
+	await expect.element(scopeWarning).toBeVisible();
+	expect(document.querySelector('[data-sb-workspace-scope-warning]')).toBe(scopeWarning.element());
+	await expect
+		.element(scopeWarning)
+		.toHaveTextContent(
+			'Covers every agent session on every Mac allowed in this workspace for the selected duration. Choose Session to limit auto-approval to one top-level session and its delegates.',
+		);
+	const body = document.querySelector('[data-slot="drawer-body"]');
+	expect(body).not.toBeNull();
+	expect(body?.scrollWidth).toBeLessThanOrEqual(body?.clientWidth ?? 0);
+	expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+		document.documentElement.clientWidth,
+	);
 	await expect.element(button('Start timed pass')).toBeDisabled();
 	expect(document.querySelectorAll('input,textarea')).toHaveLength(0);
 	expect(document.querySelector('[aria-label="Duration"]')?.textContent).toBe('1h8h24h');
@@ -126,6 +140,12 @@ it.each([
 	await grant(workspace, '8h');
 	await grant(workspace, '24h');
 	await button('Session').click();
+	expect(document.querySelector('[data-sb-workspace-scope-warning]')).toBeNull();
+	await expect
+		.element(
+			page.getByText('Includes prompts this session escalates from delegates and sub-agents.'),
+		)
+		.toBeVisible();
 	await page.getByRole('combobox', { name: 'Top-level session' }).selectOptions(sessionId);
 	const session = { kind: 'topSession', workspaceId, sessionId } as const;
 	await grant(session, '1h');
@@ -137,6 +157,9 @@ it.each([
 	await expect.element(button('Start timed pass')).toBeDisabled();
 	await page.getByPlaceholder('Session UUIDv7').fill(sessionId);
 	await expect.element(button('Start timed pass')).toBeEnabled();
+	await button('Workspace').click();
+	await expect.element(scopeWarning).toBeVisible();
+	expect(document.querySelector('[data-sb-workspace-scope-warning]')).toBe(scopeWarning.element());
 });
 it.each([
 	[1280, 800],
