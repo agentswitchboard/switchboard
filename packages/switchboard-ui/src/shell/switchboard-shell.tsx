@@ -142,7 +142,7 @@ export interface SwitchboardShellProps {
 	 */
 	readonly agentDockSlot?: ReactNode;
 	readonly agentDockFolded?: boolean;
-	/** The agent surface while floating; it positions itself over the page without blocking it. */
+	/** The agent surface overlay layer (phone bottom sheet or narrow-desktop dock drawer). */
 	readonly agentFloatingSlot?: ReactNode;
 	/** Lights the `⌘K` trigger while the agent surface is open ("Agent open · Esc to fold"). */
 	readonly agentOpen?: boolean;

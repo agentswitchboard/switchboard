@@ -101,7 +101,6 @@ describe('LiveSwitchboardShell in real Chromium', () => {
 		const placement = JSON.stringify({
 			location: 'pane',
 			openness: 'folded',
-			floatingOrigin: null,
 		});
 		const redirects: string[] = [];
 		function stayOnTestPage(event: NavigateEvent): void {

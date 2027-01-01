@@ -13,7 +13,7 @@
 @import 'shadcn/tailwind.css';
 /* The Workbench pane grid (WorkbenchShell's quantized widths and tiers). */
 @import './workbench.css';
-/* The agent surface's locations (pane, floating, docked, phone sheet) and the shell's agent slots. */
+/* The agent surface's locations (pane, docked, phone sheet) and the shell's agent slots. */
 @import './agent-surface.css';
 
 @source "../**/*.ts";
@@ -316,19 +316,6 @@
 }
 
 /*
- * A 4px teal bar flush with the top edge of a Portal approval's card. The box is as tall as the
- * card's corner, so that its own corners follow the card's.
- */
-@utility portal-card-bar {
-	position: absolute;
-	inset: 0 0 auto;
-	height: var(--radius-lg);
-	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-	background: linear-gradient(var(--sb-portal-accent) 4px, transparent 4px);
-	pointer-events: none;
-}
-
-/*
  * The three steps of a Portal call. In narrow cards and split-pane readers (such as 640px windows
  * at ~288px and 844×390 phone-landscape at ~452px container width) they stand on one vertical
  * spine: a marker column of fixed width beside the text. From 520px container width they switch to
@@ -370,10 +357,6 @@
 			border-color: var(--sb-warning-border);
 			background: var(--sb-warning-tint);
 		}
-		[data-portal-step='tool'] > & {
-			border-color: var(--sb-portal-border);
-			background: var(--sb-portal-tint);
-		}
 	}
 }
 
@@ -408,7 +391,7 @@
 		top: 0;
 		bottom: 0;
 		width: 2px;
-		background: var(--sb-portal-border);
+		background: var(--sb-border-strong);
 	}
 	[data-portal-step='caller'] > &::before {
 		top: 8px;
@@ -431,10 +414,6 @@
 	[data-portal-step='account'][data-portal-personal='true'] > &::after {
 		border-color: var(--sb-warning);
 		background: var(--sb-warning);
-	}
-	[data-portal-step='tool'] > &::after {
-		border-color: var(--sb-portal-accent);
-		background: var(--sb-portal-accent);
 	}
 	@container (min-width: 520px) {
 		display: none;
@@ -505,6 +484,9 @@
 	--color-warning-foreground: var(--sb-warning-foreground);
 
 	--color-destructive: var(--sb-danger);
+	--color-destructive-outline-text: var(--sb-danger-outline-text);
+	--color-destructive-surface: var(--sb-danger-surface);
+	--color-destructive-surface-hover: var(--sb-danger-surface-hover);
 	--color-destructive-solid: var(--sb-danger-solid);
 	--color-destructive-foreground: var(--sb-danger-foreground);
 	--color-destructive-tint: var(--sb-danger-tint);
@@ -518,11 +500,9 @@
 	 * Teal marks Switchboard Tool Portal approvals. It says what a request is, never how it stands:
 	 * status keeps the six semantic tones.
 	 */
-	--color-portal-accent: var(--sb-portal-accent);
 	--color-portal-text: var(--sb-portal-text);
 	--color-portal-tint: var(--sb-portal-tint);
 	--color-portal-border: var(--sb-portal-border);
-	--color-portal-rail-border: var(--sb-portal-rail-border);
 
 	--color-wb-backdrop: var(--sb-wb-backdrop);
 	--color-wb-list: var(--sb-wb-list);
@@ -656,25 +636,26 @@
 	--sb-wb-border-attention: rgba(251, 191, 36, 0.38);
 	--sb-wb-hover: #313845;
 
-	/* Surfaces that float over the page (the floating agent, the dock overlay). */
+	/* Surfaces that overlay the page (the dock drawer, phone sheet). */
 	--sb-float-border: rgba(255, 255, 255, 0.16);
 	--sb-float-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
 
-	--sb-danger: #f38ba8;
-	--sb-danger-solid: #c43856;
+	--sb-danger: #ff8080;
+	--sb-danger-outline-text: #f87171;
+	--sb-danger-surface: #b91c1c;
+	--sb-danger-surface-hover: #dc2626;
+	--sb-danger-solid: #b91c1c;
 	--sb-danger-foreground: #ffffff;
-	--sb-danger-tint: rgba(243, 139, 168, 0.12);
-	--sb-danger-border: rgba(243, 139, 168, 0.3);
+	--sb-danger-tint: rgba(239, 68, 68, 0.12);
+	--sb-danger-border: rgba(239, 68, 68, 0.55);
 
 	--sb-mauve: #cba6f7;
 	--sb-mauve-tint: rgba(203, 166, 247, 0.13);
 	--sb-mauve-border: rgba(203, 166, 247, 0.28);
 
-	--sb-portal-accent: #2dd4bf;
 	--sb-portal-text: #5eead4;
 	--sb-portal-tint: rgba(45, 212, 191, 0.14);
 	--sb-portal-border: rgba(45, 212, 191, 0.45);
-	--sb-portal-rail-border: rgba(45, 212, 191, 0.28);
 
 	--sb-brand-google-red: #f44336;
 	--sb-brand-google-yellow: #ffc107;
@@ -1196,6 +1177,71 @@ html:has([data-sb-compose-minimized='true']),
 	}
 }
 
+/* Tactile spring-pop and pulse ring when an armed confirmation button enters arming/armed. */
+:is([data-slot='button'], [data-slot='confirm-action-button']):is(
+	[data-sb-confirm-phase='arming'],
+	[data-sb-confirm-phase='armed']
+) {
+	--sb-armed-ring-peak: rgba(239, 68, 68, 0.55);
+	--sb-armed-ring-rest: rgba(239, 68, 68, 0.38);
+}
+
+:is([data-slot='button'], [data-slot='confirm-action-button'])[data-sb-confirm-phase='arming'] {
+	animation: sb-armed-pulse 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:is([data-slot='button'], [data-slot='confirm-action-button'])[data-sb-confirm-phase='armed'] {
+	animation: sb-armed-ring-settle 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:is([data-slot='button'], [data-slot='confirm-action-button']):is(
+		[data-sb-confirm-phase='arming'],
+		[data-sb-confirm-phase='armed']
+	).bg-positive-solid {
+	--sb-armed-ring-peak: rgba(52, 211, 153, 0.5);
+	--sb-armed-ring-rest: rgba(52, 211, 153, 0.32);
+}
+
+:is([data-slot='button'], [data-slot='confirm-action-button']):is(
+		[data-sb-confirm-phase='arming'],
+		[data-sb-confirm-phase='armed']
+	).bg-warning-solid {
+	--sb-armed-ring-peak: rgba(251, 191, 36, 0.5);
+	--sb-armed-ring-rest: rgba(251, 191, 36, 0.34);
+}
+
+:is([data-slot='button'], [data-slot='confirm-action-button']):is(
+		[data-sb-confirm-phase='arming'],
+		[data-sb-confirm-phase='armed']
+	).bg-primary-solid {
+	--sb-armed-ring-peak: rgba(64, 156, 255, 0.5);
+	--sb-armed-ring-rest: rgba(64, 156, 255, 0.34);
+}
+
+@keyframes sb-armed-pulse {
+	0% {
+		transform: scale(0.97);
+		box-shadow: 0 0 0 0 var(--sb-armed-ring-peak);
+	}
+	55% {
+		transform: scale(1.02);
+		box-shadow: 0 0 0 5px var(--sb-armed-ring-peak);
+	}
+	100% {
+		transform: scale(1);
+		box-shadow: 0 0 0 3px var(--sb-armed-ring-peak);
+	}
+}
+
+@keyframes sb-armed-ring-settle {
+	0% {
+		box-shadow: 0 0 0 4px var(--sb-armed-ring-peak);
+	}
+	100% {
+		box-shadow: 0 0 0 2px var(--sb-armed-ring-rest);
+	}
+}
+
 /* Result cards fade in under the Request Bar (opacity only; no slide or scale). */
 .sb-fade-in {
 	animation: sb-fade-in 190ms ease-out both;
@@ -1257,6 +1303,10 @@ html:has([data-sb-compose-minimized='true']),
 
 	.sb-step-up-enter,
 	.sb-fade-in,
+	:is([data-slot='button'], [data-slot='confirm-action-button']):is(
+		[data-sb-confirm-phase='arming'],
+		[data-sb-confirm-phase='armed']
+	),
 	[data-confirm-state='confirmed'],
 	[data-confirm-state='sibling'] {
 		animation: none;

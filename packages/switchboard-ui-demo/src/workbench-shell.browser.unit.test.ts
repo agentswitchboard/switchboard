@@ -71,20 +71,17 @@ describe('Agent navigation and Machines in the prototype', () => {
 		await expect.element(name).toHaveValue('Caldera preview');
 	});
 
-	it.each(['floating', 'docked'])(
-		'keeps the %s agent open on navigation',
-		async (location: string) => {
-			await page.viewport(1440, 900);
-			mountDemo(`route=workspaces&open=1&loc=${location}`);
-			await userEvent.click(page.getByRole('button', { name: '6 approvals' }));
-			await expect
-				.element(page.elementLocator(requiredElement('[data-approvals-reader-header]')))
-				.toBeVisible();
-			const surface = requiredElement('[data-agent-surface]');
-			expect(surface.dataset['agentLocation']).toBe(location);
-			expect(surface.dataset['agentOpenness']).toBe('open');
-		},
-	);
+	it('keeps the docked agent open on navigation', async () => {
+		await page.viewport(1440, 900);
+		mountDemo('route=workspaces&open=1&loc=docked');
+		await userEvent.click(page.getByRole('button', { name: '6 approvals' }));
+		await expect
+			.element(page.elementLocator(requiredElement('[data-approvals-reader-header]')))
+			.toBeVisible();
+		const surface = requiredElement('[data-agent-surface]');
+		expect(surface.dataset['agentLocation']).toBe('docked');
+		expect(surface.dataset['agentOpenness']).toBe('open');
+	});
 
 	it('renders the Machines graph above the phone tab bar at 390×844', async () => {
 		await page.viewport(390, 844);

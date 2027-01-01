@@ -596,6 +596,7 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 													<ConfirmedDestructiveButton
 														label="Remove"
 														armedLabel="Confirm remove"
+														variant="destructive-outline"
 														size="xs"
 														phoneIconOnly
 														wrap

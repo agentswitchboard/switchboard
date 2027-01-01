@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-02
 - **Branch:** `fix/machine-refresh-resilience`
+- **Status:** Superseded in part by PR #231. The fixed 300-second replay window below is replaced by one rule for machine and person CLI refresh chains: a rotated token stays replayable while its successor is unused and unexpired, and reuse after that ends the chain. `503 temporarily_unavailable` (`Retry-After: 5`) now also covers person CLI refresh faults. Apart from a note on that window’s constant, the text below is as written on 2026-12-02.
 - **Scope:**
   - `packages/sign-in-core/src/better-auth/**`
   - `packages/sign-in-core/src/machine-login/**`
@@ -82,7 +83,7 @@ All changes live inside `packages/sign-in-core` (with tests in `packages/sign-in
 | `MACHINE_TOKEN_REDEMPTION_WINDOW_SECONDS` | `60` | Maximum elapsed seconds after `decision.decidedAt` allowed to mint/release a decision (unchanged ceiling). |
 | `MACHINE_ACCESS_TOKEN_TTL_SECONDS` | `3600` | Maximum machine access token lifetime (1 hour; matches `machineAudience.accessTokenTtl`, Central's `grantExpiresAt <= decidedAt + 3600`, and client's `1..=3_600`). |
 | `MACHINE_REFRESH_TOKEN_TTL_SECONDS` | `2_592_000` | Machine refresh token lifetime (30 days; matches `machineAudience.refreshTokenTtl`). |
-| `MACHINE_REFRESH_REPLAY_WINDOW_SECONDS` | `300` | Bounded idempotent retry / concurrent-refresh grace window (5 minutes) after atomic rotation commitment. Materially exceeds the client's `30s` HTTP timeout plus next lease demand / brief network drop so stalled-response timeouts converge instead of wiping the family. |
+| `MACHINE_REFRESH_REPLAY_WINDOW_SECONDS` | `300` | Bounded idempotent retry / concurrent-refresh grace window (5 minutes) after atomic rotation commitment. Materially exceeds the client's `30s` HTTP timeout plus next lease demand / brief network drop so stalled-response timeouts converge instead of wiping the family. (Superseded by PR #231: no fixed window; see Status above.) |
 | `MACHINE_TEMPORARY_UNAVAILABLE_RETRY_AFTER_SECONDS` | `5` | Default `Retry-After` header value on `503 temporarily_unavailable` responses. |
 
 ### Component 1: Shared Machine Decision Validation & Error Classification (`machine-token-contributor.ts` + `machine-token-policy.ts`)

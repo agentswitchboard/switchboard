@@ -212,7 +212,7 @@ describe('Button shortcut integration', () => {
 		'ghost-destructive': 'on-subtle',
 		chip: 'on-subtle',
 		'filter-pill': 'on-subtle',
-		destructive: 'on-subtle',
+		destructive: 'on-solid',
 		'destructive-outline': 'on-subtle',
 		positive: 'on-subtle',
 		'positive-outline': 'on-subtle',

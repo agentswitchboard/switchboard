@@ -188,8 +188,8 @@ function WorkspaceAccess({
 										armedLabel={active ? 'Confirm withdraw' : 'Confirm grant'}
 										pendingLabel={active ? 'Withdrawing…' : 'Granting…'}
 										confirmedLabel={active ? 'Withdrawn' : 'Granted'}
-										variant="secondary"
-										armedVariant={active ? 'destructive' : 'default'}
+										variant={active ? 'destructive-outline' : 'secondary'}
+										armedVariant={active ? 'destructive-solid' : 'default'}
 										tone={active ? 'destructive' : 'positive'}
 										size="sm"
 										phoneHitbox

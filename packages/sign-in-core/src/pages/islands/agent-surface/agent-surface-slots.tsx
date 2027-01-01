@@ -38,9 +38,9 @@ export type AgentSurfaceShellPlacementSlots = Omit<
  * Where the one surface anchor goes (M1). Pane: the top of the main view, or a Workbench page's
  * reader column. Docked from 1100px: the shell's right column, or a Workbench page's docked override
  * in place of its inspector (folded, nothing shows: the shell's dock slot takes no room, and on a
- * Workbench the hidden surface waits in the reader's pane slot). Floating, and docked below 1100px: the shell's floating layer, where
- * the surface places itself (an overlay drawer when docked). Phones always use the floating layer:
- * every saved location opens there as the one bottom sheet.
+ * Workbench the hidden surface waits in the reader's pane slot). Docked below 1100px: the shell's
+ * overlay layer (`agentFloatingSlot`), where the surface places itself as a right-side dock drawer.
+ * Phones always use `agentFloatingSlot`: every saved location opens there as the one bottom sheet.
  */
 export function resolveAgentSurfaceSlots(props: {
 	readonly anchor: ReactNode;

@@ -308,7 +308,7 @@ const everyCallerVariant: readonly CallerVariant[] = [
 const confirmedLookClass: Readonly<Record<ConfirmTone, string>> = {
 	positive: 'bg-positive-tint',
 	neutral: 'bg-elevated',
-	destructive: 'bg-destructive-tint',
+	destructive: 'bg-destructive-surface',
 };
 
 /** The one class that identifies each caller variant's resting look. */
