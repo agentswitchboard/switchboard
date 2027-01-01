@@ -132,6 +132,8 @@ const TEXT_CONTRAST_PAIRS: readonly ContrastPair[] = [
 	})),
 	{ foreground: '--sb-primary-foreground', surface: '--sb-primary' },
 	{ foreground: '--sb-primary-solid-foreground', surface: '--sb-primary-solid' },
+	{ foreground: '--sb-danger-foreground', surface: '--sb-danger-surface' },
+	{ foreground: '--sb-danger-foreground', surface: '--sb-danger-surface-hover' },
 	{ foreground: '--sb-danger-foreground', surface: '--sb-danger-solid' },
 	{ foreground: '--sb-positive-foreground', surface: '--sb-positive-solid' },
 	{ foreground: '--sb-warning-foreground', surface: '--sb-warning-solid' },
@@ -172,10 +174,16 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 		expect(readToken('--sb-primary-solid')).toBe('#2563eb');
 		expect(readToken('--sb-primary-solid-foreground')).toBe('#ffffff');
 		expect(readToken('--sb-danger')).toBe('#ff8080');
+		expect(readToken('--sb-danger-surface')).toBe('#991b1b');
+		expect(readToken('--sb-danger-surface-hover')).toBe('#b91c1c');
 		expect(readToken('--sb-danger-solid')).toBe('#dc2626');
 		expect(readToken('--sb-danger-foreground')).toBe('#ffffff');
 		expect(readToken('--sb-danger-tint')).toBe('rgba(239, 68, 68, 0.12)');
-		expect(readToken('--sb-danger-border')).toBe('rgba(248, 113, 113, 0.34)');
+		expect(readToken('--sb-danger-border')).toBe('rgba(239, 68, 68, 0.55)');
+		expect(tokens.has('--sb-portal-accent')).toBe(false);
+		expect(tokens.has('--sb-portal-rail-border')).toBe(false);
+		expect(css).not.toContain('--color-portal-accent');
+		expect(css).not.toContain('--color-portal-rail-border');
 		expect(css.toLowerCase()).not.toContain('#282c34');
 	});
 
@@ -644,17 +652,20 @@ describe('Design-system props that replace consumer className restyles', () => {
 		);
 	});
 
-	it('draws the Option A refusal and secondary-approval outlines and a font-weighted tinted red stop', () => {
+	it('draws the Option A crimson refusal wash, solid crimson resting stop, and alarm-red armed step-up', () => {
 		const destructiveOutline = buttonVariants({ variant: 'destructive-outline' }).split(/\s+/u);
 		expect(destructiveOutline).toEqual(
 			expect.arrayContaining([
-				'bg-transparent',
-				'text-destructive',
+				'bg-destructive-surface/45',
+				'text-destructive-foreground',
 				'border-destructive-border',
-				'hover:bg-destructive-tint',
+				'hover:bg-destructive-surface/70',
+				'active:bg-destructive-surface/85',
 			]),
 		);
-		expect(destructiveOutline).not.toContain('bg-destructive-tint');
+		expect(destructiveOutline).not.toContain('bg-transparent');
+		expect(destructiveOutline).not.toContain('bg-destructive-surface');
+		expect(destructiveOutline).not.toContain('text-destructive');
 		const positiveOutline = buttonVariants({ variant: 'positive-outline' }).split(/\s+/u);
 		expect(positiveOutline).toEqual(
 			expect.arrayContaining([
@@ -665,12 +676,26 @@ describe('Design-system props that replace consumer className restyles', () => {
 			]),
 		);
 		expect(positiveOutline).not.toContain('bg-positive-tint');
-		expect(buttonVariants({ variant: 'destructive' }).split(/\s+/u)).toEqual(
+		const destructive = buttonVariants({ variant: 'destructive' }).split(/\s+/u);
+		expect(destructive).toEqual(
 			expect.arrayContaining([
-				'bg-destructive-tint',
-				'text-destructive',
+				'bg-destructive-surface',
+				'text-destructive-foreground',
 				'border-destructive-border',
 				'font-semibold',
+				'hover:bg-destructive-surface-hover',
+				'active:bg-destructive-solid',
+			]),
+		);
+		expect(destructive).not.toContain('text-destructive');
+		expect(buttonVariants({ variant: 'destructive-solid' }).split(/\s+/u)).toEqual(
+			expect.arrayContaining([
+				'bg-destructive-solid',
+				'text-destructive-foreground',
+				'border-destructive/60',
+				'font-semibold',
+				'ring-1',
+				'ring-destructive-solid/40',
 			]),
 		);
 	});
@@ -719,7 +744,7 @@ describe('Design-system props that replace consumer className restyles', () => {
 		expect(classesOf(declined)).toContain('bg-elevated');
 		expect(declined.className).not.toContain('destructive');
 		expect(classesOf(screen.getByRole('button', { name: 'Aborted' }))).toContain(
-			'bg-destructive-tint',
+			'bg-destructive-surface',
 		);
 	});
 

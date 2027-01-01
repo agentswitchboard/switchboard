@@ -581,14 +581,18 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			expect.arrayContaining(['bg-transparent', 'border-positive-border', 'text-positive']),
 		);
 		expect(classesOf('Decline')).toEqual(
-			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
+			expect.arrayContaining([
+				'bg-destructive-surface/45',
+				'border-destructive-border',
+				'text-destructive-foreground',
+			]),
 		);
-		expect(classesOf('Decline')).not.toContain('bg-destructive-tint');
+		expect(classesOf('Decline')).not.toContain('bg-destructive-surface');
 		expect(classesOf('Abort turn')).toEqual(
 			expect.arrayContaining([
-				'bg-destructive-tint',
+				'bg-destructive-surface',
 				'border-destructive-border',
-				'text-destructive',
+				'text-destructive-foreground',
 			]),
 		);
 		// The stop is a filled square, not the old octagon.
@@ -612,12 +616,16 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		const deny = screen.getByRole('button', { name: 'Deny' });
 		expect(approveLogin.classList.contains('bg-positive-tint')).toBe(true);
 		expect([...deny.classList]).toEqual(
-			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
+			expect.arrayContaining([
+				'bg-destructive-surface/45',
+				'border-destructive-border',
+				'text-destructive-foreground',
+			]),
 		);
-		expect(deny.classList.contains('bg-destructive-tint')).toBe(false);
+		expect(deny.classList.contains('bg-destructive-surface')).toBe(false);
 	});
 
-	it('settles a confirmed Decline and a confirmed Abort in tinted red on tool approvals and questions', () => {
+	it('settles a confirmed Decline and a confirmed Abort in crimson red on tool approvals and questions', () => {
 		const [toolRequest, questionRequest] = buildFixtureRequests();
 		if (toolRequest?.kind !== 'providerApproval' || questionRequest?.kind !== 'providerQuestion') {
 			throw new Error('Expected a waiting tool approval and question');
@@ -630,8 +638,8 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			expiresLabel: 'Ended',
 		});
 		expect(toolDeclined.text).toBe('Declined');
-		expect(toolDeclined.classes).toContain('bg-destructive-tint');
-		expect(toolDeclined.classes).not.toContain('bg-transparent');
+		expect(toolDeclined.classes).toContain('bg-destructive-surface');
+		expect(toolDeclined.classes).not.toContain('bg-destructive-surface/45');
 
 		const toolAborted = confirmedButtonAfterSettling(toolRequest, 'Abort turn', {
 			...toolRequest,
@@ -640,7 +648,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			expiresLabel: 'Ended',
 		});
 		expect(toolAborted.text).toBe('Aborted');
-		expect(toolAborted.classes).toContain('bg-destructive-tint');
+		expect(toolAborted.classes).toContain('bg-destructive-surface');
 
 		const questionDeclined = confirmedButtonAfterSettling(questionRequest, 'Decline', {
 			...questionRequest,
@@ -648,8 +656,8 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			expiresLabel: 'Ended',
 		});
 		expect(questionDeclined.text).toBe('Declined');
-		expect(questionDeclined.classes).toContain('bg-destructive-tint');
-		expect(questionDeclined.classes).not.toContain('bg-transparent');
+		expect(questionDeclined.classes).toContain('bg-destructive-surface');
+		expect(questionDeclined.classes).not.toContain('bg-destructive-surface/45');
 
 		const questionAborted = confirmedButtonAfterSettling(questionRequest, 'Abort', {
 			...questionRequest,
@@ -657,10 +665,10 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			expiresLabel: 'Ended',
 		});
 		expect(questionAborted.text).toBe('Aborted');
-		expect(questionAborted.classes).toContain('bg-destructive-tint');
+		expect(questionAborted.classes).toContain('bg-destructive-surface');
 	});
 
-	it('settles a confirmed machine login Deny in tinted red', () => {
+	it('settles a confirmed machine login Deny in crimson red', () => {
 		const props = {
 			userCode: 'ABCD-EFGH',
 			machineLabel: 'mac-studio-01',
@@ -675,8 +683,8 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		rerender(createElement(MachineLoginApprovalCard, { ...props, status: 'denied' }));
 		const confirmed = document.querySelector('[data-confirm-state="confirmed"]');
 		expect(confirmed?.textContent).toBe('Denied');
-		expect(confirmed?.classList.contains('bg-destructive-tint')).toBe(true);
-		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
+		expect(confirmed?.classList.contains('bg-destructive-surface')).toBe(true);
+		expect(confirmed?.classList.contains('bg-destructive-surface/45')).toBe(false);
 	});
 
 	it('emits a single data-sb-origin and data-sb-machine-id when a switchboard_bot also names a machine', () => {

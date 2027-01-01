@@ -231,7 +231,7 @@ describe('SessionJoinApprovalCard', () => {
 		expect(details.textContent).not.toContain(request.machineLabel);
 	});
 
-	it('colors Approve join as a routine green approval and Decline as a red outline', () => {
+	it('colors Approve join as a routine green approval and Decline as a crimson wash refusal', () => {
 		const request = buildSessionJoinRequest();
 		const { container } = render(
 			createElement(SessionJoinApprovalCard, { request, onApprove: vi.fn(), onDecline: vi.fn() }),
@@ -242,12 +242,16 @@ describe('SessionJoinApprovalCard', () => {
 		const decline = within(card).getByRole('button', { name: 'Decline' });
 		expect(approve.classList.contains('bg-positive-tint')).toBe(true);
 		expect([...decline.classList]).toEqual(
-			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
+			expect.arrayContaining([
+				'bg-destructive-surface/45',
+				'border-destructive-border',
+				'text-destructive-foreground',
+			]),
 		);
-		expect(decline.classList.contains('bg-destructive-tint')).toBe(false);
+		expect(decline.classList.contains('bg-destructive-surface')).toBe(false);
 	});
 
-	it('settles a confirmed Decline in tinted red before the card collapses', () => {
+	it('settles a confirmed Decline in crimson red before the card collapses', () => {
 		const request = buildSessionJoinRequest();
 		const props = { onApprove: vi.fn(), onDecline: vi.fn() };
 		const { container, rerender } = render(
@@ -264,8 +268,8 @@ describe('SessionJoinApprovalCard', () => {
 		);
 		const confirmed = card.querySelector('[data-confirm-state="confirmed"]');
 		expect(confirmed?.textContent).toBe('Declined');
-		expect(confirmed?.classList.contains('bg-destructive-tint')).toBe(true);
-		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
+		expect(confirmed?.classList.contains('bg-destructive-surface')).toBe(true);
+		expect(confirmed?.classList.contains('bg-destructive-surface/45')).toBe(false);
 	});
 
 	it('calls onApprove and onDecline with the request ID in one tap, with no step-up prompt', () => {

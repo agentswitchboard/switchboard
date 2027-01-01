@@ -281,7 +281,7 @@ describe('M2ApprovalsInboxView long content in real Chromium', () => {
 });
 
 describe('Option A approval button looks in real Chromium', () => {
-	it('paints Decline as a red outline, Abort turn as a tinted red stop and Allow for 10 min as a green outline', async () => {
+	it('paints Decline as a crimson wash refusal, Abort turn as a solid crimson stop and Allow for 10 min as a green outline', async () => {
 		const request = buildProviderApproval({
 			offer: {
 				title: 'Restart the staging worker',
@@ -311,19 +311,21 @@ describe('Option A approval button looks in real Chromium', () => {
 		const timedAllow = styleOf(/^Allow for 10 min/u);
 		const allowOnce = styleOf('Allow once');
 
-		// Outlines: no fill, a visible colored border in their text color's family.
-		expect(decline.backgroundColor).toBe(transparent);
+		// Decline carries a quieter crimson wash; Allow for 10 min stays a transparent green outline.
+		expect(decline.backgroundColor).not.toBe(transparent);
 		expect(decline.borderTopColor).not.toBe(transparent);
 		expect(timedAllow.backgroundColor).toBe(transparent);
 		expect(timedAllow.borderTopColor).not.toBe(transparent);
-		// The stop and the primary approval are filled with their tints.
-		expect(abort.backgroundColor).not.toBe(transparent);
+		// Abort turn is a solid crimson surface (#991b1b), visibly fuller than Decline's wash.
+		expect(abort.backgroundColor).toBe('rgb(153, 27, 27)');
+		expect(decline.backgroundColor).not.toBe(abort.backgroundColor);
 		expect(allowOnce.backgroundColor).not.toBe(transparent);
-		// Decline and Abort share the red text; the green outline shares Allow once's green text.
-		expect(decline.color).toBe(abort.color);
+		// Decline and Abort share crisp white text; the green outline shares Allow once's green text.
+		expect(decline.color).toBe('rgb(255, 255, 255)');
+		expect(abort.color).toBe('rgb(255, 255, 255)');
 		expect(timedAllow.color).toBe(allowOnce.color);
 		expect(decline.color).not.toBe(allowOnce.color);
-		// The stop carries the weight of the primary approval; the refusal outline stays lighter.
+		// The stop carries the weight of the primary approval; the refusal wash stays lighter.
 		expect(abort.fontWeight).toBe(allowOnce.fontWeight);
 		expect(Number(decline.fontWeight)).toBeLessThan(Number(abort.fontWeight));
 	});

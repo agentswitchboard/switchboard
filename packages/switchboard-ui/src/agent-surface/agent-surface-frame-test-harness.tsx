@@ -87,7 +87,6 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 						<AgentSurfaceFrame
 							location={location}
 							openness={openness}
-							foldedLine="Draft waiting · New workspace · ⌘K"
 							input={
 								<input
 									aria-label="Ask Switchboard"
@@ -121,9 +120,6 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 								)
 							}
 							announcement={props.announcement ?? null}
-							onOpen={(): void => {
-								setOpenness('open');
-							}}
 							onFold={(): void => {
 								setOpenness('folded');
 							}}

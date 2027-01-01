@@ -103,7 +103,14 @@ it('stands its three steps side by side on a calm neutral desktop card with righ
 	expect(decline.getBoundingClientRect().right).toBeLessThanOrEqual(
 		approve.getBoundingClientRect().left,
 	);
-	expect(getComputedStyle(decline).color).toBe('rgb(255, 128, 128)');
+	const crimsonWashProbe = document.createElement('span');
+	crimsonWashProbe.style.backgroundColor = 'color-mix(in oklab, #991b1b 45%, transparent)';
+	document.body.append(crimsonWashProbe);
+	const expectedCrimsonWash = getComputedStyle(crimsonWashProbe).backgroundColor;
+	crimsonWashProbe.remove();
+	expect(getComputedStyle(decline).color).toBe('rgb(255, 255, 255)');
+	expect(getComputedStyle(decline).backgroundColor).toBe(expectedCrimsonWash);
+	expect(getComputedStyle(decline).backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
 	expect(getComputedStyle(decline).fontSize).toBe('12px');
 	expect(getComputedStyle(approve).fontSize).toBe('12px');
 	expect(decline.getBoundingClientRect().height).toBeLessThanOrEqual(29);

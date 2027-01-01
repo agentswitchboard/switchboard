@@ -31,8 +31,6 @@ export interface AgentSurfaceFrameProps {
 	readonly openness: AgentSurfaceOpenness;
 	/** The header title while open. Default `Agent · Ask anything`. */
 	readonly title?: string;
-	/** The folded one-line state (R5). */
-	readonly foldedLine: string;
 	/**
 	 * The surface input and its instant matches. The element to focus when the surface opens carries
 	 * `data-agent-surface-autofocus`.
@@ -48,7 +46,6 @@ export interface AgentSurfaceFrameProps {
 	readonly card: ReactNode | null;
 	/** Answer complete, fields filled by the agent and the like (open and fold are announced here). */
 	readonly announcement: AgentSurfaceAnnouncement | null;
-	readonly onOpen: () => void;
 	readonly onFold: () => void;
 	readonly onMove: (location: AgentSurfaceLocation) => void;
 	/** Where focus goes when the surface folds: the element that opened it, else the trigger. */

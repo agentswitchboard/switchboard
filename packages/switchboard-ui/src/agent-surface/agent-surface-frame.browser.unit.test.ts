@@ -52,7 +52,6 @@ function mountOpenFrameInWorkbenchPaneSlot(): void {
 				createElement(AgentSurfaceFrame, {
 					location: 'pane',
 					openness: 'open',
-					foldedLine: 'Ask Switchboard · ⌘K',
 					input: createElement('input', {
 						'aria-label': 'Ask the agent',
 						className: 'h-9 rounded-md border bg-input px-3',
@@ -67,7 +66,6 @@ function mountOpenFrameInWorkbenchPaneSlot(): void {
 						}),
 					),
 					announcement: null,
-					onOpen: noop,
 					onFold: noop,
 					onMove: noop,
 				}),

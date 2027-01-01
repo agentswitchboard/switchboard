@@ -8,7 +8,6 @@ import {
 	createAgentSurfacePlacementStore,
 	createAgentTaskMemory,
 	createAgentTaskStore,
-	formatFoldedTaskLine,
 	type AgentSurfaceEnumerableStorage,
 	type AgentSurfacePlacement,
 	type AgentTask,
@@ -544,7 +543,6 @@ function AgentSurfaceHostScope(
 			{...(surfaceTitle === undefined ? {} : { title: surfaceTitle })}
 			location={location}
 			openness={placement.openness}
-			foldedLine={formatFoldedTaskLine(task, cardTitleFor)}
 			quickActions={
 				<>
 					<Button
@@ -649,9 +647,6 @@ function AgentSurfaceHostScope(
 				)
 			}
 			announcement={announcement}
-			onOpen={(): void => {
-				flushSync(() => openSurface(document.activeElement));
-			}}
 			onFold={foldSurface}
 			onMove={(nextLocation): void => {
 				updatePlacement({ location: nextLocation });

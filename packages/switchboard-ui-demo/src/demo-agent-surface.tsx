@@ -383,7 +383,6 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 			location={location}
 			openness={openness}
 			title={draft === null ? 'Agent · Ask anything' : `Agent · ${DRAFT_TITLE}`}
-			foldedLine={draft === null ? 'Ask Switchboard · ⌘K' : `Draft waiting · ${DRAFT_TITLE} · ⌘K`}
 			input={
 				<form
 					className="rounded-lg bg-input"
@@ -441,7 +440,6 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 				)
 			}
 			announcement={announcement}
-			onOpen={open}
 			onFold={fold}
 			onMove={setLocation}
 			returnFocusTarget={(): HTMLElement | null => commandTriggerRef.current}
