@@ -5,7 +5,7 @@ import { it, expect } from 'vitest';
 
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
-import { createLiveTopics } from './live-topics';
+import { createLiveTopics, isLiveTopicCall } from './live-topics';
 import { createSignedInQueryClient, centralQueryKey } from './person-link-query-factories';
 
 const scope = {
@@ -369,6 +369,140 @@ it('invalidates and refreshes pending machine logins on machines notices, deferr
 		expect(observer.getCurrentResult().data).toEqual(['read-2']);
 	} finally {
 		stop();
+		topics.close();
+		queryClient.clear();
+	}
+});
+
+it('routes all five live topics with strict cross-topic isolation and accurate isLiveTopicCall classification', async () => {
+	const topicCalls = {
+		approvals: ['listPersonApprovals', 'readPersonApproval', 'personSessionApproval', 'mcpPerson'],
+		machines: ['listOrganizationMachines'],
+		boards: ['listWorkspaceThreads', 'listThreadPosts'],
+		inbox: ['fetchPersonInbox'],
+		workspaces: [
+			'listOrganizationWorkspaces',
+			'lookupOrganizationWorkspace',
+			'readOrganizationChangeRecords',
+			'workspaceMembership',
+			'workspaceJoinRequest',
+		],
+	} as const;
+	const allTopics = ['approvals', 'machines', 'boards', 'inbox', 'workspaces'] as const;
+
+	for (const topic of allTopics) {
+		for (const call of topicCalls[topic]) {
+			expect(isLiveTopicCall(call), call).toBe(true);
+		}
+	}
+	for (const nonLive of [
+		'organizationTicketSigningKeys',
+		'createOrganizationWorkspace',
+		'postToThread',
+		'unknownCall',
+		null,
+		42,
+	]) {
+		expect(isLiveTopicCall(nonLive), String(nonLive)).toBe(false);
+	}
+
+	const queryClient = createSignedInQueryClient();
+	const topics = createLiveTopics({
+		queryClient,
+		scope,
+		isActive: () => true,
+		isVisible: () => true,
+	});
+	const counts = new Map<string, number>();
+	const stops: (() => void)[] = [];
+	try {
+		for (const topic of allTopics) {
+			for (const call of topicCalls[topic]) {
+				counts.set(call, 0);
+				const observer = new QueryObserver(queryClient, {
+					queryKey: centralQueryKey(scope.sessionGeneration, scope.organizationId, call, {
+						topic,
+					}),
+					initialData: 'initial',
+					staleTime: Infinity,
+					queryFn: async () => {
+						const next = (counts.get(call) ?? 0) + 1;
+						counts.set(call, next);
+						return `read-${next}`;
+					},
+				});
+				stops.push(observer.subscribe(() => {}));
+			}
+		}
+
+		for (const activeTopic of allTopics) {
+			const before = new Map(counts);
+			topics.markChanged([activeTopic]);
+			await drain();
+			for (const topic of allTopics) {
+				for (const call of topicCalls[topic]) {
+					const expected = (before.get(call) ?? 0) + (topic === activeTopic ? 1 : 0);
+					expect(counts.get(call), `${activeTopic} -> ${call}`).toBe(expected);
+				}
+			}
+		}
+	} finally {
+		for (const stop of stops) stop();
+		topics.close();
+		queryClient.clear();
+	}
+});
+
+it('defers boards, inbox, and workspaces notices while hidden and runs one read per active list when visible (V2/R5)', async () => {
+	const queryClient = createSignedInQueryClient();
+	let visible = false;
+	const topics = createLiveTopics({
+		queryClient,
+		scope,
+		isActive: () => true,
+		isVisible: () => visible,
+	});
+	const activeCalls = [
+		'listWorkspaceThreads',
+		'listThreadPosts',
+		'fetchPersonInbox',
+		'listOrganizationWorkspaces',
+		'readOrganizationChangeRecords',
+		'workspaceMembership',
+		'workspaceJoinRequest',
+	] as const;
+	const counts = new Map<string, number>();
+	const stops = activeCalls.map((call) => {
+		counts.set(call, 0);
+		const observer = new QueryObserver(queryClient, {
+			queryKey: centralQueryKey(scope.sessionGeneration, scope.organizationId, call, {
+				hiddenTest: true,
+			}),
+			initialData: 'initial',
+			staleTime: Infinity,
+			queryFn: async () => {
+				counts.set(call, (counts.get(call) ?? 0) + 1);
+				return 'fresh';
+			},
+		});
+		return observer.subscribe(() => undefined);
+	});
+	try {
+		for (let i = 0; i < 10; i += 1) {
+			topics.markChanged(['boards', 'inbox', 'workspaces']);
+		}
+		await drain();
+		for (const call of activeCalls) {
+			expect(counts.get(call), `${call} while hidden`).toBe(0);
+		}
+		visible = true;
+		topics.onVisible();
+		await drain();
+		for (const call of activeCalls) {
+			expect(counts.get(call), `${call} after visible`).toBe(1);
+		}
+	} finally {
+		for (const stop of stops) stop();
 		topics.close();
 		queryClient.clear();
 	}

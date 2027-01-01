@@ -7,7 +7,7 @@ import type {
 import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
 import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
-import { useSuspenseQuery } from '@tanstack/react-query';
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import {
 	useMemo,
@@ -43,14 +43,15 @@ import {
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 
-import { boardsDirectoryQuery } from './boards-directory-query';
+import { boardsDirectoryQuery, isPermissionOrAuthorityRefusal } from './boards-directory-query';
 import {
 	buildCleanedCreateWorkspaceUrl,
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
-import { noSnapshot } from './island-subscriptions';
+import { noSnapshot, usePublishedValue } from './island-subscriptions';
 import type { OrganizationAdminProps } from './organization-admin';
+import { isEvictedProtectedReadError } from './person-link-query-factories';
 import {
 	createPersonLinkStore,
 	type PersonLinkStore,
@@ -132,6 +133,7 @@ function BoardsDirectoryRead({
 	store,
 	owner,
 	publish,
+	onRefused,
 }: {
 	readonly store: PersonLinkStore;
 	readonly owner: boolean;
@@ -139,18 +141,22 @@ function BoardsDirectoryRead({
 		items: readonly OrganizationWorkspace[],
 		meta: { readonly complete: boolean; readonly hiddenWorkspaceIds: ReadonlySet<string> },
 	) => void;
-}): ReactElement {
+	readonly onRefused: () => void;
+}): ReactElement | null {
 	const { data } = useSuspenseQuery(
 		boardsDirectoryQuery(store, owner, signedInPersonLink.nextId),
 		store.queryClient,
 	);
-	const onReady = useCallback(
-		(element: HTMLSpanElement | null): void => {
-			if (element && store.isActive() && data.kind === 'listed')
-				publish(data.workspaces, { complete: true, hiddenWorkspaceIds: new Set() });
+	const publishDirectory = useCallback(
+		(next: typeof data): void => {
+			if (!store.isActive()) return;
+			if (next.kind === 'listed')
+				publish(next.workspaces, { complete: true, hiddenWorkspaceIds: new Set() });
+			else if (next.kind === 'refused' && isPermissionOrAuthorityRefusal(next.reason)) onRefused();
 		},
-		[store, data, publish],
+		[store, publish, onRefused],
 	);
+	usePublishedValue(data, publishDirectory);
 	if (data.kind !== 'listed')
 		return (
 			<span>
@@ -159,7 +165,42 @@ function BoardsDirectoryRead({
 					: 'Workspaces are unavailable. Refresh to try again.'}
 			</span>
 		);
-	return <span ref={onReady} />;
+	return null;
+}
+
+function BoardsDirectoryRecovery({
+	store,
+	owner,
+	onEvicted,
+	onRecovered,
+}: {
+	readonly store: PersonLinkStore;
+	readonly owner: boolean;
+	readonly onEvicted: () => void;
+	readonly onRecovered: () => void;
+}): ReactElement {
+	const query = useQuery(
+		{
+			...boardsDirectoryQuery(store, owner, signedInPersonLink.nextId),
+			refetchOnMount: false,
+			retry: false,
+		},
+		store.queryClient,
+	);
+	const onSignal = useCallback(
+		(signal: 'evicted' | 'listed' | 'idle'): void => {
+			if (signal === 'evicted') onEvicted();
+			else if (signal === 'listed') onRecovered();
+		},
+		[onEvicted, onRecovered],
+	);
+	const signal = isEvictedProtectedReadError(query.error)
+		? 'evicted'
+		: query.data?.kind === 'listed'
+			? 'listed'
+			: 'idle';
+	usePublishedValue(signal, onSignal);
+	return <span>Workspaces are unavailable. Refresh to try again.</span>;
 }
 function OrganizationAdminShellRoute(props: ComponentProps<typeof WorkspaceRoute>): ReactElement {
 	const shared = usePersonLinkStore();
@@ -326,6 +367,31 @@ function WorkspaceRoute(props: {
 	const [manageOpened, setManageOpened] = useState(
 		state.navigation === undefined || initialSubTab === 'manage' || createSheetOpen,
 	);
+	const [manageDirectoryComplete, setManageDirectoryComplete] = useState(false);
+	const handleBoardsDirectoryRefused = useCallback((): void => {
+		knownWorkspacesComplete.current = false;
+		setKnownWorkspaces([]);
+		setBoardWorkspaces([]);
+	}, []);
+	const handleManageWorkspacesChanged = useCallback(
+		(
+			items: readonly OrganizationWorkspace[],
+			meta?: {
+				readonly complete: boolean;
+				readonly hiddenWorkspaceIds: ReadonlySet<string>;
+				readonly cleared?: boolean;
+			},
+		): void => {
+			if (meta?.cleared === true) {
+				setManageDirectoryComplete(false);
+				handleBoardsDirectoryRefused();
+				return;
+			}
+			setManageDirectoryComplete(meta?.complete === true);
+			handleWorkspacesChanged(items, meta);
+		},
+		[handleBoardsDirectoryRefused, handleWorkspacesChanged],
+	);
 
 	const store = usePersonLinkStore();
 	const { redirectToSigningKeys } = props;
@@ -394,7 +460,7 @@ function WorkspaceRoute(props: {
 							onNameChange: setWorkspaceName,
 							onDescriptionChange: setWorkspaceDescription,
 						}}
-						onWorkspacesChanged={handleWorkspacesChanged}
+						onWorkspacesChanged={handleManageWorkspacesChanged}
 						canJoinWorkspacesAsOwner={owner}
 					/>
 				</Suspense>
@@ -420,12 +486,24 @@ function WorkspaceRoute(props: {
 				role="status"
 				className="sr-only"
 			>
-				{activeSubTab === 'boards' && !createSheetOpen && boardWorkspaces === null && store ? (
+				{activeSubTab === 'boards' && !createSheetOpen && !manageDirectoryComplete && store ? (
 					<RouteDataBoundary
 						pending={<RouteTransitionSkeleton label="Loading Boards &amp; Inbox…" />}
-						renderFailure={() => <span>Workspaces are unavailable. Refresh to try again.</span>}
+						renderFailure={(_error, retry) => (
+							<BoardsDirectoryRecovery
+								store={store}
+								owner={owner}
+								onEvicted={handleBoardsDirectoryRefused}
+								onRecovered={retry}
+							/>
+						)}
 					>
-						<BoardsDirectoryRead store={store} owner={owner} publish={handleWorkspacesChanged} />
+						<BoardsDirectoryRead
+							store={store}
+							owner={owner}
+							publish={handleWorkspacesChanged}
+							onRefused={handleBoardsDirectoryRefused}
+						/>
 					</RouteDataBoundary>
 				) : null}
 			</div>

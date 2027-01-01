@@ -27,7 +27,7 @@ Use these for the part that the change touches, beside the feature check.
 
 | Component | Run when | Entry and observations |
 | --- | --- | --- |
-| Live sync | A change affects approval notices, the shell badge, pending `/device` machine logins or live updates to paginated Machines lists | Run `packages/sign-in-test-support/src/live-sync.host.e2e.test.ts` with `SIGN_IN_TEST_HOST=node` and `SIGN_IN_TEST_HOST=cloudflare`. See [Live sync](#live-sync) for the two-window checks and the limits of the Central stand-in. |
+| Live sync | A change affects approval notices, the shell badge, pending `/device` machine logins, or live updates to paginated Machines lists, Boards, the inbox, the workspace list, Manage, Members or Join Requests | Run `live-sync.host.e2e.test.ts` (approvals, machines) and `live-sync-boards-workspaces.host.e2e.test.ts` (Boards, inbox, workspaces), both in `packages/sign-in-test-support/src/`, with `SIGN_IN_TEST_HOST=node` and `SIGN_IN_TEST_HOST=cloudflare`. See [Live sync](#live-sync) for what each checks and the limits of the Central stand-in. |
 | Self-hosted pair, one command | `switchboard-pair`, LaunchAgent, Tailscale Serve or pair health changes | `scripts/verify-auth/self-hosted-pair.ts` · [self-hosted pair](self-hosted-pair.md) |
 | Self-hosted loopback staging (Tier 3) | Self-hosted Node sign-in, MCP portal, Composer proxy, local Tokio Central pairing or loopback staging wiring changes | `pnpm verify:self-hosted:staging --central-bin <path> [--composer]` (`scripts/verify-auth/self-hosted-staging-gate.ts`) · [self-hosted loopback staging](self-hosted-staging.md) |
 | B2 organization and revision fence | Statement, key retention or fence behavior changes | `pnpm verify:sign-in organization` or `revision-fence` with a private `--target-file` · [organization statements](organization-statements.md), [revision fences](revision-fences.md) |
@@ -43,12 +43,16 @@ Use these for the part that the change touches, beside the feature check.
 
 ## Live sync
 
-Run both commands from the repository root with Chromium installed.
+Run both commands from the repository root with Chromium installed. Each runs both test files on one host.
 
 ```sh
-SIGN_IN_TEST_HOST=node pnpm exec vitest run --config vitest.config.ts --project e2e-host packages/sign-in-test-support/src/live-sync.host.e2e.test.ts
-SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --config vitest.config.ts --project e2e-host packages/sign-in-test-support/src/live-sync.host.e2e.test.ts
+SIGN_IN_TEST_HOST=node pnpm exec vitest run --config vitest.config.ts --project e2e-host packages/sign-in-test-support/src/live-sync.host.e2e.test.ts packages/sign-in-test-support/src/live-sync-boards-workspaces.host.e2e.test.ts
+SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --config vitest.config.ts --project e2e-host packages/sign-in-test-support/src/live-sync.host.e2e.test.ts packages/sign-in-test-support/src/live-sync-boards-workspaces.host.e2e.test.ts
 ```
+
+**Both files use a Central stand-in** (`test-fixtures/stand-in-central-approvals.ts`). It sends the notices and applies the topic permissions itself. A pass shows what the website does with a notice. It does not show that real Central sends one after a change, limits it to the right people, or puts only topic names in it. That check is [open](#routes-that-do-not-run).
+
+### Approvals and machines (`live-sync.host.e2e.test.ts`)
 
 - **Approvals** appear in two windows. Answering a request or letting it expire removes it from the other window and clears the shell badge.
 - **Machines** refreshes all three loaded pages after a revocation. A workspace grant appears in the other window. The unsent compose draft survives both changes, and a member subscribed only to approvals receives no machine notices.
@@ -56,6 +60,21 @@ SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --config vitest.config.ts --pr
   1. `POST /api/auth/device/code` starts a login. While the code is unclaimed, simulated tab return and Refresh must leave the card and badge absent.
   2. The test verifies each code with `GET /api/auth/device?user_code=…` using the owner's session. Returning to Approvals shows the first verified login. Refresh shows the second. The badge on Machines shows one, then two, as that tab becomes visible again.
   3. The test approves both logins with `POST /api/auth/machine-login/approve`. A Central stand-in answers the enrollment requests. After both approvals settle, the test sends a synthetic `machines` notice. Both cards and the badge must disappear without reloading Approvals.
+
+### Boards, inbox and workspaces (`live-sync-boards-workspaces.host.e2e.test.ts`)
+
+Before most updates the test changes the stand-in's data and sends an unrelated notice. The page must stay as it was and send no read for that list. Only then does it send the matching notice. The updates must appear without a page reload.
+
+- **Boards** (`boards` notice): a new thread and a new post in the open thread appear. An older page loaded with Load more stays. The open thread keeps its scroll position. The unsent composer draft keeps its text, its focus and the same input element.
+- **Inbox** (`inbox` notice): a new mention appears under @Mentions.
+- **Topics**: an owner is subscribed to all five topics. An ordinary member is subscribed only to approvals and receives no other notice.
+- **Workspaces** (`workspaces` notice): Manage shows a rename and a new workspace on its second loaded page, and a new change record. The page keeps its scroll position, and the unsent New workspace name keeps its text, focus and input element. A second window that only has Boards open shows the new workspace and its thread.
+- **Members and Join Requests** (`workspaces` notice): an open sheet shows a new member and a new request. The sheet keeps its scroll position, and the unsent Add member email keeps its text, focus and input element.
+- **Phone**: Boards, and Manage with the Members sheet open, have no sideways overflow at 390 × 844.
+
+The unit tests `organization-admin-live-observers.unit.test.ts` and `workspace-governance-live-observers.unit.test.ts` in `packages/sign-in-core/src/pages/islands/` cover lost permission, passing faults, overlapping reads and reopening a sheet. This browser test does not. It also does not check the scroll position of the thread list or inside the composer.
+
+### What live sync leaves open
 
 Verify live Central push separately, including whether an enrollment notice can arrive before Sign-in saves the approval. Push updates for new or denied logins while the tab stays visible also need separate proof.
 
@@ -66,6 +85,7 @@ Nothing here is proof. A row leaves this list when its route has run on its real
 | Route | What is missing |
 | --- | --- |
 | Staging sign-in | The live journey stays open until BG staging. Run the local owner-session entry checks when staging issuer, proxy ingress or production-secret guards change. Open (live) · [staging sign-in and local owner-session entry](staging.md) |
+| Live updates from real Central | No run has joined the website to a real Central that sends notices for Boards, the inbox or workspaces. The joined Central tests are pinned to a build without live notices. Run it on staging with two windows, once both sides are deployed there and before production. Open · [Live sync](#live-sync) |
 | Machine revocation (B3) | Refusal of protected operations presenting an unexpired machine access token (up to 3600 s) after Central revocation. Open (owned by Central B3) |
 | A person answers on the website and the waiting agent goes on | Needs a Router with real agent programs joined to the same staging or preview deployment. The two halves have checks: [approvals](feature-approvals.md) here, and the approvals feature of the Router repository's `verify-codex-router` skill. A Router in a normal build refuses a plain loopback address, so the [self-hosted loopback stack](self-hosted-staging.md) cannot carry it yet. |
 

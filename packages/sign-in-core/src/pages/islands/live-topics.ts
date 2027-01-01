@@ -3,19 +3,42 @@ import type { QueryClient, Query } from '@tanstack/react-query';
 import type { PersonLinkCallName } from '#sign-in-core/person-link/person-link-calls';
 import type { LiveTopic } from '#sign-in-core/person-link/person-link-core-frame';
 
-import { pendingMachineLoginsEndpoint } from './person-link-query-factories';
+import {
+	fetchPersonInbox,
+	listOrganizationMachines,
+	listOrganizationWorkspaces,
+	listPersonApprovals,
+	listThreadPosts,
+	listWorkspaceThreads,
+	lookupOrganizationWorkspace,
+	mcpPerson,
+	pendingMachineLoginsEndpoint,
+	personSessionApproval,
+	readOrganizationChangeRecords,
+	readPersonApproval,
+	workspaceJoinRequest,
+	workspaceMembership,
+} from './person-link-query-factories';
 import type { PersonLinkSnapshot } from './person-link-store';
 
 const callsOfTopic = {
-	approvals: ['listPersonApprovals', 'readPersonApproval', 'personSessionApproval', 'mcpPerson'],
-	machines: ['listOrganizationMachines'],
+	approvals: [listPersonApprovals, readPersonApproval, personSessionApproval, mcpPerson],
+	machines: [listOrganizationMachines],
+	boards: [listWorkspaceThreads, listThreadPosts],
+	inbox: [fetchPersonInbox],
+	workspaces: [
+		listOrganizationWorkspaces,
+		lookupOrganizationWorkspace,
+		readOrganizationChangeRecords,
+		workspaceMembership,
+		workspaceJoinRequest,
+	],
 } satisfies Record<LiveTopic, readonly PersonLinkCallName[]>;
 
+const liveTopicCalls: ReadonlySet<string> = new Set(Object.values(callsOfTopic).flat());
+
 export function isLiveTopicCall(call: unknown): boolean {
-	return (
-		callsOfTopic.approvals.some((name) => name === call) ||
-		callsOfTopic.machines.some((name) => name === call)
-	);
+	return typeof call === 'string' && liveTopicCalls.has(call);
 }
 
 export function createLiveTopics(input: {

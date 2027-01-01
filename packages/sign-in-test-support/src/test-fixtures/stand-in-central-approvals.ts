@@ -56,7 +56,7 @@ export interface StandInCentralCall {
 
 const subscribeSchema = z.strictObject({
 	kind: z.literal('subscribeChanges'),
-	topics: z.array(z.enum(['approvals', 'machines'])),
+	topics: z.array(z.enum(['approvals', 'machines', 'boards', 'inbox', 'workspaces'])),
 });
 type LiveTopic = z.infer<typeof subscribeSchema>['topics'][number];
 export interface StandInCentralApprovals {
@@ -362,9 +362,23 @@ export async function startStandInCentralApprovals(props: {
 				const subscribe = subscribeSchema.safeParse(decoded);
 				if (subscribe.success) {
 					const permissions = z.array(z.string()).parse(claims['permissions']);
-					const topics = subscribe.data.topics.filter(
-						(topic) => topic !== 'machines' || permissions.includes('organization:view'),
-					);
+					const topics = subscribe.data.topics.filter((topic) => {
+						switch (topic) {
+							case 'approvals':
+								return true;
+							case 'machines':
+							case 'boards':
+							case 'inbox':
+								return permissions.includes('organization:view');
+							case 'workspaces':
+								return (
+									permissions.includes('organization:view') ||
+									permissions.includes('workspace:discover')
+								);
+							default:
+								return topic satisfies never;
+						}
+					});
 					subscriptions.set(socket, topics);
 					send(textOpcode, Buffer.from(JSON.stringify({ kind: 'changesSubscribed', topics })));
 					return;

@@ -133,11 +133,11 @@ it('keeps the single reader idle beyond a call deadline', async () => {
 
 const subscription = JSON.stringify({
 	kind: 'subscribeChanges',
-	topics: ['approvals', 'machines'],
+	topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
 });
 const acknowledged = JSON.stringify({
 	kind: 'changesSubscribed',
-	topics: ['approvals', 'machines'],
+	topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
 });
 const waitingRequest = { call: 'listPersonApprovals', body: { filter: 'waiting' } } as const;
 function answerFrame(correlationId: string, next: string | null = null): string {

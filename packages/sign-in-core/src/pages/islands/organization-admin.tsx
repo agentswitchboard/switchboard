@@ -7,6 +7,7 @@ import {
 	type WorkspaceMemberCandidateLookup,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
 import type { MachinesOperationState } from '@agent-collaboration/switchboard-auth-ui/machines';
+import { QueryObserver } from '@tanstack/react-query';
 import {
 	useRef,
 	useState,
@@ -22,12 +23,9 @@ import { z } from 'zod';
 import {
 	createOrganizationAdminLink,
 	createOrganizationWorkspace,
-	loadOrganizationAdminOverview,
-	readWorkspacesPage,
 	revokeOrganizationMachineEnrollment,
 	type CreateWorkspaceOutcome,
 	type OrganizationAdminLink,
-	type OrganizationAdminOverview,
 	type OrganizationAdminPorts,
 	type RevokeMachineEnrollmentOutcome,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
@@ -55,6 +53,7 @@ import {
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { isPermissionOrAuthorityRefusal } from './boards-directory-query';
 import {
 	buildCleanedCreateWorkspaceUrl,
 	readCreateWorkspaceDraftFromSearch,
@@ -66,16 +65,18 @@ import {
 	useConfirmationQueue,
 	type IslandStore,
 } from './island-subscriptions';
+import { createOverviewLiveController, overviewViewOf } from './organization-admin-live-observers';
 import {
 	createOutcomeWords,
 	revokeOutcomeWords,
 	workspaceConfirmationHeading,
 } from './organization-admin-outcomes';
 import {
-	organizationAdminOverviewQueryOptions,
+	centralQueryKey,
+	isEvictedProtectedReadError,
 	PersonLinkQueryFailure,
 } from './person-link-query-factories';
-import { usePersonLinkStore } from './person-link-store';
+import { usePersonLinkStore, type PersonLinkStore } from './person-link-store';
 import {
 	loadOrganizationMachinesPage,
 	machinePageFailure,
@@ -88,14 +89,6 @@ export {
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 };
-
-type OverviewView = { readonly kind: 'loading' } | OrganizationAdminOverview;
-
-/** One overview read, and when it started on the page's membership order clock. */
-interface StartedOverview {
-	readonly read: OrganizationAdminOverview;
-	readonly startedAt: number;
-}
 
 const noWorkspaces: readonly OrganizationWorkspace[] = [];
 
@@ -112,7 +105,17 @@ export interface CreateWorkspaceDraftControl {
 
 type MachineDirectory =
 	| { readonly kind: 'loading' }
-	| Extract<MachinesPage, { kind: 'loaded' | 'unavailable' }>;
+	| Extract<MachinesPage, { readonly kind: 'loaded' | 'unavailable' }>;
+type LoadedMachinesPage = Extract<MachinesPage, { readonly kind: 'loaded' }>;
+
+class MachineSummaryError extends Error {
+	constructor(
+		readonly failure: { readonly kind: 'unavailable'; readonly message: string },
+		readonly authority: boolean,
+	) {
+		super(failure.message);
+	}
+}
 
 function summaryOf(page: MachineDirectory): WorkspacesMachinesSummaryView {
 	if (page.kind !== 'loaded') return page;
@@ -127,6 +130,7 @@ function summaryOf(page: MachineDirectory): WorkspacesMachinesSummaryView {
 }
 
 function createMachineDirectory(
+	store: PersonLinkStore | null,
 	link: OrganizationAdminLink,
 	nextId: () => string,
 	enabled: boolean,
@@ -136,44 +140,172 @@ function createMachineDirectory(
 	readonly retry: () => void;
 	readonly revoked: (enrollmentId: string) => void;
 } {
-	let generation = 0;
+	if (!store) {
+		let generation = 0;
+		const directory = createIslandStore<MachineDirectory>({ kind: 'loading' }, () => {
+			return (): void => {
+				generation++;
+			};
+		});
+		async function reload(): Promise<void> {
+			const current = ++generation;
+			const result = await loadOrganizationMachinesPage({ link, nextId });
+			if (current === generation)
+				directory.publish(result.kind === 'loaded' ? result : machinePageFailure(result));
+		}
+		return {
+			...directory,
+			load: (): void => {
+				if (enabled) void reload();
+			},
+			markUnavailable: (): void => {
+				generation++;
+				directory.publish({
+					kind: 'unavailable',
+					message: 'Machines could not be loaded right now. Try again.',
+				});
+			},
+			retry: (): void => {
+				directory.publish({ kind: 'loading' });
+				void reload();
+			},
+			revoked: (enrollmentId: string): void => {
+				const page = directory.getSnapshot();
+				if (page.kind === 'loaded')
+					directory.publish({
+						...page,
+						machines: page.machines.map((machine) =>
+							machine.enrollmentId === enrollmentId ? { ...machine, state: 'revoked' } : machine,
+						),
+					});
+				void reload();
+			},
+		};
+	}
+
+	const activeStore = store;
+	const scope = activeStore.getSnapshot();
+	const machinesKey = centralQueryKey(
+		scope.sessionGeneration,
+		scope.organizationId,
+		'listOrganizationMachines',
+		{ shape: 'admin-summary' },
+	);
+	let observer: QueryObserver<LoadedMachinesPage, Error> | null = null;
+	let stopObserver: (() => void) | null = null;
+	let active = false;
+	let loadedRequested = false;
+
+	function publishResult(
+		result: ReturnType<QueryObserver<LoadedMachinesPage, Error>['getCurrentResult']>,
+	): void {
+		if (!active) return;
+		if (isEvictedProtectedReadError(result.error)) {
+			directory.publish({
+				kind: 'unavailable',
+				message: 'Machines could not be loaded right now. Try again.',
+			});
+			return;
+		}
+		if (result.error instanceof MachineSummaryError) {
+			if (result.data !== undefined && !result.error.authority) directory.publish(result.data);
+			else directory.publish(result.error.failure);
+			return;
+		}
+		if (result.data !== undefined) directory.publish(result.data);
+		else if (result.isError)
+			directory.publish({
+				kind: 'unavailable',
+				message: 'Machines could not be loaded right now. Try again.',
+			});
+	}
+
+	function attach(): QueryObserver<LoadedMachinesPage, Error> {
+		if (observer !== null) return observer;
+		const next = new QueryObserver<LoadedMachinesPage, Error>(activeStore.queryClient, {
+			staleTime: 15_000,
+			gcTime: 300_000,
+			retry: false,
+			networkMode: 'always',
+			refetchOnWindowFocus: false,
+			refetchOnReconnect: false,
+			queryKey: machinesKey,
+			queryFn: async (): Promise<LoadedMachinesPage> => {
+				try {
+					const result = await loadOrganizationMachinesPage({ link: activeStore.checked, nextId });
+					if (result.kind === 'loaded') return result;
+					throw new MachineSummaryError(
+						machinePageFailure(result),
+						result.kind === 'not-permitted' || result.kind === 'signed-out',
+					);
+				} catch (error) {
+					if (error instanceof MachineSummaryError) throw error;
+					if (error instanceof PersonLinkQueryFailure) {
+						if (error.detail.kind === 'signed-out')
+							throw new MachineSummaryError(machinePageFailure({ kind: 'signed-out' }), true);
+						if (error.detail.kind === 'link-refused' && error.detail.reason.kind === 'notPermitted')
+							throw new MachineSummaryError(machinePageFailure({ kind: 'not-permitted' }), true);
+					}
+					throw new MachineSummaryError(
+						{ kind: 'unavailable', message: 'Machines could not be loaded right now. Try again.' },
+						false,
+					);
+				}
+			},
+		});
+		observer = next;
+		stopObserver = next.subscribe(publishResult);
+		publishResult(next.getCurrentResult());
+		return next;
+	}
+
 	const directory = createIslandStore<MachineDirectory>({ kind: 'loading' }, () => {
+		active = true;
+		if (enabled && loadedRequested) attach();
 		return (): void => {
-			generation++;
+			active = false;
+			stopObserver?.();
+			stopObserver = null;
+			observer = null;
 		};
 	});
-	async function reload(): Promise<void> {
-		const current = ++generation;
-		const result = await loadOrganizationMachinesPage({ link, nextId });
-		if (current === generation)
-			directory.publish(result.kind === 'loaded' ? result : machinePageFailure(result));
-	}
+
 	return {
 		...directory,
 		load: (): void => {
-			if (enabled) void reload();
+			if (!enabled) return;
+			loadedRequested = true;
+			if (active) attach();
 		},
 		markUnavailable: (): void => {
-			generation++;
+			loadedRequested = false;
 			directory.publish({
 				kind: 'unavailable',
 				message: 'Machines could not be loaded right now. Try again.',
 			});
 		},
 		retry: (): void => {
+			if (!enabled) return;
+			loadedRequested = true;
 			directory.publish({ kind: 'loading' });
-			void reload();
+			if (active) void attach().refetch({ cancelRefetch: false });
 		},
 		revoked: (enrollmentId: string): void => {
 			const page = directory.getSnapshot();
-			if (page.kind === 'loaded')
-				directory.publish({
+			if (page.kind === 'loaded') {
+				const optimistic: LoadedMachinesPage = {
 					...page,
 					machines: page.machines.map((machine) =>
 						machine.enrollmentId === enrollmentId ? { ...machine, state: 'revoked' } : machine,
 					),
-				});
-			void reload();
+				};
+				directory.publish(optimistic);
+				store.queryClient.setQueryData(machinesKey, optimistic);
+			}
+			if (active && enabled) {
+				loadedRequested = true;
+				void attach().refetch({ cancelRefetch: false });
+			}
 		},
 	};
 }
@@ -194,7 +326,11 @@ export interface OrganizationAdminProps {
 	readonly createDraft?: CreateWorkspaceDraftControl;
 	readonly onWorkspacesChanged?: (
 		workspaces: readonly OrganizationWorkspace[],
-		meta?: { readonly complete: boolean; readonly hiddenWorkspaceIds: ReadonlySet<string> },
+		meta?: {
+			readonly complete: boolean;
+			readonly hiddenWorkspaceIds: ReadonlySet<string>;
+			readonly cleared?: boolean;
+		},
 	) => void;
 	/**
 	 * The caller is an Org Owner: may self-join an unjoined workspace (R6) and sees every workspace
@@ -228,7 +364,6 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 	});
 	const [status, say] = useState('');
 	const [statusTone, setStatusTone] = useState<'info' | 'destructive'>('info');
-	const [overviewStore] = useState(() => createIslandStore<OverviewView>({ kind: 'loading' }));
 	const [internalDraft] = useState<CreateWorkspaceDraftInput | null>(() =>
 		createDraft !== undefined || typeof window === 'undefined'
 			? null
@@ -298,11 +433,8 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 	/** Where each loaded listing goes: the members controller's, unless a test injected the ports. */
 	const applyDirectory = useRef<((snapshot: DirectorySnapshot) => void) | null>(null);
 	const applyDirectoryPage = useRef<((snapshot: DirectorySnapshot) => void) | null>(null);
-	/** When the overview read now shown started; only a read that started later replaces it. */
-	const latestOverviewStartedAt = useRef(0);
-	const loadingMoreWorkspacesRef = useRef(false);
-	const [loadingMoreWorkspaces, setLoadingMoreWorkspaces] = useState(false);
-	const seenWorkspaceCursorsRef = useRef(new Set<string>());
+	const onWorkspacesChangedRef = useRef(onWorkspacesChanged);
+	useImperativeHandle(onWorkspacesChangedRef, () => onWorkspacesChanged, [onWorkspacesChanged]);
 
 	const operationId = useRef(props.operationId);
 	const revokesInFlight = useRef(0);
@@ -334,80 +466,27 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		[],
 	);
 
-	const fetchOverview = useCallback((): Promise<StartedOverview> => {
-		// Stamped when the read starts: a membership answer after this is newer than its listing.
-		const startedAt = orderClock.next();
-		const input = { link, confirmSecondFactor, nextId: nextId };
-		return (
-			store
-				? store.queryClient.fetchQuery(organizationAdminOverviewQueryOptions({ ...input, store }))
-				: loadOrganizationAdminOverview(input)
-		)
-			.catch((error: unknown): OrganizationAdminOverview => {
-				if (error instanceof PersonLinkQueryFailure && error.detail.kind === 'link-refused')
-					return { kind: 'refused', reason: error.detail.reason.kind };
-				return { kind: 'unavailable' };
-			})
-			.then((read): StartedOverview => ({ read, startedAt }));
-	}, [link, confirmSecondFactor, nextId, orderClock, store]);
-
 	const machinesEnabled = props.machines !== undefined;
 	const directory = useMemo(
-		() => createMachineDirectory(link, nextId, machinesEnabled),
-		[link, nextId, machinesEnabled],
+		() => createMachineDirectory(store, link, nextId, machinesEnabled),
+		[store, link, nextId, machinesEnabled],
 	);
 
-	const showOverview = useCallback(
-		({ read, startedAt }: StartedOverview, reread: boolean): void => {
-			if (!mounted.current || (reread && read.kind !== 'loaded')) return;
-			// An overview read that started before the one shown is older: its records, workspaces and
-			// memberships are dropped together, so the page never mixes two reads.
-			if (startedAt <= latestOverviewStartedAt.current) return;
-			latestOverviewStartedAt.current = startedAt;
-			loadingMoreWorkspacesRef.current = false;
-			setLoadingMoreWorkspaces(false);
-			seenWorkspaceCursorsRef.current = new Set(
-				read.kind === 'loaded' && read.nextWorkspacesCursor !== null
-					? [read.nextWorkspacesCursor]
-					: [],
-			);
-			overviewStore.publish(read);
-			// A failed overview must not trigger another link mint. Revocation owns its own refresh.
-			const initialMachinesLoad = !reread && machinesEnabled;
-			switch (read.kind) {
-				case 'loaded': {
-					if (initialMachinesLoad) directory.load();
-					const entries = callerMembershipsOfEntries(read.workspaceEntries);
-					callerMembershipListing.publish({ entries, coveredRange: read.workspacesCoveredRange });
-					setDirectoryLoaded(true);
-					applyDirectory.current?.({
-						entries,
-						startedAt,
-						coveredRange: read.workspacesCoveredRange,
-					});
-					// The shell hears the visible list from the committed view (R8), not every workspace.
-					return;
-				}
-				case 'refused':
-					if (initialMachinesLoad) directory.markUnavailable();
-					setStatusTone('destructive');
-					say('Switchboard could not load this information. Refresh to try again.');
-					return;
-				case 'unavailable':
-					if (initialMachinesLoad) directory.markUnavailable();
-					setStatusTone('destructive');
-					say('Change records are unavailable. Refresh to try again.');
-					return;
-				default:
-					read satisfies never;
-			}
-		},
-		[overviewStore, machinesEnabled, directory, callerMembershipListing],
+	const overviewController = useMemo(
+		() =>
+			createOverviewLiveController({
+				store,
+				link,
+				confirmSecondFactor,
+				nextId,
+				orderClock,
+			}),
+		[store, link, confirmSecondFactor, nextId, orderClock],
 	);
 
 	const subscribeOverview = useCallback(
 		(notify: () => void) => {
-			const unsubscribe = overviewStore.subscribe(notify);
+			const unsubscribe = overviewController.subscribe(notify);
 			if (internalDraft && readCreateWorkspaceDraftFromSearch(window.location.search) !== null) {
 				window.history.replaceState(
 					window.history.state,
@@ -417,9 +496,71 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			}
 			const reset = copyReset.current;
 			mounted.current = true;
-			void fetchOverview().then((started): void => showOverview(started, false));
+			const stopOverview = overviewController.start({
+				isMounted: () => mounted.current,
+				onLoaded: ({ overview: loaded, startedAt, initial }): void => {
+					if (initial && machinesEnabled) directory.load();
+					const entries = callerMembershipsOfEntries(loaded.workspaceEntries);
+					callerMembershipListing.publish({ entries, coveredRange: loaded.workspacesCoveredRange });
+					setDirectoryLoaded(true);
+					applyDirectory.current?.({
+						entries,
+						startedAt,
+						coveredRange: loaded.workspacesCoveredRange,
+					});
+				},
+				onInitialFailure: (failure): void => {
+					if (machinesEnabled) directory.markUnavailable();
+					setStatusTone('destructive');
+					say(
+						failure.kind === 'refused'
+							? 'Switchboard could not load this information. Refresh to try again.'
+							: 'Change records are unavailable. Refresh to try again.',
+					);
+					if (failure.kind === 'refused' && isPermissionOrAuthorityRefusal(failure.reason)) {
+						onWorkspacesChangedRef.current?.([], {
+							complete: false,
+							hiddenWorkspaceIds: new Set(),
+							cleared: true,
+						});
+					}
+				},
+				onRefreshRefused: (_failure, clearedWorkspaceIds): void => {
+					if (machinesEnabled) directory.markUnavailable();
+					callerMembershipListing.publish({ entries: [], coveredRange: fullDirectoryKeyRange });
+					setStatusTone('destructive');
+					say('Switchboard could not load this information. Refresh to try again.');
+					onWorkspacesChangedRef.current?.([], {
+						complete: false,
+						hiddenWorkspaceIds: clearedWorkspaceIds,
+						cleared: true,
+					});
+				},
+				onLoadMorePage: ({
+					entries,
+					startedAt,
+					coveredRange,
+					allEntries,
+					allCoveredRange,
+				}): void => {
+					callerMembershipListing.publish({
+						entries: callerMembershipsOfEntries(allEntries),
+						coveredRange: allCoveredRange,
+					});
+					applyDirectoryPage.current?.({
+						entries: callerMembershipsOfEntries(entries),
+						startedAt,
+						coveredRange,
+					});
+				},
+				onLoadMoreFailure: (): void => {
+					setStatusTone('destructive');
+					say('More workspaces could not be loaded right now. Try again.');
+				},
+			});
 			return (): void => {
 				mounted.current = false;
+				stopOverview();
 				unsubscribe();
 				finishConfirmation(false);
 				if (reset.timer !== null) window.clearTimeout(reset.timer);
@@ -427,71 +568,29 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 				if (!store) link.close();
 			};
 		},
-		[link, fetchOverview, showOverview, store, internalDraft, overviewStore, finishConfirmation],
+		[
+			link,
+			overviewController,
+			store,
+			internalDraft,
+			finishConfirmation,
+			machinesEnabled,
+			directory,
+			callerMembershipListing,
+		],
 	);
 
-	const overview = useSyncExternalStore(
+	const overviewSyncState = useSyncExternalStore(
 		subscribeOverview,
-		overviewStore.getSnapshot,
-		overviewStore.getSnapshot,
+		overviewController.getSnapshot,
+		overviewController.getSnapshot,
 	);
+	const overview = overviewViewOf(overviewSyncState);
+	const loadingMoreWorkspaces =
+		overviewSyncState.kind === 'loading-more' || overviewSyncState.kind === 'refreshing-load-more';
 	const handleLoadMoreWorkspaces = useCallback((): void => {
-		const before = overviewStore.getSnapshot();
-		if (
-			before.kind !== 'loaded' ||
-			before.nextWorkspacesCursor === null ||
-			loadingMoreWorkspacesRef.current
-		)
-			return;
-		loadingMoreWorkspacesRef.current = true;
-		setLoadingMoreWorkspaces(true);
-		const baseOverviewStartedAt = latestOverviewStartedAt.current;
-		const pageStartedAt = orderClock.next();
-		void readWorkspacesPage({
-			link,
-			confirmSecondFactor,
-			nextId: nextId,
-			after: before.nextWorkspacesCursor,
-		}).then((result): void => {
-			if (!mounted.current || latestOverviewStartedAt.current !== baseOverviewStartedAt) return;
-			loadingMoreWorkspacesRef.current = false;
-			setLoadingMoreWorkspaces(false);
-			if (
-				result.kind !== 'listed' ||
-				(result.nextCursor !== null && seenWorkspaceCursorsRef.current.has(result.nextCursor))
-			) {
-				setStatusTone('destructive');
-				say('More workspaces could not be loaded right now. Try again.');
-				return;
-			}
-			if (result.nextCursor !== null) seenWorkspaceCursorsRef.current.add(result.nextCursor);
-			const entries = [
-				...new Map(
-					[...before.workspaceEntries, ...result.entries].map((entry) => [
-						entry.workspace.workspaceId,
-						entry,
-					]),
-				).values(),
-			];
-			const coveredRange = { afterExclusive: null, throughInclusive: result.nextCursor };
-			callerMembershipListing.publish({
-				entries: callerMembershipsOfEntries(entries),
-				coveredRange,
-			});
-			overviewStore.publish({
-				...before,
-				workspaceEntries: entries,
-				workspaces: entries.map((entry) => entry.workspace),
-				nextWorkspacesCursor: result.nextCursor,
-				workspacesCoveredRange: coveredRange,
-			});
-			applyDirectoryPage.current?.({
-				entries: callerMembershipsOfEntries(result.entries),
-				startedAt: pageStartedAt,
-				coveredRange: result.coveredRange,
-			});
-		});
-	}, [overviewStore, orderClock, link, confirmSecondFactor, nextId, callerMembershipListing]);
+		overviewController.loadMore();
+	}, [overviewController]);
 	const workspacesPagination = useMemo(
 		(): LoadMorePaginationProps | undefined =>
 			overview.kind === 'loaded' && overview.nextWorkspacesCursor !== null
@@ -638,24 +737,15 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 					return;
 				}
 				showRevokeResult();
-				void fetchOverview().then((started): void => showOverview(started, true));
+				overviewController.refresh();
 				return;
 			}
 			showRevokeResult();
 			if (outcome.kind === 'revoked' || (machinesEnabled && ended)) {
-				void fetchOverview().then((started): void => showOverview(started, true));
+				overviewController.refresh();
 			}
 		},
-		[
-			nextId,
-			reload,
-			machinesEnabled,
-			directory,
-			link,
-			confirmSecondFactor,
-			fetchOverview,
-			showOverview,
-		],
+		[nextId, reload, machinesEnabled, directory, link, confirmSecondFactor, overviewController],
 	);
 
 	const handleCreateSheetOpenChange = useCallback(
@@ -700,6 +790,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		readCallerMemberships,
 	]);
 	const membership = useWorkspaceMembersController({
+		store,
 		membershipPort: injectedWorkspacePorts
 			? ports.workspaceMembershipPort
 			: liveWorkspacePorts?.membershipPort,

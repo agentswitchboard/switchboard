@@ -38,33 +38,54 @@ export class PersonLinkQueryFailure<TCallRefusal = never> extends Error {
 		super(detail.kind);
 	}
 }
+
+export class EvictedProtectedReadFailure extends PersonLinkQueryFailure {
+	constructor(readonly evictedReason: string) {
+		super({ kind: 'unavailable' });
+	}
+}
+
+export function isEvictedProtectedReadError(error: unknown): error is EvictedProtectedReadFailure {
+	return error instanceof EvictedProtectedReadFailure;
+}
 type CallRefusal<Name extends PersonLinkCallName> = Extract<
 	PersonLinkCallAnswer<Name>,
 	{ result: 'refused' }
 >['reason'];
 type Scope = Pick<PersonLinkSnapshot, 'organizationId' | 'sessionGeneration'>;
-// Share wire names across factories and invalidation to keep the browser bundle within budget.
+// Share wire names across factories, live topics and invalidation to keep the browser bundle within budget.
 const organizationTicketSigningKeys = 'organizationTicketSigningKeys';
-const listOrganizationMachines = 'listOrganizationMachines';
-const listOrganizationWorkspaces = 'listOrganizationWorkspaces';
-const readOrganizationChangeRecords = 'readOrganizationChangeRecords';
-const lookupOrganizationWorkspace = 'lookupOrganizationWorkspace';
-const listPersonApprovals = 'listPersonApprovals';
-const readPersonApproval = 'readPersonApproval';
-const personSessionApproval = 'personSessionApproval';
-const listWorkspaceThreads = 'listWorkspaceThreads';
-const fetchPersonInbox = 'fetchPersonInbox';
-const listThreadPosts = 'listThreadPosts';
-const workspaceJoinRequest = 'workspaceJoinRequest';
-const workspaceMembership = 'workspaceMembership';
+export const listOrganizationMachines = 'listOrganizationMachines';
+export const listOrganizationWorkspaces = 'listOrganizationWorkspaces';
+export const readOrganizationChangeRecords = 'readOrganizationChangeRecords';
+export const lookupOrganizationWorkspace = 'lookupOrganizationWorkspace';
+export const listPersonApprovals = 'listPersonApprovals';
+export const readPersonApproval = 'readPersonApproval';
+export const personSessionApproval = 'personSessionApproval';
+export const listWorkspaceThreads = 'listWorkspaceThreads';
+export const fetchPersonInbox = 'fetchPersonInbox';
+export const listThreadPosts = 'listThreadPosts';
+export const workspaceJoinRequest = 'workspaceJoinRequest';
+export const workspaceMembership = 'workspaceMembership';
 const setMachineWorkspaceAllowance = 'setMachineWorkspaceAllowance';
 const createOrganizationWorkspace = 'createOrganizationWorkspace';
 const revokeOrganizationMachineEnrollment = 'revokeOrganizationMachineEnrollment';
 const decidePersonApproval = 'decidePersonApproval';
 const postToThread = 'postToThread';
 const sendPersonDirectNudge = 'sendPersonDirectNudge';
-const mcpPerson = 'mcpPerson';
+export const mcpPerson = 'mcpPerson';
 export const pendingMachineLoginsEndpoint = 'pending-machine-logins';
+const keptObservedCalls: ReadonlySet<unknown> = new Set([
+	listOrganizationMachines,
+	listOrganizationWorkspaces,
+	readOrganizationChangeRecords,
+	workspaceMembership,
+	workspaceJoinRequest,
+	listPersonApprovals,
+	readPersonApproval,
+	personSessionApproval,
+	mcpPerson,
+]);
 
 const centralReadOptions = { staleTime: 15_000, gcTime: 300_000 } as const;
 const options = {
@@ -198,35 +219,35 @@ export const decideApprovalMutationOptions = writeFactory(decidePersonApproval);
 export const decideSessionApprovalMutationOptions = writeFactory(personSessionApproval);
 export const composeSendMutationOptions = writeFactory(postToThread);
 
-const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
-	[organizationTicketSigningKeys]: readFactory(organizationTicketSigningKeys),
-	[listOrganizationMachines]: organizationMachinesQueryOptions,
-	[listOrganizationWorkspaces]: boardsDirectoryQueryOptions,
-	[readOrganizationChangeRecords]: readFactory(readOrganizationChangeRecords),
-	[lookupOrganizationWorkspace]: readFactory(lookupOrganizationWorkspace),
-	[listPersonApprovals]: approvalsInboxQueryOptions,
-	[readPersonApproval]: focusedApprovalQueryOptions,
-	[personSessionApproval]: sessionApprovalsQueryOptions,
-	[listWorkspaceThreads]: boardsThreadsQueryOptions,
-	[fetchPersonInbox]: boardsInboxQueryOptions,
-	[listThreadPosts]: threadPostsQueryOptions,
-	[workspaceJoinRequest]: readFactory(workspaceJoinRequest),
-	[workspaceMembership]: readFactory(workspaceMembership),
-	[mcpPerson]: readFactory(mcpPerson),
-};
-const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
-	[organizationTicketSigningKeys]: writeFactory(organizationTicketSigningKeys),
-	[setMachineWorkspaceAllowance]: setMachineWorkspaceAllowanceMutationOptions,
-	[createOrganizationWorkspace]: createWorkspaceMutationOptions,
-	[revokeOrganizationMachineEnrollment]: revokeMachineEnrollmentMutationOptions,
-	[decidePersonApproval]: decideApprovalMutationOptions,
-	[personSessionApproval]: decideSessionApprovalMutationOptions,
-	[postToThread]: composeSendMutationOptions,
-	[sendPersonDirectNudge]: writeFactory(sendPersonDirectNudge),
-	[workspaceJoinRequest]: writeFactory(workspaceJoinRequest),
-	[workspaceMembership]: writeFactory(workspaceMembership),
-	[mcpPerson]: writeFactory(mcpPerson),
-};
+const readableCalls: ReadonlySet<PersonLinkCallName> = new Set([
+	organizationTicketSigningKeys,
+	listOrganizationMachines,
+	listOrganizationWorkspaces,
+	readOrganizationChangeRecords,
+	lookupOrganizationWorkspace,
+	listPersonApprovals,
+	readPersonApproval,
+	personSessionApproval,
+	listWorkspaceThreads,
+	fetchPersonInbox,
+	listThreadPosts,
+	workspaceJoinRequest,
+	workspaceMembership,
+	mcpPerson,
+]);
+const writableCalls: ReadonlySet<PersonLinkCallName> = new Set([
+	organizationTicketSigningKeys,
+	setMachineWorkspaceAllowance,
+	createOrganizationWorkspace,
+	revokeOrganizationMachineEnrollment,
+	decidePersonApproval,
+	personSessionApproval,
+	postToThread,
+	sendPersonDirectNudge,
+	workspaceJoinRequest,
+	workspaceMembership,
+	mcpPerson,
+]);
 
 function invalidationTargetsForMutation(
 	call: PersonLinkCallName,
@@ -340,6 +361,28 @@ class RefusedAnswer<Name extends PersonLinkCallName> extends PersonLinkQueryFail
 	}
 }
 
+export function outcomeFromCheckedError<Name extends PersonLinkCallName>(
+	error: unknown,
+	call: Name,
+): OrganizationAdminCallOutcome<Name> {
+	if (matchesCall(error, call)) return error.outcome;
+	if (error instanceof PersonLinkQueryFailure) {
+		const detail: PersonLinkQueryError<unknown> = error.detail;
+		switch (detail.kind) {
+			case 'link-refused':
+			case 'signed-out':
+			case 'not-confirmed':
+			case 'unavailable':
+				return detail;
+			case 'call-refused':
+				break;
+			default:
+				return detail satisfies never;
+		}
+	}
+	return { kind: 'unavailable' };
+}
+
 function matchesCall<Name extends PersonLinkCallName>(
 	error: unknown,
 	call: Name,
@@ -350,13 +393,15 @@ function matchesCall<Name extends PersonLinkCallName>(
 function rejectsAuthority(reason: string): boolean {
 	return reason === 'authorityLapsed' || reason === 'sessionProofNotAccepted';
 }
+function deniesReadAccess(reason: string): boolean {
+	return rejectsAuthority(reason) || reason === 'notPermitted' || reason === 'notMember';
+}
+/** True for permission or authority refusals that must clear stale rendered rows (`U4`/`R9`). */
+export function isPermissionOrAuthorityRefusal(reason: string): boolean {
+	return deniesReadAccess(reason) || reason === 'notWorkspaceManager';
+}
 function revokesProtectedReads(reason: string): boolean {
-	return (
-		rejectsAuthority(reason) ||
-		reason === 'notPermitted' ||
-		reason === 'notMember' ||
-		reason === 'secondFactorRequired'
-	);
+	return deniesReadAccess(reason) || reason === 'secondFactorRequired';
 }
 export function evictProtectedReads(
 	client: QueryClient,
@@ -389,22 +434,15 @@ export function evictProtectedReads(
 		} else {
 			// Live lists and their workspace options would redial on remount. Boards
 			// delivers its sign-in refusal through the replacement query instead.
-			const observedCall = query.queryKey[3];
 			const keepObserver =
-				query.getObserversCount() > 0 &&
-				(observedCall === listOrganizationMachines ||
-					observedCall === listOrganizationWorkspaces ||
-					observedCall === listPersonApprovals ||
-					observedCall === readPersonApproval ||
-					observedCall === personSessionApproval ||
-					observedCall === mcpPerson);
+				query.getObserversCount() > 0 && keptObservedCalls.has(query.queryKey[3]);
 			if (keepObserver) void query.cancel({ silent: true });
 			query.setState({
 				fetchStatus: 'idle',
 				data: undefined,
 				dataUpdatedAt: 0,
 				status: 'error',
-				error: new PersonLinkQueryFailure({ kind: 'unavailable' }),
+				error: new EvictedProtectedReadFailure(reason),
 			});
 			if (!keepObserver) cache.remove(query);
 		}
@@ -444,19 +482,19 @@ export function createQueryLink(
 	): Promise<OrganizationAdminCallOutcome<Name>> {
 		if (!input.isActive()) return { kind: 'signed-out' };
 		const { call, body } = request;
-		const mutation = 'operationId' in body ? writes[call] : undefined;
+		const isMutation = 'operationId' in body && writableCalls.has(call);
 		const startedOnline = onlineManager.isOnline();
-		const key = mutation ? retainedWriteKey(request) : undefined;
+		const key = isMutation ? retainedWriteKey(request) : undefined;
 		let id =
 			key !== undefined && 'operationId' in body
 				? input.retainOperationId(key, hashKey([semanticParams(body)]), body.operationId)
 				: undefined;
 		// Capture the write before the first await. The editor may change while
 		// a confirmation is pending, but that must never alter a retry under the same ID.
-		let outgoing = mutation
+		let outgoing = isMutation
 			? structuredClone(id === undefined ? request : { call, body: { ...body, operationId: id } })
 			: request;
-		if (mutation && input.restoreOperationId !== undefined) {
+		if (isMutation && input.restoreOperationId !== undefined) {
 			const restored = await input.restoreOperationId(outgoing);
 			if (restored !== undefined) {
 				id = restored;
@@ -465,13 +503,13 @@ export function createQueryLink(
 		}
 
 		async function run(): Promise<Answered<Name>> {
-			if (mutation && !startedOnline) throw new PersonLinkQueryFailure({ kind: 'unavailable' });
+			if (isMutation && !startedOnline) throw new PersonLinkQueryFailure({ kind: 'unavailable' });
 			const pending: PendingRead = {
 				call,
 				resource: hashKey([protectedResource(request)]),
 				revoked: false,
 			};
-			if (!mutation) pendingReads.add(pending);
+			if (!isMutation) pendingReads.add(pending);
 			let outcome: OrganizationAdminCallOutcome<Name>;
 			try {
 				outcome = await send(outgoing);
@@ -482,24 +520,21 @@ export function createQueryLink(
 			if (!input.isActive()) throw new PersonLinkQueryFailure({ kind: 'signed-out' });
 			if (outcome.kind === 'signed-out') queryClient.clear();
 			if (outcome.kind === 'link-refused') refuse(request, outcome.reason.kind);
-			const needsStepUp =
+			const refusedKind =
 				outcome.kind === 'answered' &&
 				'result' in outcome.answer &&
-				outcome.answer.result === 'refused' &&
-				outcome.answer.reason.kind === 'secondFactorRequired';
-			const needsFreshPasskey =
-				outcome.kind === 'answered' &&
-				'result' in outcome.answer &&
-				outcome.answer.result === 'refused' &&
-				outcome.answer.reason.kind === 'freshPasskeyRequired';
+				outcome.answer.result === 'refused'
+					? outcome.answer.reason.kind
+					: undefined;
+			const needsStepUp = refusedKind === 'secondFactorRequired';
 			const keepRetainedOperationId =
-				needsFreshPasskey ||
+				refusedKind === 'freshPasskeyRequired' ||
 				outcome.kind === 'unavailable' ||
 				outcome.kind === 'not-confirmed' ||
 				(outcome.kind === 'link-refused' && outcome.reason.kind === 'centralFault') ||
 				needsStepUp;
 			if (needsStepUp) input.onStepUpRequired?.(outgoing);
-			if (mutation && !keepRetainedOperationId) input.onOperationSettled?.(outgoing);
+			if (isMutation && !keepRetainedOperationId) input.onOperationSettled?.(outgoing);
 			if (key !== undefined && !keepRetainedOperationId) input.clearRetainedOperationId(key, id);
 			switch (outcome.kind) {
 				case 'answered': {
@@ -520,10 +555,13 @@ export function createQueryLink(
 			}
 		}
 		try {
-			if (mutation) {
+			if (isMutation) {
 				const result = !cached
 					? await run()
-					: await queryClient.getMutationCache().build(queryClient, mutation(scope, run)).execute();
+					: await queryClient
+							.getMutationCache()
+							.build(queryClient, writeFactory(call)(scope, run))
+							.execute();
 				if (!input.isActive()) return { kind: 'signed-out' };
 				// Leave outstanding readers to drain. The domain clients refresh their
 				// affected lists after a write and retain terminal decisions over older pages.
@@ -539,28 +577,12 @@ export function createQueryLink(
 				return result;
 			}
 			if (!cached) return await run();
-			const read = reads[call];
-			if (!read) throw new Error('Missing query for ' + call);
-			return await queryClient.fetchQuery(read(scope, body, run));
+			if (!readableCalls.has(call)) throw new Error('Missing query for ' + call);
+			return await queryClient.fetchQuery(readFactory(call)(scope, body, run));
 		} catch (error) {
 			if (!input.isActive()) return { kind: 'signed-out' };
 			if (!cached) throw error;
-			if (matchesCall(error, call)) return error.outcome;
-			if (error instanceof PersonLinkQueryFailure) {
-				const detail: PersonLinkQueryError<unknown> = error.detail;
-				switch (detail.kind) {
-					case 'link-refused':
-					case 'signed-out':
-					case 'not-confirmed':
-					case 'unavailable':
-						return detail;
-					case 'call-refused':
-						break;
-					default:
-						return detail satisfies never;
-				}
-			}
-			return { kind: 'unavailable' };
+			return outcomeFromCheckedError(error, call);
 		}
 	}
 	function adapter(cached: boolean): OrganizationAdminLink {

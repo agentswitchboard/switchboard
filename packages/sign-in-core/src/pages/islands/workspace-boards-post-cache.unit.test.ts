@@ -221,7 +221,8 @@ describe('selected thread', () => {
 		expect(retry.textContent).toBe('Retry');
 		await act(async () => retry.click());
 		await until('updated last page', () => visiblePosts().includes('Updated'));
-		expect(cursors).toEqual([null, cursor, cursor, cursor]);
+		// The reconnect joins Retry, then reads the last page once more to cover the gap.
+		expect(cursors).toEqual([null, cursor, cursor, cursor, cursor]);
 		expect(visiblePosts()).toContain('First');
 		expect(visiblePosts()).not.toContain('Second');
 		expect(visiblePosts()).not.toContain('Deleted');

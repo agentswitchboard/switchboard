@@ -334,7 +334,7 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 						);
 						expect(frames[0]).toEqual({
 							kind: 'changesSubscribed',
-							topics: ['approvals', 'machines'],
+							topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
 						});
 						expect(frames.slice(1)).toContainEqual({
 							kind: 'centralChanged',
@@ -345,7 +345,9 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 								z
 									.strictObject({
 										kind: z.literal('centralChanged'),
-										topics: z.array(z.enum(['approvals', 'machines'])),
+										topics: z.array(
+											z.enum(['approvals', 'machines', 'boards', 'inbox', 'workspaces']),
+										),
 									})
 									.safeParse(frame).success,
 							).toBe(true);
@@ -463,10 +465,16 @@ it('updates pending /device machine logins on /approvals and the shell badge wit
 					]);
 					await expect
 						.poll(() => approvalsFrames[0])
-						.toEqual({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] });
+						.toEqual({
+							kind: 'changesSubscribed',
+							topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
+						});
 					await expect
 						.poll(() => machinesFrames[0])
-						.toEqual({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] });
+						.toEqual({
+							kind: 'changesSubscribed',
+							topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
+						});
 					await approvalsPage
 						.getByRole('button', { name: 'Refresh', exact: true })
 						.and(approvalsPage.locator(':enabled'))

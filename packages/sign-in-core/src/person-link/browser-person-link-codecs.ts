@@ -7,6 +7,7 @@ import {
 	encodeCallFrame,
 	encodeSubscribeChangesFrame,
 	incomingBrowserFrameSchema,
+	liveTopicSchema,
 	type LiveTopic,
 	type PersonLinkReplyFrame,
 	type PersonLinkSocket,
@@ -84,7 +85,7 @@ export const browserCodecs: {
 };
 
 export type ScheduleLinkTimer = (delay: number, run: () => void) => () => void;
-export const liveTopicsRequested: readonly LiveTopic[] = ['approvals', 'machines'];
+export const liveTopicsRequested: readonly LiveTopic[] = liveTopicSchema.options;
 
 interface PendingCall {
 	readonly finish: (reply?: PersonLinkReplyFrame) => void;
