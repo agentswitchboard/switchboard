@@ -437,6 +437,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 														<ConfirmedDestructiveButton
 															label="Remove"
 															armedLabel="Confirm remove"
+															variant="destructive-outline"
 															iconOnly={isPhone}
 															phoneIconOnly={!isPhone}
 															phoneHitbox
@@ -516,6 +517,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 											<ConfirmedDestructiveButton
 												label="Remove"
 												armedLabel="Confirm remove"
+												variant="destructive-outline"
 												iconOnly
 												phoneHitbox
 												dialogTitle="Remove authenticator app?"

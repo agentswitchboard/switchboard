@@ -582,9 +582,9 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		);
 		expect(classesOf('Decline')).toEqual(
 			expect.arrayContaining([
-				'bg-destructive-surface/45',
+				'bg-transparent',
 				'border-destructive-border',
-				'text-destructive-foreground',
+				'text-destructive-outline-text',
 			]),
 		);
 		expect(classesOf('Decline')).not.toContain('bg-destructive-surface');
@@ -617,9 +617,9 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		expect(approveLogin.classList.contains('bg-positive-tint')).toBe(true);
 		expect([...deny.classList]).toEqual(
 			expect.arrayContaining([
-				'bg-destructive-surface/45',
+				'bg-transparent',
 				'border-destructive-border',
-				'text-destructive-foreground',
+				'text-destructive-outline-text',
 			]),
 		);
 		expect(deny.classList.contains('bg-destructive-surface')).toBe(false);
@@ -639,7 +639,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		});
 		expect(toolDeclined.text).toBe('Declined');
 		expect(toolDeclined.classes).toContain('bg-destructive-surface');
-		expect(toolDeclined.classes).not.toContain('bg-destructive-surface/45');
+		expect(toolDeclined.classes).not.toContain('bg-transparent');
 
 		const toolAborted = confirmedButtonAfterSettling(toolRequest, 'Abort turn', {
 			...toolRequest,
@@ -657,7 +657,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		});
 		expect(questionDeclined.text).toBe('Declined');
 		expect(questionDeclined.classes).toContain('bg-destructive-surface');
-		expect(questionDeclined.classes).not.toContain('bg-destructive-surface/45');
+		expect(questionDeclined.classes).not.toContain('bg-transparent');
 
 		const questionAborted = confirmedButtonAfterSettling(questionRequest, 'Abort', {
 			...questionRequest,
@@ -684,7 +684,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		const confirmed = document.querySelector('[data-confirm-state="confirmed"]');
 		expect(confirmed?.textContent).toBe('Denied');
 		expect(confirmed?.classList.contains('bg-destructive-surface')).toBe(true);
-		expect(confirmed?.classList.contains('bg-destructive-surface/45')).toBe(false);
+		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
 	});
 
 	it('emits a single data-sb-origin and data-sb-machine-id when a switchboard_bot also names a machine', () => {

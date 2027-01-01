@@ -231,7 +231,7 @@ describe('SessionJoinApprovalCard', () => {
 		expect(details.textContent).not.toContain(request.machineLabel);
 	});
 
-	it('colors Approve join as a routine green approval and Decline as a crimson wash refusal', () => {
+	it('colors Approve join as a routine green approval and Decline as a clear red outline', () => {
 		const request = buildSessionJoinRequest();
 		const { container } = render(
 			createElement(SessionJoinApprovalCard, { request, onApprove: vi.fn(), onDecline: vi.fn() }),
@@ -243,9 +243,9 @@ describe('SessionJoinApprovalCard', () => {
 		expect(approve.classList.contains('bg-positive-tint')).toBe(true);
 		expect([...decline.classList]).toEqual(
 			expect.arrayContaining([
-				'bg-destructive-surface/45',
+				'bg-transparent',
 				'border-destructive-border',
-				'text-destructive-foreground',
+				'text-destructive-outline-text',
 			]),
 		);
 		expect(decline.classList.contains('bg-destructive-surface')).toBe(false);
@@ -269,7 +269,7 @@ describe('SessionJoinApprovalCard', () => {
 		const confirmed = card.querySelector('[data-confirm-state="confirmed"]');
 		expect(confirmed?.textContent).toBe('Declined');
 		expect(confirmed?.classList.contains('bg-destructive-surface')).toBe(true);
-		expect(confirmed?.classList.contains('bg-destructive-surface/45')).toBe(false);
+		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
 	});
 
 	it('calls onApprove and onDecline with the request ID in one tap, with no step-up prompt', () => {

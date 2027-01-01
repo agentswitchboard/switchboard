@@ -257,9 +257,9 @@ it.each([
 		expect(screen.queryByText('Decline with your passkey to finish.')).toBeNull();
 		expect([...decline.classList]).toEqual(
 			expect.arrayContaining([
-				'bg-destructive-surface/45',
+				'bg-transparent',
 				'border-destructive-border',
-				'text-destructive-foreground',
+				'text-destructive-outline-text',
 			]),
 		);
 		expect(decline.classList.contains('bg-destructive-surface')).toBe(false);
@@ -275,7 +275,7 @@ it.each([
 		expect([...decline.classList]).toEqual(
 			expect.arrayContaining(['bg-destructive-solid', 'text-destructive-foreground']),
 		);
-		expect(decline.classList.contains('bg-destructive-surface/45')).toBe(false);
+		expect(decline.classList.contains('bg-transparent')).toBe(false);
 	},
 );
 
@@ -304,7 +304,7 @@ it.each([
 		expect(confirmed).toBe(decline);
 		expect(confirmed?.textContent).toBe('Declined');
 		expect(confirmed?.classList.contains('bg-destructive-surface')).toBe(true);
-		expect(confirmed?.classList.contains('bg-destructive-surface/45')).toBe(false);
+		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
 	},
 );
 

@@ -135,6 +135,10 @@ const TEXT_CONTRAST_PAIRS: readonly ContrastPair[] = [
 	{ foreground: '--sb-danger-foreground', surface: '--sb-danger-surface' },
 	{ foreground: '--sb-danger-foreground', surface: '--sb-danger-surface-hover' },
 	{ foreground: '--sb-danger-foreground', surface: '--sb-danger-solid' },
+	{ foreground: '--sb-danger-outline-text', surface: '--sb-bg-surface' },
+	{ foreground: '--sb-danger-outline-text', surface: '--sb-bg-elevated' },
+	{ foreground: '--sb-danger-outline-text', surface: '--sb-bg-surface', tint: '--sb-danger-tint' },
+	{ foreground: '--sb-danger-outline-text', surface: '--sb-wb-pane', tint: '--sb-danger-tint' },
 	{ foreground: '--sb-positive-foreground', surface: '--sb-positive-solid' },
 	{ foreground: '--sb-warning-foreground', surface: '--sb-warning-solid' },
 	...(['--sb-bg-surface', '--sb-bg-elevated'] as const).flatMap((surface): ContrastPair[] => [
@@ -174,12 +178,21 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 		expect(readToken('--sb-primary-solid')).toBe('#2563eb');
 		expect(readToken('--sb-primary-solid-foreground')).toBe('#ffffff');
 		expect(readToken('--sb-danger')).toBe('#ff8080');
-		expect(readToken('--sb-danger-surface')).toBe('#991b1b');
-		expect(readToken('--sb-danger-surface-hover')).toBe('#b91c1c');
-		expect(readToken('--sb-danger-solid')).toBe('#dc2626');
+		expect(readToken('--sb-danger-outline-text')).toBe('#f87171');
+		expect(readToken('--sb-danger-surface')).toBe('#b91c1c');
+		expect(readToken('--sb-danger-surface-hover')).toBe('#dc2626');
+		expect(readToken('--sb-danger-solid')).toBe('#b91c1c');
 		expect(readToken('--sb-danger-foreground')).toBe('#ffffff');
 		expect(readToken('--sb-danger-tint')).toBe('rgba(239, 68, 68, 0.12)');
 		expect(readToken('--sb-danger-border')).toBe('rgba(239, 68, 68, 0.55)');
+		expect(css).toContain('--color-destructive-outline-text: var(--sb-danger-outline-text);');
+		expect(css).toContain('@keyframes sb-armed-pulse');
+		expect(css).toContain("data-sb-confirm-phase='arming'");
+		expect(css).toContain("data-sb-confirm-phase='armed'");
+		const reducedMotionBlock =
+			/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*)\}\s*$/u.exec(css)?.[1] ?? '';
+		expect(reducedMotionBlock).toContain("data-sb-confirm-phase='arming'");
+		expect(reducedMotionBlock).toContain("data-sb-confirm-phase='armed'");
 		expect(tokens.has('--sb-portal-accent')).toBe(false);
 		expect(tokens.has('--sb-portal-rail-border')).toBe(false);
 		expect(css).not.toContain('--color-portal-accent');
@@ -652,20 +665,21 @@ describe('Design-system props that replace consumer className restyles', () => {
 		);
 	});
 
-	it('draws the Option A crimson refusal wash, solid crimson resting stop, and alarm-red armed step-up', () => {
+	it('draws the Owner Style R2 red outline refusal, unified solid red stop, and ringed armed step-up', () => {
 		const destructiveOutline = buttonVariants({ variant: 'destructive-outline' }).split(/\s+/u);
 		expect(destructiveOutline).toEqual(
 			expect.arrayContaining([
-				'bg-destructive-surface/45',
-				'text-destructive-foreground',
+				'bg-transparent',
+				'text-destructive-outline-text',
 				'border-destructive-border',
-				'hover:bg-destructive-surface/70',
-				'active:bg-destructive-surface/85',
+				'hover:bg-destructive-tint',
+				'hover:border-destructive-outline-text/75',
+				'active:bg-destructive-surface/30',
 			]),
 		);
-		expect(destructiveOutline).not.toContain('bg-transparent');
 		expect(destructiveOutline).not.toContain('bg-destructive-surface');
-		expect(destructiveOutline).not.toContain('text-destructive');
+		expect(destructiveOutline).not.toContain('bg-destructive-surface/45');
+		expect(destructiveOutline).not.toContain('text-destructive-foreground');
 		const positiveOutline = buttonVariants({ variant: 'positive-outline' }).split(/\s+/u);
 		expect(positiveOutline).toEqual(
 			expect.arrayContaining([
@@ -684,7 +698,7 @@ describe('Design-system props that replace consumer className restyles', () => {
 				'border-destructive-border',
 				'font-semibold',
 				'hover:bg-destructive-surface-hover',
-				'active:bg-destructive-solid',
+				'active:bg-destructive-surface-hover/90',
 			]),
 		);
 		expect(destructive).not.toContain('text-destructive');
@@ -692,10 +706,12 @@ describe('Design-system props that replace consumer className restyles', () => {
 			expect.arrayContaining([
 				'bg-destructive-solid',
 				'text-destructive-foreground',
-				'border-destructive/60',
+				'border-destructive/75',
 				'font-semibold',
-				'ring-1',
-				'ring-destructive-solid/40',
+				'ring-2',
+				'ring-destructive-border',
+				'hover:bg-destructive-surface-hover',
+				'active:bg-destructive-surface-hover/90',
 			]),
 		);
 	});
@@ -778,6 +794,45 @@ describe('Design-system props that replace consumer className restyles', () => {
 		const plain = classesOf(screen.getByRole('button', { name: 'Remove plain' }));
 		expect(plain).not.toContain('sb-phone-hitbox');
 		expect(plain).not.toContain('whitespace-normal');
+		expect(plain).toContain('bg-destructive-surface');
+	});
+
+	it('lets ConfirmedDestructiveButton rest as clear red outline and arm into ringed solid red', () => {
+		render(
+			createElement(ConfirmedDestructiveButton, {
+				label: 'Remove passkey',
+				armedLabel: 'Confirm remove',
+				variant: 'destructive-outline',
+				armDelayMs: 0,
+				dialogTitle: 'Remove passkey?',
+				dialogConsequences: ['Passkey stops working.'],
+				dialogReversibility: 'Register again.',
+				dialogDescription: 'Removes the passkey.',
+				dialogConfirmLabel: 'Remove passkey',
+				onConfirm: vi.fn(),
+			}),
+		);
+		const button = screen.getByRole('button', { name: 'Remove passkey' });
+		expect(button.getAttribute('data-sb-confirm-phase')).toBe('idle');
+		expect(classesOf(button)).toEqual(
+			expect.arrayContaining([
+				'bg-transparent',
+				'text-destructive-outline-text',
+				'border-destructive-border',
+			]),
+		);
+
+		fireEvent.click(button);
+		expect(button.getAttribute('data-sb-confirm-phase')).toBe('armed');
+		expect(classesOf(button)).toEqual(
+			expect.arrayContaining([
+				'bg-destructive-solid',
+				'text-destructive-foreground',
+				'ring-2',
+				'ring-destructive-border',
+			]),
+		);
+		expect(classesOf(button)).not.toContain('bg-transparent');
 	});
 
 	it('fixes the table layout and compacts header and cell padding through Table props', () => {
