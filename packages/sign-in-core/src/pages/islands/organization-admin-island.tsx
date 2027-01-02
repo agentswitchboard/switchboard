@@ -56,12 +56,6 @@ import {
 	mergePartialKnownWorkspaces,
 	withoutHiddenBoardWorkspaces,
 } from './live-sync/boards-directory-helpers';
-export {
-	mergeBoardWorkspaces,
-	mergeKnownWorkspaces,
-	mergePartialKnownWorkspaces,
-	withoutHiddenBoardWorkspaces,
-};
 import type { OrganizationAdminProps } from './organization-admin';
 import {
 	isEvictedProtectedReadError,

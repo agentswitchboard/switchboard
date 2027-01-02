@@ -1,7 +1,6 @@
 import { hashKey, QueryObserver, type QueryClient } from '@tanstack/react-query';
 
 import {
-	loadOrganizationAdminOverview,
 	readWorkspacesPage,
 	type ConfirmSecondFactor,
 	type OrganizationAdminLink,
@@ -19,6 +18,7 @@ import {
 	PersonLinkQueryFailure,
 } from '../person-link-query-factories';
 import type { PersonLinkStore } from '../person-link-store';
+import { loadOrganizationAdminOverview } from './organization-admin-manage-calls';
 
 export type LoadedOrganizationAdminOverview = Extract<
 	OrganizationAdminOverview,

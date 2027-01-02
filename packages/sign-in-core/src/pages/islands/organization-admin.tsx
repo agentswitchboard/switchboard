@@ -22,9 +22,7 @@ import { z } from 'zod';
 
 import {
 	createOrganizationAdminLink,
-	createOrganizationWorkspace,
 	revokeOrganizationMachineEnrollment,
-	type CreateWorkspaceOutcome,
 	type OrganizationAdminLink,
 	type OrganizationAdminPorts,
 	type RevokeMachineEnrollmentOutcome,
@@ -68,6 +66,10 @@ import {
 	createOverviewLiveController,
 	overviewViewOf,
 } from './live-sync/organization-admin-live-observers';
+import {
+	createOrganizationWorkspace,
+	type CreateWorkspaceOutcome,
+} from './live-sync/organization-admin-manage-calls';
 import {
 	createOutcomeWords,
 	revokeOutcomeWords,

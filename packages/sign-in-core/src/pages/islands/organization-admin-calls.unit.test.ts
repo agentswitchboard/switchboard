@@ -3,7 +3,6 @@ import { z } from 'zod';
 
 import {
 	createOrganizationAdminLink,
-	loadOrganizationAdminOverview,
 	maxWorkspaceDirectoryPages,
 	listWorkspacesDirectory,
 	readWorkspacesPage,
@@ -15,6 +14,7 @@ import {
 } from '#sign-in-core/person-link/person-link-calls';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import { loadOrganizationAdminOverview } from './live-sync/organization-admin-manage-calls';
 import {
 	scriptedCentral as scriptedCalls,
 	organizationId as scriptedOrganizationId,

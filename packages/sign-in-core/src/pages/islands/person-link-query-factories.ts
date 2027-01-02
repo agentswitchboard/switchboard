@@ -17,12 +17,10 @@ import type {
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import {
-	loadOrganizationAdminOverview,
 	protectedResource,
 	type OrganizationAdminCall,
 	type OrganizationAdminCallOutcome,
 	type OrganizationAdminLink,
-	type OrganizationAdminOverview,
 } from './organization-admin-calls';
 import type { PersonLinkStore, PersonLinkSnapshot } from './person-link-store';
 
@@ -134,33 +132,6 @@ export function signInQueryOptions<Data>(
 	return queryOptions<Data>({ ...options, staleTime: 0, queryKey: key, queryFn: read });
 }
 
-type LoadedOverview = Extract<OrganizationAdminOverview, { kind: 'loaded' }>;
-export function organizationAdminOverviewQueryOptions(
-	input: Parameters<typeof loadOrganizationAdminOverview>[0] & { readonly store: PersonLinkStore },
-): FetchQueryOptions<LoadedOverview, PersonLinkQueryFailure> {
-	const scope = input.store.getSnapshot();
-	return queryOptions<LoadedOverview, PersonLinkQueryFailure>({
-		...options,
-		...centralReadOptions,
-		queryKey: centralQueryKey(
-			scope.sessionGeneration,
-			scope.organizationId,
-			readOrganizationChangeRecords,
-			{ overview: true },
-		),
-		queryFn: async () => {
-			const result = await loadOrganizationAdminOverview({
-				...input,
-				onFailure: (detail) => {
-					throw new PersonLinkQueryFailure(detail);
-				},
-			});
-			if (result.kind !== 'loaded') throw new PersonLinkQueryFailure({ kind: 'unavailable' });
-			return result;
-		},
-	});
-}
-
 type Answered<Name extends PersonLinkCallName> = Extract<
 	OrganizationAdminCallOutcome<Name>,
 	{ kind: 'answered' }
@@ -230,19 +201,6 @@ const readableCalls: ReadonlySet<PersonLinkCallName> = new Set([
 	listWorkspaceThreads,
 	fetchPersonInbox,
 	listThreadPosts,
-	workspaceJoinRequest,
-	workspaceMembership,
-	mcpPerson,
-]);
-const writableCalls: ReadonlySet<PersonLinkCallName> = new Set([
-	organizationTicketSigningKeys,
-	setMachineWorkspaceAllowance,
-	createOrganizationWorkspace,
-	revokeOrganizationMachineEnrollment,
-	decidePersonApproval,
-	personSessionApproval,
-	postToThread,
-	sendPersonDirectNudge,
 	workspaceJoinRequest,
 	workspaceMembership,
 	mcpPerson,
@@ -332,20 +290,8 @@ export function outcomeFromCheckedError<Name extends PersonLinkCallName>(
 	call: Name,
 ): OrganizationAdminCallOutcome<Name> {
 	if (matchesCall(error, call)) return error.outcome;
-	if (error instanceof PersonLinkQueryFailure) {
-		const detail: PersonLinkQueryError<unknown> = error.detail;
-		switch (detail.kind) {
-			case 'link-refused':
-			case 'signed-out':
-			case 'not-confirmed':
-			case 'unavailable':
-				return detail;
-			case 'call-refused':
-				break;
-			default:
-				return detail satisfies never;
-		}
-	}
+	if (error instanceof PersonLinkQueryFailure && error.detail.kind !== 'call-refused')
+		return error.detail;
 	return { kind: 'unavailable' };
 }
 
@@ -448,7 +394,7 @@ export function createQueryLink(
 	): Promise<OrganizationAdminCallOutcome<Name>> {
 		if (!input.isActive()) return { kind: 'signed-out' };
 		const { call, body } = request;
-		const isMutation = 'operationId' in body && writableCalls.has(call);
+		const isMutation = 'operationId' in body && Object.hasOwn(invalidationTargets, call);
 		const startedOnline = onlineManager.isOnline();
 		const key = isMutation ? retainedWriteKey(request) : undefined;
 		let id =
