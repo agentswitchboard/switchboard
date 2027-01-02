@@ -85,12 +85,6 @@ export class OrganizationBrowserResponses {
 		this.unsettledContinuations.add(settled);
 	}
 
-	private async awaitUnsettledContinuations(): Promise<void> {
-		if (this.unsettledContinuations.size === 0) return;
-		await Promise.all(this.unsettledContinuations);
-		await this.awaitUnsettledContinuations();
-	}
-
 	private readonly onPaused = (reply: PausedOrganizationResponse): void => {
 		const index = this.pending.findIndex((hold) => hold.matches(new URL(reply.request.url)));
 		const hold = index < 0 ? undefined : this.pending.splice(index, 1)[0];
@@ -172,20 +166,17 @@ export class OrganizationBrowserResponses {
 	async close(): Promise<void> {
 		this.page.signal.removeEventListener('abort', this.cancelPending);
 		this.cancelPending();
+		this.page.protocol.off('Fetch.requestPaused', this.onPaused);
 		const failures: unknown[] = [];
-		try {
+		if (!this.page.page.isClosed()) {
+			if (!this.page.signal.aborted) await Promise.all(this.unsettledContinuations);
 			if (!this.page.page.isClosed()) {
-				if (!this.page.signal.aborted) await this.awaitUnsettledContinuations();
 				try {
 					await this.page.protocol.send('Fetch.disable');
 				} catch (error) {
 					failures.push(error);
 				}
 			}
-		} finally {
-			this.page.protocol.off('Fetch.requestPaused', this.onPaused);
-			if (!this.page.page.isClosed() && !this.page.signal.aborted)
-				await this.awaitUnsettledContinuations();
 		}
 		const recorded = this.backgroundFailures.splice(0);
 		if (!this.page.signal.aborted) failures.unshift(...recorded);

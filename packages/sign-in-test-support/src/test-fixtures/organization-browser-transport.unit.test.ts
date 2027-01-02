@@ -21,6 +21,7 @@ function createFakePage(
 	options: {
 		readonly onContinue?: (requestId: string) => Promise<unknown>;
 		readonly onDisable?: () => Promise<unknown>;
+		readonly onFail?: (requestId: string) => Promise<unknown>;
 	} = {},
 ): FakeOrganizationPage {
 	const controller = new AbortController();
@@ -59,6 +60,8 @@ function createFakePage(
 					sent.push(`${method}:${params.requestId}`);
 					if (method === 'Fetch.continueRequest' && options.onContinue !== undefined)
 						return options.onContinue(params.requestId);
+					if (method === 'Fetch.failRequest' && options.onFail !== undefined)
+						return options.onFail(params.requestId);
 					return Promise.resolve({});
 				}
 				sent.push(method);
@@ -92,9 +95,11 @@ function createFakePage(
 	};
 }
 
-function invalidInterceptionIdError(): Promise<unknown> {
+function invalidInterceptionIdError(
+	method: 'Fetch.continueRequest' | 'Fetch.failRequest' = 'Fetch.continueRequest',
+): Promise<unknown> {
 	return Promise.reject(
-		new Error('cdpSession.send: Protocol error (Fetch.continueRequest): Invalid InterceptionId.'),
+		new Error(`cdpSession.send: Protocol error (${method}): Invalid InterceptionId.`),
 	);
 }
 
@@ -123,19 +128,31 @@ it('closes cleanly when an unheld passthrough Fetch.continueRequest rejects with
 	expect(fake.listenerCount()).toBe(0);
 });
 
-it('closes cleanly when an unheld passthrough Fetch.continueRequest fails after the page is closed', async (): Promise<void> => {
+it('closes cleanly when the page closes while close() is draining an in-flight unheld passthrough Fetch.continueRequest', async (): Promise<void> => {
+	const continueAsked = Promise.withResolvers<void>();
+	const continueAnswered = Promise.withResolvers<unknown>();
 	const fake = createFakePage({
-		onContinue: (): Promise<unknown> =>
-			Promise.reject(new Error('Target page, context or browser has been closed')),
+		onContinue: (): Promise<unknown> => {
+			continueAsked.resolve();
+			return continueAnswered.promise;
+		},
 	});
 	const responses = new OrganizationBrowserResponses(fake.page);
 	await responses.enable(origin);
 
-	fake.setClosed(true);
-	fake.emitPaused(pausedReply({ requestId: 'paused-closed' }));
+	fake.emitPaused(pausedReply({ requestId: 'paused-closing' }));
+	await continueAsked.promise;
 
-	await responses.close();
-	expect(fake.sent).toEqual(['Fetch.enable', 'Fetch.continueRequest:paused-closed']);
+	const closing = responses.close();
+	await Promise.resolve();
+	await Promise.resolve();
+	expect(fake.sent).toEqual(['Fetch.enable', 'Fetch.continueRequest:paused-closing']);
+
+	fake.setClosed(true);
+	continueAnswered.reject(new Error('Target page, context or browser has been closed'));
+
+	await closing;
+	expect(fake.sent).toEqual(['Fetch.enable', 'Fetch.continueRequest:paused-closing']);
 	expect(fake.listenerCount()).toBe(0);
 });
 
@@ -153,22 +170,16 @@ it('still disables Fetch, removes listeners, and rejects close() on an unexpecte
 	expect(fake.listenerCount()).toBe(0);
 });
 
-it('waits for an in-flight unheld Fetch.continueRequest before sending Fetch.disable, and drains a late pause before detach', async (): Promise<void> => {
+it('detaches Fetch.requestPaused before draining in-flight continuations and sending Fetch.disable, ignoring late pauses', async (): Promise<void> => {
 	const firstAsked = Promise.withResolvers<void>();
 	const firstAnswered = Promise.withResolvers<unknown>();
-	const lateAsked = Promise.withResolvers<void>();
-	const lateAnswered = Promise.withResolvers<unknown>();
 	const disableAsked = Promise.withResolvers<void>();
 	const disableAnswered = Promise.withResolvers<unknown>();
 
 	const fake = createFakePage({
-		onContinue: (requestId: string): Promise<unknown> => {
-			if (requestId === 'paused-1') {
-				firstAsked.resolve();
-				return firstAnswered.promise;
-			}
-			lateAsked.resolve();
-			return lateAnswered.promise;
+		onContinue: (): Promise<unknown> => {
+			firstAsked.resolve();
+			return firstAnswered.promise;
 		},
 		onDisable: (): Promise<unknown> => {
 			disableAsked.resolve();
@@ -182,32 +193,25 @@ it('waits for an in-flight unheld Fetch.continueRequest before sending Fetch.dis
 	await firstAsked.promise;
 
 	const closing = responses.close();
+	expect(fake.listenerCount()).toBe(0);
 	await Promise.resolve();
 	await Promise.resolve();
 	expect(fake.sent).not.toContain('Fetch.disable');
-	expect(fake.listenerCount()).toBe(1);
+
+	// A pause arriving while draining does not queue a new Fetch.continueRequest.
+	fake.emitPaused(pausedReply({ requestId: 'paused-during-drain' }));
+	expect(fake.sent).toEqual(['Fetch.enable', 'Fetch.continueRequest:paused-1']);
 
 	firstAnswered.resolve({});
 	await disableAsked.promise;
 	expect(fake.sent).toEqual(['Fetch.enable', 'Fetch.continueRequest:paused-1', 'Fetch.disable']);
-	expect(fake.listenerCount()).toBe(1);
 
-	// A pause delivered while Fetch.disable is in flight is still drained in finally after detach.
-	fake.emitPaused(pausedReply({ requestId: 'paused-late' }));
-	await lateAsked.promise;
+	// A pause arriving while Fetch.disable is in flight never sends Fetch.continueRequest after disable.
+	fake.emitPaused(pausedReply({ requestId: 'paused-during-disable' }));
 	disableAnswered.resolve({});
-	await Promise.resolve();
-	await Promise.resolve();
-	expect(fake.listenerCount()).toBe(0);
-
-	lateAnswered.resolve({});
 	await closing;
-	expect(fake.sent).toEqual([
-		'Fetch.enable',
-		'Fetch.continueRequest:paused-1',
-		'Fetch.disable',
-		'Fetch.continueRequest:paused-late',
-	]);
+
+	expect(fake.sent).toEqual(['Fetch.enable', 'Fetch.continueRequest:paused-1', 'Fetch.disable']);
 	expect(fake.listenerCount()).toBe(0);
 });
 
@@ -280,7 +284,29 @@ it('keeps Invalid InterceptionId fatal when releasing an armed held response via
 	expect(fake.listenerCount()).toBe(0);
 });
 
-it('rejects arm() on a response with responseErrorReason while ignoring Invalid InterceptionId on its passthrough continue', async (): Promise<void> => {
+it('keeps CDP errors fatal when failing an armed held response via lose()', async (): Promise<void> => {
+	const fake = createFakePage({
+		onFail: (): Promise<unknown> => invalidInterceptionIdError('Fetch.failRequest'),
+	});
+	const responses = new OrganizationBrowserResponses(fake.page);
+	await responses.enable(origin);
+
+	const armed = responses.arm((url) => url.pathname === '/api/auth/organization/set-active');
+	fake.emitPaused(
+		pausedReply({
+			requestId: 'held-lose',
+			request: { url: `${origin}/api/auth/organization/set-active` },
+		}),
+	);
+	const held = await armed;
+
+	await expect(responses.lose(held)).rejects.toThrow('Invalid InterceptionId');
+	expect(fake.sent).toEqual(['Fetch.enable', 'Fetch.failRequest:held-lose']);
+	await responses.close();
+	expect(fake.listenerCount()).toBe(0);
+});
+
+it('rejects arm() on a response with responseErrorReason, sends passthrough continue, and ignores Invalid InterceptionId on close()', async (): Promise<void> => {
 	const fake = createFakePage({
 		onContinue: (): Promise<unknown> => invalidInterceptionIdError(),
 	});
@@ -298,6 +324,33 @@ it('rejects arm() on a response with responseErrorReason while ignoring Invalid 
 
 	await expect(armed).rejects.toThrow('Held response failed or lacks a Network request identity');
 	await responses.close();
+	expect(fake.sent).toEqual([
+		'Fetch.enable',
+		'Fetch.continueRequest:held-errored',
+		'Fetch.disable',
+	]);
+	expect(fake.listenerCount()).toBe(0);
+});
+
+it('rejects arm() when a matching response lacks a networkId and passes it through via Fetch.continueRequest', async (): Promise<void> => {
+	const fake = createFakePage();
+	const responses = new OrganizationBrowserResponses(fake.page);
+	await responses.enable(origin);
+
+	const armed = responses.arm((url) => url.pathname === '/api/auth/organization/set-active');
+	fake.emitPaused({
+		requestId: 'held-no-network',
+		responseStatusCode: 200,
+		request: { url: `${origin}/api/auth/organization/set-active` },
+	});
+
+	await expect(armed).rejects.toThrow('Held response failed or lacks a Network request identity');
+	await responses.close();
+	expect(fake.sent).toEqual([
+		'Fetch.enable',
+		'Fetch.continueRequest:held-no-network',
+		'Fetch.disable',
+	]);
 	expect(fake.listenerCount()).toBe(0);
 });
 
