@@ -310,11 +310,6 @@
 	}
 }
 
-/* The short `Portal` label, as large as a Badge and in the Portal's own teal. */
-@utility portal-badge {
-	@apply inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-portal-border bg-portal-tint px-2 py-0.5 text-xs font-medium whitespace-nowrap text-portal-text;
-}
-
 /*
  * The three steps of a Portal call. In narrow cards and split-pane readers (such as 640px windows
  * at ~288px and 844×390 phone-landscape at ~452px container width) they stand on one vertical
@@ -496,14 +491,6 @@
 	--color-composer-tint: var(--sb-mauve-tint);
 	--color-composer-border: var(--sb-mauve-border);
 
-	/*
-	 * Teal marks Switchboard Tool Portal approvals. It says what a request is, never how it stands:
-	 * status keeps the six semantic tones.
-	 */
-	--color-portal-text: var(--sb-portal-text);
-	--color-portal-tint: var(--sb-portal-tint);
-	--color-portal-border: var(--sb-portal-border);
-
 	--color-wb-backdrop: var(--sb-wb-backdrop);
 	--color-wb-list: var(--sb-wb-list);
 	--color-wb-pane: var(--sb-wb-pane);
@@ -652,10 +639,6 @@
 	--sb-mauve: #cba6f7;
 	--sb-mauve-tint: rgba(203, 166, 247, 0.13);
 	--sb-mauve-border: rgba(203, 166, 247, 0.28);
-
-	--sb-portal-text: #5eead4;
-	--sb-portal-tint: rgba(45, 212, 191, 0.14);
-	--sb-portal-border: rgba(45, 212, 191, 0.45);
 
 	--sb-brand-google-red: #f44336;
 	--sb-brand-google-yellow: #ffc107;
@@ -1216,6 +1199,14 @@ html:has([data-sb-compose-minimized='true']),
 	).bg-primary-solid {
 	--sb-armed-ring-peak: rgba(64, 156, 255, 0.5);
 	--sb-armed-ring-rest: rgba(64, 156, 255, 0.34);
+}
+
+:is([data-slot='button'], [data-slot='confirm-action-button']):is(
+		[data-sb-confirm-phase='arming'],
+		[data-sb-confirm-phase='armed']
+	):focus-visible {
+	outline: 2px solid var(--sb-ring);
+	outline-offset: 2px;
 }
 
 @keyframes sb-armed-pulse {

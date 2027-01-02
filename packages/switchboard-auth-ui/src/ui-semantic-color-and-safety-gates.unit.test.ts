@@ -6,11 +6,27 @@ import { expect, it } from 'vitest';
 
 type Gate =
 	| 'accent badge'
+	| 'bespoke chip class'
+	| 'invalid chip family tone'
 	| 'positive toggle'
 	| 'handmade success alert'
 	| 'incomplete confirmation'
 	| 'global confirm';
 type Opening = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
+
+const BESPOKE_CHIP_CLASSES: ReadonlySet<string> = new Set([
+	'portal-badge',
+	'bg-portal-tint',
+	'border-portal-border',
+	'text-portal-text',
+]);
+const INVALID_ENTITY_CHIP_KINDS: ReadonlySet<string> = new Set([
+	'positive',
+	'destructive',
+	'warning',
+	'accent',
+]);
+const INVALID_STATUS_BADGE_TONES: ReadonlySet<string> = new Set(['info', 'composer', 'accent']);
 
 function attribute(node: Opening, name: string): ts.JsxAttribute | undefined {
 	return node.attributes.properties.find(
@@ -54,12 +70,24 @@ function populated(expr: ts.Expression): boolean {
 	return !['null', 'undefined', 'false'].includes(expr.getText());
 }
 
-function checkElement(node: Opening, checkConfirmation: boolean): Gate | undefined {
+function checkElement(node: Opening, checkConfirmation: boolean): Gate[] {
+	const found: Gate[] = [];
 	const tag = node.tagName.getText();
 	const values = (name: string): string[] => strings(attribute(node, name)?.initializer);
-	if (tag === 'Badge' && values('variant').includes('accent')) return 'accent badge';
+	if (tag === 'Badge' && values('variant').includes('accent')) found.push('accent badge');
+	if (
+		values('className').some((classes: string): boolean =>
+			classes.split(/\s+/u).some((token) => BESPOKE_CHIP_CLASSES.has(token)),
+		)
+	)
+		found.push('bespoke chip class');
+	if (
+		(tag === 'EntityChip' && values('kind').some((kind) => INVALID_ENTITY_CHIP_KINDS.has(kind))) ||
+		(tag === 'StatusBadge' && values('tone').some((tone) => INVALID_STATUS_BADGE_TONES.has(tone)))
+	)
+		found.push('invalid chip family tone');
 	if (tag === 'Button' && attribute(node, 'aria-pressed') && values('variant').includes('positive'))
-		return 'positive toggle';
+		found.push('positive toggle');
 	if (
 		tag === 'div' &&
 		values('role').some((role: string): boolean => role === 'alert' || role === 'status') &&
@@ -67,7 +95,7 @@ function checkElement(node: Opening, checkConfirmation: boolean): Gate | undefin
 			classes.split(/\s+/u).includes('bg-positive-tint'),
 		)
 	)
-		return 'handmade success alert';
+		found.push('handmade success alert');
 	if (
 		checkConfirmation &&
 		(tag === 'DestructiveConfirmDialog' || tag === 'ConfirmedDestructiveButton')
@@ -77,9 +105,9 @@ function checkElement(node: Opening, checkConfirmation: boolean): Gate | undefin
 			!complete(node, direct ? 'consequences' : 'dialogConsequences') ||
 			!complete(node, direct ? 'reversibility' : 'dialogReversibility')
 		)
-			return 'incomplete confirmation';
+			found.push('incomplete confirmation');
 	}
-	return undefined;
+	return found;
 }
 
 // Bind each file without the DOM library so an unbound identifier has no declaration.
@@ -124,14 +152,29 @@ function violations(source: string, checkConfirmation = true, file = 'fixture.ts
 			)
 		);
 	}
+	function isInvalidEntityChipVariants(call: ts.CallExpression): boolean {
+		const options = call.arguments[0];
+		return (
+			call.expression.getText() === 'entityChipVariants' &&
+			options !== undefined &&
+			ts.isObjectLiteralExpression(options) &&
+			options.properties.some(
+				(prop) =>
+					ts.isPropertyAssignment(prop) &&
+					(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) &&
+					prop.name.text === 'kind' &&
+					strings(prop.initializer).some((kind) => INVALID_ENTITY_CHIP_KINDS.has(kind)),
+			)
+		);
+	}
 	function visit(node: ts.Node): void {
 		if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-			const failure = checkElement(node, checkConfirmation);
-			if (failure) failures.push(failure);
+			failures.push(...checkElement(node, checkConfirmation));
 		}
 		if (ts.isCallExpression(node)) {
 			if (isGlobalConfirm(node)) failures.push('global confirm');
 			if (isAccentBadge(node)) failures.push('accent badge');
+			if (isInvalidEntityChipVariants(node)) failures.push('invalid chip family tone');
 		}
 		ts.forEachChild(node, visit);
 	}
@@ -167,6 +210,17 @@ it('checks semantic colors and confirmation safety across the UI packages and si
 it.each([
 	["badgeVariants({ variant: 'accent' })", 'accent badge'],
 	['<Badge variant="accent"/>', 'accent badge'],
+	['<span className="portal-badge"/>', 'bespoke chip class'],
+	['<span className={cn("font-mono", "text-portal-text")}/>', 'bespoke chip class'],
+	['<span className="bg-portal-tint border-portal-border"/>', 'bespoke chip class'],
+	['<EntityChip kind="positive"/>', 'invalid chip family tone'],
+	['<EntityChip kind={ok ? "destructive" : "neutral"}/>', 'invalid chip family tone'],
+	['<EntityChip kind="warning"/>', 'invalid chip family tone'],
+	['<EntityChip kind="accent"/>', 'invalid chip family tone'],
+	["entityChipVariants({ kind: 'destructive' })", 'invalid chip family tone'],
+	['<StatusBadge tone="info"/>', 'invalid chip family tone'],
+	['<StatusBadge tone="composer"/>', 'invalid chip family tone'],
+	['<StatusBadge tone="accent"/>', 'invalid chip family tone'],
 	['<div role="alert" className={cn("rounded","bg-positive-tint")}/>', 'handmade success alert'],
 	[
 		'<DestructiveConfirmDialog consequences={[] as const} reversibility="Restore"/>',

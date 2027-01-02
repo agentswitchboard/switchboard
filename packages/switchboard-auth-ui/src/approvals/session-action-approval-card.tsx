@@ -3,8 +3,9 @@ import {
 	ArmedActionButton,
 	type ArmedActionPhase,
 } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
+import { EntityChip } from '@agent-collaboration/switchboard-ui/ui/entity-chip';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { CheckIcon, LayersIcon, ShieldAlertIcon, TerminalIcon, XIcon } from 'lucide-react';
 import { useCallback, useState, type ReactElement, type ReactNode } from 'react';
 
@@ -214,10 +215,10 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 		});
 	}
 	const workspaceBadge = (
-		<Badge variant="info" mono title={request.workspaceId}>
+		<EntityChip kind="workspace" mono title={request.workspaceId}>
 			<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 			<span className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}>{workspace}</span>
-		</Badge>
+		</EntityChip>
 	);
 
 	return (
@@ -244,10 +245,10 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 								appearance: status,
 								outcomeLabel: status.label,
 								status: (
-									<Badge variant={status.variant}>
+									<StatusBadge tone={status.variant}>
 										<status.Icon className="size-3.5" aria-hidden="true" />
 										<span>{status.label}</span>
-									</Badge>
+									</StatusBadge>
 								),
 								workspace: workspaceBadge,
 								summary: action.summary,
@@ -257,10 +258,17 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 				waitingHeader={
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-							<Badge variant={fullAccess ? 'warning' : 'neutral'}>
-								<KindIcon className="size-3.5" aria-hidden="true" />
-								<span>{fullAccess ? 'Full access' : 'Session admission'}</span>
-							</Badge>
+							{fullAccess ? (
+								<StatusBadge tone="warning">
+									<KindIcon className="size-3.5" aria-hidden="true" />
+									<span>Full access</span>
+								</StatusBadge>
+							) : (
+								<EntityChip kind="neutral">
+									<KindIcon className="size-3.5" aria-hidden="true" />
+									<span>Session admission</span>
+								</EntityChip>
+							)}
 							<FilterableWorkspaceBadge
 								label={workspace}
 								title={request.workspaceId}

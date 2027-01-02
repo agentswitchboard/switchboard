@@ -94,7 +94,14 @@ it('stands its three steps side by side on a calm neutral desktop card with righ
 	expect(document.querySelector('.portal-card-bar')).toBeNull();
 	expect(document.querySelector('[data-sb-only-you]')).toBeNull();
 
-	expect(element('[data-sb-portal-badge]').textContent).toBe('Portal');
+	const portalBadge = element('[data-sb-portal-badge]');
+	expect(portalBadge.textContent).toBe('Portal');
+	expect(portalBadge.getAttribute('data-sb-chip-family')).toBe('entity');
+	expect(portalBadge.getAttribute('data-slot')).toBe('badge');
+	expect(portalBadge.classList).toContain('text-muted-foreground');
+	expect(portalBadge.classList).toContain('bg-elevated');
+	expect(getComputedStyle(portalBadge).color).toBe('rgb(184, 188, 196)');
+	expect(getComputedStyle(portalBadge).color).not.toBe('rgb(94, 234, 212)');
 	expect(step('caller').textContent).toBe('CallerWorkspace botBot …b077');
 	expect(step('account').textContent).toBe('Personal account · only you can decidegmail_personal');
 	expect(step('tool').textContent).toBe('External toolsend_draft');

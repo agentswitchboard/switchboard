@@ -1,7 +1,8 @@
-import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
+import type { StatusBadgeTone } from '@agent-collaboration/switchboard-ui';
 import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { EntityChip } from '@agent-collaboration/switchboard-ui/ui/entity-chip';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import {
 	type LucideIcon,
@@ -52,9 +53,9 @@ export interface MachineRowProps {
 
 export const MACHINE_STATE_PRESENTATION = {
 	active: { label: 'Active', variant: 'positive', Icon: CheckCircle2Icon },
-	revoked: { label: 'Revoked', variant: 'neutral', Icon: ShieldOffIcon },
+	revoked: { label: 'Revoked', variant: 'destructive', Icon: ShieldOffIcon },
 } satisfies Readonly<
-	Record<MachineState, { label: string; variant: SemanticTone; Icon: LucideIcon }>
+	Record<MachineState, { label: string; variant: StatusBadgeTone; Icon: LucideIcon }>
 >;
 export function PresenceBadge({
 	machine,
@@ -63,9 +64,9 @@ export function PresenceBadge({
 }): ReactElement {
 	const { variant, dot, label } = describeMachinePresence(machine.presence);
 	return (
-		<Badge variant={variant} dot={dot}>
+		<StatusBadge tone={variant} dot={dot}>
 			{label}
-		</Badge>
+		</StatusBadge>
 	);
 }
 
@@ -129,10 +130,10 @@ function WorkspaceAccess({
 				<div className="sb-phone-chip-group flex min-w-0 flex-wrap items-center gap-2">
 					{visible.map(({ workspaceId, workspaceName }) => (
 						<div key={workspaceId} className="min-w-0 max-w-full">
-							<Badge variant="info" mono>
+							<EntityChip kind="workspace" mono>
 								<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 								<span className="wrap-anywhere whitespace-normal">{workspaceName}</span>
-							</Badge>
+							</EntityChip>
 						</div>
 					))}
 				</div>
@@ -271,10 +272,10 @@ export function MachineRow(props: MachineRowProps): ReactElement {
 					</div>
 					<div data-machine-badges="" className="flex flex-wrap items-center gap-1.5">
 						<PresenceBadge machine={machine} />
-						<Badge variant={variant}>
+						<StatusBadge tone={variant}>
 							<Icon className="size-3" aria-hidden="true" />
 							{label}
-						</Badge>
+						</StatusBadge>
 					</div>
 				</div>
 				<div className="shrink-0">

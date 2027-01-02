@@ -27,6 +27,8 @@ export default defineConfig({
 		'compose-draft': 'src/markdown/compose-draft-store.ts',
 		shell: 'src/shell/index.ts',
 		topology: 'src/topology/switchboard-graph-canvas.tsx',
+		'ui/status-badge': 'src/chips/status-badge.tsx',
+		'ui/entity-chip': 'src/chips/entity-chip.tsx',
 		...uiEntries,
 	},
 	format: 'esm',
