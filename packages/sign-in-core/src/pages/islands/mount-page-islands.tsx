@@ -37,7 +37,7 @@ export function unmountPageIslands(page: Document): void {
 /** Mounts the page's client SPA roots idempotently with a single React tree + ToastRegion. */
 export function mountPageIslands(
 	page: Document,
-	renderIsland: (state: SignInIslandState) => ReactElement | null,
+	renderIsland: (state: SignInIslandState, root: HTMLElement) => ReactElement | null,
 ): void {
 	installAppZoomGuard(page);
 	if (pageTree !== null && !pageTree.container.isConnected) {
@@ -69,7 +69,7 @@ export function mountPageIslands(
 	pageTree.reactRoot.render(
 		<>
 			{pageTree.islands.map((island, index) =>
-				createPortal(renderIsland(island.state), island.root, String(index)),
+				createPortal(renderIsland(island.state, island.root), island.root, String(index)),
 			)}
 			<ToastRegion />
 		</>,

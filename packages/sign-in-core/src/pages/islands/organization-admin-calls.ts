@@ -202,6 +202,7 @@ function isParallelRead({ call, body }: OrganizationAdminCall<PersonLinkCallName
 }
 
 export function createOrganizationAdminLink(props: {
+	readonly onCodecLoadError?: (call: PersonLinkCallName, error: unknown) => void;
 	readonly onPong?: () => void;
 	readonly onCentralChanged?: (topics: readonly LiveTopic[]) => void;
 	readonly waitForVisibility?: () => Promise<void>;
@@ -349,7 +350,13 @@ export function createOrganizationAdminLink(props: {
 			if (closed || (read && !visible())) return { kind: 'unavailable' };
 			const current = await currentLink(!read);
 			if (!current || closed) return signedOut ? { kind: 'signed-out' } : { kind: 'unavailable' };
-			const codec = await browserCodecs[request.call]().catch(() => undefined);
+			let codec;
+			try {
+				codec = await browserCodecs[request.call]();
+			} catch (error) {
+				if (current === router && !closed && visible())
+					props.onCodecLoadError?.(request.call, error);
+			}
 			if (dispatched) await previousSend;
 			if (!codec || current !== router || closed || (read && !visible()))
 				return { kind: 'unavailable' };

@@ -5,6 +5,7 @@ import type {
 import {
 	Alert,
 	AlertDescription,
+	Button,
 	SwitchboardShell,
 	toast,
 	type ExtraNavDescriptor,
@@ -62,6 +63,10 @@ import {
 import { usePersonLinkStore } from './person-link-store';
 import { SessionContext, postSignOut } from './signed-in-session';
 import { sameWaitingApprovalCount, type WaitingApprovalCount } from './waiting-approval-count';
+
+const noStaleBundle = { stale: false, nextVersion: null } as const;
+const currentBundle = (): typeof noStaleBundle => noStaleBundle;
+const noSubscription = (): (() => void) => () => {};
 
 function lazyComposeSender(
 	organizationId: OrganizationId,
@@ -209,6 +214,12 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const fullBleed = props.fullBleed ?? frame.defaultFullBleed;
 	const { navigation, personLink, onSendComposeRequest } = props;
 	const session = useContext(SessionContext);
+	const recovery = session?.bundleRecovery;
+	const staleBundle = useSyncExternalStore(
+		recovery?.subscribe ?? noSubscription,
+		recovery?.getSnapshot ?? currentBundle,
+		currentBundle,
+	);
 	const personId = navigation.personId ?? 'anon';
 	const activeOrganizationId = navigation.activeOrganization.organizationId;
 	const [composeDraftStorage] = useState((): ComposeDraftStorage | null =>
@@ -422,11 +433,31 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						banner={
 							<div
 								data-sb-shell-banner=""
+								data-sb-compose-open={composeState !== 'closed' ? 'true' : undefined}
 								id={props.statusElementId ?? 'status'}
 								role="status"
 								aria-live="polite"
-								className="empty:hidden"
+								className="space-y-2 empty:hidden"
 							>
+								{staleBundle.stale ? (
+									<Alert>
+										<AlertDescription>
+											<div className="flex flex-wrap items-center justify-between gap-2">
+												<span>
+													A new version of Switchboard is available. Reload this page to continue.
+												</span>
+												<Button
+													type="button"
+													variant="outline"
+													size="sm"
+													onClick={recovery?.reloadNow}
+												>
+													Reload page
+												</Button>
+											</div>
+										</AlertDescription>
+									</Alert>
+								) : null}
 								{bannerText.length > 0 ? (
 									<Alert variant="destructive">
 										<AlertDescription>{bannerText}</AlertDescription>

@@ -21,6 +21,7 @@ import {
 	uuid7Schema,
 	type SignInPlatform,
 } from '#sign-in-core/contracts/sign-in-platform';
+import { browserCodecs } from '#sign-in-core/person-link/browser-person-link-codecs';
 import { tokenlessPersonSessionSchema } from '#sign-in-core/storage/models/person-session-records';
 import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
 import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
@@ -740,6 +741,78 @@ it('uses the ceremony frame for a refused first load without a previous shell', 
 		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBeNull();
 	} finally {
 		root.unmount();
+		history.destroy();
+	}
+});
+
+it.each([true, false])(
+	'replaces the document only for a different asset version (changed=%s)',
+	async (changed) => {
+		const { get } = setupRouteAdmission();
+		const initial = await get(contextPath + '/me');
+		const version = initial.headers.get('x-switchboard-asset-version');
+		if (!version) throw new Error('Missing asset version');
+		const initialState = signedInAppStateSchema.parse(await initial.json());
+		const replaceDocument = vi.fn();
+		const history = createMemoryHistory({ initialEntries: ['/me'] });
+		const app = createSignedInApp({
+			history,
+			initialState,
+			assetVersion: changed ? 'previous' : version,
+			replaceDocument,
+		});
+		vi.stubGlobal('fetch', async (input: string) =>
+			input.startsWith(contextPath) ? get(input) : Response.json([]),
+		);
+		try {
+			await app.router.load();
+			await app.router.navigate({ to: '/people' });
+			expect(replaceDocument).toHaveBeenCalledTimes(changed ? 1 : 0);
+			if (changed) expect(replaceDocument).toHaveBeenCalledWith('/people');
+			expect(app.router.state.matches.at(-1)?.loaderData).toMatchObject({
+				kind: changed ? 'refused' : 'signed-in-app',
+			});
+		} finally {
+			app.dispose();
+			history.destroy();
+		}
+	},
+);
+
+it('shows a manual update in the live shell after a badge codec import fails without session storage', async () => {
+	const { get } = setupRouteAdmission();
+	const initialState = signedInAppStateSchema.parse(await (await get(contextPath + '/me')).json());
+	const history = createMemoryHistory({ initialEntries: ['/me'] });
+	const central = scriptedCentral({ reply: overviewDefaultReply });
+	vi.spyOn(signedInPersonLink, 'openPersonLink').mockImplementation(central.ports.openPersonLink);
+	vi.spyOn(browserCodecs, 'listPersonApprovals').mockRejectedValue(new Error('missing chunk'));
+	vi.stubGlobal('fetch', async () => Response.json([]));
+	vi.stubGlobal('scrollTo', vi.fn());
+	const reload = vi.fn();
+	const app = createSignedInApp({
+		history,
+		initialState,
+		assetVersion: 'previous',
+		fetchAssetVersion: async () => 'new',
+		staleBundleStorage: null,
+		reload,
+	});
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		root.render(createElement(RouterProvider, { router: app.router }));
+		await vi.waitFor(() =>
+			expect(document.querySelector('[data-sb-shell-banner]')?.textContent).toContain(
+				'A new version of Switchboard is available.',
+			),
+		);
+		expect(reload).not.toHaveBeenCalled();
+		const button = document.querySelector<HTMLButtonElement>('[data-sb-shell-banner] button');
+		expect(button?.textContent).toBe('Reload page');
+		button?.click();
+		expect(reload).toHaveBeenCalledOnce();
+	} finally {
+		root.unmount();
+		app.dispose();
 		history.destroy();
 	}
 });

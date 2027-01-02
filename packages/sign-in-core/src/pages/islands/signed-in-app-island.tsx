@@ -3,6 +3,8 @@ import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-
 import { RouterProvider, type RouterHistory } from '@tanstack/react-router';
 import { Suspense, type ReactElement } from 'react';
 
+import { signInAssetVersionAttribute } from '#sign-in-core/contracts/sign-in-route-bundles';
+
 import { mountPageIslands } from './mount-page-islands';
 import { RouteTransitionSkeleton } from './route-transition-skeleton';
 import type { SignInIslandState } from './sign-in-island-state';
@@ -19,21 +21,27 @@ const StandaloneAdmin = lazyChunk(async () => {
 export function renderSignedInApp(
 	state: SignInIslandState,
 	history?: RouterHistory,
+	root?: HTMLElement,
 ): ReactElement | null {
 	if (state.kind === 'organization-admin')
 		return (
-			<ChunkErrorBoundary onRetry={StandaloneAdmin.retry}>
+			<ChunkErrorBoundary onRetry={StandaloneAdmin.retry} onReload={() => location.reload()}>
 				<Suspense fallback={<RouteTransitionSkeleton />}>
 					<StandaloneAdmin state={state} />
 				</Suspense>
 			</ChunkErrorBoundary>
 		);
 	if (state.kind !== 'signed-in-app') return null;
-	const { router } = createSignedInApp({ initialState: state, ...(history ? { history } : {}) });
+	const assetVersion = root?.getAttribute(signInAssetVersionAttribute);
+	const { router } = createSignedInApp({
+		...(assetVersion ? { assetVersion } : {}),
+		initialState: state,
+		...(history ? { history } : {}),
+	});
 	return <RouterProvider router={router} />;
 }
 
 export { unmountPageIslands as unmountSignInIslands } from './mount-page-islands';
 export function mountSignInIslands(page: Document): void {
-	mountPageIslands(page, renderSignedInApp);
+	mountPageIslands(page, (state, root) => renderSignedInApp(state, undefined, root));
 }

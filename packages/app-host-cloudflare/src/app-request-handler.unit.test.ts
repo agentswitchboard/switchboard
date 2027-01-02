@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 
 import { organizationIdSchema } from '@agent-collaboration/sign-in-core';
+import { signInAssetsVersion } from '@agent-collaboration/sign-in-core/better-auth';
 import type { AuthBffRefusal, AuthBffService } from '@agent-collaboration/sign-in-core/better-auth';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { expect, it, vi } from 'vitest';
@@ -461,6 +462,8 @@ it('preserves HTML and mint responses and samples only cold, slow or failed requ
 			handler(new Request(appOrigin + '/approvals?token=private', { headers: { cookie } }));
 		const cold = await load();
 		expect(cold.status).toBe(200);
+		expect(cold.headers.get('x-switchboard-asset-version')).toBe(signInAssetsVersion);
+		expect(await cold.text()).toContain(`data-asset-version="${signInAssetsVersion}"`);
 		expect(cold.headers.get('content-security-policy')).toContain("default-src 'none'");
 		expect(cold.headers.get('server-timing')).toBe(
 			'cold;desc="1", bff;dur=10.0, render;dur=0.0, total;dur=10.0',
@@ -492,6 +495,13 @@ it('preserves HTML and mint responses and samples only cold, slow or failed requ
 			),
 		);
 		expect(mint.status).toBe(200);
+		const route = await handler(
+			new Request(appOrigin + '/api/fleet/signed-in-route-context?route=%2Fapprovals', {
+				headers: { cookie },
+			}),
+		);
+		expect(route.status).toBe(200);
+		expect(route.headers.get('x-switchboard-asset-version')).toBe(signInAssetsVersion);
 		expect(mint.headers.get('server-timing')).toContain('bff;dur=5.0');
 		expect(log).not.toHaveBeenCalled();
 		delay = 250;

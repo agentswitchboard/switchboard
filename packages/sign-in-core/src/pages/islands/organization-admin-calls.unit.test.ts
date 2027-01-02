@@ -9,6 +9,7 @@ import {
 	readWorkspacesPage,
 	type PersonLinkConnection,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
+import { browserCodecs } from '#sign-in-core/person-link/browser-person-link-codecs';
 import {
 	personLinkReconnectCloseCode,
 	type PersonLinkSocketEvent,
@@ -181,7 +182,10 @@ function answered(correlationId: string, call: string, body: unknown): PersonLin
 	};
 }
 
-function adminLink(central: ReturnType<typeof scriptedCentral>): {
+function adminLink(
+	central: ReturnType<typeof scriptedCentral>,
+	onCodecLoadError = vi.fn(),
+): {
 	readonly link: ReturnType<typeof createOrganizationAdminLink>;
 	readonly nextId: () => string;
 } {
@@ -193,6 +197,7 @@ function adminLink(central: ReturnType<typeof scriptedCentral>): {
 	return {
 		nextId,
 		link: createOrganizationAdminLink({
+			onCodecLoadError,
 			organizationId,
 			ports: {
 				openPersonLink: central.openPersonLink,
@@ -244,7 +249,8 @@ it.each<{ readonly listing: ListingScript; readonly expected: unknown }>([
 	async ({ listing, expected }): Promise<void> => {
 		// Arrange
 		const central = scriptedCentral(listing);
-		const { link, nextId } = adminLink(central);
+		const report = vi.fn();
+		const { link, nextId } = adminLink(central, report);
 
 		// Act
 		const overview = await loadOrganizationAdminOverview({
@@ -255,6 +261,7 @@ it.each<{ readonly listing: ListingScript; readonly expected: unknown }>([
 		link.close();
 
 		// Assert: one link for the records and the single failed listing call.
+		expect(report).not.toHaveBeenCalled();
 		expect(overview).toEqual(expected);
 		expect(central.listings()).toBe(1);
 		expect(central.opened()).toBe(1);
@@ -418,4 +425,25 @@ it('G8: forwards the exact Central refusal to the overview failure observer', as
 		reason: { kind: 'authorityLapsed', cause: 'revoked' },
 	});
 	link.close();
+});
+
+it('reports a missing workspace codec and reuses the same socket on retry', async () => {
+	const central = scriptedCentral('paginated');
+	const report = vi.fn();
+	const { link, nextId } = adminLink(central, report);
+	const failure = new Error('missing chunk');
+	const codec = vi
+		.spyOn(browserCodecs, 'listOrganizationWorkspaces')
+		.mockRejectedValueOnce(failure);
+	const load = (): ReturnType<typeof loadOrganizationAdminOverview> =>
+		loadOrganizationAdminOverview({ link, nextId, confirmSecondFactor: async () => false });
+	try {
+		expect(await load()).toEqual({ kind: 'unavailable' });
+		expect(report).toHaveBeenCalledExactlyOnceWith('listOrganizationWorkspaces', failure);
+		expect((await load()).kind).toBe('loaded');
+		expect(central.opened()).toBe(1);
+	} finally {
+		codec.mockRestore();
+		link.close();
+	}
 });

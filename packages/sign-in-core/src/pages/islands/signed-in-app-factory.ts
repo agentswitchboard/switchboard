@@ -23,6 +23,7 @@ import {
 	createElement,
 	Suspense,
 	useMemo,
+	useContext,
 	useSyncExternalStore,
 	useState,
 	type MouseEvent as ReactMouseEvent,
@@ -40,12 +41,14 @@ import {
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
 	isContributedPagePath,
+	signInAssetVersionHeader,
 	signedInRouteContextPath,
 } from '#sign-in-core/contracts/sign-in-route-bundles';
 
 import { documentBootstrapAnchorMs } from './approval-step-up-freshness';
 import { markStartup } from './browser-person-link';
 import { hasPrebootTokenForOrganization } from './browser-person-link-ports';
+import { createStaleBundleRecovery } from './bundle-recovery/stale-bundle-recovery';
 import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
 import {
 	createSignedInQueryClient,
@@ -149,10 +152,21 @@ function lazyRoute(load: () => Promise<RenderRoute>): {
 	}
 	const LazyView = lazyChunk(preload);
 	function Route(props: RouteProps): ReactElement {
+		const recovery = useContext(SessionContext)?.bundleRecovery;
 		const [View] = useState(() => resolved ?? LazyView);
 		return createElement(
 			ChunkErrorBoundary,
-			{ onRetry: LazyView.retry },
+			{
+				onRetry: LazyView.retry,
+				...(recovery
+					? {
+							onReload: recovery.reloadNow,
+							onFailure: () => {
+								void recovery.reportChunkLoadFailure();
+							},
+						}
+					: {}),
+			},
 			createElement(View, props),
 		);
 	}
@@ -219,6 +233,7 @@ function correspondsTo(state: SignedInAppState, pathname: string, routeId?: stri
 }
 
 interface AdmissionOptions {
+	readonly onAssetVersion?: (version: string | null) => boolean;
 	readonly href: string;
 	readonly signal: AbortSignal;
 	readonly replaceDocument: (href: string) => void;
@@ -230,6 +245,7 @@ export async function loadSignedInRoute({
 	href,
 	signal,
 	replaceDocument,
+	onAssetVersion,
 	routeId,
 	authOrigin,
 }: AdmissionOptions): Promise<SignedInRouteAnswer> {
@@ -252,6 +268,13 @@ export async function loadSignedInRoute({
 		if (!signal.aborted) replaceDocument(signInLocation);
 		return { kind: 'signed-out', signInLocation };
 	}
+	const replaceIfStale = (): boolean => {
+		if (signal.aborted || !onAssetVersion?.(response.headers.get(signInAssetVersionHeader)))
+			return false;
+		replaceDocument(href);
+		return true;
+	};
+	if (response.status === 200 && replaceIfStale()) return { kind: 'refused' };
 	const answer = signedInRouteAnswerSchema.parse(await response.json());
 	if (
 		response.status === 403 &&
@@ -261,7 +284,10 @@ export async function loadSignedInRoute({
 		if (!signal.aborted) replaceDocument(answer.location);
 		return answer;
 	}
-	if (response.status === 403 && answer.kind === 'refused') return answer;
+	if (response.status === 403 && answer.kind === 'refused') {
+		replaceIfStale();
+		return answer;
+	}
 	if (
 		response.status !== 200 ||
 		answer.kind !== 'signed-in-app' ||
@@ -311,6 +337,9 @@ function refusal(): ReactElement {
 }
 
 interface AppOptions {
+	readonly assetVersion?: string;
+	readonly fetchAssetVersion?: () => Promise<string | null>;
+	readonly staleBundleStorage?: Pick<Storage, 'getItem' | 'setItem'> | null;
 	readonly reload?: () => void;
 	readonly initialState?: SignedInAppState;
 	readonly history?: RouterHistory;
@@ -327,6 +356,14 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		assignDocument = (href: string): void => location.assign(href),
 		replaceDocument = (href: string): void => location.replace(href),
 	} = options;
+	const reloadDocument = options.reload ?? (() => location.reload());
+	const bundleRecovery = createStaleBundleRecovery({
+		currentVersion: options.assetVersion,
+		reload: reloadDocument,
+		storage: options.staleBundleStorage,
+		fetchVersion: options.fetchAssetVersion,
+		pathname: () => router.state.location.pathname,
+	});
 	const authOrigin = initialState?.authOrigin;
 	const appOrigin = initialState?.appOrigin;
 	const stepUpAnchors = new WeakMap<object, number>();
@@ -379,6 +416,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	function start(navigation: SignedInNavigationState): SignedInSession {
 		activeNavigation = navigation;
 		return createSignedInSession({
+			bundleRecovery,
 			navigation,
 			ports: signedInPersonLink,
 			queryClient,
@@ -406,8 +444,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		if (!event.persisted) return;
 		session?.store.close();
 		queryClient.clear();
-		if (options.reload) options.reload();
-		else location.reload();
+		reloadDocument();
 	}
 	let idleId: number | undefined;
 	let scheduled = false;
@@ -593,7 +630,14 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 
 						createElement(
 							ChunkErrorBoundary,
-							{ resetKey: match?.id, onRetry: reset },
+							{
+								resetKey: match?.id,
+								onReload: bundleRecovery.reloadNow,
+								onFailure: () => {
+									void bundleRecovery.reportChunkLoadFailure();
+								},
+								onRetry: reset,
+							},
 							createElement(
 								Suspense,
 								{ fallback: createElement(RouteTransitionSkeleton) },
@@ -681,6 +725,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 							href,
 							...(authOrigin === undefined ? {} : { authOrigin }),
 							signal: abortController.signal,
+							onAssetVersion: bundleRecovery.observeServerVersion,
 							replaceDocument: (url) => {
 								if (url.startsWith('/sign-in') && session) session.leave(url);
 								else replaceDocument(url);

@@ -70,6 +70,7 @@ function payloadIdentity(request: OrganizationAdminCall<PersonLinkCallName>): st
 }
 let nextSessionGeneration = 0;
 export function createPersonLinkStore(props: {
+	readonly onCodecLoadError?: (call: PersonLinkCallName, error: unknown) => void;
 	readonly organizationId: OrganizationId;
 	readonly ports: PersonLinkCallPorts;
 	readonly onSignedOut?: () => void;

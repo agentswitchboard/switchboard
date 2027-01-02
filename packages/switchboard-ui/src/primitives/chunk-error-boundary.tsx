@@ -12,6 +12,7 @@ import { Button } from '../ui/button';
 interface ChunkBoundaryProps {
 	readonly children?: ReactNode;
 	readonly resetKey?: string | number | undefined;
+	readonly onReload?: () => void;
 	readonly onRetry?: () => void;
 	readonly onFailure?: () => void;
 	readonly onClose?: () => void;
@@ -53,6 +54,11 @@ export class ChunkErrorBoundary extends Component<ChunkBoundaryProps, ChunkState
 				>
 					Try again
 				</Button>
+				{this.props.onReload ? (
+					<Button type="button" variant="outline" size="sm" onClick={this.props.onReload}>
+						Reload page
+					</Button>
+				) : null}
 				{this.props.onClose ? (
 					<Button type="button" size="sm" variant="ghost" onClick={this.props.onClose}>
 						Close

@@ -14,7 +14,10 @@ import {
 	type SignedInNavigationPath,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import type { SignInPlatform, Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
-import { isContributedPagePath } from '#sign-in-core/contracts/sign-in-route-bundles';
+import {
+	isContributedPagePath,
+	signInAssetVersionHeader,
+} from '#sign-in-core/contracts/sign-in-route-bundles';
 import {
 	runSignInTracedOperation,
 	scrubSignInSpanRoute,
@@ -38,6 +41,7 @@ import type {
 } from '#sign-in-core/storage/models/sign-in-database';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 import type { NavigationBundle } from '#sign-in-core/storage/signed-in-navigation-read-store';
+import { signInAssetsVersion } from '#sign-in-page-assets';
 
 export interface SignedInNavigationAccount {
 	readonly approvalStepUpRemainingMs?: number;
@@ -293,7 +297,10 @@ export function matchContributedPage(
 }
 
 export function routeAnswer(answer: SignedInRouteAnswer, status: 200 | 401 | 403 | 404): Response {
-	return Response.json(answer, { status, headers: { 'cache-control': 'no-store' } });
+	return Response.json(answer, {
+		status,
+		headers: { [signInAssetVersionHeader]: signInAssetsVersion, 'cache-control': 'no-store' },
+	});
 }
 
 function redirectToSignInStep(location: string): Response {

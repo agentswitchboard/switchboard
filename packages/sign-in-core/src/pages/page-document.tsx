@@ -6,7 +6,11 @@ import {
 	personLinkTokenPath,
 } from '#sign-in-core/contracts/person-link-mint';
 import { isSignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
-import { signInRouteBundleKey } from '#sign-in-core/contracts/sign-in-route-bundles';
+import {
+	signInRouteBundleKey,
+	signInAssetVersionHeader,
+	signInAssetVersionAttribute,
+} from '#sign-in-core/contracts/sign-in-route-bundles';
 import {
 	signInIslandAttribute,
 	type SignInIslandState,
@@ -16,6 +20,7 @@ import {
 	interFontPath,
 	jetbrainsMonoFontBase64,
 	jetbrainsMonoFontPath,
+	signInAssetsVersion,
 	signInPageJsAssets,
 	signInPagesIslandPath,
 	signInRouteEntryPaths,
@@ -315,6 +320,7 @@ export function pageDocument(props: {
 			? props.state.centralWebSocketOrigin
 			: (props.centralWebSocketOrigin ?? null);
 	const headers = new Headers(props.headers);
+	headers.set(signInAssetVersionHeader, signInAssetsVersion);
 	headers.set('content-type', 'text/html; charset=utf-8');
 	headers.set('cache-control', 'no-store');
 	headers.set('referrer-policy', 'no-referrer');
@@ -365,7 +371,7 @@ export function pageDocument(props: {
 		preconnect,
 		'</head>',
 		'<body class="bg-background text-foreground antialiased">',
-		`<div id="switchboard-root" ${signInIslandAttribute}="" data-island-state="${serializedState}">${shell}</div>`,
+		`<div id="switchboard-root" ${signInAssetVersionAttribute}="${escapeHtml(signInAssetsVersion)}" ${signInIslandAttribute}="" data-island-state="${serializedState}">${shell}</div>`,
 		'<noscript>Enable JavaScript to use Switchboard.</noscript>',
 		withNonce(pageIslandScript(entryPath) + (props.scripts ?? '')),
 		'</body>',

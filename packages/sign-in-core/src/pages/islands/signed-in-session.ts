@@ -12,12 +12,14 @@ import {
 
 import type { DeferredTaskMemory } from './agent-surface/deferred-agent-surface';
 import type { PendingMachineLoginReader } from './approval-list-queries';
+import type { StaleBundleRecovery } from './bundle-recovery/stale-bundle-recovery';
 import { browserLocalStorage } from './live-compose-nudge';
 import type { PersonLinkCallPorts } from './organization-admin-calls';
 import { digestStepUpPayload } from './pending-step-up-handoff';
 import { createPersonLinkStore, type PersonLinkStore } from './person-link-store';
 
 export interface SignedInSession {
+	readonly bundleRecovery?: StaleBundleRecovery;
 	readonly store: PersonLinkStore;
 	readonly readPendingLogins?: PendingMachineLoginReader;
 	readonly signOut: () => Promise<void>;
@@ -36,6 +38,7 @@ export async function postSignOut(
 }
 
 export function createSignedInSession(props: {
+	readonly bundleRecovery?: StaleBundleRecovery;
 	readonly navigation: SignedInNavigationState;
 	readonly ports: PersonLinkCallPorts;
 	readonly queryClient: QueryClient;
@@ -53,6 +56,9 @@ export function createSignedInSession(props: {
 	const store = createPersonLinkStore({
 		organizationId: navigation.activeOrganization.organizationId,
 		ports: props.ports,
+		onCodecLoadError: () => {
+			void props.bundleRecovery?.reportChunkLoadFailure();
+		},
 		queryClient: props.queryClient,
 		...(props.authOrigin === undefined
 			? {}
@@ -159,6 +165,7 @@ export function createSignedInSession(props: {
 	}
 	return {
 		store,
+		...(props.bundleRecovery ? { bundleRecovery: props.bundleRecovery } : {}),
 		...(props.readPendingLogins ? { readPendingLogins: props.readPendingLogins } : {}),
 		signOut,
 		leave,

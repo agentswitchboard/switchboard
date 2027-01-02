@@ -46,3 +46,6 @@ export { renderSignedInAppContext } from '#sign-in-core/pages/signed-in-navigati
 export { pageAssetResponse, serveCachedPageAsset } from '#sign-in-core/pages/page-document';
 export { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 export { respondToUiComposeRequest } from '#sign-in-core/composer-edge/sign-in-compose-route';
+
+export { signInAssetsVersion } from '#sign-in-page-assets';
+export { signInAssetVersionHeader } from '#sign-in-core/contracts/sign-in-route-bundles';
