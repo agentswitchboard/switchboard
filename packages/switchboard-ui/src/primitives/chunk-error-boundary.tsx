@@ -1,5 +1,7 @@
 import {
 	Component,
+	createContext,
+	type ContextType,
 	Fragment,
 	lazy,
 	type ComponentType,
@@ -9,12 +11,17 @@ import {
 
 import { Button } from '../ui/button';
 
-interface ChunkBoundaryProps {
+export interface ChunkErrorRecovery {
+	readonly onFailure?: () => void;
+	readonly onReload?: () => void;
+}
+const ChunkErrorRecoveryContext = createContext<ChunkErrorRecovery | null>(null);
+export const ChunkErrorRecoveryProvider = ChunkErrorRecoveryContext.Provider;
+
+interface ChunkBoundaryProps extends ChunkErrorRecovery {
 	readonly children?: ReactNode;
 	readonly resetKey?: string | number | undefined;
-	readonly onReload?: () => void;
 	readonly onRetry?: () => void;
-	readonly onFailure?: () => void;
 	readonly onClose?: () => void;
 }
 
@@ -25,6 +32,8 @@ interface ChunkState {
 }
 
 export class ChunkErrorBoundary extends Component<ChunkBoundaryProps, ChunkState> {
+	static override contextType = ChunkErrorRecoveryContext;
+	declare context: ContextType<typeof ChunkErrorRecoveryContext>;
 	override state: ChunkState = { failed: false, attempt: 0, resetKey: this.props.resetKey };
 	static getDerivedStateFromError(): Pick<ChunkState, 'failed'> {
 		return { failed: true };
@@ -36,8 +45,11 @@ export class ChunkErrorBoundary extends Component<ChunkBoundaryProps, ChunkState
 	}
 	override componentDidCatch(): void {
 		this.props.onFailure?.();
+		if (this.context?.onFailure && this.context.onFailure !== this.props.onFailure)
+			this.context.onFailure();
 	}
 	override render(): ReactNode {
+		const onReload = this.props.onReload ?? this.context?.onReload;
 		if (!this.state.failed)
 			return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>;
 		return (
@@ -54,8 +66,8 @@ export class ChunkErrorBoundary extends Component<ChunkBoundaryProps, ChunkState
 				>
 					Try again
 				</Button>
-				{this.props.onReload ? (
-					<Button type="button" variant="outline" size="sm" onClick={this.props.onReload}>
+				{onReload ? (
+					<Button type="button" variant="outline" size="sm" onClick={onReload}>
 						Reload page
 					</Button>
 				) : null}

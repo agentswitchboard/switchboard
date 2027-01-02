@@ -17,6 +17,33 @@ export interface StaleBundleRecovery {
 
 const storageKey = 'sb:stale-bundle-reloaded';
 
+const textInputTypes = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'number', 'password']);
+
+function hasActiveUserInput(): boolean {
+	if (typeof document === 'undefined') return false;
+	if (
+		document.querySelector(
+			'[role="dialog"], dialog[open], [data-sb-compose-open="true"], [data-agent-surface-autofocus]',
+		)
+	)
+		return true;
+	for (const field of document.querySelectorAll<HTMLElement>(
+		'textarea,input,[contenteditable="true"]',
+	)) {
+		if (field.closest('[hidden]')) continue;
+		if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+			if (
+				field.matches(':disabled') ||
+				field.readOnly ||
+				(field instanceof HTMLInputElement && !textInputTypes.has(field.type))
+			)
+				continue;
+			if (field.value.trim().length > 0) return true;
+		} else if (field.textContent?.trim()) return true;
+	}
+	return false;
+}
+
 export function createStaleBundleRecovery(options: {
 	readonly currentVersion?: string | undefined;
 	readonly reload: () => void;
@@ -30,7 +57,7 @@ export function createStaleBundleRecovery(options: {
 		currentVersion,
 		reload,
 		pathname = () => location.pathname,
-		isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false,
+		isOnline = () => typeof navigator === 'undefined' || navigator.onLine,
 	} = options;
 	let snapshot: StaleBundleSnapshot = { stale: false, nextVersion: null };
 	const listeners = new Set<() => void>();
@@ -57,11 +84,7 @@ export function createStaleBundleRecovery(options: {
 
 	function reserveReload(transition: string): boolean {
 		try {
-			if (
-				typeof document !== 'undefined' &&
-				document.querySelector('[role="dialog"], dialog[open], [data-sb-compose-open="true"]')
-			)
-				return false;
+			if (hasActiveUserInput()) return false;
 			if (options.canAutoReload?.() === false) return false;
 			const storage = options.storage === undefined ? window.sessionStorage : options.storage;
 			if (!storage || storage.getItem(storageKey) === transition) return false;

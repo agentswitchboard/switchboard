@@ -1,5 +1,9 @@
 import '#sign-in-core/pages/islands/zod-without-jit';
-import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
+import {
+	ChunkErrorRecoveryProvider,
+	ChunkErrorBoundary,
+	lazyChunk,
+} from '@agent-collaboration/switchboard-ui';
 import { RouterProvider, type RouterHistory } from '@tanstack/react-router';
 import { Suspense, type ReactElement } from 'react';
 
@@ -10,6 +14,7 @@ import { RouteTransitionSkeleton } from './route-transition-skeleton';
 import type { SignInIslandState } from './sign-in-island-state';
 import { createSignedInApp } from './signed-in-app-factory';
 
+const standaloneChunkErrorRecovery = { onReload: (): void => location.reload() };
 const StandaloneAdmin = lazyChunk(async () => {
 	const { renderOrganizationAdminIsland } = await import('./organization-admin-island');
 	return {
@@ -25,11 +30,13 @@ export function renderSignedInApp(
 ): ReactElement | null {
 	if (state.kind === 'organization-admin')
 		return (
-			<ChunkErrorBoundary onRetry={StandaloneAdmin.retry} onReload={() => location.reload()}>
-				<Suspense fallback={<RouteTransitionSkeleton />}>
-					<StandaloneAdmin state={state} />
-				</Suspense>
-			</ChunkErrorBoundary>
+			<ChunkErrorRecoveryProvider value={standaloneChunkErrorRecovery}>
+				<ChunkErrorBoundary onRetry={StandaloneAdmin.retry}>
+					<Suspense fallback={<RouteTransitionSkeleton />}>
+						<StandaloneAdmin state={state} />
+					</Suspense>
+				</ChunkErrorBoundary>
+			</ChunkErrorRecoveryProvider>
 		);
 	if (state.kind !== 'signed-in-app') return null;
 	const assetVersion = root?.getAttribute(signInAssetVersionAttribute);

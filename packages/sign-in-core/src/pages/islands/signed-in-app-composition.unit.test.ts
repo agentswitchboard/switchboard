@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { readFileSync, readdirSync } from 'node:fs';
 
-import { MAX_PHONE_TAB_COLUMNS } from '@agent-collaboration/switchboard-ui';
+import {
+	ChunkErrorBoundary,
+	lazyChunk,
+	MAX_PHONE_TAB_COLUMNS,
+} from '@agent-collaboration/switchboard-ui';
 import { createBrowserHistory, createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import { createElement } from 'react';
@@ -28,6 +32,7 @@ import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
 import { availableStoreValue } from '#sign-in-core/storage/store-query-results';
 import { signInPageJsAssets } from '#sign-in-page-assets';
 
+import { useComposeNudge } from './live-compose-nudge';
 import { signedInPersonLink } from './live-switchboard-shell';
 import {
 	organizationId,
@@ -35,11 +40,13 @@ import {
 	overviewDefaultReply,
 } from './organization-admin-test-harness';
 import { signedInAppStateSchema } from './sign-in-island-state';
+import * as factory from './signed-in-app-factory';
 import {
 	createSignedInApp,
 	loadSignedInRoute,
 	type RouteContribution,
 } from './signed-in-app-factory';
+import { renderSignedInApp } from './signed-in-app-island';
 
 const issuer = 'http://127.0.0.1:9000';
 
@@ -810,6 +817,156 @@ it('shows a manual update in the live shell after a badge codec import fails wit
 		expect(button?.textContent).toBe('Reload page');
 		button?.click();
 		expect(reload).toHaveBeenCalledOnce();
+	} finally {
+		root.unmount();
+		app.dispose();
+		history.destroy();
+	}
+});
+
+it('passes the document asset version from the island root into the signed-in app', async () => {
+	const { get } = setupRouteAdmission();
+	const state = signedInAppStateSchema.parse(await (await get(contextPath + '/me')).json());
+	const root = document.createElement('div');
+	root.id = 'switchboard-root';
+	root.setAttribute('data-asset-version', 'from-document');
+	const create = vi.spyOn(factory, 'createSignedInApp');
+	const history = createMemoryHistory({ initialEntries: ['/me'] });
+	renderSignedInApp(state, history, root);
+	try {
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ assetVersion: 'from-document' }));
+	} finally {
+		const result = create.mock.results[0];
+		if (result?.type === 'return') result.value.dispose();
+		history.destroy();
+	}
+});
+
+it('replaces a stale 403 refusal with the requested document', async () => {
+	const replaceDocument = vi.fn();
+	vi.stubGlobal('fetch', async () =>
+		Response.json(
+			{ kind: 'refused' },
+			{ status: 403, headers: { 'x-switchboard-asset-version': 'new' } },
+		),
+	);
+	expect(
+		await loadSignedInRoute({
+			href: '/people',
+			signal: new AbortController().signal,
+			replaceDocument,
+			onAssetVersion: (v) => v === 'new',
+		}),
+	).toEqual({ kind: 'refused' });
+	expect(replaceDocument).toHaveBeenCalledExactlyOnceWith('/people');
+});
+
+it.each([false, true])(
+	'probes and offers a document reload for a rejected route chunk (nested=%s)',
+	async (nested) => {
+		const { get } = setupRouteAdmission();
+		const initialState = signedInAppStateSchema.parse(
+			await (await get(contextPath + route)).json(),
+		);
+		const history = createMemoryHistory({ initialEntries: [route] });
+		const reload = vi.fn();
+		const fetchAssetVersion = vi.fn(async () => 'current');
+		const Missing = lazyChunk(async () => {
+			throw new Error('missing section');
+		});
+		const app = createSignedInApp({
+			history,
+			initialState,
+			assetVersion: 'current',
+			fetchAssetVersion,
+			reload,
+			extraRoutes: [
+				{
+					...exampleRoute,
+					route: () =>
+						nested
+							? createElement(ChunkErrorBoundary, null, createElement(Missing))
+							: createElement(Missing),
+				},
+			],
+		});
+		vi.stubGlobal('fetch', async () => Response.json([]));
+		vi.stubGlobal('scrollTo', vi.fn());
+		const root = createRoot(document.body.appendChild(document.createElement('div')));
+		try {
+			root.render(createElement(RouterProvider, { router: app.router }));
+			await vi.waitFor(() => expect(fetchAssetVersion).toHaveBeenCalledOnce());
+			expect(reload).not.toHaveBeenCalled();
+			const button = Array.from(document.querySelectorAll('button')).find(
+				(node) => node.textContent === 'Reload page',
+			);
+			button?.click();
+			expect(reload).toHaveBeenCalledOnce();
+		} finally {
+			root.unmount();
+			app.dispose();
+			history.destroy();
+		}
+	},
+);
+
+it('marks the shell banner while a draft is open and clears it on discard', async () => {
+	const { get } = setupRouteAdmission();
+	const initialState = signedInAppStateSchema.parse(await (await get(contextPath + route)).json());
+	const history = createMemoryHistory({ initialEntries: [route] });
+	const app = createSignedInApp({
+		history,
+		initialState,
+		extraRoutes: [
+			{
+				...exampleRoute,
+				route: () => {
+					const compose = useComposeNudge();
+					return createElement(
+						'button',
+						{
+							id: 'compose-test',
+							onClick: () =>
+								compose?.openComposer({
+									target: {
+										kind: 'directNudge',
+										workspaceId: '019f0000-0000-7000-8000-0000000000c2',
+										workspaceLabel: 'test',
+										machineId: '019f0000-0000-7000-8000-0000000000c3',
+										machineLabel: 'test',
+										sessionId: 'test-session',
+										recipientLabel: 'example',
+										sourceThreadId: null,
+										sourceThreadLabel: null,
+									},
+									recipientLiveness: 'active',
+								}),
+						},
+						'Compose',
+					);
+				},
+			},
+		],
+	});
+	vi.stubGlobal('fetch', async () => Response.json([]));
+	vi.stubGlobal('scrollTo', vi.fn());
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		root.render(createElement(RouterProvider, { router: app.router }));
+		const button = await vi.waitFor(() => {
+			const node = document.querySelector<HTMLButtonElement>('#compose-test');
+			if (!node) throw new Error('missing opener');
+			return node;
+		});
+		const banner = document.querySelector('[data-sb-shell-banner][role="status"]');
+		expect(banner?.hasAttribute('data-sb-compose-open')).toBe(false);
+		button.click();
+		await vi.waitFor(() => expect(banner?.getAttribute('data-sb-compose-open')).toBe('true'));
+		await vi.waitFor(() =>
+			expect(document.querySelector('[aria-label="Discard draft"]')).not.toBeNull(),
+		);
+		document.querySelector<HTMLButtonElement>('[aria-label="Discard draft"]')?.click();
+		await vi.waitFor(() => expect(banner?.hasAttribute('data-sb-compose-open')).toBe(false));
 	} finally {
 		root.unmount();
 		app.dispose();

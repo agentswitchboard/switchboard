@@ -1,6 +1,10 @@
 // Initialize the browser schema policy before any runtime UI import.
 import '#sign-in-core/pages/islands/zod-without-jit';
-import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
+import {
+	ChunkErrorRecoveryProvider,
+	ChunkErrorBoundary,
+	lazyChunk,
+} from '@agent-collaboration/switchboard-ui';
 import type {
 	ExtraNavDescriptor as ShellExtraNavDescriptor,
 	ExtraNavIcon,
@@ -23,7 +27,6 @@ import {
 	createElement,
 	Suspense,
 	useMemo,
-	useContext,
 	useSyncExternalStore,
 	useState,
 	type MouseEvent as ReactMouseEvent,
@@ -152,20 +155,11 @@ function lazyRoute(load: () => Promise<RenderRoute>): {
 	}
 	const LazyView = lazyChunk(preload);
 	function Route(props: RouteProps): ReactElement {
-		const recovery = useContext(SessionContext)?.bundleRecovery;
 		const [View] = useState(() => resolved ?? LazyView);
 		return createElement(
 			ChunkErrorBoundary,
 			{
 				onRetry: LazyView.retry,
-				...(recovery
-					? {
-							onReload: recovery.reloadNow,
-							onFailure: () => {
-								void recovery.reportChunkLoadFailure();
-							},
-						}
-					: {}),
 			},
 			createElement(View, props),
 		);
@@ -364,6 +358,12 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		fetchVersion: options.fetchAssetVersion,
 		pathname: () => router.state.location.pathname,
 	});
+	const chunkErrorRecovery = {
+		onReload: bundleRecovery.reloadNow,
+		onFailure: (): void => {
+			void bundleRecovery.reportChunkLoadFailure();
+		},
+	};
 	const authOrigin = initialState?.authOrigin;
 	const appOrigin = initialState?.appOrigin;
 	const stepUpAnchors = new WeakMap<object, number>();
@@ -632,10 +632,6 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 							ChunkErrorBoundary,
 							{
 								resetKey: match?.id,
-								onReload: bundleRecovery.reloadNow,
-								onFailure: () => {
-									void bundleRecovery.reportChunkLoadFailure();
-								},
 								onRetry: reset,
 							},
 							createElement(
@@ -665,7 +661,11 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				createElement(
 					PersonLinkStoreProvider,
 					{ value: session.store },
-					createElement(ActiveSession, { store: session.store }, frame),
+					createElement(
+						ActiveSession,
+						{ store: session.store },
+						createElement(ChunkErrorRecoveryProvider, { value: chunkErrorRecovery }, frame),
+					),
 				),
 			),
 		);

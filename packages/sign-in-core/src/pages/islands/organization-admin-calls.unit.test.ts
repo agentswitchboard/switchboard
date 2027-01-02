@@ -447,3 +447,50 @@ it('reports a missing workspace codec and reuses the same socket on retry', asyn
 		link.close();
 	}
 });
+
+it.each(['not-opened', 'closed', 'hidden'])(
+	'does not report a codec failure for a %s link',
+	async (state) => {
+		const report = vi.fn();
+		let visible = true;
+		const central = scriptedCentral('paginated');
+		const started = Promise.withResolvers<void>();
+		const pending = Promise.withResolvers<never>();
+		const codec = vi
+			.spyOn(browserCodecs, 'listOrganizationWorkspaces')
+			.mockImplementationOnce(() => {
+				started.resolve();
+				return pending.promise;
+			});
+		const nextId = vi.fn(() => '019a3dce-2000-7000-8000-000000000101');
+		const link = createOrganizationAdminLink({
+			organizationId,
+			onCodecLoadError: report,
+			ports: {
+				nextId,
+				openPersonLink:
+					state === 'not-opened' ? async () => ({ kind: 'not-opened' }) : central.openPersonLink,
+				lifecycle: {
+					isVisible: () => visible,
+					listen: () => () => {},
+					after: () => () => {},
+					random: () => 0,
+				},
+			},
+		});
+		try {
+			const result = readWorkspacesPage({ link, nextId, confirmSecondFactor: async () => false });
+			if (state !== 'not-opened') {
+				await started.promise;
+				if (state === 'closed') link.close();
+				else visible = false;
+				pending.reject(new Error('late rejection'));
+			}
+			expect((await result).kind).toBe('unavailable');
+			expect(report).not.toHaveBeenCalled();
+		} finally {
+			link.close();
+			codec.mockRestore();
+		}
+	},
+);

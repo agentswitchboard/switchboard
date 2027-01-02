@@ -586,3 +586,16 @@ it('serves immutable app assets on cache miss and hit without BFF traffic', asyn
 		vi.unstubAllGlobals();
 	}
 });
+
+it('returns the app asset version on a role refusal', async () => {
+	const { bindings } = fixture({
+		readSignedInRouteContext: async () => ({ ok: false, refusal: { kind: 'role-insufficient' } }),
+	});
+	const response = await createAppRequestHandler(bindings, { crypto, now: () => now })(
+		new Request(appOrigin + '/api/fleet/signed-in-route-context?route=%2Fpeople', {
+			headers: { cookie: await validCookie() },
+		}),
+	);
+	expect(response.status).toBe(403);
+	expect(response.headers.get('x-switchboard-asset-version')).toBe(signInAssetsVersion);
+});

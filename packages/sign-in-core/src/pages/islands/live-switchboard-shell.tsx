@@ -441,21 +441,23 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 							>
 								{staleBundle.stale ? (
 									<Alert>
-										<AlertDescription>
-											<div className="flex flex-wrap items-center justify-between gap-2">
-												<span>
-													A new version of Switchboard is available. Reload this page to continue.
-												</span>
-												<Button
-													type="button"
-													variant="outline"
-													size="sm"
-													onClick={recovery?.reloadNow}
-												>
-													Reload page
-												</Button>
-											</div>
-										</AlertDescription>
+										<div className="w-full">
+											<AlertDescription>
+												<div className="flex flex-wrap items-center justify-between gap-2">
+													<span>
+														A new version of Switchboard is available. Reload this page to continue.
+													</span>
+													<Button
+														type="button"
+														variant="outline"
+														size="sm"
+														onClick={recovery?.reloadNow}
+													>
+														Reload page
+													</Button>
+												</div>
+											</AlertDescription>
+										</div>
 									</Alert>
 								) : null}
 								{bannerText.length > 0 ? (

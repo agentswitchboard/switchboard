@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Suspense, createElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { ChunkErrorBoundary, lazyChunk } from './chunk-error-boundary';
+import { ChunkErrorRecoveryProvider, ChunkErrorBoundary, lazyChunk } from './chunk-error-boundary';
 
 afterEach(cleanup);
 
@@ -37,3 +37,32 @@ it('retries a rejected import without unmounting the surrounding draft', async (
 	expect(screen.getByLabelText('Draft')).toBe(draft);
 	expect(load).toHaveBeenCalledTimes(2);
 });
+
+it.each(['absent', 'distinct', 'shared'])(
+	'inherits nested recovery and invokes each failure handler once (local=%s)',
+	async (mode) => {
+		const onReload = vi.fn();
+		const onFailure = vi.fn();
+		const local = mode === 'shared' ? onFailure : vi.fn();
+		const Missing = lazyChunk(async () => {
+			throw new Error('missing section');
+		});
+		await act(async () => {
+			render(
+				createElement(
+					ChunkErrorRecoveryProvider,
+					{ value: { onReload, onFailure } },
+					createElement(
+						ChunkErrorBoundary,
+						mode === 'absent' ? {} : { onFailure: local },
+						createElement(Suspense, null, createElement(Missing)),
+					),
+				),
+			);
+		});
+		expect(onFailure).toHaveBeenCalledOnce();
+		expect(local).toHaveBeenCalledTimes(mode === 'absent' ? 0 : 1);
+		fireEvent.click(screen.getByRole('button', { name: 'Reload page' }));
+		expect(onReload).toHaveBeenCalledOnce();
+	},
+);
