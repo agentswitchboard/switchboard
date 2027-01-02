@@ -3,6 +3,7 @@ export { isQuestionNumberSpelling };
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { CheckIcon, HelpCircleIcon, LayersIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
@@ -369,10 +370,10 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 	const statusVariant = appearance.variant;
 	const StatusIcon = isTerminal ? appearance.Icon : HelpCircleIcon;
 	const statusBadge = (
-		<Badge variant={statusVariant}>
+		<StatusBadge tone={statusVariant}>
 			<StatusIcon className="size-3.5" aria-hidden="true" />
 			<span>{statusText}</span>
-		</Badge>
+		</StatusBadge>
 	);
 	return (
 		<ApprovalCardSurface

@@ -1,4 +1,4 @@
-import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
+import type { StatusBadgeTone } from '@agent-collaboration/switchboard-ui';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
@@ -170,7 +170,7 @@ export const TOTP_STATUS_PRESENTATION = {
 } satisfies Readonly<
 	Record<
 		TotpStatus,
-		{ label: string; variant: SemanticTone; description: string; Icon: typeof SmartphoneIcon }
+		{ label: string; variant: StatusBadgeTone; description: string; Icon: typeof SmartphoneIcon }
 	>
 >;
 export interface SecurityPanelProps {
@@ -492,10 +492,10 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 									<Skeleton size="badge" />
 								</span>
 							) : (
-								<Badge variant={totp.variant}>
+								<StatusBadge tone={totp.variant}>
 									<totp.Icon className="size-3" aria-hidden="true" />
 									{totp.label}
-								</Badge>
+								</StatusBadge>
 							)}
 						</div>
 						<p className="text-xs text-muted-foreground">{totp.description}</p>

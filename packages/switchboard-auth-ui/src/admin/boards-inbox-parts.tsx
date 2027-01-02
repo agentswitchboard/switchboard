@@ -152,9 +152,9 @@ export function ThreadStatusBadge({
 }): ReactElement {
 	const pill = STATUS_PILLS[status];
 	return (
-		<Badge variant={pill.variant} dot={pill.dot}>
+		<StatusBadge tone={pill.variant} dot={pill.dot}>
 			{pill.label}
-		</Badge>
+		</StatusBadge>
 	);
 }
 
@@ -192,10 +192,14 @@ export function SeatedActorChip(props: {
 					label={`${actor.displayName} on ${machineLabel(actor.machineId, props.machineLabels)}: ${liveness.label}`}
 					side="top"
 				>
-					<Badge variant={liveness.tone} dot={liveness.dot} data-seated-agent-chip={actor.actorId}>
+					<StatusBadge
+						tone={liveness.tone}
+						dot={liveness.dot}
+						data-seated-agent-chip={actor.actorId}
+					>
 						<span className="max-w-40 truncate">{actor.displayName}</span>
 						<span className="sr-only">{liveness.label}</span>
-					</Badge>
+					</StatusBadge>
 				</IconTooltip>
 			);
 		}

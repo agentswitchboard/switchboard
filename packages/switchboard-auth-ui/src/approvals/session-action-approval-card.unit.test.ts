@@ -610,23 +610,19 @@ it.each([
 ] as const)(
 	'reads %s outcome tone from a StatusBadge when appearance is omitted',
 	(tone, outcomeLabel, iconClass): void => {
-		render(
-			createElement(
-				ApprovalCardDetails,
-				{
-					requestId: 'status-badge-outcome',
-					surface: 'pane',
-					waitingHeader: createElement('div', null, 'Waiting'),
-					collapsePhase: 'steady',
-					decided: {
-						status: createElement(StatusBadge, { tone }, outcomeLabel),
-						outcomeLabel,
-						summary: 'Summary',
-					},
-				},
-				createElement('div', null, 'Details'),
-			),
-		);
+		const detailsProps = {
+			requestId: 'status-badge-outcome',
+			surface: 'pane' as const,
+			waitingHeader: createElement('div', null, 'Waiting'),
+			collapsePhase: 'steady' as const,
+			decided: {
+				status: createElement(StatusBadge, { tone }, outcomeLabel),
+				outcomeLabel,
+				summary: 'Summary',
+			},
+			children: createElement('div', null, 'Details'),
+		};
+		render(createElement(ApprovalCardDetails, detailsProps));
 		const icon = screen.getByRole('status').querySelector('svg');
 		expect(icon?.getAttribute('class')).toContain(iconClass);
 	},

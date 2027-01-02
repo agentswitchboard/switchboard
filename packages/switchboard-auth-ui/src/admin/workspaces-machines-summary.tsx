@@ -1,6 +1,5 @@
 import { isUnmodifiedPrimaryClick } from '@agent-collaboration/switchboard-ui/shell';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
@@ -52,8 +51,9 @@ function renderMachineCounts(view: WorkspacesMachinesSummaryView): ReactElement 
 					{connectedCount > 0 ? (
 						<StatusBadge tone="positive" dot>{`${connectedCount}${suffix} connected`}</StatusBadge>
 					) : null}
+					{/* Aggregate historical count stays quiet neutral on overview; individual revoked rows render destructive red. */}
 					{revokedCount > 0 ? (
-						<Badge variant="neutral">{`${revokedCount}${suffix} revoked`}</Badge>
+						<StatusBadge tone="neutral">{`${revokedCount}${suffix} revoked`}</StatusBadge>
 					) : null}
 				</div>
 			);

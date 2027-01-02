@@ -128,7 +128,7 @@ interface ApprovalCardDetailsProps extends ApprovalDetailsInteraction {
 				readonly decidedAt?: string | undefined;
 		  }
 		| undefined;
-	readonly children?: ReactNode;
+	readonly children: ReactNode;
 }
 
 const WaitingApprovalHeader = memo(

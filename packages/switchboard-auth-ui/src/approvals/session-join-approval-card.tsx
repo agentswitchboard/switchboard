@@ -2,6 +2,7 @@ import { CopyableId } from '@agent-collaboration/switchboard-ui';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import {
 	ArrowLeftIcon,
 	CheckIcon,
@@ -106,10 +107,10 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 	const appearance = SESSION_JOIN_STATUS_PRESENTATION[request.status];
 	const { label: statusLabel, Icon: StatusIcon } = appearance;
 	const statusBadge = (
-		<Badge variant={appearance.variant}>
+		<StatusBadge tone={appearance.variant}>
 			<StatusIcon className="size-3.5" aria-hidden="true" />
 			<span>{statusLabel}</span>
-		</Badge>
+		</StatusBadge>
 	);
 	const machineIsId = isRawUuid(request.machineLabel);
 	const workspaceBadge = (

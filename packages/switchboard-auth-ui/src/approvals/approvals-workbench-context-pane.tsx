@@ -1,4 +1,4 @@
-import { Badge, Button, CopyableId } from '@agent-collaboration/switchboard-ui';
+import { Button, CopyableId, StatusBadge } from '@agent-collaboration/switchboard-ui';
 import { resolveLivenessTone } from '@agent-collaboration/switchboard-ui/tokens';
 import { cn } from 'cn';
 import { ArrowRightIcon, MessageSquareIcon } from 'lucide-react';
@@ -278,9 +278,9 @@ export function ApprovalsWorkbenchContextPane(
 											<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
 												{decision.question}
 											</span>
-											<Badge variant={earlierDecisionBadgeVariant(decision.outcomeLabel)}>
+											<StatusBadge tone={earlierDecisionBadgeVariant(decision.outcomeLabel)}>
 												{decision.outcomeLabel}
-											</Badge>
+											</StatusBadge>
 										</span>
 										{metaText.length > 0 || decidedMs !== null ? (
 											<span className="flex w-full min-w-0 items-center justify-between gap-2 text-xs text-faint-foreground">
