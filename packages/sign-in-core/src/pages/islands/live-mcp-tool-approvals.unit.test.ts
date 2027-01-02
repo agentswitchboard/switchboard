@@ -510,7 +510,7 @@ it('narrows to Portal by pill, workspace and machine, and by the agent’s filte
 			read = get;
 		},
 	});
-	expect(typePills()).toEqual(['All3', 'Portal2', 'Agent1', 'Sessions0', 'Machines0']);
+	expect(typePills()).toEqual(['All 3', 'Portal 2', 'Agent 1', 'Sessions 0', 'Machines 0']);
 	await click(
 		document.querySelector<HTMLButtonElement>('[data-approval-type="portal"]') ?? undefined,
 	);
@@ -519,7 +519,7 @@ it('narrows to Portal by pill, workspace and machine, and by the agent’s filte
 	await chooseFilter('Machine', 'Machine …ab12');
 	expect(document.querySelectorAll('[data-approval-row]')).toHaveLength(1);
 	// The pills keep counting their siblings under the other filters.
-	expect(typePills()).toEqual(['All1', 'Portal1', 'Agent0', 'Sessions0', 'Machines0']);
+	expect(typePills()).toEqual(['All 1', 'Portal 1', 'Agent 0', 'Sessions 0', 'Machines 0']);
 	await React.act(async () =>
 		read()?.onViewAction?.({ kind: 'set-filter', filterId: 'approvals', value: 'agent' }),
 	);

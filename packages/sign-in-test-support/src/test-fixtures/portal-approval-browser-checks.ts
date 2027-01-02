@@ -97,11 +97,11 @@ export async function checkPortalApprovals(props: {
 	await page.goto(`${issuer}/approvals`);
 	await page.getByRole('button', { name: 'Status: Waiting 3', exact: true }).waitFor();
 	expect(await page.locator('[data-approval-type]').allTextContents()).toEqual([
-		'All3',
-		'Portal3',
-		'Agent0',
-		'Sessions0',
-		'Machines0',
+		'All 3',
+		'Portal 3',
+		'Agent 0',
+		'Sessions 0',
+		'Machines 0',
 	]);
 	const row = page.locator(`[data-approval-row="${personalPortalId}"]`);
 	expect(await row.locator('[data-sb-portal-flow]').getAttribute('title')).toBe(
