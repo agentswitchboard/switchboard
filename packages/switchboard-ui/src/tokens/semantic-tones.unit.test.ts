@@ -1,6 +1,13 @@
 import { expect, it } from 'vitest';
 
-import { SEMANTIC_TONES, resolveLivenessTone, semanticBadgeToneClasses } from './semantic-tones';
+import {
+	ENTITY_CHIP_KINDS,
+	SEMANTIC_TONES,
+	STATUS_BADGE_TONES,
+	entityChipToneMap,
+	resolveLivenessTone,
+	semanticBadgeToneClasses,
+} from './semantic-tones';
 
 it('reserves primary blue for info and green for active presence', (): void => {
 	expect(SEMANTIC_TONES).toEqual([
@@ -11,6 +18,15 @@ it('reserves primary blue for info and green for active presence', (): void => {
 		'destructive',
 		'composer',
 	]);
+	expect(STATUS_BADGE_TONES).toEqual(['positive', 'destructive', 'warning', 'neutral']);
+	expect(ENTITY_CHIP_KINDS).toEqual(['neutral', 'workspace', 'agent']);
+	expect(ENTITY_CHIP_KINDS).not.toContain('positive');
+	expect(ENTITY_CHIP_KINDS).not.toContain('destructive');
+	expect(entityChipToneMap).toEqual({
+		neutral: 'neutral',
+		workspace: 'info',
+		agent: 'composer',
+	});
 	expect(semanticBadgeToneClasses.info).toBe(
 		'border-primary-border bg-primary-tint text-primary-text',
 	);

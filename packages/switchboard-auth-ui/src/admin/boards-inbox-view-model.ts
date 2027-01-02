@@ -567,7 +567,7 @@ export function boardThreadStatus(
 
 /**
  * The thread slice the list shows: `inbox`, the active threads (with those needing the person
- * highlighted); `all`, archived threads too. The `@Mentions` slice lists posts, not threads.
+ * highlighted); `all`, archived threads too. The `Mentions` slice lists posts, not threads.
  */
 export type BoardThreadScope = 'inbox' | 'all';
 

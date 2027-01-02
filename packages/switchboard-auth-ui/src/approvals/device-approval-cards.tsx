@@ -8,6 +8,7 @@ import { Checkbox } from '@agent-collaboration/switchboard-ui/ui/checkbox';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import {
 	Table,
 	TableBody,
@@ -135,10 +136,10 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 								appearance,
 								outcomeLabel: appearance.label,
 								status: (
-									<Badge variant={appearance.variant}>
+									<StatusBadge tone={appearance.variant}>
 										<StatusIcon className="size-3.5" aria-hidden="true" />
 										{appearance.label}
-									</Badge>
+									</StatusBadge>
 								),
 								summary: props.machineLabel,
 							}

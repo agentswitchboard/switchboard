@@ -1,4 +1,4 @@
-import { Badge, Button, IconTooltip, Skeleton } from '@agent-collaboration/switchboard-ui';
+import { Button, IconTooltip, Skeleton } from '@agent-collaboration/switchboard-ui';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -6,6 +6,8 @@ import {
 	DropdownMenuRadioItem,
 	DropdownMenuTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/deferred-dropdown-menu';
+import { EntityChip } from '@agent-collaboration/switchboard-ui/ui/entity-chip';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { cn } from 'cn';
 import {
 	ArrowRightIcon,
@@ -61,14 +63,21 @@ export function ApprovalKindPill({ item }: { readonly item: ApprovalWorkbenchIte
 		: item.kind === 'providerToolRequest'
 			? toolKindPresentation[item.request.offer.kind].Icon
 			: kindIcons[item.kind];
+	const content = (
+		<>
+			<Icon className="size-3 shrink-0" aria-hidden="true" />
+			<span className="truncate" title={item.label}>
+				{item.label}
+			</span>
+		</>
+	);
 	return (
 		<span className="min-w-0">
-			<Badge variant={fullAccess ? 'warning' : 'neutral'}>
-				<Icon className="size-3 shrink-0" aria-hidden="true" />
-				<span className="truncate" title={item.label}>
-					{item.label}
-				</span>
-			</Badge>
+			{fullAccess ? (
+				<StatusBadge tone="warning">{content}</StatusBadge>
+			) : (
+				<EntityChip kind="neutral">{content}</EntityChip>
+			)}
 		</span>
 	);
 }
@@ -84,10 +93,10 @@ export function ApprovalWorkspaces({
 		<span className="inline-flex min-w-0 max-w-full items-center gap-1">
 			{item.workspaces.map(({ id, name }): ReactElement => {
 				const badge = (
-					<Badge variant="info" mono title={name}>
+					<EntityChip kind="workspace" mono title={name}>
 						<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 						<span className="truncate">{name}</span>
-					</Badge>
+					</EntityChip>
 				);
 				return onSelect === undefined ? (
 					<span key={id} className="min-w-0">
@@ -167,7 +176,10 @@ function QueueFilter(props: {
 					{props.icon}
 					<span className="truncate">{chosen === undefined ? label : chosen.label}</span>
 					{clearable || chosen?.count === undefined ? null : (
-						<span className="tabular-nums opacity-75">{chosen.count}</span>
+						<>
+							{' '}
+							<span className="tabular-nums opacity-75">{chosen.count}</span>
+						</>
 					)}
 					{narrowed ? null : <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />}
 				</DropdownMenuTrigger>
@@ -220,9 +232,9 @@ function PortalFlowLine(props: { readonly caller: string; readonly call: string 
 			className="flex w-full min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground"
 		>
 			<span className="max-w-1/2 shrink-0 truncate">{props.caller}</span>
-			<ArrowRightIcon className="size-3.5 shrink-0 text-portal-accent" aria-hidden="true" />
+			<ArrowRightIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
 			<span className="sr-only">calls</span>
-			<span className="min-w-0 truncate font-mono text-portal-text">{props.call}</span>
+			<span className="min-w-0 truncate font-mono text-foreground">{props.call}</span>
 		</span>
 	);
 }
@@ -396,7 +408,10 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 							>
 								{label}
 								{count === undefined ? null : (
-									<span className="tabular-nums opacity-75">{count}</span>
+									<>
+										{' '}
+										<span className="tabular-nums opacity-75">{count}</span>
+									</>
 								)}
 							</Button>
 						);
@@ -463,7 +478,6 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 											: urgent
 												? 'border-wb-border-attention bg-wb-list hover:bg-wb-raised'
 												: 'border-wb-border bg-wb-list hover:bg-wb-raised',
-										item.kind === 'portalToolApproval' && 'border-l-2 border-l-portal-accent',
 									)}
 								>
 									<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1">

@@ -301,7 +301,7 @@ describe('BoardsInboxPanel incomplete reads', () => {
 
 	it('keeps the complete thread count while mentions are loading', () => {
 		showBoard({ inbox: { kind: 'loading' } });
-		expect(segmentLabels()).toEqual(['Inbox —', 'Mentions —', 'All 1']);
+		expect(segmentLabels()).toEqual(['Inbox 1', 'Mentions —', 'All 1']);
 	});
 
 	it.each([DESKTOP_VIEWPORT, PHONE_VIEWPORT])(
@@ -362,9 +362,9 @@ describe('BoardsInboxPanel incomplete reads', () => {
 		expect(document.querySelector('[role="alert"]')).toBeNull();
 	});
 
-	it('keeps healthy mentions below their own warning and leaves All exact', () => {
+	it('keeps healthy mentions below their own warning and leaves Inbox and All exact', () => {
 		showBoard({ inboxFailures: [failure], filter: { ...allBoardsFilter, myInboxOnly: true } });
-		expect(segmentLabels()).toEqual(['Inbox 1+', 'Mentions 1+', 'All 1']);
+		expect(segmentLabels()).toEqual(['Inbox 1', 'Mentions 1+', 'All 1']);
 		const banner = requireElement('[data-boards-partial-failure="mentions"]');
 		expect(banner.textContent).toBe(
 			`Couldn’t load mentions for production-ops. ${failure.message}`,
@@ -409,6 +409,16 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		await Promise.all(document.getAnimations().map((animation) => animation.finished));
 
 		const bar = page.getByRole('tablist', { name: 'Board view' }).element();
+		expect(segmentLabels()).toEqual(['Inbox 0', 'Mentions 0', 'All 0']);
+		const counts = [...bar.querySelectorAll('[data-boards-segment-count]')];
+		expect(counts).toHaveLength(3);
+		for (const count of counts) {
+			expect(count.classList).toContain('ml-0.5');
+			expect(count.classList).toContain('font-normal');
+			expect(count.classList).toContain('text-faint-foreground');
+			expect(count.classList).toContain('tabular-nums');
+			expect(Number.parseFloat(getComputedStyle(count).marginLeft)).toBeGreaterThan(0);
+		}
 		const triggers = [...bar.querySelectorAll('[data-boards-segment]')];
 		expect(triggers).toHaveLength(3);
 		const bounds = triggers.map((trigger) => trigger.getBoundingClientRect());
@@ -530,11 +540,23 @@ describe('BoardsInboxPanel in real Chromium', () => {
 				}),
 			);
 
-			// Assert: Inbox is chosen, its count is the threads waiting on the person.
+			// Assert: Inbox is chosen, its count matches the rendered active threads.
 			await expect.element(segment('Inbox')).toHaveAttribute('aria-selected', 'true');
-			await expect.element(segment('Inbox')).toHaveTextContent('Inbox 1');
+			await expect.element(segment('Inbox')).toHaveTextContent('Inbox 3');
 			await expect.element(segment('Mentions')).toHaveTextContent('Mentions 2');
 			await expect.element(segment('All')).toHaveTextContent('All 3');
+			const segmentCounts = [...document.querySelectorAll('[data-boards-segment-count]')];
+			expect(segmentCounts).toHaveLength(3);
+			for (const count of segmentCounts) {
+				expect(count.classList).toContain('ml-0.5');
+				expect(count.classList).toContain('font-normal');
+				expect(count.classList).toContain('text-faint-foreground');
+				expect(count.classList).toContain('tabular-nums');
+				expect(Number.parseFloat(getComputedStyle(count).marginLeft)).toBeGreaterThan(0);
+			}
+			for (const trigger of document.querySelectorAll('button[data-boards-segment]')) {
+				expect(trigger.scrollWidth, trigger.textContent).toBeLessThanOrEqual(trigger.clientWidth);
+			}
 			const groups = [...document.querySelectorAll('[data-board-workspace-group]')];
 			expect(groups.map((group) => group.getAttribute('data-board-workspace-group'))).toEqual([
 				'ws-staging',
@@ -565,6 +587,24 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 		},
 	);
+
+	it('counts all active non-archived threads in Inbox even with zero mentions', async () => {
+		mountInBrowser(
+			createElement(PanelHarness, {
+				onReplyOnBoard: vi.fn(),
+				onNudge: vi.fn(),
+				threads: [releaseThread, deployThread, archivedThread],
+				inbox: [],
+			}),
+		);
+
+		await expect.element(segment('Inbox')).toHaveAttribute('aria-selected', 'true');
+		expect(segmentLabels()).toEqual(['Inbox 2', 'Mentions 0', 'All 3']);
+		const renderedThreadIds = [...document.querySelectorAll('[data-board-thread]')].map((item) =>
+			item.getAttribute('data-board-thread'),
+		);
+		expect(renderedThreadIds).toEqual(['thread-release', 'thread-deploy']);
+	});
 
 	it('hands a mention’s thread to Reply on Board and its agent author to Nudge', async () => {
 		const onReplyOnBoard = vi.fn<(target: BoardReplyTarget) => void>();

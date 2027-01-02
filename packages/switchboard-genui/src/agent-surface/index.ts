@@ -1,12 +1,10 @@
 export {
-	AgentSurfaceFloatingOriginSchema,
 	AgentSurfaceLocationSchema,
 	AgentSurfaceOpennessSchema,
 	AgentSurfacePlacementSchema,
 	createAgentSurfacePlacementStore,
 	defaultAgentSurfacePlacement,
 	parseStoredAgentSurfacePlacement,
-	type AgentSurfaceFloatingOrigin,
 	type AgentSurfaceLocation,
 	type AgentSurfaceOpenness,
 	type AgentSurfacePlacement,

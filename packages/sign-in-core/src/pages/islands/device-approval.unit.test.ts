@@ -17,6 +17,8 @@ import type {
 import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-link-calls';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import { until } from './test-harnesses/island-until-test-harness';
+
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 const reviewState = {
 	kind: 'review',
@@ -160,33 +162,6 @@ async function render(state: DeviceApprovalPageState, mode: DeviceApprovalMode):
 	await React.act(async (): Promise<void> => {
 		root.render(React.createElement(DeviceApproval, { state, mode }));
 	});
-}
-
-/** Lets the modules the island loads on demand finish loading. */
-async function settleDynamicImports(): Promise<void> {
-	await React.act(async (): Promise<void> => {
-		await vi.dynamicImportSettled();
-	});
-}
-
-/** Runs one act-wrapped microtask turn at a time; true once the condition holds. */
-async function holdsWithinTurns(condition: () => boolean, turns = 200): Promise<boolean> {
-	if (condition()) return true;
-	if (turns === 0) return false;
-	await React.act(async (): Promise<void> => {
-		await Promise.resolve();
-	});
-	return holdsWithinTurns(condition, turns - 1);
-}
-
-/** Lets the island's imports settle and its chained replies run; settles a later import once more. */
-async function until(description: string, condition: () => boolean): Promise<void> {
-	if (condition()) return;
-	await settleDynamicImports();
-	if (await holdsWithinTurns(condition)) return;
-	await settleDynamicImports();
-	if (await holdsWithinTurns(condition)) return;
-	throw new Error(`Never happened: ${description}`);
 }
 
 function button(id: string): HTMLButtonElement {

@@ -148,7 +148,7 @@ export default defineConfig({
 				},
 				{
 					name: 'switchboard-ui-ceremony',
-					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:alert|badge|button|card|input|spinner|tabs)|cn)\.js$/u,
+					test: /packages\/switchboard-ui\/dist\/(?:ui\/(?:alert|badge|button|card|entity-chip|input|spinner|status-badge|tabs)|cn)\.js$/u,
 					minShareCount: 2,
 					priority: 19,
 				},

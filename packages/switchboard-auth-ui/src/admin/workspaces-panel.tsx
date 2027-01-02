@@ -1,7 +1,6 @@
 import { useWorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
@@ -16,6 +15,7 @@ import {
 } from '@agent-collaboration/switchboard-ui/ui/sheet';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import {
 	Table,
 	TableBody,
@@ -196,9 +196,9 @@ function tableHeading(label: ReactNode): ReactElement {
 
 function workspaceStatus(status: string): ReactElement {
 	return (
-		<Badge variant="positive" dot data-workspace-status="">
+		<StatusBadge tone="positive" dot data-workspace-status="">
 			{status}
-		</Badge>
+		</StatusBadge>
 	);
 }
 

@@ -385,11 +385,11 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	expect(await context.innerText()).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
 	expect(await page.getByRole('searchbox').count()).toBe(0);
 	expect(await page.locator('[data-approval-type]').allTextContents()).toEqual([
-		'All3',
-		'Portal0',
-		'Agent3',
-		'Sessions0',
-		'Machines0',
+		'All 3',
+		'Portal 0',
+		'Agent 3',
+		'Sessions 0',
+		'Machines 0',
 	]);
 	await page.locator('[data-approval-type="sessions"]').click();
 	expect(await rows.count()).toBe(0);

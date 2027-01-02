@@ -1,7 +1,7 @@
-import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import type { StatusBadgeTone } from '@agent-collaboration/switchboard-ui';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import {
 	type LucideIcon,
 	CheckCircle2Icon,
@@ -32,7 +32,7 @@ export const SIGNING_KEY_STATUS_PRESENTATION = {
 	retired: { label: 'Retired', variant: 'neutral', Icon: ArchiveIcon },
 	revoked: { label: 'Revoked', variant: 'destructive', Icon: BanIcon },
 } satisfies Readonly<
-	Record<SigningKeyStatus, { label: string; variant: SemanticTone; Icon: LucideIcon }>
+	Record<SigningKeyStatus, { label: string; variant: StatusBadgeTone; Icon: LucideIcon }>
 >;
 
 type SigningKeyActionKind = Exclude<SigningKeyAction['operation'], 'stage'>;
@@ -225,10 +225,10 @@ export function SigningKeyRow(props: RowProps): ReactElement {
 	return (
 		<li className="flex min-w-0 flex-col gap-2 py-4 first:pt-0 last:pb-0">
 			<div className="flex flex-wrap items-center gap-2">
-				<Badge variant={variant}>
+				<StatusBadge tone={variant}>
 					<Icon className="size-3" aria-hidden="true" />
 					{label}
-				</Badge>
+				</StatusBadge>
 				<div className="inline-flex items-center gap-2 whitespace-nowrap">
 					<h4 className="font-mono text-sm font-semibold">Key {item.shortKid}</h4>
 					<span className="text-xs text-muted-foreground">· {item.algorithm}</span>

@@ -301,9 +301,44 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 	// From 640px each pane is its own rounded island on the backdrop, 6px from its neighbours and
 	// from the edges; phones keep one framed column (their layout is settled separately).
 	const docked = tier !== 'phone';
-	const paneClassName = docked
-		? 'flex min-h-0 min-w-0 flex-col overflow-auto rounded-wb-pane border border-wb-border'
+	const paneFrameClassName = docked
+		? 'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-wb-pane border border-wb-border'
 		: 'flex min-w-0 flex-col';
+	const paneScrollClassName = 'flex min-h-0 min-w-0 flex-1 flex-col overflow-auto scrollbar-thin';
+	const readerContent: ReactNode =
+		props.renderReader !== undefined ? (
+			// The reader draws the controls in its own header row: no toolbar above it.
+			props.renderReader({ inspectorToggle, backButton })
+		) : (
+			<>
+				{showBackButton || hasInspectorSheet ? (
+					<div
+						data-wb-reader-toolbar=""
+						className="flex min-w-0 items-center gap-2 border-b border-wb-border px-3 py-2"
+					>
+						{backButton}
+						{hasInspectorSheet ? (
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								className="ml-auto"
+								aria-expanded={inspectorOpen}
+								onPointerEnter={warmInspector}
+								onFocus={warmInspector}
+								onClick={(): void => {
+									changeInspectorOpen(true);
+								}}
+							>
+								<InspectorIcon className="size-4" aria-hidden="true" />
+								{inspectorLabel}
+							</Button>
+						) : null}
+					</div>
+				) : null}
+				{props.reader}
+			</>
+		);
 
 	return (
 		<div
@@ -334,8 +369,17 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 				</div>
 			) : null}
 			{showList ? (
-				<div data-wb-pane="list" className={cn(paneClassName, 'bg-wb-list', !docked && 'flex-1')}>
-					{props.list}
+				<div
+					data-wb-pane="list"
+					className={cn(paneFrameClassName, 'bg-wb-list', !docked && 'flex-1')}
+				>
+					{/* Keep a stable wrapper across docked/phone transitions so list state never remounts. */}
+					<div
+						data-wb-pane-scroll={docked ? 'list' : undefined}
+						className={docked ? paneScrollClassName : 'contents'}
+					>
+						{props.list}
+					</div>
 				</div>
 			) : null}
 			{tier === 'phone' ? null : (
@@ -367,40 +411,14 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 							{props.paneSlot}
 						</div>
 					) : null}
-					<div data-wb-pane="reader" className={cn(paneClassName, 'flex-1 bg-wb-pane')}>
-						{props.renderReader !== undefined ? (
-							// The reader draws the controls in its own header row: no toolbar above it.
-							props.renderReader({ inspectorToggle, backButton })
-						) : (
-							<>
-								{showBackButton || hasInspectorSheet ? (
-									<div
-										data-wb-reader-toolbar=""
-										className="flex min-w-0 items-center gap-2 border-b border-wb-border px-3 py-2"
-									>
-										{backButton}
-										{hasInspectorSheet ? (
-											<Button
-												type="button"
-												variant="outline"
-												size="xs"
-												className="ml-auto"
-												aria-expanded={inspectorOpen}
-												onPointerEnter={warmInspector}
-												onFocus={warmInspector}
-												onClick={(): void => {
-													changeInspectorOpen(true);
-												}}
-											>
-												<InspectorIcon className="size-4" aria-hidden="true" />
-												{inspectorLabel}
-											</Button>
-										) : null}
-									</div>
-								) : null}
-								{props.reader}
-							</>
-						)}
+					<div data-wb-pane="reader" className={cn(paneFrameClassName, 'flex-1 bg-wb-pane')}>
+						{/* Keep a stable wrapper across docked/phone transitions so reader DOM and refs never remount. */}
+						<div
+							data-wb-pane-scroll={docked ? 'reader' : undefined}
+							className={docked ? paneScrollClassName : 'contents'}
+						>
+							{readerContent}
+						</div>
 					</div>
 					{isPresentNode(props.bottomPaneSlot) ? (
 						<div data-wb-bottom-pane-slot="" className="min-w-0 shrink-0">
@@ -433,7 +451,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 						<div
 							data-wb-pane="inspector"
 							data-wb-surface="dock-override"
-							className={cn(paneClassName, 'bg-wb-pane')}
+							className={cn(paneFrameClassName, 'bg-wb-pane')}
 						>
 							{props.dockOverrideSlot}
 						</div>
@@ -442,9 +460,11 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 							data-wb-pane="inspector"
 							data-wb-surface="inspector"
 							aria-label={inspectorLabel}
-							className={cn(paneClassName, 'bg-wb-list')}
+							className={cn(paneFrameClassName, 'bg-wb-list')}
 						>
-							{props.inspector}
+							<div data-wb-pane-scroll="inspector" className={paneScrollClassName}>
+								{props.inspector}
+							</div>
 						</aside>
 					)}
 				</>

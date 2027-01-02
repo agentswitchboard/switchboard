@@ -18,6 +18,7 @@ import { createSignedInApp } from './signed-in-app-factory';
 const routeProbe = vi.hoisted(() => ({
 	loaded: vi.fn(),
 	boards: vi.fn(),
+	organizationAdmin: vi.fn(),
 	editor: vi.fn<(ready: Promise<void>) => void>(),
 	render: vi.fn<(state: SignedInAppState) => ReactElement | null>(() => null),
 }));
@@ -43,6 +44,7 @@ vi.mock('./approvals-island', () => {
 });
 vi.mock(import('./organization-admin-island'), async (importOriginal) => {
 	const island = await importOriginal();
+	routeProbe.organizationAdmin();
 	return {
 		...island,
 		renderOrganizationAdminIsland: (state, documentEntry) => {
@@ -230,6 +232,250 @@ it('keeps the first request anchor when two SPA loaders share an in-flight appro
 		await act(async () => root.unmount());
 		app.dispose();
 		history.destroy();
+	}
+});
+
+const WARMUP_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'pointermove'] as const;
+
+interface WarmupHarness {
+	readonly app: ReturnType<typeof createSignedInApp>;
+	readonly schedule: ReturnType<typeof vi.fn<(callback: IdleRequestCallback) => number>>;
+	readonly cancel: ReturnType<typeof vi.fn<(id: number) => void>>;
+	readonly admission: ReturnType<typeof vi.fn<(input: string) => Promise<Response>>>;
+	readonly windowAdd: ReturnType<typeof vi.spyOn>;
+	readonly windowRemove: ReturnType<typeof vi.spyOn>;
+	readonly documentAdd: ReturnType<typeof vi.spyOn>;
+	readonly documentRemove: ReturnType<typeof vi.spyOn>;
+	readonly getIdleCallback: () => IdleRequestCallback | undefined;
+	readonly expectWarmupListenersRemoved: () => void;
+	readonly expectVisibilityListenerRemoved: () => void;
+	readonly cleanup: () => Promise<void>;
+}
+
+async function mountWarmupHarness(
+	fetchImpl?: (input: string) => Promise<Response>,
+): Promise<WarmupHarness> {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	vi.stubGlobal('scrollTo', vi.fn());
+	let idleCallback: IdleRequestCallback | undefined;
+	const schedule = vi.fn<(callback: IdleRequestCallback) => number>((callback) => {
+		idleCallback = callback;
+		return 37;
+	});
+	const cancel = vi.fn<(id: number) => void>();
+	vi.stubGlobal('requestIdleCallback', schedule);
+	vi.stubGlobal('cancelIdleCallback', cancel);
+	vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+	const admission = vi.fn<(input: string) => Promise<Response>>(
+		fetchImpl ?? (async () => Response.json(initialState)),
+	);
+	vi.stubGlobal('fetch', admission);
+	const windowAdd = vi.spyOn(window, 'addEventListener');
+	const windowRemove = vi.spyOn(window, 'removeEventListener');
+	const documentAdd = vi.spyOn(document, 'addEventListener');
+	const documentRemove = vi.spyOn(document, 'removeEventListener');
+	const history = createMemoryHistory({ initialEntries: ['/approvals'] });
+	const app = createSignedInApp({ initialState, history });
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	await act(async () => root.render(createElement(RouterProvider, { router: app.router })));
+	await vi.waitFor(() => expect(routeProbe.render).toHaveBeenCalled());
+
+	const interactionHandler = windowAdd.mock.calls.find(
+		([eventName]) => eventName === 'pointerdown',
+	)?.[1];
+	const visibilityHandler = documentAdd.mock.calls.find(
+		([eventName]) => eventName === 'visibilitychange',
+	)?.[1];
+	expect(interactionHandler).toBeTypeOf('function');
+	expect(visibilityHandler).toBeTypeOf('function');
+	for (const eventName of WARMUP_EVENTS) {
+		expect(windowAdd).toHaveBeenCalledWith(eventName, interactionHandler, {
+			capture: true,
+			passive: true,
+		});
+	}
+
+	return {
+		app,
+		schedule,
+		cancel,
+		admission,
+		windowAdd,
+		windowRemove,
+		documentAdd,
+		documentRemove,
+		getIdleCallback: () => idleCallback,
+		expectWarmupListenersRemoved: () => {
+			for (const eventName of WARMUP_EVENTS) {
+				expect(windowRemove).toHaveBeenCalledWith(eventName, interactionHandler, {
+					capture: true,
+				});
+			}
+		},
+		expectVisibilityListenerRemoved: () => {
+			expect(documentRemove).toHaveBeenCalledWith('visibilitychange', visibilityHandler);
+		},
+		cleanup: async () => {
+			await act(async () => root.unmount());
+			app.dispose();
+			history.destroy();
+		},
+	};
+}
+
+it('does not schedule idle warm-up before user interaction even when navigator.userActivation.hasBeenActive is true and removes all listeners on dispose', async () => {
+	const previousUserActivation = Object.getOwnPropertyDescriptor(navigator, 'userActivation');
+	Object.defineProperty(navigator, 'userActivation', {
+		configurable: true,
+		value: { isActive: true, hasBeenActive: true },
+	});
+	const harness = await mountWarmupHarness();
+	try {
+		await vi.dynamicImportSettled();
+		expect(harness.schedule).not.toHaveBeenCalled();
+		expect(routeProbe.organizationAdmin).not.toHaveBeenCalled();
+		expect(harness.admission).not.toHaveBeenCalled();
+	} finally {
+		await harness.cleanup();
+		if (previousUserActivation) {
+			Object.defineProperty(navigator, 'userActivation', previousUserActivation);
+		} else {
+			Reflect.deleteProperty(navigator, 'userActivation');
+		}
+	}
+	harness.expectWarmupListenersRemoved();
+	harness.expectVisibilityListenerRemoved();
+});
+
+it('removes all interaction listeners on visibility loss before any interaction occurred', async () => {
+	const harness = await mountWarmupHarness();
+	try {
+		expect(harness.schedule).not.toHaveBeenCalled();
+		document.dispatchEvent(new Event('visibilitychange'));
+		harness.expectWarmupListenersRemoved();
+		harness.expectVisibilityListenerRemoved();
+		window.dispatchEvent(new Event('pointerdown'));
+		expect(harness.schedule).not.toHaveBeenCalled();
+		expect(harness.cancel).not.toHaveBeenCalled();
+		expect(routeProbe.organizationAdmin).not.toHaveBeenCalled();
+		expect(harness.admission).not.toHaveBeenCalled();
+	} finally {
+		await harness.cleanup();
+	}
+});
+
+it.each(WARMUP_EVENTS)(
+	'arms one idle warm-up on %s, removes all interaction listeners, and cancels on visibility loss without route admission',
+	async (eventName) => {
+		const harness = await mountWarmupHarness();
+		try {
+			expect(harness.schedule).not.toHaveBeenCalled();
+			window.dispatchEvent(new Event(eventName));
+			expect(harness.schedule).toHaveBeenCalledOnce();
+			harness.expectWarmupListenersRemoved();
+			window.dispatchEvent(new Event('keydown'));
+			expect(harness.schedule).toHaveBeenCalledOnce();
+			document.dispatchEvent(new Event('visibilitychange'));
+			expect(harness.cancel).toHaveBeenCalledExactlyOnceWith(37);
+			harness.expectVisibilityListenerRemoved();
+			expect(routeProbe.organizationAdmin).not.toHaveBeenCalled();
+			expect(harness.admission).not.toHaveBeenCalled();
+		} finally {
+			await harness.cleanup();
+		}
+	},
+);
+
+it('cancels pending interaction listeners and a scheduled idle warm-up on navigation', async () => {
+	const peopleResponse = (): Response =>
+		Response.json({
+			...initialState,
+			navigation: { ...initialState.navigation, page: '/people' },
+		});
+	const beforeInteraction = await mountWarmupHarness(async (input) =>
+		new URL(input, location.origin).pathname === '/api/auth/organization/people-list'
+			? Response.json({ kind: 'unavailable' })
+			: peopleResponse(),
+	);
+	try {
+		await act(async () => beforeInteraction.app.router.navigate({ to: '/people' }));
+		beforeInteraction.expectWarmupListenersRemoved();
+		beforeInteraction.expectVisibilityListenerRemoved();
+		window.dispatchEvent(new Event('pointerdown'));
+		expect(beforeInteraction.schedule).not.toHaveBeenCalled();
+		expect(routeProbe.organizationAdmin).not.toHaveBeenCalled();
+	} finally {
+		await beforeInteraction.cleanup();
+	}
+
+	const afterInteraction = await mountWarmupHarness(async (input) =>
+		new URL(input, location.origin).pathname === '/api/auth/organization/people-list'
+			? Response.json({ kind: 'unavailable' })
+			: peopleResponse(),
+	);
+	try {
+		window.dispatchEvent(new Event('pointerdown'));
+		expect(afterInteraction.schedule).toHaveBeenCalledOnce();
+		await act(async () => afterInteraction.app.router.navigate({ to: '/people' }));
+		expect(afterInteraction.cancel).toHaveBeenCalledExactlyOnceWith(37);
+		afterInteraction.expectVisibilityListenerRemoved();
+		expect(routeProbe.organizationAdmin).not.toHaveBeenCalled();
+	} finally {
+		await afterInteraction.cleanup();
+	}
+});
+
+it('skips organization-admin preload when idle deadline has no time remaining or queries are fetching', async () => {
+	const zeroTime = await mountWarmupHarness();
+	try {
+		window.dispatchEvent(new Event('pointerdown'));
+		zeroTime.getIdleCallback()?.({ didTimeout: false, timeRemaining: () => 0 });
+		await vi.dynamicImportSettled();
+		expect(zeroTime.cancel).toHaveBeenCalledExactlyOnceWith(37);
+		expect(routeProbe.organizationAdmin).not.toHaveBeenCalled();
+	} finally {
+		await zeroTime.cleanup();
+	}
+
+	const fetching = await mountWarmupHarness();
+	const pendingQuery = Promise.withResolvers<string>();
+	try {
+		void fetching.app.queryClient.fetchQuery({
+			queryKey: ['pending-cold-read'],
+			queryFn: () => pendingQuery.promise,
+		});
+		expect(fetching.app.queryClient.isFetching()).toBe(1);
+		window.dispatchEvent(new Event('pointerdown'));
+		fetching.getIdleCallback()?.({ didTimeout: false, timeRemaining: () => 50 });
+		await vi.dynamicImportSettled();
+		expect(fetching.cancel).toHaveBeenCalledExactlyOnceWith(37);
+		expect(routeProbe.organizationAdmin).not.toHaveBeenCalled();
+	} finally {
+		pendingQuery.resolve('done');
+		await fetching.cleanup();
+	}
+});
+
+it('preloads organization-admin once after user interaction and idle deadline without route admission', async () => {
+	const harness = await mountWarmupHarness();
+	try {
+		expect(harness.schedule).not.toHaveBeenCalled();
+		expect(routeProbe.organizationAdmin).not.toHaveBeenCalled();
+		window.dispatchEvent(new Event('pointerdown'));
+		expect(harness.schedule).toHaveBeenCalledOnce();
+		harness.expectWarmupListenersRemoved();
+		const idleCallback = harness.getIdleCallback();
+		expect(idleCallback).toBeDefined();
+		idleCallback?.({ didTimeout: false, timeRemaining: () => 50 });
+		await vi.dynamicImportSettled();
+		await vi.waitFor(() => expect(routeProbe.organizationAdmin).toHaveBeenCalledOnce());
+		expect(harness.cancel).toHaveBeenCalledExactlyOnceWith(37);
+		harness.expectVisibilityListenerRemoved();
+		expect(routeProbe.boards).not.toHaveBeenCalled();
+		expect(routeProbe.editor).not.toHaveBeenCalled();
+		expect(harness.admission).not.toHaveBeenCalled();
+	} finally {
+		await harness.cleanup();
 	}
 });
 
@@ -496,32 +742,6 @@ it.each([
 		ready.resolve();
 		await act(async () => root.unmount());
 		routeProbe.render.mockReset();
-		app.dispose();
-		history.destroy();
-	}
-});
-
-it('cancels the one idle warm-up on visibility loss without route admission', async () => {
-	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-	vi.stubGlobal('scrollTo', vi.fn());
-	const schedule = vi.fn(() => 37);
-	const cancel = vi.fn();
-	vi.stubGlobal('requestIdleCallback', schedule);
-	vi.stubGlobal('cancelIdleCallback', cancel);
-	vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-	const admission = vi.fn();
-	vi.stubGlobal('fetch', admission);
-	const history = createMemoryHistory({ initialEntries: ['/approvals'] });
-	const app = createSignedInApp({ initialState, history });
-	const root = createRoot(document.body.appendChild(document.createElement('div')));
-	try {
-		await act(async () => root.render(createElement(RouterProvider, { router: app.router })));
-		await vi.waitFor(() => expect(schedule).toHaveBeenCalledOnce());
-		document.dispatchEvent(new Event('visibilitychange'));
-		expect(cancel).toHaveBeenCalledExactlyOnceWith(37);
-		expect(admission).not.toHaveBeenCalled();
-	} finally {
-		await act(async () => root.unmount());
 		app.dispose();
 		history.destroy();
 	}

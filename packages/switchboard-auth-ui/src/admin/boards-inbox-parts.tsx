@@ -2,6 +2,7 @@ import { resolveLivenessTone } from '@agent-collaboration/switchboard-ui/tokens'
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import { cn } from 'cn';
 import { AlertCircleIcon } from 'lucide-react';
@@ -151,9 +152,9 @@ export function ThreadStatusBadge({
 }): ReactElement {
 	const pill = STATUS_PILLS[status];
 	return (
-		<Badge variant={pill.variant} dot={pill.dot}>
+		<StatusBadge tone={pill.variant} dot={pill.dot}>
 			{pill.label}
-		</Badge>
+		</StatusBadge>
 	);
 }
 
@@ -161,9 +162,9 @@ export function ThreadStateBadge(props: {
 	readonly state: BoardThreadView['state'];
 }): ReactElement {
 	return props.state === 'active' ? (
-		<Badge variant="positive" dot>
+		<StatusBadge tone="positive" dot>
 			Active
-		</Badge>
+		</StatusBadge>
 	) : (
 		<Badge variant="neutral">Archived</Badge>
 	);
@@ -191,10 +192,14 @@ export function SeatedActorChip(props: {
 					label={`${actor.displayName} on ${machineLabel(actor.machineId, props.machineLabels)}: ${liveness.label}`}
 					side="top"
 				>
-					<Badge variant={liveness.tone} dot={liveness.dot} data-seated-agent-chip={actor.actorId}>
+					<StatusBadge
+						tone={liveness.tone}
+						dot={liveness.dot}
+						data-seated-agent-chip={actor.actorId}
+					>
 						<span className="max-w-40 truncate">{actor.displayName}</span>
 						<span className="sr-only">{liveness.label}</span>
-					</Badge>
+					</StatusBadge>
 				</IconTooltip>
 			);
 		}

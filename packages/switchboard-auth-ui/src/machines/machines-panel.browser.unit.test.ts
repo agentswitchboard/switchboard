@@ -3,7 +3,7 @@ import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { page, userEvent, type Locator } from 'vitest/browser';
+import { cdp, page, userEvent, type Locator } from 'vitest/browser';
 
 import {
 	MachineRevokePicker,
@@ -241,8 +241,9 @@ it.each(sizes)(
 			const labels = badges.querySelectorAll('[data-slot="badge"]');
 			expect(labels).toHaveLength(2);
 			expect(labels.item(1).textContent).toBe(machine === retired ? 'Revoked' : 'Active');
+			expect(labels.item(1).getAttribute('data-sb-chip-family')).toBe('status');
 			expect(labels.item(1).classList).toContain(
-				machine === retired ? 'text-muted-foreground' : 'text-positive',
+				machine === retired ? 'text-destructive' : 'text-positive',
 			);
 		}
 		await expect.element(page.getByText('Enrollment gen 3').first()).toBeVisible();
@@ -265,6 +266,67 @@ it.each(sizes)(
 		checkWidths();
 	},
 );
+
+it('renders each machine as a separated card with workspace access above metadata and keeps workspace names on one line at 440px', async (): Promise<void> => {
+	await page.viewport(440, 956);
+	const studio: OrganizationMachineSummary = {
+		...laptop,
+		label: 'Studio Mac',
+		enrollmentId: 'enr-studio-card',
+		allowedWorkspaces: [
+			{
+				workspaceId: 'ws-release-ops',
+				workspaceName: 'Release Operations',
+				state: 'active',
+				updatedAtMillis: 2,
+			},
+			{
+				workspaceId: 'ws-sb',
+				workspaceName: 'Switchboard',
+				state: 'withdrawn',
+				updatedAtMillis: 1,
+			},
+		],
+	};
+	panel({
+		view: { kind: 'ready', machines: [studio, desktop], knownWorkspaces: [] },
+		onToggleWorkspaceAllowance: vi.fn(),
+		onRevoke: vi.fn(),
+		onCopyId: vi.fn(),
+	});
+
+	const list = page.getByRole('list', { name: 'Machines' }).element();
+	expect(list.closest('[data-slot="card"]')).toBeNull();
+	const studioCard = row(studio).element();
+	const desktopCard = row(desktop).element();
+	expect(Number.parseFloat(getComputedStyle(studioCard).borderTopWidth)).toBeGreaterThan(0);
+	expect(Number.parseFloat(getComputedStyle(desktopCard).borderTopWidth)).toBeGreaterThan(0);
+	expect(Number.parseFloat(getComputedStyle(studioCard).borderTopLeftRadius)).toBeGreaterThan(0);
+	expect(desktopCard.getBoundingClientRect().top).toBeGreaterThan(
+		studioCard.getBoundingClientRect().bottom,
+	);
+
+	// Workspace access sits above the enrollment metadata footer.
+	const workspaceSection = studioCard.querySelector('[data-machine-workspace-access]');
+	const metadataFooter = studioCard.querySelector('[data-machine-metadata]');
+	if (!workspaceSection || !metadataFooter)
+		throw new Error('Missing workspace access or metadata footer');
+	expect(workspaceSection.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+		metadataFooter.getBoundingClientRect().top + 1,
+	);
+
+	// Workspace name "Release Operations" stays on one single line at 440px phone width.
+	const wsRow = row(studio).getByRole('listitem', { name: 'Release Operations', exact: true });
+	const wsLabel = wsRow.getByText('Release Operations', { exact: true }).element();
+	const range = document.createRange();
+	range.selectNodeContents(wsLabel);
+	expect(range.getClientRects()).toHaveLength(1);
+	await expect.element(wsRow).toHaveTextContent('Granted');
+	await expect
+		.element(row(studio).getByRole('listitem', { name: 'Switchboard', exact: true }))
+		.toHaveTextContent('No access');
+	checkWidths();
+});
 
 it('filters the loaded page by state and copies full IDs from compact labels', async (): Promise<void> => {
 	const onCopyId = vi.fn();
@@ -401,6 +463,11 @@ it.each(sizes)(
 		await userEvent.click(tabs.getByRole('tab', { name: 'Map' }));
 		const inspector = page.getByRole('list', { name: 'Selected machine' });
 		await expect.element(inspector).toHaveTextContent(laptop.label);
+		// Selected machine sits inside its bordered outer Card without double-bordering the row itself.
+		const outerCard = inspector.element().closest('[data-slot="card"]');
+		if (!outerCard) throw new Error('Missing outer Card for Selected machine');
+		expect(Number.parseFloat(getComputedStyle(outerCard).borderTopWidth)).toBeGreaterThan(0);
+		expect(Number.parseFloat(getComputedStyle(row(laptop).element()).borderTopWidth)).toBe(0);
 		const canvas = document.querySelector('[data-sb-topology-canvas]');
 		if (!canvas) throw new Error('Missing topology canvas');
 		const graph = page.getByRole('region', { name: 'Machines topology map' });
@@ -420,6 +487,13 @@ it.each(sizes)(
 		expect(onLoadMore).toHaveBeenCalledOnce();
 		await userEvent.click(page.getByRole('tab', { name: 'All (3)' }));
 		await expect.element(graph.getByText('Research', { exact: true })).toBeVisible();
+		const connectedMapBadge = graph.getByText('Connected', { exact: true }).element();
+		expect(connectedMapBadge.getAttribute('data-sb-chip-family')).toBe('status');
+		expect(connectedMapBadge.classList).toContain('text-positive');
+		const revokedMapBadge = graph.getByText('Revoked', { exact: true }).element();
+		expect(revokedMapBadge.getAttribute('data-sb-chip-family')).toBe('status');
+		expect(revokedMapBadge.classList).toContain('text-destructive');
+		expect(revokedMapBadge.querySelector('[aria-hidden="true"]')).toBeNull();
 		render({ focusedEnrollmentId: laptop.enrollmentId, onClearFocus: vi.fn() });
 		await expect.element(graph.getByText('Research', { exact: true })).not.toBeInTheDocument();
 		await expect.element(graph.getByText(desktop.label, { exact: true })).not.toBeInTheDocument();
@@ -759,5 +833,156 @@ it('rejects a rapid grant double press and forgets a completed arm when the row 
 		});
 	} finally {
 		vi.useRealTimers();
+	}
+});
+
+it('pins resting red-outline vs solid-red tones and preserves keyboard :focus-visible outline while armed', async () => {
+	panel({
+		onToggleWorkspaceAllowance: vi.fn(),
+		onRevoke: vi.fn(),
+	});
+
+	const designRow = row().getByRole('listitem', { name: 'Design', exact: true });
+	const withdrawButton = designRow.getByRole('button', { name: 'Withdraw access', exact: true });
+	const withdrawEl = withdrawButton.element();
+	if (!(withdrawEl instanceof HTMLButtonElement)) throw new Error('Missing Withdraw access button');
+
+	// Resting Withdraw access: clear red outline (transparent background, #f87171 text, visible border).
+	const restingWithdraw = getComputedStyle(withdrawEl);
+	expect(restingWithdraw.color).toBe('rgb(248, 113, 113)');
+	expect(restingWithdraw.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+	expect(restingWithdraw.borderTopColor).not.toBe('rgba(0, 0, 0, 0)');
+
+	// Resting Revoke: solid red (#b91c1c background, white text).
+	const revokeButton = row().getByRole('button', { name: 'Revoke', exact: true });
+	const revokeEl = revokeButton.element();
+	if (!(revokeEl instanceof HTMLButtonElement)) throw new Error('Missing Revoke button');
+	const restingRevoke = getComputedStyle(revokeEl);
+	expect(restingRevoke.backgroundColor).toBe('rgb(185, 28, 28)');
+	expect(restingRevoke.color).toBe('rgb(255, 255, 255)');
+
+	// Keyboard focus + arm Withdraw access via Tab then Enter.
+	while (document.activeElement !== withdrawEl) {
+		await userEvent.tab();
+		if (document.activeElement === document.body) {
+			throw new Error('Could not tab to Withdraw access button');
+		}
+	}
+	expect(withdrawEl.matches(':focus-visible')).toBe(true);
+	await userEvent.keyboard('{Enter}');
+	expect(withdrawEl.dataset['sbConfirmPhase']).toBe('armed');
+	expect(withdrawEl.textContent).toContain('Confirm withdraw');
+	expect(withdrawEl.matches(':focus-visible')).toBe(true);
+	await Promise.all(withdrawEl.getAnimations().map((animation) => animation.finished));
+
+	const armedWithdraw = getComputedStyle(withdrawEl);
+	expect(armedWithdraw.backgroundColor).toBe('rgb(185, 28, 28)');
+	expect(armedWithdraw.color).toBe('rgb(255, 255, 255)');
+	expect(armedWithdraw.outlineStyle).toBe('solid');
+	expect(armedWithdraw.outlineWidth).toBe('2px');
+	expect(armedWithdraw.outlineOffset).toBe('2px');
+	expect(armedWithdraw.outlineColor).toBe('rgb(143, 152, 168)');
+
+	// Disarm Withdraw access, then keyboard focus + arm Revoke via Space.
+	await userEvent.keyboard('{Escape}');
+	expect(withdrawEl.dataset['sbConfirmPhase']).toBe('idle');
+	while (document.activeElement !== revokeEl) {
+		await userEvent.tab({ shift: true });
+		if (document.activeElement === document.body) {
+			throw new Error('Could not shift-tab to Revoke button');
+		}
+	}
+	expect(revokeEl.matches(':focus-visible')).toBe(true);
+	await userEvent.keyboard(' ');
+	expect(revokeEl.dataset['sbConfirmPhase']).toBe('armed');
+	expect(revokeEl.textContent).toContain('Confirm revoke');
+	expect(revokeEl.matches(':focus-visible')).toBe(true);
+	await Promise.all(revokeEl.getAnimations().map((animation) => animation.finished));
+
+	const armedRevoke = getComputedStyle(revokeEl);
+	expect(armedRevoke.backgroundColor).toBe('rgb(185, 28, 28)');
+	expect(armedRevoke.color).toBe('rgb(255, 255, 255)');
+	expect(armedRevoke.outlineStyle).toBe('solid');
+	expect(armedRevoke.outlineWidth).toBe('2px');
+	expect(armedRevoke.outlineOffset).toBe('2px');
+	expect(armedRevoke.outlineColor).toBe('rgb(143, 152, 168)');
+});
+
+interface EmulateMediaSession {
+	readonly send: (
+		method: 'Emulation.setEmulatedMedia',
+		params: { readonly features: readonly { readonly name: string; readonly value: string }[] },
+	) => Promise<unknown>;
+}
+
+function canEmulateMedia(session: unknown): session is EmulateMediaSession {
+	return (
+		typeof session === 'object' &&
+		session !== null &&
+		'send' in session &&
+		typeof session.send === 'function'
+	);
+}
+
+it('preserves keyboard :focus-visible outline during arming and under prefers-reduced-motion: reduce', async () => {
+	panel({
+		armDelayMs: 180,
+		onToggleWorkspaceAllowance: vi.fn(),
+		onRevoke: vi.fn(),
+	});
+
+	const designRow = row().getByRole('listitem', { name: 'Design', exact: true });
+	const withdrawEl = designRow
+		.getByRole('button', { name: 'Withdraw access', exact: true })
+		.element();
+	if (!(withdrawEl instanceof HTMLButtonElement)) throw new Error('Missing Withdraw access button');
+
+	// Verify arming phase keeps :focus-visible outline visible while pulse animation is active.
+	while (document.activeElement !== withdrawEl) {
+		await userEvent.tab();
+		if (document.activeElement === document.body) {
+			throw new Error('Could not tab to Withdraw access button');
+		}
+	}
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	try {
+		await userEvent.keyboard('{Enter}');
+		expect(withdrawEl.dataset['sbConfirmPhase']).toBe('arming');
+		expect(withdrawEl.matches(':focus-visible')).toBe(true);
+		await Promise.all(withdrawEl.getAnimations().map((animation) => animation.finished));
+		expect(withdrawEl.dataset['sbConfirmPhase']).toBe('arming');
+		const armingStyle = getComputedStyle(withdrawEl);
+		expect(armingStyle.outlineStyle).toBe('solid');
+		expect(armingStyle.outlineWidth).toBe('2px');
+		expect(armingStyle.outlineOffset).toBe('2px');
+		expect(armingStyle.outlineColor).toBe('rgb(143, 152, 168)');
+		advanceArmTimer(180);
+		expect(withdrawEl.dataset['sbConfirmPhase']).toBe('armed');
+	} finally {
+		vi.useRealTimers();
+	}
+
+	// Verify prefers-reduced-motion: reduce disables animation while preserving the outline.
+	const session = cdp();
+	if (!canEmulateMedia(session)) {
+		throw new Error('Chromium media emulation requires a CDP session');
+	}
+	await session.send('Emulation.setEmulatedMedia', {
+		features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+	});
+	try {
+		await expect
+			.poll(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+			.toBe(true);
+		expect(withdrawEl.dataset['sbConfirmPhase']).toBe('armed');
+		expect(withdrawEl.matches(':focus-visible')).toBe(true);
+		const reducedStyle = getComputedStyle(withdrawEl);
+		expect(reducedStyle.animationName).toBe('none');
+		expect(reducedStyle.outlineStyle).toBe('solid');
+		expect(reducedStyle.outlineWidth).toBe('2px');
+		expect(reducedStyle.outlineOffset).toBe('2px');
+		expect(reducedStyle.outlineColor).toBe('rgb(143, 152, 168)');
+	} finally {
+		await session.send('Emulation.setEmulatedMedia', { features: [] });
 	}
 });

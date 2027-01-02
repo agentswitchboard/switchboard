@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { armWithRapidPresses } from '../confirmation-test-harness';
+import { ApprovalCardDetails } from './approval-card-details';
 import { SessionActionApprovalCard } from './session-action-approval-card';
 import {
 	sessionActionApprovalCardRecordSchema,
@@ -256,9 +258,13 @@ it.each([
 		expect(approve.className).not.toContain('destructive');
 		expect(screen.queryByText('Decline with your passkey to finish.')).toBeNull();
 		expect([...decline.classList]).toEqual(
-			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
+			expect.arrayContaining([
+				'bg-transparent',
+				'border-destructive-border',
+				'text-destructive-outline-text',
+			]),
 		);
-		expect(decline.classList.contains('bg-destructive-tint')).toBe(false);
+		expect(decline.classList.contains('bg-destructive-surface')).toBe(false);
 
 		fireEvent.click(approve);
 		expect(screen.getByRole('button', { name: 'Confirm with passkey' })).toBe(approve);
@@ -279,7 +285,7 @@ it.each([
 	{ stepUpMode: 'immediate', presses: 1 },
 	{ stepUpMode: 'armed-passkey', presses: 2 },
 ] as const)(
-	'in $stepUpMode mode, settles a confirmed Decline in tinted red before the card collapses',
+	'in $stepUpMode mode, settles a confirmed Decline in crimson red before the card collapses',
 	({ stepUpMode, presses }) => {
 		const onDecide = vi.fn();
 		const props = { stepUpMode, armDelayMs: 0, onDecide };
@@ -299,7 +305,7 @@ it.each([
 		const confirmed = container.querySelector('[data-confirm-state="confirmed"]');
 		expect(confirmed).toBe(decline);
 		expect(confirmed?.textContent).toBe('Declined');
-		expect(confirmed?.classList.contains('bg-destructive-tint')).toBe(true);
+		expect(confirmed?.classList.contains('bg-destructive-surface')).toBe(true);
 		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
 	},
 );
@@ -595,5 +601,29 @@ it.each([
 		expect(onDecide).not.toHaveBeenCalled();
 		fireEvent.click(trigger, { detail: 0 });
 		expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, decision);
+	},
+);
+
+it.each([
+	['positive', 'Approved', 'text-positive'],
+	['destructive', 'Declined', 'text-destructive'],
+] as const)(
+	'reads %s outcome tone from a StatusBadge when appearance is omitted',
+	(tone, outcomeLabel, iconClass): void => {
+		const detailsProps = {
+			requestId: 'status-badge-outcome',
+			surface: 'pane' as const,
+			waitingHeader: createElement('div', null, 'Waiting'),
+			collapsePhase: 'steady' as const,
+			decided: {
+				status: createElement(StatusBadge, { tone }, outcomeLabel),
+				outcomeLabel,
+				summary: 'Summary',
+			},
+			children: createElement('div', null, 'Details'),
+		};
+		render(createElement(ApprovalCardDetails, detailsProps));
+		const icon = screen.getByRole('status').querySelector('svg');
+		expect(icon?.getAttribute('class')).toContain(iconClass);
 	},
 );

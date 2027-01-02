@@ -19,6 +19,7 @@ import {
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
+import { until } from './test-harnesses/island-until-test-harness';
 import { armDestructiveButton } from './workspace-members-test-harness';
 
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
@@ -314,15 +315,6 @@ async function invite(email: string): Promise<void> {
 	await React.act(async (): Promise<void> => {
 		document.querySelector<HTMLFormElement>('#invite-person')?.requestSubmit();
 	});
-}
-/** Lets chained replies run, one act-wrapped microtask turn at a time. */
-async function until(description: string, condition: () => boolean, turns = 100): Promise<void> {
-	if (condition()) return;
-	if (turns === 0) throw new Error(`Never happened: ${description}`);
-	await React.act(async (): Promise<void> => {
-		await Promise.resolve();
-	});
-	await until(description, condition, turns - 1);
 }
 function text(selector: string): string {
 	return document.querySelector(selector)?.textContent ?? '';

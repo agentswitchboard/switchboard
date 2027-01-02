@@ -40,14 +40,15 @@ const buttonVariants = cva(
 				/** One choice in a row of filters, tinted while `aria-pressed`. */
 				'filter-pill':
 					'bg-elevated/60 text-muted-foreground border-border gap-1.5 hover:bg-accent hover:text-foreground active:bg-control-active aria-pressed:border-primary-border aria-pressed:bg-primary-tint aria-pressed:text-primary-text',
-				/** Tinted red stop (for example "Abort turn"), as heavy as `positive` and `warning`. */
+				/** Unified solid red resting Tier 3 destructive action (for example "Revoke" or "Abort turn"). */
 				destructive:
-					'bg-destructive-tint text-destructive border-destructive-border font-semibold hover:bg-destructive/20 active:bg-destructive/30',
-				/** Red outline for a refusal (for example "Decline" or "Deny"): lighter than the red stop. */
+					'bg-destructive-surface text-destructive-foreground border-destructive-border font-semibold hover:bg-destructive-surface-hover active:bg-destructive-surface-hover/90',
+				/** Clear red outline for Tier 1/2 negative actions (for example "Decline", "Remove", or "Sign out"). */
 				'destructive-outline':
-					'bg-transparent text-destructive border-destructive-border hover:bg-destructive-tint active:bg-destructive/20',
+					'bg-transparent text-destructive-outline-text border-destructive-border hover:bg-destructive-tint hover:border-destructive-outline-text/75 active:bg-destructive-surface/30',
+				/** Armed and modal solid red confirmation CTA with crisp rim and focus ring. */
 				'destructive-solid':
-					'bg-destructive-solid text-destructive-foreground font-semibold hover:bg-destructive-solid/90 active:bg-destructive-solid/80',
+					'bg-destructive-solid text-destructive-foreground border-destructive/75 font-semibold ring-2 ring-destructive-border hover:bg-destructive-surface-hover active:bg-destructive-surface-hover/90',
 				positive:
 					'bg-positive-tint text-positive border-positive-border font-semibold hover:bg-positive/20 active:bg-positive/30',
 				'positive-solid':
@@ -119,6 +120,7 @@ type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>['variant']>
 
 const SOLID_BUTTON_VARIANTS: ReadonlySet<ButtonVariant> = new Set([
 	'default',
+	'destructive',
 	'destructive-solid',
 	'positive-solid',
 	'warning-solid',

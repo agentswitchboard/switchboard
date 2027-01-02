@@ -1,4 +1,4 @@
-import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
+import type { StatusBadgeTone } from '@agent-collaboration/switchboard-ui';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
@@ -8,6 +8,7 @@ import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { cn } from 'cn';
 import {
 	CheckIcon,
@@ -68,9 +69,9 @@ function LinkedAccountRowAction(props: {
 			);
 		case 'connected':
 			return (
-				<Badge variant="positive" dot>
+				<StatusBadge tone="positive" dot>
 					Connected
-				</Badge>
+				</StatusBadge>
 			);
 		case 'unavailable':
 			return <Badge variant="neutral">Unavailable</Badge>;
@@ -169,7 +170,7 @@ export const TOTP_STATUS_PRESENTATION = {
 } satisfies Readonly<
 	Record<
 		TotpStatus,
-		{ label: string; variant: SemanticTone; description: string; Icon: typeof SmartphoneIcon }
+		{ label: string; variant: StatusBadgeTone; description: string; Icon: typeof SmartphoneIcon }
 	>
 >;
 export interface SecurityPanelProps {
@@ -437,6 +438,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 														<ConfirmedDestructiveButton
 															label="Remove"
 															armedLabel="Confirm remove"
+															variant="destructive-outline"
 															iconOnly={isPhone}
 															phoneIconOnly={!isPhone}
 															phoneHitbox
@@ -490,10 +492,10 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 									<Skeleton size="badge" />
 								</span>
 							) : (
-								<Badge variant={totp.variant}>
+								<StatusBadge tone={totp.variant}>
 									<totp.Icon className="size-3" aria-hidden="true" />
 									{totp.label}
-								</Badge>
+								</StatusBadge>
 							)}
 						</div>
 						<p className="text-xs text-muted-foreground">{totp.description}</p>
@@ -516,6 +518,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 											<ConfirmedDestructiveButton
 												label="Remove"
 												armedLabel="Confirm remove"
+												variant="destructive-outline"
 												iconOnly
 												phoneHitbox
 												dialogTitle="Remove authenticator app?"
@@ -561,7 +564,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 						<div className="flex items-center justify-between gap-2">
 							<h2 className="text-sm font-semibold text-foreground">Recovery Codes</h2>
 							{props.recoveryCodesRemaining !== undefined ? (
-								<Badge variant="positive">{props.recoveryCodesRemaining} remaining</Badge>
+								<StatusBadge tone="positive">{props.recoveryCodesRemaining} remaining</StatusBadge>
 							) : null}
 						</div>
 						<p className="text-xs text-muted-foreground">

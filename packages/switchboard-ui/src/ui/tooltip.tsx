@@ -28,7 +28,7 @@ export function TooltipContent({
 }): ReactElement {
 	return (
 		<TooltipPrimitive.Portal>
-			{/* Rule 4's layer: above menus (z-50) and the floating agent (z-40). */}
+			{/* Rule 4's layer: above menus (z-50) and overlay surfaces (z-40). */}
 			<TooltipPrimitive.Positioner
 				anchor={anchor}
 				side={side}

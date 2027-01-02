@@ -52,8 +52,6 @@ function mountOpenFrameInWorkbenchPaneSlot(): void {
 				createElement(AgentSurfaceFrame, {
 					location: 'pane',
 					openness: 'open',
-					floatingOrigin: null,
-					foldedLine: 'Ask Switchboard · ⌘K',
 					input: createElement('input', {
 						'aria-label': 'Ask the agent',
 						className: 'h-9 rounded-md border bg-input px-3',
@@ -68,10 +66,8 @@ function mountOpenFrameInWorkbenchPaneSlot(): void {
 						}),
 					),
 					announcement: null,
-					onOpen: noop,
 					onFold: noop,
 					onMove: noop,
-					onFloatingOriginChange: noop,
 				}),
 			),
 		);
@@ -156,7 +152,7 @@ function openLocationMenu(): Element | null {
 }
 
 /** Picks a location from the header menu, then waits for that menu to be gone before going on. */
-async function moveTo(location: 'In pane' | 'Float' | 'Dock'): Promise<void> {
+async function moveTo(location: 'In pane' | 'Dock'): Promise<void> {
 	await expect.poll(openLocationMenu).toBeNull();
 	await userEvent.click(page.getByRole('button', { name: 'Agent location' }));
 	const menu = page.getByRole('menu', { name: 'Agent location' });
@@ -403,15 +399,22 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		await expect.element(menu).toBeVisible();
 		expect(surface().contains(menu.element())).toBe(false);
 		expectInsideViewport(requireElement('[data-slot="dropdown-menu-content"]'));
+		expect(
+			[...menu.element().querySelectorAll('[role="menuitemradio"]')].map((item) =>
+				item.textContent?.trim(),
+			),
+		).toEqual(['In pane', 'Dock']);
 		await expect
 			.element(menu.getByRole('menuitemradio', { name: 'In pane' }))
 			.toHaveAttribute('aria-checked', 'true');
 		await expect
-			.element(menu.getByRole('menuitemradio', { name: 'Float' }))
-			.toHaveAttribute('aria-checked', 'false');
-		await expect
 			.element(menu.getByRole('menuitemradio', { name: 'Dock' }))
 			.toHaveAttribute('aria-checked', 'false');
+		expect(requireElement('[data-agent-header]').hasAttribute('data-agent-drag-handle')).toBe(
+			false,
+		);
+		expect(surface().hasAttribute('data-agent-x')).toBe(false);
+		expect(surface().hasAttribute('data-agent-y')).toBe(false);
 	});
 
 	it('shows a designed tooltip, not a native title, on the minimize control (Rule 4)', async () => {
@@ -543,7 +546,7 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		expect(getComputedStyle(card()).transform).toBe('none');
 	});
 
-	it('keeps one surface instance, with its unsent text and focus, through pane, floating and docked (R4, Rule 10)', async () => {
+	it('keeps one surface instance, with its unsent text and focus, through pane and docked (R4, Rule 10)', async () => {
 		// Arrange
 		mountHarness();
 		await openFromTrigger();
@@ -551,14 +554,14 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		await userEvent.type(input, 'new workspace for the staging Macs');
 		const inputElement = input.element();
 
-		// Act + Assert: floating, then docked as a 420px island 6px from the window's right edge.
-		await moveTo('Float');
-		expect(surface().dataset['agentPresentation']).toBe('floating');
-		expect(input.element()).toBe(inputElement);
-		expect(input.element()).toHaveProperty('value', 'new workspace for the staging Macs');
-
+		// Act + Assert: docked as a 420px island 6px from the window's right edge, with no drag handle.
 		await moveTo('Dock');
 		expect(surface().dataset['agentPresentation']).toBe('dock-column');
+		expect(requireElement('[data-agent-header]').hasAttribute('data-agent-drag-handle')).toBe(
+			false,
+		);
+		expect(surface().hasAttribute('data-agent-x')).toBe(false);
+		expect(surface().hasAttribute('data-agent-y')).toBe(false);
 		expect(input.element()).toBe(inputElement);
 		expect(input.element()).toHaveProperty('value', 'new workspace for the staging Macs');
 		const dock = requireElement('[data-sb-agent-dock]');
@@ -588,6 +591,12 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		await expect.element(input).toHaveValue('new workspace for the staging Macs');
 		expect(input.element()).toBe(inputElement);
 		expect(Math.abs(surface().getBoundingClientRect().width - 420)).toBeLessThanOrEqual(1);
+
+		// Moving back to pane keeps the same input instance and unsent text.
+		await moveTo('In pane');
+		expect(surface().dataset['agentPresentation']).toBe('pane');
+		expect(input.element()).toBe(inputElement);
+		expect(input.element()).toHaveProperty('value', 'new workspace for the staging Macs');
 	});
 
 	it('keeps the unsent text through folding and reopening in the pane (Rule 1, R3)', async () => {
@@ -607,69 +616,6 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		await expect.element(input).toHaveFocus();
 		await expect.element(input).toHaveValue('half a thought');
 		expect(input.element()).toBe(inputElement);
-	});
-
-	it('drags the floating surface by its header and keeps it inside the window, also after the window shrinks (R4)', async () => {
-		// Arrange
-		mountHarness({ initialLocation: 'floating' });
-		await openFromTrigger();
-		expect(surface().dataset['agentPresentation']).toBe('floating');
-		const header = requireElement('[data-agent-header]');
-		expect(header.hasAttribute('data-agent-drag-handle')).toBe(true);
-		// Before any drag it rests in the bottom-right corner, clear of the rail and the org mark.
-		const resting = surface().getBoundingClientRect();
-		expect(surface().dataset['agentX']).toBeUndefined();
-		expect(resting.left).toBeGreaterThan(window.innerWidth / 2);
-		expect(window.innerWidth - resting.right).toBeGreaterThan(10);
-		expect(window.innerWidth - resting.right).toBeLessThan(30);
-		expect(window.innerHeight - resting.bottom).toBeGreaterThan(10);
-		expect(window.innerHeight - resting.bottom).toBeLessThan(30);
-
-		// Act: drag the header across the window onto the page's top-left content.
-		await userEvent.dragAndDrop(
-			page.elementLocator(header),
-			page.getByRole('button', { name: 'Open approval' }),
-		);
-
-		// Assert: it left the corner and now sits at its dragged origin.
-		expect(Number(surface().dataset['agentX'])).toBeLessThan(40);
-		expect(surface().getBoundingClientRect().left).toBeLessThan(resting.left);
-		expectInsideViewport(surface());
-
-		// Act: drop the header on the window's bottom-right corner.
-		await userEvent.dragAndDrop(
-			page.elementLocator(header),
-			page.elementLocator(requireElement('[data-test-drop-corner]')),
-		);
-
-		// Assert: clamped so the whole surface stays inside the window.
-		expect(Number(surface().dataset['agentX'])).toBeGreaterThan(40);
-		expect(Number(surface().dataset['agentY'])).toBeGreaterThan(30);
-		expectInsideViewport(surface());
-
-		await page.viewport(MEDIUM_VIEWPORT.width, 600);
-		await expect
-			.poll(() => surface().getBoundingClientRect().bottom <= window.innerHeight + 0.5)
-			.toBe(true);
-		expectInsideViewport(surface());
-
-		// Folded, the pill sits where the surface last was, still inside the window.
-		await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
-		expect(surface().dataset['agentPresentation']).toBe('pill');
-		expectInsideViewport(surface());
-	});
-
-	it('rests the folded floating pill at the bottom-left corner before any drag', async () => {
-		// Arrange + Act
-		mountHarness({ initialLocation: 'floating' });
-
-		// Assert
-		await expect
-			.element(page.getByRole('button', { name: 'Draft waiting · New workspace · ⌘K' }))
-			.toBeVisible();
-		const rect = surface().getBoundingClientRect();
-		expect(rect.left).toBeLessThan(window.innerWidth / 2);
-		expect(rect.bottom).toBeGreaterThan(window.innerHeight - 80);
 	});
 
 	it('opens docked as a right overlay drawer below 1100px while the page stays clickable (R1, R4)', async () => {
@@ -767,7 +713,7 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 
 	it.each(
 		[{ width: 360, height: 800 }, PHONE_VIEWPORT].flatMap((viewport) =>
-			(['pane', 'floating', 'docked'] as const).map((initialLocation) => ({
+			(['pane', 'docked'] as const).map((initialLocation) => ({
 				...viewport,
 				initialLocation,
 			})),

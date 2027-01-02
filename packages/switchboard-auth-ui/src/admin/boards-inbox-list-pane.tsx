@@ -1,5 +1,6 @@
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { EntityChip } from '@agent-collaboration/switchboard-ui/ui/entity-chip';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { cn } from 'cn';
 import { AtSignIcon, InboxIcon, LayersIcon, MessageSquareIcon, ReplyIcon } from 'lucide-react';
@@ -52,7 +53,7 @@ function formatSegmentCount(
 }
 
 /**
- * The list's recessed segment bar: `Inbox | @Mentions | All`, or, while the agent has set the list's
+ * The list's recessed segment bar: `Inbox | Mentions | All`, or, while the agent has set the list's
  * filter, what it set, how many threads it leaves, and Reset.
  */
 function BoardsSegmentBar(props: {
@@ -104,19 +105,37 @@ function BoardsSegmentBar(props: {
 					<TabsTrigger phoneHitbox size="sm" value="inbox" data-boards-segment="Inbox">
 						<InboxIcon className="size-3.5" aria-hidden="true" />
 						<span>
-							Inbox <span className="tabular-nums">{props.inboxCountLabel}</span>
+							Inbox{' '}
+							<span
+								data-boards-segment-count=""
+								className="ml-0.5 font-normal text-faint-foreground tabular-nums"
+							>
+								{props.inboxCountLabel}
+							</span>
 						</span>
 					</TabsTrigger>
 					<TabsTrigger phoneHitbox size="sm" value="mentions" data-boards-segment="@Mentions">
 						<AtSignIcon className="size-3.5" aria-hidden="true" />
 						<span>
-							Mentions <span className="tabular-nums">{props.mentionsCountLabel}</span>
+							Mentions{' '}
+							<span
+								data-boards-segment-count=""
+								className="ml-0.5 font-normal text-faint-foreground tabular-nums"
+							>
+								{props.mentionsCountLabel}
+							</span>
 						</span>
 					</TabsTrigger>
 					<TabsTrigger phoneHitbox size="sm" value="all" data-boards-segment="All">
 						<LayersIcon className="size-3.5" aria-hidden="true" />
 						<span>
-							All <span className="tabular-nums">{props.allCountLabel}</span>
+							All{' '}
+							<span
+								data-boards-segment-count=""
+								className="ml-0.5 font-normal text-faint-foreground tabular-nums"
+							>
+								{props.allCountLabel}
+							</span>
 						</span>
 					</TabsTrigger>
 				</TabsList>
@@ -147,9 +166,9 @@ function MentionCard(props: {
 			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
 				<span className="min-w-0 truncate font-bold text-foreground">{author.label}</span>
 				{item.read ? null : (
-					<Badge variant="warning" dot>
+					<StatusBadge tone="warning" dot>
 						Unread
-					</Badge>
+					</StatusBadge>
 				)}
 				<PostTime ms={item.createdAtMs} />
 			</div>
@@ -383,10 +402,10 @@ function ThreadGroups(props: {
 					className="min-w-0"
 				>
 					<div className="mt-2.5 mb-2 flex items-center gap-2">
-						<Badge variant="info" mono>
+						<EntityChip kind="workspace" mono>
 							<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 							{group.workspaceName}
-						</Badge>
+						</EntityChip>
 						<span className="text-xs text-faint-foreground tabular-nums">
 							{group.threads.length}
 						</span>
@@ -423,9 +442,9 @@ function ThreadGroups(props: {
 }
 
 /**
- * The Workbench list pane: the `Inbox | @Mentions | All` segment bar (or the agent's filter with
- * Reset), then the threads grouped by workspace, or the posts naming the person on @Mentions.
- * @Mentions is the page's `myInboxOnly` filter; Inbox and All are this pane's own choice.
+ * The Workbench list pane: the `Inbox | Mentions | All` segment bar (or the agent's filter with
+ * Reset), then the threads grouped by workspace, or the posts naming the person on Mentions.
+ * Mentions is the page's `myInboxOnly` filter; Inbox and All are this pane's own choice.
  */
 export function BoardsInboxListPane(props: {
 	readonly threadsPagination?: LoadMorePaginationProps | undefined;
@@ -467,9 +486,6 @@ export function BoardsInboxListPane(props: {
 		inboxIncomplete,
 		inboxHasMore,
 	);
-	const attentionCount = inboxThreads.filter((thread) =>
-		props.attentionThreadIds.has(thread.threadId),
-	).length;
 
 	function selectSegment(next: BoardsListSegment): void {
 		if (next === 'mentions') {
@@ -485,10 +501,10 @@ export function BoardsInboxListPane(props: {
 			<BoardsSegmentBar
 				segment={segment}
 				inboxCountLabel={formatSegmentCount(
-					attentionCount,
-					threadsLoaded && inboxLoaded,
-					threadsIncomplete || inboxIncomplete,
-					threadsHasMore || inboxHasMore,
+					inboxThreads.length,
+					threadsLoaded,
+					threadsIncomplete,
+					threadsHasMore,
 				)}
 				mentionsCountLabel={mentionsCountLabel}
 				allCountLabel={formatSegmentCount(

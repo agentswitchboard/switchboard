@@ -1,4 +1,4 @@
-import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
+import type { StatusBadgeTone } from '@agent-collaboration/switchboard-ui';
 import {
 	CheckCircle2Icon,
 	CheckIcon,
@@ -27,7 +27,7 @@ type SessionActionApprovalStatus = SessionActionApprovalCardRecord['status'];
 export type SessionActionStepUpMode = 'immediate' | 'armed-confirm' | 'armed-passkey';
 export interface StatusPresentation {
 	readonly label: string;
-	readonly variant: SemanticTone;
+	readonly variant: StatusBadgeTone;
 	readonly Icon: LucideIcon;
 	readonly outcomeTone: 'positive' | 'destructive' | 'neutral';
 	readonly expired?: boolean;

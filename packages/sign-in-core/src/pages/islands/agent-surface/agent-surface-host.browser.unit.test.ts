@@ -230,7 +230,7 @@ async function expectFoldedInPane(): Promise<void> {
 function openLocationMenu(): Element | null {
 	return document.querySelector('[data-slot="dropdown-menu-content"]');
 }
-async function moveTo(location: 'In pane' | 'Float' | 'Dock'): Promise<void> {
+async function moveTo(location: 'In pane' | 'Dock'): Promise<void> {
 	await expect.poll(openLocationMenu).toBeNull();
 	await userEvent.click(page.getByRole('button', { name: 'Agent location' }));
 	const menu = page.getByRole('menu', { name: 'Agent location' });
@@ -556,16 +556,19 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await openWithShortcut();
 		await expect.element(askInput()).toHaveValue('unsent words');
 	});
-	it('keeps one streaming answer through pane, floating and docked, then folds out of the dock to the draft chip (R4, R5, R8)', async () => {
+	it('keeps one streaming answer through pane and docked, then folds out of the dock to the draft chip (R4, R5, R8)', async () => {
 		mountHost();
 		await openWithShortcut();
 		const answer = await askAndStream('new workspace for the staging Macs');
 		answer.push({ type: 'reply', textDelta: 'Drafting a workspace' });
 		await expect.element(page.getByText('Drafting a workspace')).toBeVisible();
-		await moveTo('Float');
-		expect(surface().dataset['agentPresentation']).toBe('floating');
 		await moveTo('Dock');
 		expect(surface().dataset['agentPresentation']).toBe('dock-column');
+		expect(requireElement('[data-agent-header]').hasAttribute('data-agent-drag-handle')).toBe(
+			false,
+		);
+		expect(surface().hasAttribute('data-agent-x')).toBe(false);
+		expect(surface().hasAttribute('data-agent-y')).toBe(false);
 		answer.push({ type: 'reply', textDelta: ' for the staging Macs.' });
 		await expect
 			.element(page.getByText('Drafting a workspace for the staging Macs.'))
@@ -804,7 +807,7 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		const host = mountHost({ taskMemory });
 		await openWithShortcut();
 		await askForDraft();
-		await moveTo('Float');
+		await moveTo('Dock');
 		host.rerender({ navigation: navigationIn(SOUTH) });
 		await openWithShortcut();
 		await finishNewWorkspaceDraft(await askAndStream('south workspace'));
@@ -834,42 +837,49 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 	it.each([
 		{
 			method: 'phone',
-			location: 'pane',
+			storedLocation: 'pane',
 			workbench: false,
 			slot: '[data-agent-presentation="sheet"]',
 		},
-		{ method: 'desktop', location: 'pane', workbench: false, slot: '[data-sb-agent-pane]' },
+		{ method: 'desktop', storedLocation: 'pane', workbench: false, slot: '[data-sb-agent-pane]' },
 		{
 			method: 'shortcut',
-			location: 'floating',
+			storedLocation: 'floating',
 			workbench: false,
-			slot: '[data-agent-presentation="floating"]',
+			slot: '[data-sb-agent-pane]',
 		},
-		{ method: 'desktop', location: 'docked', workbench: false, slot: '[data-sb-agent-dock]' },
-		{ method: 'shortcut', location: 'pane', workbench: true, slot: '[data-wb-pane-slot]' },
+		{ method: 'desktop', storedLocation: 'docked', workbench: false, slot: '[data-sb-agent-dock]' },
+		{ method: 'shortcut', storedLocation: 'pane', workbench: true, slot: '[data-wb-pane-slot]' },
 		{
 			method: 'shortcut',
-			location: 'docked',
+			storedLocation: 'docked',
 			workbench: true,
 			slot: '[data-wb-surface="dock-override"]',
 		},
 		{
 			method: 'phone',
-			location: 'floating',
+			storedLocation: 'floating',
 			workbench: true,
 			slot: '[data-agent-presentation="sheet"]',
 		},
 	])(
-		'hands a live draft directly between connected inputs via $method in $slot',
-		async ({ method, location, workbench, slot }) => {
+		'hands a live draft directly between connected inputs via $method in $slot (stored $storedLocation)',
+		async ({ method, storedLocation, workbench, slot }) => {
 			await page.viewport(method === 'phone' ? 393 : 1440, 900);
 			localStorage.setItem(
 				agentSurfacePlacementStorageKey(PERSON_ID, NORTH.organizationId),
-				JSON.stringify({
-					location,
-					openness: 'folded',
-					floatingOrigin: { xPercent: 20, yPercent: 40 },
-				}),
+				JSON.stringify(
+					storedLocation === 'floating'
+						? {
+								location: 'floating',
+								openness: 'folded',
+								floatingOrigin: { xPercent: 20, yPercent: 40 },
+							}
+						: {
+								location: storedLocation,
+								openness: 'folded',
+							},
+				),
 			);
 			const delayed = Promise.withResolvers<{ default: typeof AgentSurfaceHost }>();
 			const commits: boolean[] = [];
@@ -1008,7 +1018,7 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			await page.viewport(1440, 900);
 			localStorage.setItem(
 				agentSurfacePlacementStorageKey(PERSON_ID, NORTH.organizationId),
-				JSON.stringify({ location: 'docked', openness: 'folded', floatingOrigin: null }),
+				JSON.stringify({ location: 'docked', openness: 'folded' }),
 			);
 			mountHost({ page: 'workbench', deferred: true });
 			await openWithShortcut();
@@ -1178,7 +1188,7 @@ describe('grounded agent answers', () => {
 			await page.viewport(width, height);
 			localStorage.setItem(
 				agentSurfacePlacementStorageKey(PERSON_ID, NORTH.organizationId),
-				JSON.stringify({ location: 'docked', openness: 'folded', floatingOrigin: null }),
+				JSON.stringify({ location: 'docked', openness: 'folded' }),
 			);
 			scripted = createScriptedTransport({ mode: 'detail-drawer' });
 			mountHost();

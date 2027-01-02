@@ -457,7 +457,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 							<div
 								ref={stackRef}
 								data-approvals-stack=""
-								className="min-h-0 min-w-0 sm:overflow-y-auto"
+								className="min-h-0 min-w-0 sm:overflow-y-auto scrollbar-thin"
 							>
 								<div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-3 p-2.5 sm:gap-4 sm:p-5">
 									{phone ? null : topBanner}

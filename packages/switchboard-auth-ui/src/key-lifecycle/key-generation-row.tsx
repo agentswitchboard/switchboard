@@ -1,8 +1,8 @@
-import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import type { StatusBadgeTone } from '@agent-collaboration/switchboard-ui';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import {
 	type LucideIcon,
 	CheckCircle2Icon,
@@ -41,15 +41,15 @@ export const KEY_GENERATION_STATUS_PRESENTATION = {
 	ready_to_retire: { label: 'Ready to retire', variant: 'warning', Icon: ClockIcon },
 	retired: { label: 'Retired', variant: 'neutral', Icon: ArchiveIcon },
 } satisfies Readonly<
-	Record<KeyGenerationStatus, { label: string; variant: SemanticTone; Icon: LucideIcon }>
+	Record<KeyGenerationStatus, { label: string; variant: StatusBadgeTone; Icon: LucideIcon }>
 >;
 function GenerationBadge({ status }: { readonly status: KeyGenerationStatus }): ReactElement {
 	const { variant, label, Icon } = KEY_GENERATION_STATUS_PRESENTATION[status];
 	return (
-		<Badge variant={variant}>
+		<StatusBadge tone={variant}>
 			<Icon className="size-3" aria-hidden="true" />
 			{label}
-		</Badge>
+		</StatusBadge>
 	);
 }
 

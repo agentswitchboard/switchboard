@@ -15,6 +15,7 @@ import {
 	Select,
 	Skeleton,
 	Spinner,
+	StatusBadge,
 	ToggleChip,
 	useResponsiveDrawerDirection,
 } from '@agent-collaboration/switchboard-ui';
@@ -100,8 +101,8 @@ function PassRow({
 			<Card data-sb-approval-lease-row={id}>
 				<div className="flex min-w-0 flex-col gap-2 p-3">
 					<div className="flex flex-wrap items-center gap-1.5">
-						<Badge
-							variant={
+						<StatusBadge
+							tone={
 								state === 'active'
 									? 'positive'
 									: state === 'pendingActivation'
@@ -110,7 +111,7 @@ function PassRow({
 							}
 						>
 							{stateLabels[state]}
-						</Badge>
+						</StatusBadge>
 						<Badge variant="info">{scope}</Badge>
 						<Badge variant="neutral" mono>
 							{lease.durationPreset}

@@ -2,10 +2,10 @@ import type { GooglePolicyOverrideCell } from '@agent-collaboration/oauth-broker
 import {
 	Alert,
 	AlertDescription,
-	Badge,
 	Button,
 	Card,
 	CeremonyHeader,
+	StatusBadge,
 } from '@agent-collaboration/switchboard-ui';
 import { ShieldCheckIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
@@ -107,8 +107,8 @@ export function AccountPolicyView(props: { readonly model: OAuthAccountPolicyPag
 											<h3 className="text-sm font-semibold text-foreground">
 												{effect === 'read' ? 'Read' : 'Write'}
 											</h3>
-											<Badge
-												variant={
+											<StatusBadge
+												tone={
 													effective === 'allow'
 														? 'positive'
 														: effective === 'ask'
@@ -117,7 +117,7 @@ export function AccountPolicyView(props: { readonly model: OAuthAccountPolicyPag
 												}
 											>
 												Effective: {effective}
-											</Badge>
+											</StatusBadge>
 										</div>
 										<p className="text-xs text-muted-foreground">
 											{choiceLabel(cell, fallback)} · Effective: {effective}

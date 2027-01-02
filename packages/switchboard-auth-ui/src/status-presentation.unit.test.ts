@@ -75,7 +75,7 @@ it.each([
 		KEY_GENERATION_STATUS_PRESENTATION,
 		{ active: 'positive', draining: 'warning', ready_to_retire: 'warning', retired: 'neutral' },
 	],
-	['machine', MACHINE_STATE_PRESENTATION, { active: 'positive', revoked: 'neutral' }],
+	['machine', MACHINE_STATE_PRESENTATION, { active: 'positive', revoked: 'destructive' }],
 	[
 		'authenticator',
 		TOTP_STATUS_PRESENTATION,

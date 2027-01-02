@@ -65,7 +65,7 @@ export const APPROVALS_QUERY_KEYS = [
 	'selected',
 	'view',
 ] as const;
-const AGENT_LOCATIONS: readonly AgentSurfaceLocation[] = ['pane', 'floating', 'docked'];
+const AGENT_LOCATIONS: readonly AgentSurfaceLocation[] = ['pane', 'docked'];
 const VIEWPORTS: readonly ViewportMode[] = ['desktop', 'phone'];
 
 /** The parameter's value when it is one of `allowed`; anything else reads as absent. */

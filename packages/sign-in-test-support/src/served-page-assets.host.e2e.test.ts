@@ -46,6 +46,41 @@ it('serves the sign-in stylesheet through the production host with panel tokens,
 		expect(unknown.status).toBe(404);
 		const method = await harness.auth(stylesheetPath, { method: 'POST' });
 		expect(method.status).toBe(404);
+
+		// Switchboard SVG favicon link in <head> and zero-404 favicon routes on both hosts.
+		expect(html).toContain(
+			'<link rel="icon" type="image/svg+xml" href="/assets/favicon-v1.svg" />',
+		);
+		const svgFavicon = await harness.auth('/assets/favicon-v1.svg');
+		expect(svgFavicon.status).toBe(200);
+		expect(svgFavicon.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+		expect(svgFavicon.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+		expect(svgFavicon.headers.get('x-content-type-options')).toBe('nosniff');
+		expect(await svgFavicon.text()).toContain('<svg');
+
+		const svgHead = await harness.auth('/assets/favicon-v1.svg', { method: 'HEAD' });
+		expect(svgHead.status).toBe(200);
+		expect(svgHead.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+		expect(svgHead.headers.get('x-content-type-options')).toBe('nosniff');
+		expect(await svgHead.text()).toBe('');
+
+		const icoFavicon = await harness.auth('/favicon.ico');
+		expect(icoFavicon.status).toBe(200);
+		expect(icoFavicon.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+		expect(icoFavicon.headers.get('cache-control')).toBe('public, max-age=86400');
+		expect(icoFavicon.headers.get('cache-control')).not.toContain('immutable');
+		expect(icoFavicon.headers.get('x-content-type-options')).toBe('nosniff');
+		const icoBody = await icoFavicon.text();
+		expect(icoBody).toContain('<svg');
+		expect(icoBody).toContain('>S<');
+
+		const icoHead = await harness.auth('/favicon.ico', { method: 'HEAD' });
+		expect(icoHead.status).toBe(200);
+		expect(icoHead.headers.get('x-content-type-options')).toBe('nosniff');
+		expect(await icoHead.text()).toBe('');
+
+		const icoPost = await harness.auth('/favicon.ico', { method: 'POST' });
+		expect(icoPost.status).toBe(404);
 	} finally {
 		await harness.close();
 	}
