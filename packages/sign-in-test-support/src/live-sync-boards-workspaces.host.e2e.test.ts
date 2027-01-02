@@ -25,8 +25,6 @@ const host = z
 	.default('cloudflare')
 	.parse(process.env['SIGN_IN_TEST_HOST']);
 const desktop = { width: 1440, height: 900 };
-const shortDesktop = { width: 1440, height: 500 };
-const phone = { width: 390, height: 844 };
 const allTopics = ['approvals', 'machines', 'boards', 'inbox', 'workspaces'] as const;
 const centralChangedSchema = z.strictObject({
 	kind: z.literal('centralChanged'),
@@ -34,27 +32,12 @@ const centralChangedSchema = z.strictObject({
 });
 
 async function checkPhone(page: Page): Promise<void> {
-	await page.setViewportSize(phone);
+	await page.setViewportSize({ width: 390, height: 844 });
 	await page.locator('[data-sb-phone-tab-bar]').waitFor();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(
 		0,
 	);
 	await page.setViewportSize(desktop);
-}
-
-function observeFrames(page: Page): unknown[] {
-	const frames: unknown[] = [];
-	page.on('websocket', (socket) =>
-		socket.on('framereceived', ({ payload }) => {
-			if (typeof payload !== 'string' || payload === 'pong') return;
-			const value: unknown = JSON.parse(payload);
-			if (
-				z.object({ kind: z.enum(['changesSubscribed', 'centralChanged']) }).safeParse(value).success
-			)
-				frames.push(value);
-		}),
-	);
-	return frames;
 }
 
 async function topicBarrier(
@@ -63,13 +46,36 @@ async function topicBarrier(
 ): Promise<void> {
 	const before = targets.map(([, frames]) => frames.length);
 	notify();
-	for (const [index, [page, frames]] of targets.entries()) {
-		await expect.poll(() => frames.length).toBe((before[index] ?? 0) + 1);
-		await page.evaluate(() => Promise.resolve());
-	}
+	await Promise.all(
+		targets.map(async ([page, frames], index) => {
+			await expect.poll(() => frames.length).toBe((before[index] ?? 0) + 1);
+			await page.evaluate(() => Promise.resolve());
+		}),
+	);
 }
 
 async function scrollDown(page: Page, selector: string): Promise<number> {
+	await expect
+		.poll(() =>
+			page.evaluate((sel) => {
+				const el = document.querySelector(sel);
+				const found = el instanceof HTMLElement;
+				const [scrollHeight, clientHeight] = found ? [el.scrollHeight, el.clientHeight] : [0, 0];
+				const composePlacement =
+					document
+						.querySelector('[data-sb-compose-state]')
+						?.getAttribute('data-sb-compose-placement') ?? null;
+				return {
+					found,
+					scrollable: found && scrollHeight > clientHeight,
+					scrollHeight,
+					clientHeight,
+					overflowY: found ? getComputedStyle(el).overflowY : null,
+					composePlacement,
+				};
+			}, selector),
+		)
+		.toMatchObject({ found: true, scrollable: true });
 	const top = await page.evaluate((sel) => {
 		const el = document.querySelector(sel);
 		if (!(el instanceof HTMLElement)) return 0;
@@ -86,7 +92,6 @@ function readScrollTop(page: Page, selector: string): Promise<number> {
 		return el instanceof HTMLElement ? el.scrollTop : -1;
 	}, selector);
 }
-
 async function trackActive(page: Page, key: string, selector: string): Promise<void> {
 	await page.evaluate(([k, sel]) => Object.assign(window, { [k]: document.querySelector(sel) }), [
 		key,
@@ -104,25 +109,41 @@ async function expectSameActive(page: Page, key: string, selector: string): Prom
 		),
 	).toBe(true);
 }
-function trackLoads(page: Page): () => number {
-	let count = 0;
-	page.on('load', () => {
-		count += 1;
-	});
-	return () => count;
-}
 const countCalls = (calls: readonly { readonly call: string }[], ...names: string[]): number =>
 	calls.filter((item) => names.includes(item.call)).length;
-async function openAuthPage(browser: Browser, issuer: string, cookie: string): Promise<Page> {
+async function openAuthPage(
+	browser: Browser,
+	issuer: string,
+	cookie: string,
+): Promise<{ readonly page: Page; readonly frames: unknown[]; readonly docLoads: () => number }> {
 	const context = await browser.newContext({ viewport: desktop, serviceWorkers: 'block' });
 	await installOrganizationBrowserCookie({ page: { context }, issuer, cookie });
 	const page = await context.newPage();
 	page.setDefaultTimeout(10000);
-	return page;
+	let loads = 0;
+	page.on('load', () => {
+		loads += 1;
+	});
+	const frames: unknown[] = [];
+	page.on('websocket', (socket) =>
+		socket.on('framereceived', ({ payload }) => {
+			if (typeof payload !== 'string' || payload === 'pong') return;
+			const value: unknown = JSON.parse(payload);
+			if (
+				z.object({ kind: z.enum(['changesSubscribed', 'centralChanged']) }).safeParse(value).success
+			)
+				frames.push(value);
+		}),
+	);
+	return { page, frames, docLoads: () => loads };
 }
 const nextId = (): string => controlledSignInIds.nextId();
-type Handled = { readonly kind: 'handled'; readonly body: Record<string, unknown> };
-const handled = (body: Record<string, unknown>): Handled => ({ kind: 'handled', body });
+const handled = (
+	body: Record<string, unknown>,
+): { readonly kind: 'handled'; readonly body: Record<string, unknown> } => ({
+	kind: 'handled',
+	body,
+});
 const makeThread = (
 	workspaceId: string,
 	threadId: string,
@@ -145,21 +166,24 @@ const makeWs = (workspaceId: string, name: string): Record<string, unknown> => (
 	workspace: { workspaceId, name, description: '', state: 'active' },
 	callerMembership: 'activeManager',
 });
+const ts = '2026-12-01T00:00:00Z';
 const makeMember = (
-	ids: { readonly ws: string; readonly id: string; readonly person: string; readonly by: string },
+	ws: string,
+	id: string,
+	personId: string,
+	by: string,
 	role: string,
 ): Record<string, unknown> => ({
-	membershipId: ids.id,
-	workspaceId: ids.ws,
-	personId: ids.person,
+	membershipId: id,
+	workspaceId: ws,
+	personId,
 	role,
 	state: 'active',
 	addedVia: 'invite',
-	addedByPersonId: ids.by,
-	createdAt: '2026-12-01T00:00:00Z',
-	updatedAt: '2026-12-01T00:00:00Z',
+	addedByPersonId: by,
+	createdAt: ts,
+	updatedAt: ts,
 });
-
 const makeJoinReq = (
 	ws: string,
 	id: string,
@@ -176,10 +200,9 @@ const makeJoinReq = (
 	decidedByPersonId: null,
 	decidedAt: null,
 	expiresAt: '2099-01-01T00:00:00Z',
-	createdAt: '2026-12-01T00:00:00Z',
-	updatedAt: '2026-12-01T00:00:00Z',
+	createdAt: ts,
+	updatedAt: ts,
 });
-
 const makeRecord = (
 	id: string,
 	targetId: string,
@@ -244,10 +267,11 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 		m2: nextId(),
 		author: nextId(),
 	};
-	const basePost = (
+	const entry = (
 		postId: string,
 		body: string,
 		createdAtMs: number,
+		extra: Record<string, unknown>,
 	): Record<string, unknown> => ({
 		workspaceId: ids.ws,
 		threadId: ids.t1,
@@ -256,21 +280,9 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 		authorIdentity: { kind: 'person', personId: ids.author },
 		body,
 		createdAtMs,
+		...extra,
 	});
-	const post = (id: string, text: string, at: number): Record<string, unknown> => ({
-		...basePost(id, text, at),
-		addressees: [],
-	});
-	const mention = (
-		id: string,
-		text: string,
-		at: number,
-		read: boolean,
-	): Record<string, unknown> => ({
-		...basePost(id, text, at),
-		read,
-	});
-	const longBody = Array.from({ length: 24 }, (_, idx) => `Initial checklist item ${idx + 1}`).join(
+	const longBody = Array.from({ length: 60 }, (_, idx) => `Initial checklist item ${idx + 1}`).join(
 		'\n\n',
 	);
 	let liveBoard = false;
@@ -307,8 +319,10 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 			if (call === 'listThreadPosts')
 				return handled({
 					posts: [
-						post(ids.p1, longBody, 200),
-						...(liveBoard ? [post(ids.p2, 'Live follow-up post body', 250)] : []),
+						entry(ids.p1, longBody, 200, { addressees: [] }),
+						...(liveBoard
+							? [entry(ids.p2, 'Live follow-up post body', 250, { addressees: [] })]
+							: []),
 					],
 					actors: [],
 					nextCursor: null,
@@ -316,8 +330,10 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 			if (call === 'fetchPersonInbox')
 				return handled({
 					items: [
-						...(liveInbox ? [mention(ids.m2, 'Urgent live mention for you', 350, false)] : []),
-						mention(ids.m1, 'Existing mention', 150, true),
+						...(liveInbox
+							? [entry(ids.m2, 'Urgent live mention for you', 350, { read: false })]
+							: []),
+						entry(ids.m1, 'Existing mention', 150, { read: true }),
 					],
 					next: null,
 				});
@@ -328,12 +344,11 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 			const memberCookie = await createNavigationMember(owner);
 			await owner.harness.settleDeferredWork();
 			const issuer = owner.harness.issuer;
-			const windowA = await openAuthPage(browser, issuer, owner.ownerCookie);
-			const memberPage = await openAuthPage(browser, issuer, memberCookie);
-			const ownerFrames = observeFrames(windowA);
-			const memberFrames = observeFrames(memberPage);
-			const docLoads = trackLoads(windowA);
-
+			const [win, member] = await Promise.all([
+				openAuthPage(browser, issuer, owner.ownerCookie),
+				openAuthPage(browser, issuer, memberCookie),
+			]);
+			const windowA = win.page;
 			await windowA.addInitScript(({ key, value }) => localStorage.setItem(key, value), {
 				key: composeDraftStorageKey(owner.ownerId, owner.organization.id),
 				value: JSON.stringify(
@@ -346,25 +361,24 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 					}),
 				),
 			});
-
 			await Promise.all([
 				windowA.goto(issuer + '/organization-admin'),
-				memberPage.goto(issuer + '/approvals'),
+				member.page.goto(issuer + '/approvals'),
 			]);
 			await expect
-				.poll(() => ownerFrames[0])
+				.poll(() => win.frames[0])
 				.toEqual({ kind: 'changesSubscribed', topics: [...allTopics] });
 			await expect
-				.poll(() => memberFrames[0])
+				.poll(() => member.frames[0])
 				.toEqual({ kind: 'changesSubscribed', topics: ['approvals'] });
-
 			await windowA.locator(`[data-board-thread="${ids.t1}"]`).waitFor();
 			await windowA.getByRole('button', { name: 'Load more threads', exact: true }).click();
 			await windowA.locator(`[data-board-thread="${ids.t2}"]`).waitFor();
 			await windowA.locator(`[data-board-thread="${ids.t1}"] button`).first().click();
 			await windowA.locator(`[data-board-post="${ids.p1}"]`).waitFor();
 
-			const editorSel = '[data-sb-compose-state="open"] [contenteditable="true"]';
+			const editorSel =
+				'[data-sb-compose-state="open"][data-sb-compose-placement="pane-bottom"] [contenteditable="true"]';
 			const editor = windowA.locator(editorSel);
 			const draftText = 'Unsent board reply draft';
 			await editor.fill(draftText);
@@ -376,7 +390,7 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 			const beforeBoardCalls = countCalls(central.calls, 'listWorkspaceThreads', 'listThreadPosts');
 			liveBoard = true;
 			liveInbox = true;
-			await topicBarrier([[windowA, ownerFrames]], () => central.notify('approvals'));
+			await topicBarrier([[windowA, win.frames]], () => central.notify('approvals'));
 			expect(countCalls(central.calls, 'listWorkspaceThreads', 'listThreadPosts')).toBe(
 				beforeBoardCalls,
 			);
@@ -399,14 +413,14 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 			central.notify('inbox');
 			await windowA.getByText('Urgent live mention for you').waitFor();
 
-			const beforeBarrier = memberFrames.length;
+			const beforeBarrier = member.frames.length;
 			central.notify('approvals');
-			await expect.poll(() => memberFrames.length).toBe(beforeBarrier + 1);
-			for (const frame of memberFrames.slice(1))
+			await expect.poll(() => member.frames.length).toBe(beforeBarrier + 1);
+			for (const frame of member.frames.slice(1))
 				expect(frame).toEqual({ kind: 'centralChanged', topics: ['approvals'] });
-			for (const frame of ownerFrames.slice(1))
+			for (const frame of win.frames.slice(1))
 				expect(centralChangedSchema.safeParse(frame).success).toBe(true);
-			expect(docLoads()).toBe(1);
+			expect(win.docLoads()).toBe(1);
 			await checkPhone(windowA);
 		},
 	);
@@ -458,17 +472,9 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 				return handled({
 					result: 'membersPage',
 					members: [
-						makeMember(
-							{ ws: ws1Id, id: ids.membership1, person: ids.member1, by: ids.member1 },
-							'workspaceManager',
-						),
+						makeMember(ws1Id, ids.membership1, ids.member1, ids.member1, 'workspaceManager'),
 						...(memberAndJoinReqAdded
-							? [
-									makeMember(
-										{ ws: ws1Id, id: ids.membership2, person: ids.member2, by: ids.member1 },
-										'workspaceOperator',
-									),
-								]
+							? [makeMember(ws1Id, ids.membership2, ids.member2, ids.member1, 'workspaceOperator')]
 							: []),
 					],
 					next: null,
@@ -500,38 +506,34 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 		},
 		async ({ browser, central, owner }) => {
 			const issuer = owner.harness.issuer;
-			const boardsOnly = await openAuthPage(browser, issuer, owner.ownerCookie);
-			const manage = await openAuthPage(browser, issuer, owner.ownerCookie);
-			const boardsFrames = observeFrames(boardsOnly);
-			const manageFrames = observeFrames(manage);
-			const boardsDocLoads = trackLoads(boardsOnly);
-			const manageDocLoads = trackLoads(manage);
-
+			const [boards, mg] = await Promise.all([
+				openAuthPage(browser, issuer, owner.ownerCookie),
+				openAuthPage(browser, issuer, owner.ownerCookie),
+			]);
+			const [boardsOnly, manage] = [boards.page, mg.page];
 			await Promise.all([
 				boardsOnly.goto(issuer + '/organization-admin'),
 				manage.goto(issuer + '/organization-admin?tab=manage'),
 			]);
 			await manage.locator(`[data-workspace-row="${ws1Id}"]`).waitFor();
-			await expect.poll(() => boardsFrames.length).toBeGreaterThanOrEqual(1);
-			await expect.poll(() => manageFrames.length).toBeGreaterThanOrEqual(1);
+			await expect.poll(() => boards.frames.length).toBeGreaterThanOrEqual(1);
+			await expect.poll(() => mg.frames.length).toBeGreaterThanOrEqual(1);
 			await manage.getByRole('button', { name: 'Load more workspaces', exact: true }).click();
 			await manage.locator(`[data-workspace-row="${ws2Id}"]`).waitFor();
-
-			await manage.setViewportSize(shortDesktop);
+			await manage.setViewportSize({ width: 1440, height: 500 });
 			await manage.getByRole('button', { name: /New workspace/iu }).click();
 			const nameInput: Locator = manage.locator('#workspace-name');
 			await nameInput.fill('Unsent workspace draft');
 			await nameInput.focus();
 			const manageScrollBefore = await scrollDown(manage, 'main');
 			await trackActive(manage, '__trackedCreateInput', '#workspace-name');
-
 			// C1 control on BOTH windows: mutate without notifying -> unrelated barrier triggers zero workspace reads.
 			const beforeWsCalls = countCalls(central.calls, 'listOrganizationWorkspaces');
 			workspaceAdded = true;
 			await topicBarrier(
 				[
-					[boardsOnly, boardsFrames],
-					[manage, manageFrames],
+					[boardsOnly, boards.frames],
+					[manage, mg.frames],
 				],
 				() => central.notify('approvals'),
 			);
@@ -578,7 +580,7 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 				'workspaceJoinRequest',
 			);
 			memberAndJoinReqAdded = true;
-			await topicBarrier([[manage, manageFrames]], () => central.notify('approvals'));
+			await topicBarrier([[manage, mg.frames]], () => central.notify('approvals'));
 			expect(countCalls(central.calls, 'workspaceMembership', 'workspaceJoinRequest')).toBe(
 				beforeGovCalls,
 			);
@@ -589,8 +591,8 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 			expect(await emailInput.inputValue()).toBe('pending-invite@example.invalid');
 			expect(await readScrollTop(manage, sheetScrollSel)).toBe(sheetScrollBefore);
 			await expectSameActive(manage, '__trackedEmailInput', emailSel);
-			expect(boardsDocLoads()).toBe(1);
-			expect(manageDocLoads()).toBe(1);
+			expect(boards.docLoads()).toBe(1);
+			expect(mg.docLoads()).toBe(1);
 			await checkPhone(manage);
 		},
 	);

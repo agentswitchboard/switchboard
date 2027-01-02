@@ -144,11 +144,22 @@ it('covers C3, C4 (mid-refresh remote request), C6 (G2 cross-call eviction + rec
 	const linusReq = pendingJoinRequest(uuid7('f3'), person.linus);
 	const adaMember = memberRecord(person.rae, 'workspaceOperator', uuid7('77'));
 	const extraMember = memberRecord(person.viewer, 'workspaceManager', uuid7('78'));
+	const c4RemoteMember = memberRecord(person.linus, 'workspaceOperator', uuid7('79'));
 	let membersList = [...researchMembers];
 	let joinReqs = [joanReq];
-	let holdFirstMembers: PromiseWithResolvers<void> | null = Promise.withResolvers<void>();
-	let holdFirstJoinReqs: PromiseWithResolvers<void> | null = Promise.withResolvers<void>();
-	let holdNextJoinRefresh: PromiseWithResolvers<void> | null = null;
+	const gates: Record<'mFirst' | 'jFirst' | 'mNext' | 'jNext', PromiseWithResolvers<void> | null> =
+		{
+			mFirst: Promise.withResolvers<void>(),
+			jFirst: Promise.withResolvers<void>(),
+			mNext: null,
+			jNext: null,
+		};
+	const waitGate = async (slot: keyof typeof gates): Promise<void> => {
+		const gate = gates[slot];
+		if (!gate) return;
+		gates[slot] = null;
+		await gate.promise;
+	};
 	let memberFault: 'none' | 'centralFault' | 'notMember' = 'none';
 	let joinFault: 'none' | 'centralFault' | 'notWorkspaceManager' = 'none';
 	let lapseOnOtherCall = false;
@@ -161,11 +172,7 @@ it('covers C3, C4 (mid-refresh remote request), C6 (G2 cross-call eviction + rec
 		if (call === 'listOrganizationWorkspaces') return oneWorkspaceAnswer;
 		if (call === 'workspaceMembership' && body['operation'] === 'listMembers') {
 			const snapshot = [...membersList];
-			if (holdFirstMembers) {
-				const gate = holdFirstMembers;
-				holdFirstMembers = null;
-				await gate.promise;
-			}
+			await waitGate(gates.mFirst ? 'mFirst' : 'mNext');
 			if (memberFault === 'centralFault')
 				return { kind: 'refuse', reason: { kind: 'centralFault' } };
 			if (memberFault === 'notMember')
@@ -174,15 +181,7 @@ it('covers C3, C4 (mid-refresh remote request), C6 (G2 cross-call eviction + rec
 		}
 		if (call === 'workspaceJoinRequest' && body['operation'] === 'listWorkspaceJoinRequests') {
 			const snapshot = [...joinReqs];
-			if (holdFirstJoinReqs) {
-				const gate = holdFirstJoinReqs;
-				holdFirstJoinReqs = null;
-				await gate.promise;
-			} else if (holdNextJoinRefresh) {
-				const gate = holdNextJoinRefresh;
-				holdNextJoinRefresh = null;
-				await gate.promise;
-			}
+			await waitGate(gates.jFirst ? 'jFirst' : 'jNext');
 			if (joinFault === 'centralFault') return { kind: 'refuse', reason: { kind: 'centralFault' } };
 			if (joinFault === 'notWorkspaceManager')
 				return {
@@ -211,8 +210,8 @@ it('covers C3, C4 (mid-refresh remote request), C6 (G2 cross-call eviction + rec
 		}
 		throw new Error('Unexpected ' + call);
 	});
-	const firstMembersGate = holdFirstMembers;
-	const firstJoinReqsGate = holdFirstJoinReqs;
+	const firstMembersGate = gates.mFirst;
+	const firstJoinReqsGate = gates.jFirst;
 	await mountAdmin(central);
 
 	// C3: hold initial reads, send workspaces notice with newer rows, release stale initial reads -> newer rows stay!
@@ -255,24 +254,30 @@ it('covers C3, C4 (mid-refresh remote request), C6 (G2 cross-call eviction + rec
 		emailInput.focus();
 	});
 
-	// C4 (T1): hold live join-request refetch, add brand-new remote linusReq + commit local approval, release refetch -> BOTH show!
-	holdNextJoinRefresh = Promise.withResolvers<void>();
-	const refreshGate = holdNextJoinRefresh;
+	// C4 (T1): hold BOTH live Members & Join Requests refetches, add brand-new remote member & request + commit local approval, release refetches -> BOTH retry & show!
+	const membersRefreshGate = (gates.mNext = Promise.withResolvers<void>());
+	const refreshGate = (gates.jNext = Promise.withResolvers<void>());
 	await act(async () => central.notify(['workspaces']));
-	await until('held refresh started', () => holdNextJoinRefresh === null);
+	await until('held refreshes started', () => gates.mNext === null && gates.jNext === null);
+	membersList = [...membersList, c4RemoteMember];
 	joinReqs = [...joinReqs, linusReq];
 	const joanRow = joinRow(joanReq.joinRequestId);
 	if (!(joanRow instanceof HTMLElement)) throw new Error('Missing joan row');
 	await click('Approve', joanRow);
 	await until(
 		'local approval settled',
-		() => joinRow(joanReq.joinRequestId)?.getAttribute('data-sb-join-request-state') === 'approved',
+		() =>
+			joinRow(joanReq.joinRequestId)?.getAttribute('data-sb-join-request-state') === 'approved' &&
+			memberRow(membership.joan) !== null,
 	);
+	membersRefreshGate.resolve();
 	refreshGate.resolve();
 	await until(
-		'retried refresh showed mid-refresh remote linusReq',
-		() => joinRow(linusReq.joinRequestId) !== null,
+		'retried refreshes showed mid-refresh remote member & join request',
+		() =>
+			memberRow(c4RemoteMember.membershipId) !== null && joinRow(linusReq.joinRequestId) !== null,
 	);
+	expect(memberRow(membership.joan)).not.toBeNull();
 	expect(joinRow(joanReq.joinRequestId)?.getAttribute('data-sb-join-request-state')).toBe(
 		'approved',
 	);

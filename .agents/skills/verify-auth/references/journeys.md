@@ -72,7 +72,7 @@ Before most updates the test changes the stand-in's data and sends an unrelated 
 - **Members and Join Requests** (`workspaces` notice): an open sheet shows a new member and a new request. The sheet keeps its scroll position, and the unsent Add member email keeps its text, focus and input element.
 - **Phone**: Boards, and Manage with the Members sheet open, have no sideways overflow at 390 × 844.
 
-The unit tests `organization-admin-live-observers.unit.test.ts` and `workspace-governance-live-observers.unit.test.ts` in `packages/sign-in-core/src/pages/islands/` cover lost permission, passing faults, overlapping reads and reopening a sheet. This browser test does not. It also does not check the scroll position of the thread list or inside the composer.
+The unit tests `organization-admin-live-observers.unit.test.ts` and `workspace-governance-live-observers.unit.test.ts` in `packages/sign-in-core/src/pages/islands/live-sync/` cover lost permission, passing faults, overlapping reads and reopening a sheet. This browser test does not. It also does not check the scroll position of the thread list or inside the composer.
 
 ### What live sync leaves open
 
