@@ -5,9 +5,19 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { signedInPersonLink } from './live-switchboard-shell';
-import { OrganizationAdmin } from './organization-admin';
-import { renderOrganizationAdminIsland } from './organization-admin-island';
+import { signedInPersonLink } from '../live-switchboard-shell';
+import { OrganizationAdmin } from '../organization-admin';
+import { renderOrganizationAdminIsland } from '../organization-admin-island';
+import {
+	createLiveCentral,
+	firstOperationId,
+	noRecords,
+	organizationId,
+	workspaceEntry,
+} from '../organization-admin-test-harness';
+import { PersonLinkStoreProvider, type PersonLinkStore } from '../person-link-store';
+import { signedInAppStateSchema } from '../sign-in-island-state';
+import { click, person, until, uuid7 } from '../workspace-members-test-harness';
 import {
 	initialOverviewSyncState,
 	isOverviewLoaded,
@@ -18,16 +28,6 @@ import {
 	type OverviewSyncEvent,
 	type OverviewSyncState,
 } from './organization-admin-live-observers';
-import {
-	createLiveCentral,
-	firstOperationId,
-	noRecords,
-	organizationId,
-	workspaceEntry,
-} from './organization-admin-test-harness';
-import { PersonLinkStoreProvider, type PersonLinkStore } from './person-link-store';
-import { signedInAppStateSchema } from './sign-in-island-state';
-import { click, person, until, uuid7 } from './workspace-members-test-harness';
 
 const ws1 = uuid7('11');
 const ws2 = uuid7('12');
@@ -236,11 +236,16 @@ it('covers C1/C5/C6/C7/G2/G3/G4 on Manage: load-more vs refresh, page-2 fault, s
 					},
 				};
 			if (after === ws1) {
-				if (holdNextPage2) await holdNextPage2.promise;
+				const snapshotVersion = version;
+				if (holdNextPage2) {
+					const gate = holdNextPage2;
+					holdNextPage2 = null;
+					await gate.promise;
+				}
 				if (failPage2 !== 'none') return { kind: 'refuse', reason: { kind: failPage2 } };
 				return {
 					kind: 'answer',
-					body: { workspaces: [workspaceEntry(ws2, `Beta v${version}`)], next: ws2 },
+					body: { workspaces: [workspaceEntry(ws2, `Beta v${snapshotVersion}`)], next: ws2 },
 				};
 			}
 			return {
@@ -279,12 +284,12 @@ it('covers C1/C5/C6/C7/G2/G3/G4 on Manage: load-more vs refresh, page-2 fault, s
 				?.textContent?.includes('1 active') === true,
 	);
 
-	// C5 Order A: notice while page 2 is loading -> fresh 2 pages, no stuck spinner.
+	// C5 Order A: notice while page 2 is loading -> fresh 2 pages, stale v1 page-2 dropped, no stuck spinner.
 	holdNextPage2 = Promise.withResolvers<void>();
 	const stalePage2 = holdNextPage2;
 	await click('Load more workspaces');
+	await until('stale page-2 read captured v1', () => holdNextPage2 === null);
 	version = 2;
-	holdNextPage2 = null;
 	await act(async () => central.notify(['workspaces']));
 	await until(
 		'both fresh pages loaded',
@@ -293,7 +298,9 @@ it('covers C1/C5/C6/C7/G2/G3/G4 on Manage: load-more vs refresh, page-2 fault, s
 			document.body.textContent?.includes('Beta v2') === true,
 	);
 	stalePage2.resolve();
-	await act(async () => Promise.resolve());
+	await flushTurns();
+	expect(document.body.textContent).toContain('Beta v2');
+	expect(document.body.textContent).not.toContain('Beta v1');
 	const loadMoreBtn = Array.from(document.querySelectorAll('button')).find(
 		(btn) => btn.textContent?.trim() === 'Load more workspaces',
 	);
@@ -500,19 +507,24 @@ it('covers C2 + C6/G2/G3 on Boards: Manage first-load unavailable & centralFault
 		};
 	}
 
-	// 1. Boards loaded -> Manage first-load `unavailable` (drop) -> Boards keeps `Design Sprint`!
-	window.history.replaceState(null, '', '/organization-admin');
-	const first = mountBoardsCentral('drop');
-	await act(async () =>
-		root.render(
-			createElement(
-				PersonLinkStoreProvider,
-				{ value: first.central.store },
-				renderOrganizationAdminIsland(makeIslandState()),
+	async function mountIsland(store: PersonLinkStore): Promise<void> {
+		window.history.replaceState(null, '', '/organization-admin');
+		await act(async () =>
+			root.render(
+				createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					renderOrganizationAdminIsland(makeIslandState()),
+				),
 			),
-		),
-	);
-	await act(async () => vi.dynamicImportSettled());
+		);
+		await act(async () => vi.dynamicImportSettled());
+		await act(async () => vi.dynamicImportSettled());
+	}
+
+	// 1. Boards loaded -> Manage first-load `unavailable` (drop) -> Boards keeps `Design Sprint`!
+	const first = mountBoardsCentral('drop');
+	await mountIsland(first.central.store);
 	await until('Boards loaded Design Sprint & ws2', () => {
 		const hasWs2 = first.central.sent.some(
 			(c) => c.call === 'listWorkspaceThreads' && c.body['workspaceId'] === ws2,
@@ -520,9 +532,8 @@ it('covers C2 + C6/G2/G3 on Boards: Manage first-load unavailable & centralFault
 		return hasWs2 && document.body.textContent?.includes('Design Sprint') === true;
 	});
 	await clickTab('Manage');
-	await until(
-		'Manage first-load unavailable shown',
-		() => document.body.textContent?.includes('Change records are unavailable') === true,
+	await until('Manage first-load unavailable shown', () =>
+		Boolean(document.body.textContent?.includes('Change records are unavailable')),
 	);
 	await clickTab('Boards');
 	expect(document.body.textContent).toContain('Design Sprint');
@@ -530,31 +541,19 @@ it('covers C2 + C6/G2/G3 on Boards: Manage first-load unavailable & centralFault
 	// 2. Fresh mount: Boards loaded -> Manage first-load `centralFault` -> Boards keeps `Design Sprint`!
 	await act(async () => root.unmount());
 	root = createRoot(document.body.appendChild(document.createElement('div')));
-	window.history.replaceState(null, '', '/organization-admin');
 	const second = mountBoardsCentral('centralFault');
-	await act(async () =>
-		root.render(
-			createElement(
-				PersonLinkStoreProvider,
-				{ value: second.central.store },
-				renderOrganizationAdminIsland(makeIslandState()),
-			),
-		),
-	);
-	await act(async () => vi.dynamicImportSettled());
-	await until(
-		'second Boards loaded Design Sprint',
-		() => document.body.textContent?.includes('Design Sprint') === true,
+	await mountIsland(second.central.store);
+	await until('second Boards loaded Design Sprint', () =>
+		Boolean(document.body.textContent?.includes('Design Sprint')),
 	);
 	await clickTab('Manage');
-	await until(
-		'Manage first-load centralFault shown',
-		() => document.body.textContent?.includes('could not load this information') === true,
+	await until('Manage first-load centralFault shown', () =>
+		Boolean(document.body.textContent?.includes('could not load this information')),
 	);
 	await clickTab('Boards');
 	expect(document.body.textContent).toContain('Design Sprint');
 
-	// 3. C2 partial Manage -> Boards sees ws3 on `workspaces` notice; G3 centralFault keeps rows; notPermitted clears them!
+	// 3. C2 partial Manage -> Boards sees ws3 live; G3 centralFault keeps rows; G4 notPermitted clears Boards + rendered ⌘K matches!
 	second.setAuditMode('ok');
 	second.setIncludeThird(true);
 	await act(async () => second.central.notify(['workspaces']));
@@ -563,16 +562,36 @@ it('covers C2 + C6/G2/G3 on Boards: Manage first-load unavailable & centralFault
 			(c) => c.call === 'listWorkspaceThreads' && c.body['workspaceId'] === ws3,
 		),
 	);
+	await act(async () => {
+		window.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: 'k' }));
+		await vi.dynamicImportSettled();
+	});
+	const askInput = document.querySelector<HTMLInputElement>('[data-agent-surface-autofocus]');
+	if (!askInput) throw new Error('Missing ⌘K composer input');
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+			askInput,
+			'Design',
+		);
+		askInput.dispatchEvent(new Event('input', { bubbles: true }));
+	});
+	const composerShowsDesign = (): boolean =>
+		Array.from(document.querySelectorAll('[data-agent-instant-match]')).some(
+			(el) => el.textContent?.includes('Design') === true,
+		);
+	await until('⌘K composer lists Design before refusal', composerShowsDesign);
 	second.setDirectoryMode('centralFault');
 	await act(async () => second.central.notify(['workspaces']));
 	await flushTurns();
 	expect(document.body.textContent).toContain('Design Sprint');
+	expect(composerShowsDesign()).toBe(true);
 	second.setDirectoryMode('notPermitted');
 	await act(async () => second.central.notify(['workspaces']));
 	await until(
-		'Boards cleared on notPermitted',
+		'Boards and ⌘K composer cleared on notPermitted',
 		() =>
 			document.body.textContent?.includes('could not load this information') === true &&
-			document.body.textContent?.includes('Design Sprint') === false,
+			document.body.textContent?.includes('Design Sprint') === false &&
+			!composerShowsDesign(),
 	);
 });

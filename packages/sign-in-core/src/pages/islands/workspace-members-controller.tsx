@@ -56,14 +56,16 @@ import type {
 } from '#sign-in-core/person-link/workspace-membership-wire';
 
 import { useMountedRef } from './island-subscriptions';
-import type { PersonLinkStore } from './person-link-store';
 import {
 	initialGovernanceSheetSyncState,
 	readMembersPages,
 	reduceGovernanceSheetSyncState,
+	targetPagesForGovernanceRefresh,
 	useWorkspaceGovernanceLiveObserver,
+	type GovernanceSheetSyncEvent,
 	type GovernanceSheetSyncState,
-} from './workspace-governance-live-observers';
+} from './live-sync/workspace-governance-live-observers';
+import type { PersonLinkStore } from './person-link-store';
 
 export type { WorkspaceJoinRequestsView, WorkspaceMembersStatusTone };
 
@@ -169,6 +171,12 @@ export function useWorkspaceMembersController(
 	const [syncState, setSyncState] = useState<GovernanceSheetSyncState>(
 		initialGovernanceSheetSyncState,
 	);
+	const syncStateRef = useRef<GovernanceSheetSyncState>(initialGovernanceSheetSyncState());
+	function dispatchSync(event: GovernanceSheetSyncEvent): void {
+		const next = reduceGovernanceSheetSyncState(syncStateRef.current, event);
+		syncStateRef.current = next;
+		setSyncState(next);
+	}
 	const now = props.now ?? Date.now;
 	const mounted = useMountedRef();
 	const sheet = useRef<SheetSession | null>(null);
@@ -266,12 +274,7 @@ export function useWorkspaceMembersController(
 		sessions.current += 1;
 		sheet.current = { workspaceId, session: sessions.current };
 		if (previousSession !== undefined) {
-			setSyncState((current) =>
-				reduceGovernanceSheetSyncState(current, {
-					kind: 'authority-lost',
-					session: previousSession,
-				}),
-			);
+			dispatchSync({ kind: 'authority-lost', session: previousSession });
 		}
 		setMembers((current) =>
 			current?.workspaceId === workspaceId
@@ -465,33 +468,44 @@ export function useWorkspaceMembersController(
 		// Hidden or left since: never repopulate, and never read again on its behalf.
 		if (epochOf(workspaceId) !== startedEpoch) return;
 		// A live refresh already applied newer rows while this initial/load-more read was in flight.
-		if (liveRefreshEpoch.current !== refreshEpoch) return;
+		if (liveRefreshEpoch.current !== refreshEpoch) {
+			if (
+				page.kind === 'answered' &&
+				page.reply.result === 'refused' &&
+				page.reply.reason.kind === 'notMember'
+			)
+				showRefusal(workspaceId, started, page.reply.reason);
+			return;
+		}
 		if (generation !== readGeneration.current) {
+			if (after !== null) dispatchSync({ kind: 'load-more-failed', session: started.session });
 			void loadMembers(workspaceId, null);
 			return;
 		}
 		// A failed read says why in the sheet, never as an empty roster.
-		const failed = (loadError: string): void =>
+		const failed = (loadError: string): void => {
+			if (after !== null) dispatchSync({ kind: 'load-more-failed', session: started.session });
 			setMembers((current) =>
 				current === null ? current : { ...current, loading: false, loadingMore: false, loadError },
 			);
+		};
 		if (page.kind === 'unavailable') {
 			failed(unavailableWords);
 			return;
 		}
 		const reply = page.reply;
 		if (reply.result === 'refused') {
+			if (after !== null) dispatchSync({ kind: 'load-more-failed', session: started.session });
 			// `notMember` hides the workspace (its own banner); any other refusal fails the read.
 			if (reply.reason.kind === 'notMember') showRefusal(workspaceId, started, reply.reason);
 			else failed(mapWorkspaceMembershipRefusalMessage(reply.reason));
 			return;
 		}
-		if (reply.result !== 'membersPage') return;
-		if (after !== null) {
-			setSyncState((current) =>
-				reduceGovernanceSheetSyncState(current, { kind: 'page-loaded', session: started.session }),
-			);
+		if (reply.result !== 'membersPage') {
+			if (after !== null) dispatchSync({ kind: 'load-more-failed', session: started.session });
+			return;
 		}
+		if (after !== null) dispatchSync({ kind: 'page-loaded', session: started.session });
 		setMembers((current) =>
 			current === null
 				? current
@@ -509,11 +523,7 @@ export function useWorkspaceMembersController(
 	}
 
 	async function refreshMembers(
-		target: {
-			readonly workspaceId: string;
-			readonly session: number;
-			readonly loadedPages: number;
-		},
+		target: { readonly workspaceId: string; readonly session: number },
 		retried = false,
 	): Promise<void> {
 		if (client === null) return;
@@ -523,13 +533,11 @@ export function useWorkspaceMembersController(
 		const stillCurrent = (): boolean =>
 			mounted.current && isCurrent(started) && epochOf(target.workspaceId) === startedEpoch;
 		if (!stillCurrent()) return;
-		setSyncState((current) =>
-			reduceGovernanceSheetSyncState(current, { kind: 'start-refresh', session: target.session }),
-		);
+		dispatchSync({ kind: 'start-refresh', session: target.session });
 		const result = await readMembersPages({
 			client,
 			workspaceId: target.workspaceId,
-			pages: target.loadedPages,
+			targetPages: () => targetPagesForGovernanceRefresh(syncStateRef.current),
 			stillCurrent,
 			generationMatches: () => generation === readGeneration.current,
 		});
@@ -542,28 +550,13 @@ export function useWorkspaceMembersController(
 					await refreshMembers(target, true);
 					return;
 				}
-				setSyncState((current) =>
-					reduceGovernanceSheetSyncState(current, {
-						kind: 'refresh-failed',
-						session: target.session,
-					}),
-				);
+				dispatchSync({ kind: 'refresh-failed', session: target.session });
 				return;
 			case 'unavailable':
-				setSyncState((current) =>
-					reduceGovernanceSheetSyncState(current, {
-						kind: 'refresh-failed',
-						session: target.session,
-					}),
-				);
+				dispatchSync({ kind: 'refresh-failed', session: target.session });
 				throw new Error(unavailableWords);
 			case 'refused':
-				setSyncState((current) =>
-					reduceGovernanceSheetSyncState(current, {
-						kind: 'authority-lost',
-						session: target.session,
-					}),
-				);
+				dispatchSync({ kind: 'authority-lost', session: target.session });
 				if (result.reason.kind === 'notMember') {
 					showRefusal(target.workspaceId, started, result.reason);
 					return;
@@ -584,13 +577,11 @@ export function useWorkspaceMembersController(
 				return;
 			case 'loaded':
 				liveRefreshEpoch.current += 1;
-				setSyncState((current) =>
-					reduceGovernanceSheetSyncState(current, {
-						kind: 'refresh-succeeded',
-						session: target.session,
-						loadedPages: result.loadedPages,
-					}),
-				);
+				dispatchSync({
+					kind: 'refresh-succeeded',
+					session: target.session,
+					loadedPages: result.loadedPages,
+				});
 				setMembers((current) =>
 					current?.workspaceId === target.workspaceId
 						? {
@@ -639,14 +630,7 @@ export function useWorkspaceMembersController(
 		readGeneration.current += 1;
 		const session = sessions.current;
 		sheet.current = { workspaceId, session };
-		setSyncState((current) =>
-			reduceGovernanceSheetSyncState(current, {
-				kind: 'open',
-				workspaceId,
-				session,
-				openedAtMs: now(),
-			}),
-		);
+		dispatchSync({ kind: 'open', workspaceId, session, openedAtMs: now() });
 		setRefusal(null);
 		setMembers({
 			workspaceId,
@@ -664,7 +648,7 @@ export function useWorkspaceMembersController(
 	function closeSheet(): void {
 		sheet.current = null;
 		readGeneration.current += 1;
-		setSyncState((current) => reduceGovernanceSheetSyncState(current, { kind: 'close' }));
+		dispatchSync({ kind: 'close' });
 		setMembers(null);
 		setRefusal(null);
 		joinRequests.reset();
@@ -727,6 +711,8 @@ export function useWorkspaceMembersController(
 				props.cancelSecondFactor?.();
 			},
 			loadMore: (after): void => {
+				const started = sessionFor(workspaceId);
+				if (started !== null) dispatchSync({ kind: 'load-more-started', session: started.session });
 				setMembers((current) =>
 					current === null ? current : { ...current, loadingMore: true, loadError: null },
 				);

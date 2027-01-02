@@ -18,14 +18,16 @@ import type {
 } from '#sign-in-core/person-link/workspace-membership-wire';
 
 import { useMountedRef } from './island-subscriptions';
-import type { PersonLinkStore } from './person-link-store';
 import {
 	initialGovernanceSheetSyncState,
 	readJoinRequestsPages,
 	reduceGovernanceSheetSyncState,
+	targetPagesForGovernanceRefresh,
 	useWorkspaceGovernanceLiveObserver,
+	type GovernanceSheetSyncEvent,
 	type GovernanceSheetSyncState,
-} from './workspace-governance-live-observers';
+} from './live-sync/workspace-governance-live-observers';
+import type { PersonLinkStore } from './person-link-store';
 
 export type WorkspaceMembersStatusTone = 'info' | 'destructive';
 
@@ -187,6 +189,12 @@ export function useWorkspaceJoinRequests(props: {
 	const [syncState, setSyncState] = useState<GovernanceSheetSyncState>(
 		initialGovernanceSheetSyncState,
 	);
+	const syncStateRef = useRef<GovernanceSheetSyncState>(initialGovernanceSheetSyncState());
+	function dispatchSync(event: GovernanceSheetSyncEvent): void {
+		const next = reduceGovernanceSheetSyncState(syncStateRef.current, event);
+		syncStateRef.current = next;
+		setSyncState(next);
+	}
 	const now = props.now ?? Date.now;
 	const mounted = useMountedRef();
 	const scope = useRef<JoinRequestsScope | null>(null);
@@ -215,21 +223,11 @@ export function useWorkspaceJoinRequests(props: {
 
 	function refused(target: JoinRequestsScope, reason: WorkspaceJoinRequestRefusal): void {
 		if (reason.kind === 'notMember') {
-			setSyncState((current) =>
-				reduceGovernanceSheetSyncState(current, {
-					kind: 'authority-lost',
-					session: target.session,
-				}),
-			);
+			dispatchSync({ kind: 'authority-lost', session: target.session });
 			props.onWorkspaceHidden(target.workspaceId);
 		}
 		if (reason.kind === 'notWorkspaceManager') {
-			setSyncState((current) =>
-				reduceGovernanceSheetSyncState(current, {
-					kind: 'authority-lost',
-					session: target.session,
-				}),
-			);
+			dispatchSync({ kind: 'authority-lost', session: target.session });
 			// No longer a manager here: the private requests and their cursor go at once (and reads
 			// still in flight are dropped), while ordinary membership stays.
 			if (scope.current?.workspaceId === target.workspaceId) {
@@ -257,8 +255,17 @@ export function useWorkspaceJoinRequests(props: {
 			})
 			.catch((): { readonly kind: 'unavailable' } => ({ kind: 'unavailable' }));
 		if (!mounted.current || !isCurrent(target)) return;
-		if (liveRefreshEpoch.current !== refreshEpoch) return;
+		if (liveRefreshEpoch.current !== refreshEpoch) {
+			if (
+				page.kind === 'answered' &&
+				page.reply.result === 'refused' &&
+				(page.reply.reason.kind === 'notMember' || page.reply.reason.kind === 'notWorkspaceManager')
+			)
+				refused(target, page.reply.reason);
+			return;
+		}
 		if (generation !== readGeneration.current) {
+			if (after !== null) dispatchSync({ kind: 'load-more-failed', session: target.session });
 			// A decision committed while this page was in flight: its rows are stale, so what is shown
 			// stays. An authority refusal is not stale, though: it still hides or demotes at once.
 			setState((current) => ({ ...current, loading: false, loadingMore: false }));
@@ -276,14 +283,7 @@ export function useWorkspaceJoinRequests(props: {
 			const listed = reply.requests.map(
 				(request) => settledById.current.get(request.joinRequestId) ?? request,
 			);
-			if (after !== null) {
-				setSyncState((current) =>
-					reduceGovernanceSheetSyncState(current, {
-						kind: 'page-loaded',
-						session: target.session,
-					}),
-				);
-			}
+			if (after !== null) dispatchSync({ kind: 'page-loaded', session: target.session });
 			setState((current) => ({
 				...current,
 				requests: after === null ? listed : withoutDuplicates([...current.requests, ...listed]),
@@ -294,6 +294,7 @@ export function useWorkspaceJoinRequests(props: {
 			}));
 			return;
 		}
+		if (after !== null) dispatchSync({ kind: 'load-more-failed', session: target.session });
 		// A failed listing says why in the section, never as an empty list.
 		const loadError =
 			page.kind === 'unavailable'
@@ -307,11 +308,7 @@ export function useWorkspaceJoinRequests(props: {
 	}
 
 	async function refreshJoinRequests(
-		targetInput: {
-			readonly workspaceId: string;
-			readonly session: number;
-			readonly loadedPages: number;
-		},
+		targetInput: { readonly workspaceId: string; readonly session: number },
 		retried = false,
 	): Promise<void> {
 		if (client === null) return;
@@ -322,16 +319,11 @@ export function useWorkspaceJoinRequests(props: {
 		const generation = readGeneration.current;
 		const stillCurrent = (): boolean => mounted.current && isCurrent(target);
 		if (!stillCurrent()) return;
-		setSyncState((current) =>
-			reduceGovernanceSheetSyncState(current, {
-				kind: 'start-refresh',
-				session: target.session,
-			}),
-		);
+		dispatchSync({ kind: 'start-refresh', session: target.session });
 		const result = await readJoinRequestsPages({
 			client,
 			workspaceId: target.workspaceId,
-			pages: targetInput.loadedPages,
+			targetPages: () => targetPagesForGovernanceRefresh(syncStateRef.current),
 			settledById: settledById.current,
 			stillCurrent,
 			generationMatches: () => generation === readGeneration.current,
@@ -345,40 +337,23 @@ export function useWorkspaceJoinRequests(props: {
 					await refreshJoinRequests(targetInput, true);
 					return;
 				}
-				setSyncState((current) =>
-					reduceGovernanceSheetSyncState(current, {
-						kind: 'refresh-failed',
-						session: target.session,
-					}),
-				);
+				dispatchSync({ kind: 'refresh-failed', session: target.session });
 				return;
 			case 'unavailable':
-				setSyncState((current) =>
-					reduceGovernanceSheetSyncState(current, {
-						kind: 'refresh-failed',
-						session: target.session,
-					}),
-				);
+				dispatchSync({ kind: 'refresh-failed', session: target.session });
 				throw new Error(unavailableWords);
 			case 'refused':
-				setSyncState((current) =>
-					reduceGovernanceSheetSyncState(current, {
-						kind: 'authority-lost',
-						session: target.session,
-					}),
-				);
+				dispatchSync({ kind: 'authority-lost', session: target.session });
 				setState(emptyState);
 				refused(target, result.reason);
 				return;
 			case 'loaded':
 				liveRefreshEpoch.current += 1;
-				setSyncState((current) =>
-					reduceGovernanceSheetSyncState(current, {
-						kind: 'refresh-succeeded',
-						session: target.session,
-						loadedPages: result.loadedPages,
-					}),
-				);
+				dispatchSync({
+					kind: 'refresh-succeeded',
+					session: target.session,
+					loadedPages: result.loadedPages,
+				});
 				setState((current) => ({
 					...current,
 					requests: result.requests,
@@ -420,17 +395,10 @@ export function useWorkspaceJoinRequests(props: {
 		const target = { workspaceId, session: sessions.current };
 		scope.current = target;
 		if (client === null) {
-			setSyncState((current) => reduceGovernanceSheetSyncState(current, { kind: 'close' }));
+			dispatchSync({ kind: 'close' });
 			return;
 		}
-		setSyncState((current) =>
-			reduceGovernanceSheetSyncState(current, {
-				kind: 'open',
-				workspaceId,
-				session: target.session,
-				openedAtMs: now(),
-			}),
-		);
+		dispatchSync({ kind: 'open', workspaceId, session: target.session, openedAtMs: now() });
 		setState({ ...emptyState, loading: true });
 		void fetchPage(target, null);
 	}
@@ -438,6 +406,7 @@ export function useWorkspaceJoinRequests(props: {
 	function loadMore(): void {
 		const target = scope.current;
 		if (target === null || state.next === null || state.loading || state.loadingMore) return;
+		dispatchSync({ kind: 'load-more-started', session: target.session });
 		setState((current) => ({ ...current, loadingMore: true, loadError: null }));
 		void fetchPage(target, state.next);
 	}
@@ -534,7 +503,7 @@ export function useWorkspaceJoinRequests(props: {
 		reset: (): void => {
 			scope.current = null;
 			readGeneration.current += 1;
-			setSyncState((current) => reduceGovernanceSheetSyncState(current, { kind: 'close' }));
+			dispatchSync({ kind: 'close' });
 			setState(emptyState);
 		},
 	};

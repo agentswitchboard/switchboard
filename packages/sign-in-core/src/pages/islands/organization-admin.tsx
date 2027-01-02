@@ -65,7 +65,10 @@ import {
 	useConfirmationQueue,
 	type IslandStore,
 } from './island-subscriptions';
-import { createOverviewLiveController, overviewViewOf } from './organization-admin-live-observers';
+import {
+	createOverviewLiveController,
+	overviewViewOf,
+} from './live-sync/organization-admin-live-observers';
 import {
 	createOutcomeWords,
 	revokeOutcomeWords,

@@ -10,15 +10,15 @@ import {
 import type { MembershipOrderClock } from '#sign-in-core/pages/islands/workspace-caller-memberships';
 import type { OrganizationWorkspaceListEntry } from '#sign-in-core/person-link/person-link-calls';
 
-import { isPermissionOrAuthorityRefusal } from './boards-directory-query';
-import { createIslandStore, type IslandStore } from './island-subscriptions';
+import { isPermissionOrAuthorityRefusal } from '../boards-directory-query';
+import { createIslandStore, type IslandStore } from '../island-subscriptions';
 import {
 	centralQueryKey,
 	isEvictedProtectedReadError,
 	outcomeFromCheckedError,
 	PersonLinkQueryFailure,
-} from './person-link-query-factories';
-import type { PersonLinkStore } from './person-link-store';
+} from '../person-link-query-factories';
+import type { PersonLinkStore } from '../person-link-store';
 
 export type LoadedOrganizationAdminOverview = Extract<
 	OrganizationAdminOverview,

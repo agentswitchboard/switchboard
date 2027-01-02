@@ -15,9 +15,9 @@ import type {
 	WorkspaceMembershipRefusal,
 } from '#sign-in-core/person-link/workspace-membership-wire';
 
-import { noSnapshot } from './island-subscriptions';
-import { centralQueryKey, isEvictedProtectedReadError } from './person-link-query-factories';
-import type { PersonLinkStore } from './person-link-store';
+import { noSnapshot } from '../island-subscriptions';
+import { centralQueryKey, isEvictedProtectedReadError } from '../person-link-query-factories';
+import type { PersonLinkStore } from '../person-link-store';
 
 export type GovernanceSheetSyncState =
 	| { readonly kind: 'closed' }
@@ -26,6 +26,7 @@ export type GovernanceSheetSyncState =
 			readonly workspaceId: string;
 			readonly session: number;
 			readonly loadedPages: number;
+			readonly loadingMore: boolean;
 			readonly openedAtMs: number;
 	  }
 	| {
@@ -33,6 +34,7 @@ export type GovernanceSheetSyncState =
 			readonly workspaceId: string;
 			readonly session: number;
 			readonly loadedPages: number;
+			readonly loadingMore: boolean;
 			readonly openedAtMs: number;
 	  }
 	| {
@@ -49,6 +51,8 @@ export type GovernanceSheetSyncEvent =
 			readonly session: number;
 			readonly openedAtMs: number;
 	  }
+	| { readonly kind: 'load-more-started'; readonly session: number }
+	| { readonly kind: 'load-more-failed'; readonly session: number }
 	| { readonly kind: 'page-loaded'; readonly session: number }
 	| { readonly kind: 'start-refresh'; readonly session: number }
 	| { readonly kind: 'refresh-succeeded'; readonly session: number; readonly loadedPages: number }
@@ -66,6 +70,10 @@ export function isGovernanceObserverActive(
 	return state.kind === 'open-idle' || state.kind === 'open-refreshing';
 }
 
+export function targetPagesForGovernanceRefresh(state: GovernanceSheetSyncState): number {
+	return isGovernanceObserverActive(state) ? state.loadedPages + (state.loadingMore ? 1 : 0) : 1;
+}
+
 export function reduceGovernanceSheetSyncState(
 	state: GovernanceSheetSyncState,
 	event: GovernanceSheetSyncEvent,
@@ -77,19 +85,31 @@ export function reduceGovernanceSheetSyncState(
 				workspaceId: event.workspaceId,
 				session: event.session,
 				loadedPages: 1,
+				loadingMore: false,
 				openedAtMs: event.openedAtMs,
 			};
 		case 'close':
 			return { kind: 'closed' };
+		case 'load-more-started':
+			if (!isGovernanceObserverActive(state) || state.session !== event.session) return state;
+			return { ...state, loadingMore: true };
+		case 'load-more-failed':
+			if (!isGovernanceObserverActive(state) || state.session !== event.session) return state;
+			return { ...state, loadingMore: false };
 		case 'page-loaded':
 			if (!isGovernanceObserverActive(state) || state.session !== event.session) return state;
-			return { ...state, loadedPages: state.loadedPages + 1 };
+			return { ...state, loadedPages: state.loadedPages + 1, loadingMore: false };
 		case 'start-refresh':
 			if (state.kind !== 'open-idle' || state.session !== event.session) return state;
 			return { ...state, kind: 'open-refreshing' };
 		case 'refresh-succeeded':
 			if (!isGovernanceObserverActive(state) || state.session !== event.session) return state;
-			return { ...state, kind: 'open-idle', loadedPages: Math.max(1, event.loadedPages) };
+			return {
+				...state,
+				kind: 'open-idle',
+				loadedPages: Math.max(1, event.loadedPages),
+				loadingMore: false,
+			};
 		case 'refresh-failed':
 			if (state.kind !== 'open-refreshing' || state.session !== event.session) return state;
 			return { ...state, kind: 'open-idle' };
@@ -118,15 +138,14 @@ export type MembersPagesRefreshResult =
 	| { readonly kind: 'stale-generation' }
 	| { readonly kind: 'aborted' };
 
-/** Re-reads pages `1..pages` of a workspace's members sequentially, aborting on session/epoch drift. */
+/** Re-reads pages `1..targetPages()` of a workspace's members sequentially, aborting on session/epoch drift. */
 export async function readMembersPages(props: {
 	readonly client: WorkspaceMembershipClient;
 	readonly workspaceId: string;
-	readonly pages: number;
+	readonly targetPages: () => number;
 	readonly stillCurrent: () => boolean;
 	readonly generationMatches: () => boolean;
 }): Promise<MembersPagesRefreshResult> {
-	const targetPages = Math.max(1, props.pages);
 	const seenCursors = new Set<string>();
 
 	async function readPage(
@@ -146,7 +165,7 @@ export async function readMembersPages(props: {
 		if (reply.result !== 'membersPage') return { kind: 'unavailable' };
 		const records = pagesRead === 0 ? reply.members : appendMemberPage(accumulated, reply.members);
 		const nextCount = pagesRead + 1;
-		if (reply.next === null || nextCount >= targetPages) {
+		if (reply.next === null || nextCount >= Math.max(1, props.targetPages())) {
 			return { kind: 'loaded', records, next: reply.next, loadedPages: nextCount };
 		}
 		const cursorKey = JSON.stringify(reply.next);
@@ -188,16 +207,15 @@ function dedupeJoinRequests(
 	});
 }
 
-/** Re-reads pages `1..pages` of a workspace's join requests sequentially, preserving settled rows. */
+/** Re-reads pages `1..targetPages()` of a workspace's join requests sequentially, preserving settled rows. */
 export async function readJoinRequestsPages(props: {
 	readonly client: WorkspaceJoinRequestClient;
 	readonly workspaceId: string;
-	readonly pages: number;
+	readonly targetPages: () => number;
 	readonly settledById: ReadonlyMap<string, WorkspaceJoinRequestRecord>;
 	readonly stillCurrent: () => boolean;
 	readonly generationMatches: () => boolean;
 }): Promise<JoinRequestsPagesRefreshResult> {
-	const targetPages = Math.max(1, props.pages);
 	const seenCursors = new Set<string>();
 
 	async function readPage(
@@ -225,7 +243,7 @@ export async function readJoinRequestsPages(props: {
 		);
 		const requests = pagesRead === 0 ? listed : dedupeJoinRequests([...accumulated, ...listed]);
 		const nextCount = pagesRead + 1;
-		if (reply.next === null || nextCount >= targetPages) {
+		if (reply.next === null || nextCount >= Math.max(1, props.targetPages())) {
 			return { kind: 'loaded', requests, next: reply.next, loadedPages: nextCount };
 		}
 		const cursorKey = JSON.stringify(reply.next);
@@ -252,7 +270,6 @@ export function useWorkspaceGovernanceLiveObserver(props: {
 	readonly onRefresh: (target: {
 		readonly workspaceId: string;
 		readonly session: number;
-		readonly loadedPages: number;
 	}) => Promise<void>;
 	readonly onEvicted?: (target: { readonly workspaceId: string; readonly session: number }) => void;
 }): void {
@@ -280,6 +297,7 @@ export function useWorkspaceGovernanceLiveObserver(props: {
 		});
 		store.queryClient.removeQueries({ queryKey, exact: true });
 		let refreshSequence = 0;
+		let evicted = false;
 		const observer = new QueryObserver<number>(store.queryClient, {
 			queryKey,
 			staleTime: 15_000,
@@ -311,18 +329,19 @@ export function useWorkspaceGovernanceLiveObserver(props: {
 					},
 					refetchType: 'none',
 				});
-				await latest.onRefresh({
-					workspaceId,
-					session,
-					loadedPages: latest.syncState.loadedPages,
-				});
+				await latest.onRefresh({ workspaceId, session });
 				refreshSequence += 1;
 				return refreshSequence;
 			},
 		});
 		const stop = observer.subscribe((result) => {
-			if (isEvictedProtectedReadError(result.error)) {
-				latestRef.current.onEvicted?.({ workspaceId, session });
+			if (isEvictedProtectedReadError(result.error) || result.data === undefined) {
+				if (!evicted) {
+					evicted = true;
+					latestRef.current.onEvicted?.({ workspaceId, session });
+				}
+			} else {
+				evicted = false;
 			}
 		});
 		return (): void => {
