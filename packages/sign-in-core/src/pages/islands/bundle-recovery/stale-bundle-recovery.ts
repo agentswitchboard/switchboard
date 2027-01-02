@@ -10,38 +10,9 @@ export type StaleBundleSnapshot =
 export interface StaleBundleRecovery {
 	readonly getSnapshot: () => StaleBundleSnapshot;
 	readonly subscribe: (listener: () => void) => () => void;
-	readonly observeServerVersion: (serverVersion: string | null | undefined) => boolean;
+	readonly isStaleVersion: (serverVersion: string | null | undefined) => boolean;
 	readonly reportChunkLoadFailure: () => Promise<boolean>;
 	readonly reloadNow: () => void;
-}
-
-const storageKey = 'sb:stale-bundle-reloaded';
-
-const textInputTypes = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'number', 'password']);
-
-function hasActiveUserInput(): boolean {
-	if (typeof document === 'undefined') return false;
-	if (
-		document.querySelector(
-			'[role="dialog"], dialog[open], [data-sb-compose-open="true"], [data-agent-surface-autofocus]',
-		)
-	)
-		return true;
-	for (const field of document.querySelectorAll<HTMLElement>(
-		'textarea,input,[contenteditable="true"]',
-	)) {
-		if (field.closest('[hidden]')) continue;
-		if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
-			if (
-				field.matches(':disabled') ||
-				field.readOnly ||
-				(field instanceof HTMLInputElement && !textInputTypes.has(field.type))
-			)
-				continue;
-			if (field.value.trim().length > 0) return true;
-		} else if (field.textContent?.trim()) return true;
-	}
-	return false;
 }
 
 export function createStaleBundleRecovery(options: {
@@ -50,8 +21,6 @@ export function createStaleBundleRecovery(options: {
 	readonly fetchVersion?: (() => Promise<string | null>) | undefined;
 	readonly pathname?: () => string;
 	readonly isOnline?: () => boolean;
-	readonly canAutoReload?: () => boolean;
-	readonly storage?: Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
 }): StaleBundleRecovery {
 	const {
 		currentVersion,
@@ -63,13 +32,8 @@ export function createStaleBundleRecovery(options: {
 	const listeners = new Set<() => void>();
 	let pendingProbe: Promise<boolean> | undefined;
 
-	function observeServerVersion(version: string | null | undefined): boolean {
-		if (!currentVersion || !version || version === currentVersion) return false;
-		if (snapshot.nextVersion !== version) {
-			snapshot = { stale: true, nextVersion: version };
-			for (const listener of listeners) listener();
-		}
-		return true;
+	function isStaleVersion(version: string | null | undefined): boolean {
+		return Boolean(currentVersion && version && version !== currentVersion);
 	}
 
 	async function fetchVersion(): Promise<string | null> {
@@ -82,19 +46,6 @@ export function createStaleBundleRecovery(options: {
 			: null;
 	}
 
-	function reserveReload(transition: string): boolean {
-		try {
-			if (hasActiveUserInput()) return false;
-			if (options.canAutoReload?.() === false) return false;
-			const storage = options.storage === undefined ? window.sessionStorage : options.storage;
-			if (!storage || storage.getItem(storageKey) === transition) return false;
-			storage.setItem(storageKey, transition);
-			return true;
-		} catch {
-			return false;
-		}
-	}
-
 	async function probe(): Promise<boolean> {
 		let version: string | null;
 		try {
@@ -103,8 +54,9 @@ export function createStaleBundleRecovery(options: {
 			return snapshot.stale;
 		}
 		if (snapshot.stale) return true;
-		if (!isOnline() || !version || !observeServerVersion(version)) return false;
-		if (reserveReload(`${currentVersion}->${version}`)) reload();
+		if (!isOnline() || !version || !isStaleVersion(version)) return false;
+		snapshot = { stale: true, nextVersion: version };
+		for (const listener of listeners) listener();
 		return true;
 	}
 
@@ -114,7 +66,7 @@ export function createStaleBundleRecovery(options: {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
 		},
-		observeServerVersion,
+		isStaleVersion,
 		reportChunkLoadFailure: () => {
 			if (snapshot.stale) return Promise.resolve(true);
 			if (!currentVersion || !isOnline()) return Promise.resolve(false);

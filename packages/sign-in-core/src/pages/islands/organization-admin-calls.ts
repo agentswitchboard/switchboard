@@ -354,7 +354,7 @@ export function createOrganizationAdminLink(props: {
 			try {
 				codec = await browserCodecs[request.call]();
 			} catch (error) {
-				if (current === router && !closed && visible())
+				if (current === router && !closed && (!read || visible()))
 					props.onCodecLoadError?.(request.call, error);
 			}
 			if (dispatched) await previousSend;

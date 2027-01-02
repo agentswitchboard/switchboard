@@ -66,3 +66,26 @@ it.each(['absent', 'distinct', 'shared'])(
 		expect(onReload).toHaveBeenCalledOnce();
 	},
 );
+
+it('reports a missing tooltip without rendering fallback controls', async () => {
+	const onFailure = vi.fn();
+	const Missing = lazyChunk(async () => {
+		throw new Error('missing tooltip');
+	});
+	await act(async () => {
+		render(
+			createElement(
+				ChunkErrorRecoveryProvider,
+				{ value: { onFailure, onReload: vi.fn() } },
+				createElement(
+					ChunkErrorBoundary,
+					{ fallback: null },
+					createElement(Suspense, null, createElement(Missing)),
+				),
+			),
+		);
+	});
+	expect(onFailure).toHaveBeenCalledOnce();
+	expect(document.body.textContent).toBe('');
+	expect(screen.queryByRole('alert')).toBeNull();
+});

@@ -10,7 +10,11 @@ import {
 	type PasskeyManagementPorts,
 } from '#sign-in-core/pages/islands/live-security-view';
 
+import { createStaleBundleRecovery } from './bundle-recovery/stale-bundle-recovery';
 import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
+import { organizationId } from './organization-admin-test-harness';
+import { createSignedInQueryClient } from './person-link-query-factories';
+import { SessionContext, createSignedInSession } from './signed-in-session';
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -651,3 +655,76 @@ it('requires AlertDialog confirmation before regenerating recovery codes: Cancel
 		expect(document.body.textContent).toContain('confirmed-code-1');
 	});
 });
+
+it.each(['Replace app', 'Regenerate codes'])(
+	'does not invalidate factors when the ceremony import fails for %s',
+	async (button) => {
+		vi.doMock('@agent-collaboration/switchboard-auth-ui/ceremony', () => {
+			throw new Error('missing ceremony');
+		});
+		const choice = { organizationId, organizationName: 'Example', role: 'owner' };
+		const bundleRecovery = createStaleBundleRecovery({
+			currentVersion: 'old',
+			fetchVersion: async () => 'new',
+			reload: vi.fn(),
+		});
+		const session = createSignedInSession({
+			bundleRecovery,
+			navigation: {
+				page: '/me',
+				activeOrganization: choice,
+				choices: [choice],
+				destinations: ['/me'],
+				showOrganizationAdmin: true,
+			},
+			queryClient: createSignedInQueryClient(),
+			ports: { nextId: vi.fn(), openPersonLink: vi.fn() },
+			replaceDocument: vi.fn(),
+			pathname: () => '/me',
+		});
+		const ports = defaultLinkedAccountsPorts();
+		const request = vi.fn(ports.fetch);
+		try {
+			await React.act(async () => {
+				root?.render(
+					React.createElement(
+						SessionContext.Provider,
+						{ value: session },
+						React.createElement(LiveSecurityView, {
+							passkeyPorts: defaultPasskeyPorts(),
+							linkedAccountsPorts: { ...ports, fetch: request },
+						}),
+					),
+				);
+			});
+			await vi.waitFor(() => expect(buttonByName(button)).toBeDefined());
+			if (button === 'Replace app') {
+				await openDialogAndAdvanceGuard(async () => {
+					await React.act(async () => buttonByName(button)?.click());
+				});
+				await React.act(async () => buttonByText('Continue to setup')?.click());
+			} else
+				await confirmTwoStage({
+					restingName: button,
+					armedName: 'Confirm regenerate',
+					dialogConfirm: 'Regenerate',
+					requestCount: () => request.mock.calls.length,
+				});
+			await React.act(async () => {
+				await vi.dynamicImportSettled();
+			});
+			expect(
+				request.mock.calls.filter(([path]) => path.startsWith('/api/auth/two-factor/')),
+			).toHaveLength(0);
+			expect(bundleRecovery.getSnapshot().stale).toBe(true);
+			expect(host?.textContent).toContain(
+				button === 'Replace app'
+					? 'Authenticator setup is unavailable. Reload the page and try again.'
+					: 'Recovery codes unavailable. Reload the page and try again.',
+			);
+		} finally {
+			session.store.close();
+			vi.doUnmock('@agent-collaboration/switchboard-auth-ui/ceremony');
+		}
+	},
+);

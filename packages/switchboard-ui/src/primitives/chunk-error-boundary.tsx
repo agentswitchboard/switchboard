@@ -20,6 +20,7 @@ export const ChunkErrorRecoveryProvider = ChunkErrorRecoveryContext.Provider;
 
 interface ChunkBoundaryProps extends ChunkErrorRecovery {
 	readonly children?: ReactNode;
+	readonly fallback?: ReactNode;
 	readonly resetKey?: string | number | undefined;
 	readonly onRetry?: () => void;
 	readonly onClose?: () => void;
@@ -52,6 +53,7 @@ export class ChunkErrorBoundary extends Component<ChunkBoundaryProps, ChunkState
 		const onReload = this.props.onReload ?? this.context?.onReload;
 		if (!this.state.failed)
 			return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>;
+		if (this.props.fallback !== undefined) return this.props.fallback;
 		return (
 			<div role="alert" className="flex flex-wrap items-center gap-2 p-3 text-sm text-foreground">
 				This section couldn’t load.

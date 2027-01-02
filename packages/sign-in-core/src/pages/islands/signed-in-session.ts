@@ -103,7 +103,7 @@ export function createSignedInSession(props: {
 		options: {
 			readonly navigate?: (href: string) => void;
 			readonly clearComposeDrafts?: boolean;
-			readonly cleanup?: Cleanup;
+			readonly cleanup?: Cleanup | null;
 		} = {},
 	): void {
 		if (leaving) return;
@@ -117,7 +117,8 @@ export function createSignedInSession(props: {
 			} finally {
 				navigate(href);
 			}
-		} else {
+		} else if (cleanup === null) navigate(href);
+		else {
 			void import('./agent-surface/agent-surface-sign-out')
 				.then((module) => clear(module, clearComposeDrafts))
 				.catch(() => {})
@@ -126,6 +127,7 @@ export function createSignedInSession(props: {
 	}
 	function signOut(): Promise<void> {
 		signingOut ??= import('./agent-surface/agent-surface-sign-out')
+			.catch(() => null)
 			.then(async (cleanup) => {
 				if (props.authOrigin === undefined) {
 					await postSignOut(fetch);

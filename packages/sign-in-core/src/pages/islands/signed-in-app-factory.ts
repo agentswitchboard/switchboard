@@ -226,8 +226,9 @@ function correspondsTo(state: SignedInAppState, pathname: string, routeId?: stri
 	);
 }
 
+type SignedInRouteLoadResult = SignedInRouteAnswer | { readonly kind: 'reloading' };
 interface AdmissionOptions {
-	readonly onAssetVersion?: (version: string | null) => boolean;
+	readonly isStaleAssetVersion?: (version: string | null) => boolean;
 	readonly href: string;
 	readonly signal: AbortSignal;
 	readonly replaceDocument: (href: string) => void;
@@ -239,10 +240,10 @@ export async function loadSignedInRoute({
 	href,
 	signal,
 	replaceDocument,
-	onAssetVersion,
+	isStaleAssetVersion,
 	routeId,
 	authOrigin,
-}: AdmissionOptions): Promise<SignedInRouteAnswer> {
+}: AdmissionOptions): Promise<SignedInRouteLoadResult> {
 	const pathname = href.split('?')[0] ?? '';
 	const target = parseApprovalsDeeplinkPath(pathname);
 	if (target.kind === 'refused') return { kind: 'refused' };
@@ -263,12 +264,12 @@ export async function loadSignedInRoute({
 		return { kind: 'signed-out', signInLocation };
 	}
 	const replaceIfStale = (): boolean => {
-		if (signal.aborted || !onAssetVersion?.(response.headers.get(signInAssetVersionHeader)))
+		if (signal.aborted || !isStaleAssetVersion?.(response.headers.get(signInAssetVersionHeader)))
 			return false;
 		replaceDocument(href);
 		return true;
 	};
-	if (response.status === 200 && replaceIfStale()) return { kind: 'refused' };
+	if (response.status === 200 && replaceIfStale()) return { kind: 'reloading' };
 	const answer = signedInRouteAnswerSchema.parse(await response.json());
 	if (
 		response.status === 403 &&
@@ -279,8 +280,7 @@ export async function loadSignedInRoute({
 		return answer;
 	}
 	if (response.status === 403 && answer.kind === 'refused') {
-		replaceIfStale();
-		return answer;
+		return replaceIfStale() ? { kind: 'reloading' } : answer;
 	}
 	if (
 		response.status !== 200 ||
@@ -333,7 +333,6 @@ function refusal(): ReactElement {
 interface AppOptions {
 	readonly assetVersion?: string;
 	readonly fetchAssetVersion?: () => Promise<string | null>;
-	readonly staleBundleStorage?: Pick<Storage, 'getItem' | 'setItem'> | null;
 	readonly reload?: () => void;
 	readonly initialState?: SignedInAppState;
 	readonly history?: RouterHistory;
@@ -354,7 +353,6 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	const bundleRecovery = createStaleBundleRecovery({
 		currentVersion: options.assetVersion,
 		reload: reloadDocument,
-		storage: options.staleBundleStorage,
 		fetchVersion: options.fetchAssetVersion,
 		pathname: () => router.state.location.pathname,
 	});
@@ -543,6 +541,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		);
 
 		const data: unknown = match?.loaderData;
+		const reloading =
+			typeof data === 'object' && data !== null && 'kind' in data && data.kind === 'reloading';
 		const answer = useMemo(() => signedInRouteAnswerSchema.safeParse(data).data, [data]);
 		const route = routes.find((entry) => entry.path === match?.routeId);
 		const [lastValidNavigation, setLastValidNavigation] = useState<SignedInNavigationState | null>(
@@ -561,7 +561,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		if (admitted && admitted.navigation !== lastValidNavigation)
 			setLastValidNavigation(admitted.navigation);
 		const navigation = admitted?.navigation ?? lastValidNavigation;
-		if (!navigation || !session) return refusal();
+		if (!navigation || !session)
+			return reloading ? createElement(RouteTransitionSkeleton) : refusal();
 		const onNavigate = (href: string): void => {
 			if (authOrigin !== undefined && /^\/(?:me|device)(?:\?|$)/u.test(href)) {
 				assignDocument(new URL(href, authOrigin).href);
@@ -650,7 +651,9 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 							),
 						),
 					)
-				: refusalCard(onNavigate),
+				: reloading
+					? createElement(RouteTransitionSkeleton)
+					: refusalCard(onNavigate),
 		);
 		return createElement(
 			QueryClientProvider,
@@ -703,7 +706,10 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				next.delete(key);
 				return previous.toString() !== next.toString();
 			},
-			loader: async ({ location: destination, abortController }): Promise<SignedInRouteAnswer> => {
+			loader: async ({
+				location: destination,
+				abortController,
+			}): Promise<SignedInRouteLoadResult> => {
 				if (disposed || session?.store.isActive() === false) return { kind: 'refused' };
 				const first = bootstrap;
 				bootstrap = undefined;
@@ -725,7 +731,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 							href,
 							...(authOrigin === undefined ? {} : { authOrigin }),
 							signal: abortController.signal,
-							onAssetVersion: bundleRecovery.observeServerVersion,
+							isStaleAssetVersion: bundleRecovery.isStaleVersion,
 							replaceDocument: (url) => {
 								if (url.startsWith('/sign-in') && session) session.leave(url);
 								else replaceDocument(url);

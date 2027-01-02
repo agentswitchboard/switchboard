@@ -494,3 +494,39 @@ it.each(['not-opened', 'closed', 'hidden'])(
 		}
 	},
 );
+
+it('reports a hidden write codec rejection', async () => {
+	const report = vi.fn();
+	const failure = new Error('missing codec');
+	const codec = vi.spyOn(browserCodecs, 'mcpPerson').mockRejectedValueOnce(failure);
+	const central = scriptedCentral('paginated');
+	const link = createOrganizationAdminLink({
+		organizationId,
+		onCodecLoadError: report,
+		ports: {
+			nextId: vi.fn(),
+			openPersonLink: central.openPersonLink,
+			lifecycle: {
+				isVisible: () => false,
+				listen: () => () => {},
+				after: () => () => {},
+				random: () => 0,
+			},
+		},
+	});
+	try {
+		await link.sendOnce({
+			call: 'mcpPerson',
+			body: {
+				operation: 'decideMcpToolApproval',
+				operationId: '019a3dce-2000-7000-8000-000000000101',
+				approvalId: '019a3dce-2000-7000-8000-000000000102',
+				decision: 'approve',
+			},
+		});
+		expect(report).toHaveBeenCalledExactlyOnceWith('mcpPerson', failure);
+	} finally {
+		link.close();
+		codec.mockRestore();
+	}
+});

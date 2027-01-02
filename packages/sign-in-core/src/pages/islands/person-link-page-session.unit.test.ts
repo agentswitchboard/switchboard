@@ -192,7 +192,10 @@ const authOrigin = 'https://auth.example.invalid';
 const proofTarget =
 	authOrigin +
 	'/api/auth/switchboard/end-session?end_session_proof=synthetic-proof&post_logout_redirect_uri=https%3A%2F%2Fapp.example.invalid%2Fsigned-out';
-function splitOriginSession(endSessionUrl: string): {
+function splitOriginSession(
+	endSessionUrl: string,
+	split = true,
+): {
 	readonly session: ReturnType<typeof createSignedInSession>;
 	readonly replaceDocument: ReturnType<typeof vi.fn>;
 	readonly queryClient: ReturnType<typeof createSignedInQueryClient>;
@@ -218,7 +221,7 @@ function splitOriginSession(endSessionUrl: string): {
 		},
 		queryClient,
 		replaceDocument,
-		authOrigin,
+		...(split ? { authOrigin } : {}),
 		pathname: () => '/approvals',
 	});
 	return { session, replaceDocument, queryClient, request };
@@ -270,3 +273,23 @@ it.each([
 		}
 	},
 );
+
+it.each([true, false])('signs out despite missing cleanup code (split=%s)', async (split) => {
+	vi.doMock('./agent-surface/agent-surface-sign-out', () => {
+		throw new Error('missing cleanup');
+	});
+	const { session, request, replaceDocument } = splitOriginSession(proofTarget, split);
+	if (!split) request.mockResolvedValue({ type: 'opaqueredirect' });
+	try {
+		await session.signOut();
+		expect(request).toHaveBeenCalledExactlyOnceWith(
+			split ? '/auth/sign-out' : '/api/auth/switchboard/sign-out',
+			expect.objectContaining({ method: 'POST' }),
+		);
+		expect(replaceDocument).toHaveBeenCalledExactlyOnceWith(split ? proofTarget : '/sign-in');
+		expect(session.store.isActive()).toBe(false);
+	} finally {
+		session.store.close();
+		vi.doUnmock('./agent-surface/agent-surface-sign-out');
+	}
+});

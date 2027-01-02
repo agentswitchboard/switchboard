@@ -72,10 +72,15 @@ function lazyComposeSender(
 	organizationId: OrganizationId,
 	ports: PersonLinkCallPorts,
 	link?: OrganizationAdminLink,
+	onChunkLoadError?: () => void,
 ): ComposeRequestSender {
 	let sender: Promise<ComposeRequestSender> | undefined;
 	return async (request) => {
 		sender ??= import('#sign-in-core/pages/islands/person-link-compose-sender')
+			.catch((error: unknown): never => {
+				onChunkLoadError?.();
+				throw error;
+			})
 			.then(({ createPersonLinkComposeSender }) =>
 				createPersonLinkComposeSender({ organizationId, ports, ...(link ? { link } : {}) }),
 			)
@@ -228,7 +233,9 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const sendComposeRequest = useMemo((): ComposeRequestSender | null => {
 		if (onSendComposeRequest !== undefined) return onSendComposeRequest;
 		if (personLink === undefined) return null;
-		return lazyComposeSender(activeOrganizationId, personLink, session?.store.link);
+		return lazyComposeSender(activeOrganizationId, personLink, session?.store.link, () => {
+			void session?.bundleRecovery?.reportChunkLoadFailure();
+		});
 	}, [onSendComposeRequest, personLink, activeOrganizationId, session]);
 	const [status] = useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
@@ -323,10 +330,11 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 		setSignOutError(null);
 		const signOut =
 			session?.signOut() ??
-			import('./agent-surface/agent-surface-sign-out').then(
-				async ({ clearAgentSurfaceForPerson }) => {
+			import('./agent-surface/agent-surface-sign-out')
+				.catch(() => null)
+				.then(async (cleanup) => {
 					await postSignOut(fetch);
-					clearAgentSurfaceForPerson({
+					cleanup?.clearAgentSurfaceForPerson({
 						taskMemory,
 						storage: browserLocalStorage(),
 						personId,
@@ -334,8 +342,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						knownOrganizationIds: navigation.choices.map((choice) => choice.organizationId),
 					});
 					location.replace('/sign-in');
-				},
-			);
+				});
 		void signOut.catch((): void => {
 			signOutPendingRef.current = false;
 			setSignOutError(signOutFailureMessage);
@@ -433,7 +440,6 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						banner={
 							<div
 								data-sb-shell-banner=""
-								data-sb-compose-open={composeState !== 'closed' ? 'true' : undefined}
 								id={props.statusElementId ?? 'status'}
 								role="status"
 								aria-live="polite"

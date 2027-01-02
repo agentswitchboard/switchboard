@@ -32,7 +32,6 @@ import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
 import { availableStoreValue } from '#sign-in-core/storage/store-query-results';
 import { signInPageJsAssets } from '#sign-in-page-assets';
 
-import { useComposeNudge } from './live-compose-nudge';
 import { signedInPersonLink } from './live-switchboard-shell';
 import {
 	organizationId,
@@ -777,7 +776,7 @@ it.each([true, false])(
 			expect(replaceDocument).toHaveBeenCalledTimes(changed ? 1 : 0);
 			if (changed) expect(replaceDocument).toHaveBeenCalledWith('/people');
 			expect(app.router.state.matches.at(-1)?.loaderData).toMatchObject({
-				kind: changed ? 'refused' : 'signed-in-app',
+				kind: changed ? 'reloading' : 'signed-in-app',
 			});
 		} finally {
 			app.dispose();
@@ -786,7 +785,7 @@ it.each([true, false])(
 	},
 );
 
-it('shows a manual update in the live shell after a badge codec import fails without session storage', async () => {
+it('shows a manual update in the live shell after a badge codec import fails', async () => {
 	const { get } = setupRouteAdmission();
 	const initialState = signedInAppStateSchema.parse(await (await get(contextPath + '/me')).json());
 	const history = createMemoryHistory({ initialEntries: ['/me'] });
@@ -801,7 +800,7 @@ it('shows a manual update in the live shell after a badge codec import fails wit
 		initialState,
 		assetVersion: 'previous',
 		fetchAssetVersion: async () => 'new',
-		staleBundleStorage: null,
+
 		reload,
 	});
 	const root = createRoot(document.body.appendChild(document.createElement('div')));
@@ -855,9 +854,9 @@ it('replaces a stale 403 refusal with the requested document', async () => {
 			href: '/people',
 			signal: new AbortController().signal,
 			replaceDocument,
-			onAssetVersion: (v) => v === 'new',
+			isStaleAssetVersion: (v) => v === 'new',
 		}),
-	).toEqual({ kind: 'refused' });
+	).toEqual({ kind: 'reloading' });
 	expect(replaceDocument).toHaveBeenCalledExactlyOnceWith('/people');
 });
 
@@ -870,7 +869,7 @@ it.each([false, true])(
 		);
 		const history = createMemoryHistory({ initialEntries: [route] });
 		const reload = vi.fn();
-		const fetchAssetVersion = vi.fn(async () => 'current');
+		const fetchAssetVersion = vi.fn(async () => 'new');
 		const Missing = lazyChunk(async () => {
 			throw new Error('missing section');
 		});
@@ -897,10 +896,18 @@ it.each([false, true])(
 			root.render(createElement(RouterProvider, { router: app.router }));
 			await vi.waitFor(() => expect(fetchAssetVersion).toHaveBeenCalledOnce());
 			expect(reload).not.toHaveBeenCalled();
-			const button = Array.from(document.querySelectorAll('button')).find(
+			await vi.waitFor(() =>
+				expect(document.querySelector('[data-sb-shell-banner]')?.textContent).toContain(
+					'A new version',
+				),
+			);
+			const button = Array.from(document.querySelectorAll('[role="alert"]'))
+				.find((node) => node.textContent?.includes('This section'))
+				?.querySelectorAll('button');
+			const reloadButton = Array.from(button ?? []).find(
 				(node) => node.textContent === 'Reload page',
 			);
-			button?.click();
+			reloadButton?.click();
 			expect(reload).toHaveBeenCalledOnce();
 		} finally {
 			root.unmount();
@@ -910,66 +917,77 @@ it.each([false, true])(
 	},
 );
 
-it('marks the shell banner while a draft is open and clears it on discard', async () => {
-	const { get } = setupRouteAdmission();
-	const initialState = signedInAppStateSchema.parse(await (await get(contextPath + route)).json());
-	const history = createMemoryHistory({ initialEntries: [route] });
-	const app = createSignedInApp({
-		history,
-		initialState,
-		extraRoutes: [
-			{
-				...exampleRoute,
-				route: () => {
-					const compose = useComposeNudge();
-					return createElement(
-						'button',
-						{
-							id: 'compose-test',
-							onClick: () =>
-								compose?.openComposer({
-									target: {
-										kind: 'directNudge',
-										workspaceId: '019f0000-0000-7000-8000-0000000000c2',
-										workspaceLabel: 'test',
-										machineId: '019f0000-0000-7000-8000-0000000000c3',
-										machineLabel: 'test',
-										sessionId: 'test-session',
-										recipientLabel: 'example',
-										sourceThreadId: null,
-										sourceThreadLabel: null,
-									},
-									recipientLiveness: 'active',
-								}),
-						},
-						'Compose',
-					);
-				},
-			},
-		],
+it.each([200, 403])(
+	'shows only a transition while replacing a stale %i document',
+	async (status) => {
+		const { get } = setupRouteAdmission();
+		const initialState = signedInAppStateSchema.parse(
+			await (await get(contextPath + '/me')).json(),
+		);
+		const history = createMemoryHistory({ initialEntries: ['/me'] });
+		const replaceDocument = vi.fn();
+		const app = createSignedInApp({ initialState, history, replaceDocument, assetVersion: 'old' });
+		const frames: string[] = [];
+		const observer = new MutationObserver(() => frames.push(document.body.textContent ?? ''));
+		vi.stubGlobal('fetch', async (input: string) =>
+			input.startsWith(contextPath)
+				? Response.json(
+						{ kind: 'refused' },
+						{ status, headers: { 'x-switchboard-asset-version': 'new' } },
+					)
+				: Response.json([]),
+		);
+		vi.stubGlobal('scrollTo', vi.fn());
+		const root = createRoot(document.body.appendChild(document.createElement('div')));
+		try {
+			root.render(createElement(RouterProvider, { router: app.router }));
+			await vi.waitFor(() =>
+				expect(document.querySelector('[data-sb-view="security"]')).not.toBeNull(),
+			);
+			observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+			await app.router.navigate({ to: '/people' });
+			expect(replaceDocument).toHaveBeenCalledExactlyOnceWith('/people');
+			expect(app.router.state.matches.at(-1)?.loaderData).toEqual({ kind: 'reloading' });
+			await vi.waitFor(() => expect(document.body.textContent).toContain('Loading page…'));
+			expect([...frames, document.body.textContent].join('\n')).not.toMatch(
+				/You do not have access|This page is unavailable|A new version/u,
+			);
+		} finally {
+			observer.disconnect();
+			root.unmount();
+			app.dispose();
+			history.destroy();
+		}
+	},
+);
+it('offers manual reload when the standalone admin import fails', async () => {
+	vi.doMock('./organization-admin-island', () => {
+		throw new Error('missing admin');
 	});
-	vi.stubGlobal('fetch', async () => Response.json([]));
-	vi.stubGlobal('scrollTo', vi.fn());
+	const reload = vi.fn();
 	const root = createRoot(document.body.appendChild(document.createElement('div')));
 	try {
-		root.render(createElement(RouterProvider, { router: app.router }));
+		root.render(
+			renderSignedInApp({
+				kind: 'organization-admin',
+				organizationId,
+				organizationName: 'Test',
+				operationId: uuid7Schema.parse(personId),
+				showPeopleLink: true,
+			}),
+		);
 		const button = await vi.waitFor(() => {
-			const node = document.querySelector<HTMLButtonElement>('#compose-test');
-			if (!node) throw new Error('missing opener');
+			const node = Array.from(document.querySelectorAll('button')).find(
+				(b) => b.textContent === 'Reload page',
+			);
+			if (!node) throw new Error('missing reload');
 			return node;
 		});
-		const banner = document.querySelector('[data-sb-shell-banner][role="status"]');
-		expect(banner?.hasAttribute('data-sb-compose-open')).toBe(false);
+		vi.stubGlobal('location', { reload });
 		button.click();
-		await vi.waitFor(() => expect(banner?.getAttribute('data-sb-compose-open')).toBe('true'));
-		await vi.waitFor(() =>
-			expect(document.querySelector('[aria-label="Discard draft"]')).not.toBeNull(),
-		);
-		document.querySelector<HTMLButtonElement>('[aria-label="Discard draft"]')?.click();
-		await vi.waitFor(() => expect(banner?.hasAttribute('data-sb-compose-open')).toBe(false));
+		expect(reload).toHaveBeenCalledOnce();
 	} finally {
 		root.unmount();
-		app.dispose();
-		history.destroy();
+		vi.doUnmock('./organization-admin-island');
 	}
 });
