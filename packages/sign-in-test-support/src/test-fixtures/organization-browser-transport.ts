@@ -11,13 +11,49 @@ interface HeldOrganizationResponse {
 }
 
 // Use the generated Playwright event type at the CDP boundary.
-type PausedResponse = {
+export interface PausedOrganizationResponse {
 	readonly requestId: string;
 	readonly networkId?: string;
 	readonly responseStatusCode?: number;
 	readonly responseErrorReason?: string;
 	readonly request: HeldOrganizationResponse['request'];
-};
+}
+
+export interface OrganizationBrowserResponsesProtocol {
+	on(event: 'Fetch.requestPaused', listener: (event: PausedOrganizationResponse) => void): unknown;
+	off(event: 'Fetch.requestPaused', listener: (event: PausedOrganizationResponse) => void): unknown;
+	send(
+		method: 'Fetch.enable',
+		params: { patterns: { urlPattern: string; requestStage: 'Response' }[] },
+	): Promise<unknown>;
+	send(method: 'Fetch.disable'): Promise<unknown>;
+	send(method: 'Fetch.continueRequest', params: { requestId: string }): Promise<unknown>;
+	send(
+		method: 'Fetch.failRequest',
+		params: { requestId: string; errorReason: 'ConnectionClosed' },
+	): Promise<unknown>;
+}
+
+/** Minimal page surface driven by `OrganizationBrowserResponses`, satisfied structurally by `PlaywrightBrowserPage`. */
+export interface OrganizationBrowserResponsesPage {
+	readonly signal: AbortSignal;
+	readonly page: { isClosed(): boolean };
+	readonly protocol: OrganizationBrowserResponsesProtocol;
+	readonly network: {
+		waitForNetworkTerminal(networkId: string): {
+			readonly completed: Promise<string>;
+			cancel(): void;
+		};
+	};
+}
+
+/**
+ * Chromium's answer about a paused request that no longer exists, as when a navigation cancelled it.
+ * There is nothing left to let go, so it is no failure when the response was not being held.
+ */
+function isRequestGone(error: unknown): boolean {
+	return error instanceof Error && error.message.includes('Invalid InterceptionId');
+}
 
 /** Pauses live endpoint replies after the server has executed them. */
 export class OrganizationBrowserResponses {
@@ -25,11 +61,37 @@ export class OrganizationBrowserResponses {
 		readonly matches: (url: URL) => boolean;
 		readonly reached: ReturnType<typeof Promise.withResolvers<HeldOrganizationResponse>>;
 	}[] = [];
-	private readonly continuationWork: Promise<void>[] = [];
+	private readonly unsettledContinuations = new Set<Promise<void>>();
+	private readonly backgroundFailures: unknown[] = [];
 
-	constructor(private readonly page: PlaywrightBrowserPage) {}
+	constructor(private readonly page: OrganizationBrowserResponsesPage) {}
 
-	private readonly onPaused = (reply: PausedResponse): void => {
+	private async continuePassthrough(requestId: string): Promise<void> {
+		try {
+			await this.page.protocol.send('Fetch.continueRequest', { requestId });
+		} catch (error) {
+			if (!this.page.page.isClosed() && !isRequestGone(error)) throw error;
+		}
+	}
+
+	private trackPassthrough(requestId: string): void {
+		const settled = this.continuePassthrough(requestId)
+			.catch((error: unknown): void => {
+				this.backgroundFailures.push(error);
+			})
+			.finally((): void => {
+				this.unsettledContinuations.delete(settled);
+			});
+		this.unsettledContinuations.add(settled);
+	}
+
+	private async awaitUnsettledContinuations(): Promise<void> {
+		if (this.unsettledContinuations.size === 0) return;
+		await Promise.all(this.unsettledContinuations);
+		await this.awaitUnsettledContinuations();
+	}
+
+	private readonly onPaused = (reply: PausedOrganizationResponse): void => {
 		const index = this.pending.findIndex((hold) => hold.matches(new URL(reply.request.url)));
 		const hold = index < 0 ? undefined : this.pending.splice(index, 1)[0];
 		if (
@@ -47,11 +109,7 @@ export class OrganizationBrowserResponses {
 			return;
 		}
 		hold?.reached.reject(new Error('Held response failed or lacks a Network request identity'));
-		const work = this.page.protocol
-			.send('Fetch.continueRequest', { requestId: reply.requestId })
-			.then((): void => {});
-		void work.catch(() => undefined);
-		this.continuationWork.push(work);
+		this.trackPassthrough(reply.requestId);
 	};
 
 	async enable(origin: string): Promise<void> {
@@ -114,9 +172,27 @@ export class OrganizationBrowserResponses {
 	async close(): Promise<void> {
 		this.page.signal.removeEventListener('abort', this.cancelPending);
 		this.cancelPending();
-		this.page.protocol.off('Fetch.requestPaused', this.onPaused);
-		if (!this.page.page.isClosed()) await this.page.protocol.send('Fetch.disable');
-		if (!this.page.signal.aborted) await Promise.all(this.continuationWork);
+		const failures: unknown[] = [];
+		try {
+			if (!this.page.page.isClosed()) {
+				if (!this.page.signal.aborted) await this.awaitUnsettledContinuations();
+				try {
+					await this.page.protocol.send('Fetch.disable');
+				} catch (error) {
+					failures.push(error);
+				}
+			}
+		} finally {
+			this.page.protocol.off('Fetch.requestPaused', this.onPaused);
+			if (!this.page.page.isClosed() && !this.page.signal.aborted)
+				await this.awaitUnsettledContinuations();
+		}
+		const recorded = this.backgroundFailures.splice(0);
+		if (!this.page.signal.aborted) failures.unshift(...recorded);
+		const [first, ...rest] = failures;
+		if (rest.length > 0)
+			throw new AggregateError(failures, 'Organization browser response cleanup failed');
+		if (failures.length > 0) throw first;
 	}
 }
 
