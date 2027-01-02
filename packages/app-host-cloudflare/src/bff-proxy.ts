@@ -5,6 +5,8 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import {
 	authBffRefusalStatus,
+	signInAssetsVersion,
+	signInAssetVersionHeader,
 	organizationBffActionSchema,
 	respondToUiComposeRequest,
 	type AuthBffRefusal,
@@ -108,17 +110,24 @@ export async function respondToBffProxy(
 		const route = url.searchParams.get('route');
 		if (route === null) return Response.json({ kind: 'refused' }, { status: 400 });
 		const result = await bff.readSignedInRouteContext({ ...handle, route });
+		const headers = {
+			'cache-control': 'no-store',
+			[signInAssetVersionHeader]: signInAssetsVersion,
+		};
 		if (!result.ok && result.refusal.kind === 'not-member')
 			return Response.json(
 				{ kind: 'redirect', location: '/owner-ready' },
-				{ status: 403, headers: { 'cache-control': 'no-store' } },
+				{ status: 403, headers },
 			);
-		return result.ok
+		const response = result.ok
 			? Response.json(
 					{ ...result.context, authOrigin: context.configuration.authOrigin },
-					{ headers: { 'cache-control': 'no-store' } },
+					{ headers },
 				)
 			: appBffRefusal(result.refusal);
+		if (response.status === 403)
+			response.headers.set(signInAssetVersionHeader, signInAssetsVersion);
+		return response;
 	}
 	const scopedMint = /^\/api\/fleet\/organizations\/([^/]+)\/ws\/web-token$/u.exec(url.pathname);
 	if (url.pathname === '/ws/web-token' || scopedMint !== null) {

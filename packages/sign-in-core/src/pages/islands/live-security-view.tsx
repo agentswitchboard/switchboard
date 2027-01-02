@@ -31,11 +31,14 @@ import {
 } from './island-subscriptions';
 import { postSignOut, SessionContext } from './signed-in-session';
 
+const loadCeremonyModule = (): Promise<
+	typeof import('@agent-collaboration/switchboard-auth-ui/ceremony')
+> => import('@agent-collaboration/switchboard-auth-ui/ceremony');
 const FactorSetupView = lazyChunk(async () => ({
-	default: (await import('@agent-collaboration/switchboard-auth-ui/ceremony')).FactorSetupView,
+	default: (await loadCeremonyModule()).FactorSetupView,
 }));
 const RecoveryCodesView = lazyChunk(async () => ({
-	default: (await import('@agent-collaboration/switchboard-auth-ui/ceremony')).RecoveryCodesView,
+	default: (await loadCeremonyModule()).RecoveryCodesView,
 }));
 export type PasskeyMutationResult = boolean | 'step-up-required';
 
@@ -300,10 +303,24 @@ export function LiveSecurityView(props: {
 		}
 	}
 
+	async function prepareCeremony(): Promise<boolean> {
+		try {
+			await loadCeremonyModule();
+			return mounted.current;
+		} catch {
+			void session?.bundleRecovery?.reportChunkLoadFailure();
+			return false;
+		}
+	}
 	async function handleStartReplacementTotp(): Promise<void> {
 		setFactorStatus(null);
 		setFactorNeedsOwnerReadyFallback(false);
 		try {
+			if (!(await prepareCeremony())) {
+				if (mounted.current)
+					setFactorStatus('Authenticator setup is unavailable. Reload the page and try again.');
+				return;
+			}
 			const response = await postFactorWithStepUp('/api/auth/two-factor/enable', {
 				method: 'totp',
 			});
@@ -395,6 +412,11 @@ export function LiveSecurityView(props: {
 		setFactorStatus(null);
 		setFactorNeedsOwnerReadyFallback(false);
 		try {
+			if (!(await prepareCeremony())) {
+				if (mounted.current)
+					setFactorStatus('Recovery codes unavailable. Reload the page and try again.');
+				return;
+			}
 			const response = await postFactorWithStepUp('/api/auth/two-factor/generate-backup-codes', {});
 			if (response === null || !mounted.current) return;
 			if (response.status === 429) {

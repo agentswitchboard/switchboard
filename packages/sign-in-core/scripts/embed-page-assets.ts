@@ -270,6 +270,7 @@ const signInPageJsAssets = islandFiles.map((fileName): readonly [string, string]
 	const script = embedScript(fileName);
 	return [script.path, script.source];
 });
+const signInAssetsVersion = fingerprintOf(signInPageJsAssets.map(([path]) => path).join('\n'));
 const signInRouteEntryPaths = Object.fromEntries(
 	signInRouteBundleKeys.map((key) => [key, embedScript(`${key}-island.js`).path]),
 );
@@ -332,6 +333,7 @@ await writeFile(
 		`export const signInTopologyStylesheetPath = ${JSON.stringify(topologyStylesheetPath)};`,
 		`export const signInStylesheet = ${JSON.stringify(stylesheet)};`,
 		`export const signInStylesheetPath = "/assets/sign-in-${fingerprintOf(stylesheet)}.css";`,
+		`export const signInAssetsVersion = ${JSON.stringify(signInAssetsVersion)};`,
 		`export const signInPageJsAssets = ${JSON.stringify(signInPageJsAssets)};`,
 		`export const signInRouteEntryPaths = ${JSON.stringify(signInRouteEntryPaths)};`,
 		`export const signInRouteModulePreloads = ${JSON.stringify(signInRouteModulePreloads)};`,
@@ -380,6 +382,7 @@ await writeFile(
 		'export declare const signInTopologyStylesheetPath: string;',
 		'export declare const signInStylesheet: string;',
 		'export declare const signInStylesheetPath: string;',
+		'export declare const signInAssetsVersion: string;',
 		'export declare const signInPageJsAssets: ReadonlyArray<readonly [string, string]>;',
 		'export declare const signInRouteEntryPaths: Readonly<Record<SignInRouteBundleKey, string>>;',
 		'export declare const signInRouteModulePreloads: Readonly<Record<SignInRouteBundleKey, readonly string[]>>;',

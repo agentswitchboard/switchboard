@@ -236,7 +236,12 @@ export {
 } from './ui/toast';
 export { TopbarRefreshButton, type TopbarRefreshButtonProps } from './shell/topbar-refresh-button';
 
-export { ChunkErrorBoundary, lazyChunk } from './primitives/chunk-error-boundary';
+export {
+	ChunkErrorRecoveryProvider,
+	type ChunkErrorRecovery,
+	ChunkErrorBoundary,
+	lazyChunk,
+} from './primitives/chunk-error-boundary';
 export {
 	CopyableId,
 	formatCopyableShortId,

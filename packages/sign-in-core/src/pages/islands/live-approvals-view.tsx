@@ -22,6 +22,7 @@ import {
 } from '@tanstack/react-query';
 import {
 	Suspense,
+	useContext,
 	useMemo,
 	useReducer,
 	useSyncExternalStore,
@@ -98,7 +99,7 @@ import {
 } from './approvals-recovery/approvals-waiting-state-machine';
 import { markStartup } from './browser-person-link';
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
-import { createPortalArgumentsReader } from './live-mcp-tool-arguments';
+import { usePortalArgumentsReader } from './live-mcp-tool-arguments';
 import { mapMcpToolApprovalToRecord, type ApprovalViewer } from './mcp-tool-approval-records';
 import { centralQueryKey, PersonLinkQueryFailure } from './person-link-query-factories';
 import {
@@ -107,6 +108,7 @@ import {
 	type PersonLinkStore,
 } from './person-link-store';
 import { RouteDataBoundary } from './route-data-boundary';
+import { SessionContext } from './signed-in-session';
 
 const FocusedApprovalPanel = lazyChunk(async () => ({
 	default: await import('./focused-approval-panel').then(
@@ -374,7 +376,8 @@ function ApprovalSources(
 		history.data,
 		settlements,
 	]);
-	const ArgumentsReader = useMemo(() => createPortalArgumentsReader(connection), [connection]);
+	const reportFailure = useContext(SessionContext)?.bundleRecovery?.reportChunkLoadFailure;
+	const ArgumentsReader = usePortalArgumentsReader(connection, reportFailure);
 
 	const refreshing =
 		waiting.isFetching ||

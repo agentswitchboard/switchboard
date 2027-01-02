@@ -36,3 +36,6 @@ export function signInRouteBundleKey(state: SignInIslandState): SignInRouteBundl
 			return state satisfies never;
 	}
 }
+
+export const signInAssetVersionHeader = 'x-switchboard-asset-version';
+export const signInAssetVersionAttribute = 'data-asset-version';

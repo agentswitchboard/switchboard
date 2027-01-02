@@ -1,6 +1,10 @@
 // Initialize the browser schema policy before any runtime UI import.
 import '#sign-in-core/pages/islands/zod-without-jit';
-import { ChunkErrorBoundary, lazyChunk } from '@agent-collaboration/switchboard-ui';
+import {
+	ChunkErrorRecoveryProvider,
+	ChunkErrorBoundary,
+	lazyChunk,
+} from '@agent-collaboration/switchboard-ui';
 import type {
 	ExtraNavDescriptor as ShellExtraNavDescriptor,
 	ExtraNavIcon,
@@ -40,12 +44,14 @@ import {
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
 	isContributedPagePath,
+	signInAssetVersionHeader,
 	signedInRouteContextPath,
 } from '#sign-in-core/contracts/sign-in-route-bundles';
 
 import { documentBootstrapAnchorMs } from './approval-step-up-freshness';
 import { markStartup } from './browser-person-link';
 import { hasPrebootTokenForOrganization } from './browser-person-link-ports';
+import { createStaleBundleRecovery } from './bundle-recovery/stale-bundle-recovery';
 import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
 import {
 	createSignedInQueryClient,
@@ -152,7 +158,9 @@ function lazyRoute(load: () => Promise<RenderRoute>): {
 		const [View] = useState(() => resolved ?? LazyView);
 		return createElement(
 			ChunkErrorBoundary,
-			{ onRetry: LazyView.retry },
+			{
+				onRetry: LazyView.retry,
+			},
 			createElement(View, props),
 		);
 	}
@@ -218,7 +226,9 @@ function correspondsTo(state: SignedInAppState, pathname: string, routeId?: stri
 	);
 }
 
+type SignedInRouteLoadResult = SignedInRouteAnswer | { readonly kind: 'reloading' };
 interface AdmissionOptions {
+	readonly isStaleAssetVersion?: (version: string | null) => boolean;
 	readonly href: string;
 	readonly signal: AbortSignal;
 	readonly replaceDocument: (href: string) => void;
@@ -230,9 +240,10 @@ export async function loadSignedInRoute({
 	href,
 	signal,
 	replaceDocument,
+	isStaleAssetVersion,
 	routeId,
 	authOrigin,
-}: AdmissionOptions): Promise<SignedInRouteAnswer> {
+}: AdmissionOptions): Promise<SignedInRouteLoadResult> {
 	const pathname = href.split('?')[0] ?? '';
 	const target = parseApprovalsDeeplinkPath(pathname);
 	if (target.kind === 'refused') return { kind: 'refused' };
@@ -252,6 +263,13 @@ export async function loadSignedInRoute({
 		if (!signal.aborted) replaceDocument(signInLocation);
 		return { kind: 'signed-out', signInLocation };
 	}
+	const replaceIfStale = (): boolean => {
+		if (signal.aborted || !isStaleAssetVersion?.(response.headers.get(signInAssetVersionHeader)))
+			return false;
+		replaceDocument(href);
+		return true;
+	};
+	if (response.status === 200 && replaceIfStale()) return { kind: 'reloading' };
 	const answer = signedInRouteAnswerSchema.parse(await response.json());
 	if (
 		response.status === 403 &&
@@ -261,7 +279,9 @@ export async function loadSignedInRoute({
 		if (!signal.aborted) replaceDocument(answer.location);
 		return answer;
 	}
-	if (response.status === 403 && answer.kind === 'refused') return answer;
+	if (response.status === 403 && answer.kind === 'refused') {
+		return replaceIfStale() ? { kind: 'reloading' } : answer;
+	}
 	if (
 		response.status !== 200 ||
 		answer.kind !== 'signed-in-app' ||
@@ -311,6 +331,8 @@ function refusal(): ReactElement {
 }
 
 interface AppOptions {
+	readonly assetVersion?: string;
+	readonly fetchAssetVersion?: () => Promise<string | null>;
 	readonly reload?: () => void;
 	readonly initialState?: SignedInAppState;
 	readonly history?: RouterHistory;
@@ -327,6 +349,19 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		assignDocument = (href: string): void => location.assign(href),
 		replaceDocument = (href: string): void => location.replace(href),
 	} = options;
+	const reloadDocument = options.reload ?? (() => location.reload());
+	const bundleRecovery = createStaleBundleRecovery({
+		currentVersion: options.assetVersion,
+		reload: reloadDocument,
+		fetchVersion: options.fetchAssetVersion,
+		pathname: () => router.state.location.pathname,
+	});
+	const chunkErrorRecovery = {
+		onReload: bundleRecovery.reloadNow,
+		onFailure: (): void => {
+			void bundleRecovery.reportChunkLoadFailure();
+		},
+	};
 	const authOrigin = initialState?.authOrigin;
 	const appOrigin = initialState?.appOrigin;
 	const stepUpAnchors = new WeakMap<object, number>();
@@ -379,6 +414,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	function start(navigation: SignedInNavigationState): SignedInSession {
 		activeNavigation = navigation;
 		return createSignedInSession({
+			bundleRecovery,
 			navigation,
 			ports: signedInPersonLink,
 			queryClient,
@@ -406,8 +442,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		if (!event.persisted) return;
 		session?.store.close();
 		queryClient.clear();
-		if (options.reload) options.reload();
-		else location.reload();
+		reloadDocument();
 	}
 	let idleId: number | undefined;
 	let scheduled = false;
@@ -506,6 +541,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		);
 
 		const data: unknown = match?.loaderData;
+		const reloading =
+			typeof data === 'object' && data !== null && 'kind' in data && data.kind === 'reloading';
 		const answer = useMemo(() => signedInRouteAnswerSchema.safeParse(data).data, [data]);
 		const route = routes.find((entry) => entry.path === match?.routeId);
 		const [lastValidNavigation, setLastValidNavigation] = useState<SignedInNavigationState | null>(
@@ -524,7 +561,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		if (admitted && admitted.navigation !== lastValidNavigation)
 			setLastValidNavigation(admitted.navigation);
 		const navigation = admitted?.navigation ?? lastValidNavigation;
-		if (!navigation || !session) return refusal();
+		if (!navigation || !session)
+			return reloading ? createElement(RouteTransitionSkeleton) : refusal();
 		const onNavigate = (href: string): void => {
 			if (authOrigin !== undefined && /^\/(?:me|device)(?:\?|$)/u.test(href)) {
 				assignDocument(new URL(href, authOrigin).href);
@@ -593,7 +631,10 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 
 						createElement(
 							ChunkErrorBoundary,
-							{ resetKey: match?.id, onRetry: reset },
+							{
+								resetKey: match?.id,
+								onRetry: reset,
+							},
 							createElement(
 								Suspense,
 								{ fallback: createElement(RouteTransitionSkeleton) },
@@ -610,7 +651,9 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 							),
 						),
 					)
-				: refusalCard(onNavigate),
+				: reloading
+					? createElement(RouteTransitionSkeleton)
+					: refusalCard(onNavigate),
 		);
 		return createElement(
 			QueryClientProvider,
@@ -621,7 +664,11 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				createElement(
 					PersonLinkStoreProvider,
 					{ value: session.store },
-					createElement(ActiveSession, { store: session.store }, frame),
+					createElement(
+						ActiveSession,
+						{ store: session.store },
+						createElement(ChunkErrorRecoveryProvider, { value: chunkErrorRecovery }, frame),
+					),
 				),
 			),
 		);
@@ -659,7 +706,10 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				next.delete(key);
 				return previous.toString() !== next.toString();
 			},
-			loader: async ({ location: destination, abortController }): Promise<SignedInRouteAnswer> => {
+			loader: async ({
+				location: destination,
+				abortController,
+			}): Promise<SignedInRouteLoadResult> => {
 				if (disposed || session?.store.isActive() === false) return { kind: 'refused' };
 				const first = bootstrap;
 				bootstrap = undefined;
@@ -681,6 +731,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 							href,
 							...(authOrigin === undefined ? {} : { authOrigin }),
 							signal: abortController.signal,
+							isStaleAssetVersion: bundleRecovery.isStaleVersion,
 							replaceDocument: (url) => {
 								if (url.startsWith('/sign-in') && session) session.leave(url);
 								else replaceDocument(url);

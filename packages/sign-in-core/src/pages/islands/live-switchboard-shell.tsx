@@ -5,6 +5,7 @@ import type {
 import {
 	Alert,
 	AlertDescription,
+	Button,
 	SwitchboardShell,
 	toast,
 	type ExtraNavDescriptor,
@@ -43,6 +44,7 @@ import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { clearAgentSurfaceForPerson } from './agent-surface/agent-surface-sign-out';
 import { personLinkCallPorts } from './browser-person-link-ports';
 import {
 	createPagePublication,
@@ -63,14 +65,23 @@ import { usePersonLinkStore } from './person-link-store';
 import { SessionContext, postSignOut } from './signed-in-session';
 import { sameWaitingApprovalCount, type WaitingApprovalCount } from './waiting-approval-count';
 
+const noStaleBundle = { stale: false, nextVersion: null } as const;
+const currentBundle = (): typeof noStaleBundle => noStaleBundle;
+const noSubscription = (): (() => void) => () => {};
+
 function lazyComposeSender(
 	organizationId: OrganizationId,
 	ports: PersonLinkCallPorts,
 	link?: OrganizationAdminLink,
+	onChunkLoadError?: () => void,
 ): ComposeRequestSender {
 	let sender: Promise<ComposeRequestSender> | undefined;
 	return async (request) => {
 		sender ??= import('#sign-in-core/pages/islands/person-link-compose-sender')
+			.catch((error: unknown): never => {
+				onChunkLoadError?.();
+				throw error;
+			})
 			.then(({ createPersonLinkComposeSender }) =>
 				createPersonLinkComposeSender({ organizationId, ports, ...(link ? { link } : {}) }),
 			)
@@ -209,6 +220,12 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const fullBleed = props.fullBleed ?? frame.defaultFullBleed;
 	const { navigation, personLink, onSendComposeRequest } = props;
 	const session = useContext(SessionContext);
+	const recovery = session?.bundleRecovery;
+	const staleBundle = useSyncExternalStore(
+		recovery?.subscribe ?? noSubscription,
+		recovery?.getSnapshot ?? currentBundle,
+		currentBundle,
+	);
 	const personId = navigation.personId ?? 'anon';
 	const activeOrganizationId = navigation.activeOrganization.organizationId;
 	const [composeDraftStorage] = useState((): ComposeDraftStorage | null =>
@@ -217,7 +234,9 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const sendComposeRequest = useMemo((): ComposeRequestSender | null => {
 		if (onSendComposeRequest !== undefined) return onSendComposeRequest;
 		if (personLink === undefined) return null;
-		return lazyComposeSender(activeOrganizationId, personLink, session?.store.link);
+		return lazyComposeSender(activeOrganizationId, personLink, session?.store.link, () => {
+			void session?.bundleRecovery?.reportChunkLoadFailure();
+		});
 	}, [onSendComposeRequest, personLink, activeOrganizationId, session]);
 	const [status] = useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
@@ -312,9 +331,8 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 		setSignOutError(null);
 		const signOut =
 			session?.signOut() ??
-			import('./agent-surface/agent-surface-sign-out').then(
-				async ({ clearAgentSurfaceForPerson }) => {
-					await postSignOut(fetch);
+			postSignOut(fetch).then(() => {
+				try {
 					clearAgentSurfaceForPerson({
 						taskMemory,
 						storage: browserLocalStorage(),
@@ -322,9 +340,10 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						clearComposeDrafts: true,
 						knownOrganizationIds: navigation.choices.map((choice) => choice.organizationId),
 					});
+				} finally {
 					location.replace('/sign-in');
-				},
-			);
+				}
+			});
 		void signOut.catch((): void => {
 			signOutPendingRef.current = false;
 			setSignOutError(signOutFailureMessage);
@@ -425,8 +444,29 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 								id={props.statusElementId ?? 'status'}
 								role="status"
 								aria-live="polite"
-								className="empty:hidden"
+								className="space-y-2 empty:hidden"
 							>
+								{staleBundle.stale ? (
+									<Alert>
+										<div className="w-full">
+											<AlertDescription>
+												<div className="flex flex-wrap items-center justify-between gap-2">
+													<span>
+														A new version of Switchboard is available. Reload this page to continue.
+													</span>
+													<Button
+														type="button"
+														variant="outline"
+														size="sm"
+														onClick={recovery?.reloadNow}
+													>
+														Reload page
+													</Button>
+												</div>
+											</AlertDescription>
+										</div>
+									</Alert>
+								) : null}
 								{bannerText.length > 0 ? (
 									<Alert variant="destructive">
 										<AlertDescription>{bannerText}</AlertDescription>

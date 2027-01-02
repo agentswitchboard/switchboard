@@ -16,6 +16,7 @@ import {
 } from '#sign-in-core/pages/page-document';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 import {
+	signInAssetsVersion,
 	signInPageJsAssets,
 	signInRouteModulePreloads,
 	signedInPageModulePreloads,
@@ -125,7 +126,15 @@ const routes = [
 
 it('emits the Switchboard SVG favicon link and serves both /assets/favicon-v1.svg and /favicon.ico with proper caching', async () => {
 	expect(signInFaviconPath).toBe('/assets/favicon-v1.svg');
-	const { html } = pageDocument({ title: 'Approvals', state: approvals, nonce, challenge: 'none' });
+	const { html, headers } = pageDocument({
+		title: 'Approvals',
+		state: approvals,
+		nonce,
+		challenge: 'none',
+	});
+	expect(signInAssetsVersion).toMatch(/^[a-f0-9]{16}$/u);
+	expect(headers.get('x-switchboard-asset-version')).toBe(signInAssetsVersion);
+	expect(html).toContain(`data-asset-version="${signInAssetsVersion}"`);
 	const page = new DOMParser().parseFromString(html, 'text/html');
 	const icon = page.head.querySelector('link[rel="icon"]');
 	expect(icon?.getAttribute('type')).toBe('image/svg+xml');

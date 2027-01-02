@@ -79,7 +79,7 @@ export function IconTooltip(props: IconTooltipProps): ReactElement {
 		<>
 			{trigger}
 			{anchor ? (
-				<ChunkErrorBoundary onRetry={DeferredTooltip.retry} onClose={hide}>
+				<ChunkErrorBoundary fallback={null} onRetry={DeferredTooltip.retry} onClose={hide}>
 					<Suspense
 						fallback={
 							<span className="sr-only" id={id}>

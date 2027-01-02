@@ -10,14 +10,17 @@ import {
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 
+import { clearAgentSurfaceForPerson } from './agent-surface/agent-surface-sign-out';
 import type { DeferredTaskMemory } from './agent-surface/deferred-agent-surface';
 import type { PendingMachineLoginReader } from './approval-list-queries';
+import type { StaleBundleRecovery } from './bundle-recovery/stale-bundle-recovery';
 import { browserLocalStorage } from './live-compose-nudge';
 import type { PersonLinkCallPorts } from './organization-admin-calls';
 import { digestStepUpPayload } from './pending-step-up-handoff';
 import { createPersonLinkStore, type PersonLinkStore } from './person-link-store';
 
 export interface SignedInSession {
+	readonly bundleRecovery?: StaleBundleRecovery;
 	readonly store: PersonLinkStore;
 	readonly readPendingLogins?: PendingMachineLoginReader;
 	readonly signOut: () => Promise<void>;
@@ -27,7 +30,6 @@ export interface SignedInSession {
 }
 export const SessionContext = createContext<SignedInSession | null>(null);
 
-type Cleanup = typeof import('./agent-surface/agent-surface-sign-out');
 export async function postSignOut(
 	request: (path: string, init: RequestInit) => Promise<Response>,
 ): Promise<void> {
@@ -36,6 +38,7 @@ export async function postSignOut(
 }
 
 export function createSignedInSession(props: {
+	readonly bundleRecovery?: StaleBundleRecovery;
 	readonly navigation: SignedInNavigationState;
 	readonly ports: PersonLinkCallPorts;
 	readonly queryClient: QueryClient;
@@ -53,6 +56,9 @@ export function createSignedInSession(props: {
 	const store = createPersonLinkStore({
 		organizationId: navigation.activeOrganization.organizationId,
 		ports: props.ports,
+		onCodecLoadError: () => {
+			void props.bundleRecovery?.reportChunkLoadFailure();
+		},
 		queryClient: props.queryClient,
 		...(props.authOrigin === undefined
 			? {}
@@ -83,8 +89,8 @@ export function createSignedInSession(props: {
 			);
 		},
 	});
-	function clear(cleanup: Cleanup, clearComposeDrafts: boolean): void {
-		cleanup.clearAgentSurfaceForPerson({
+	function clear(clearComposeDrafts: boolean): void {
+		clearAgentSurfaceForPerson({
 			taskMemory,
 			clearComposeDrafts,
 			storage: browserLocalStorage(),
@@ -97,68 +103,60 @@ export function createSignedInSession(props: {
 		options: {
 			readonly navigate?: (href: string) => void;
 			readonly clearComposeDrafts?: boolean;
-			readonly cleanup?: Cleanup;
 		} = {},
 	): void {
 		if (leaving) return;
-		const { navigate = replaceDocument, clearComposeDrafts = true, cleanup } = options;
+		const { navigate = replaceDocument, clearComposeDrafts = true } = options;
 		leaving = true;
 		store.clearPendingStepUp();
 		store.close();
-		if (cleanup) {
-			try {
-				clear(cleanup, clearComposeDrafts);
-			} finally {
-				navigate(href);
-			}
+		try {
+			clear(clearComposeDrafts);
+		} finally {
+			navigate(href);
+		}
+	}
+	async function requestSignOut(): Promise<void> {
+		if (props.authOrigin === undefined) {
+			await postSignOut(fetch);
+			leave('/sign-in');
 		} else {
-			void import('./agent-surface/agent-surface-sign-out')
-				.then((module) => clear(module, clearComposeDrafts))
-				.catch(() => {})
-				.finally(() => navigate(href));
+			const response = await fetch('/auth/sign-out', {
+				method: 'POST',
+				headers: { accept: 'application/json' },
+				redirect: 'manual',
+			});
+			if (!response.ok) throw new Error(signOutFailureMessage);
+			const result = z.strictObject({ endSessionUrl: z.string() }).parse(await response.json());
+			const target = result.endSessionUrl;
+			if (/[\\#\p{Cc}\s]/u.test(target)) throw new Error(signOutFailureMessage);
+			if (target.startsWith('/') && !target.startsWith('//')) {
+				leave(target);
+				return;
+			}
+			const endSession = URL.parse(target);
+			if (
+				endSession === null ||
+				endSession.origin !== props.authOrigin ||
+				endSession.pathname !== '/api/auth/switchboard/end-session' ||
+				endSession.username !== '' ||
+				endSession.password !== '' ||
+				endSession.hash !== ''
+			)
+				throw new Error(signOutFailureMessage);
+			leave(endSession.href);
 		}
 	}
 	function signOut(): Promise<void> {
-		signingOut ??= import('./agent-surface/agent-surface-sign-out')
-			.then(async (cleanup) => {
-				if (props.authOrigin === undefined) {
-					await postSignOut(fetch);
-					leave('/sign-in', { cleanup });
-				} else {
-					const response = await fetch('/auth/sign-out', {
-						method: 'POST',
-						headers: { accept: 'application/json' },
-						redirect: 'manual',
-					});
-					if (!response.ok) throw new Error(signOutFailureMessage);
-					const result = z.strictObject({ endSessionUrl: z.string() }).parse(await response.json());
-					const target = result.endSessionUrl;
-					if (/[\\#\p{Cc}\s]/u.test(target)) throw new Error(signOutFailureMessage);
-					if (target.startsWith('/') && !target.startsWith('//')) {
-						leave(target, { cleanup });
-						return;
-					}
-					const endSession = URL.parse(target);
-					if (
-						endSession === null ||
-						endSession.origin !== props.authOrigin ||
-						endSession.pathname !== '/api/auth/switchboard/end-session' ||
-						endSession.username !== '' ||
-						endSession.password !== '' ||
-						endSession.hash !== ''
-					)
-						throw new Error(signOutFailureMessage);
-					leave(endSession.href, { cleanup });
-				}
-			})
-			.catch((error: unknown) => {
-				signingOut = undefined;
-				throw error;
-			});
+		signingOut ??= requestSignOut().catch((error: unknown) => {
+			signingOut = undefined;
+			throw error;
+		});
 		return signingOut;
 	}
 	return {
 		store,
+		...(props.bundleRecovery ? { bundleRecovery: props.bundleRecovery } : {}),
 		...(props.readPendingLogins ? { readPendingLogins: props.readPendingLogins } : {}),
 		signOut,
 		leave,
