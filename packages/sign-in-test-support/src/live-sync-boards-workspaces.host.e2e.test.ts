@@ -59,23 +59,22 @@ async function scrollDown(page: Page, selector: string): Promise<number> {
 		.poll(() =>
 			page.evaluate((sel) => {
 				const el = document.querySelector(sel);
+				if (el instanceof HTMLElement && el.scrollHeight > el.clientHeight) return 'ok';
 				const found = el instanceof HTMLElement;
-				const [scrollHeight, clientHeight] = found ? [el.scrollHeight, el.clientHeight] : [0, 0];
 				const composePlacement =
 					document
 						.querySelector('[data-sb-compose-state]')
 						?.getAttribute('data-sb-compose-placement') ?? null;
-				return {
+				return JSON.stringify({
 					found,
-					scrollable: found && scrollHeight > clientHeight,
-					scrollHeight,
-					clientHeight,
+					scrollHeight: found ? el.scrollHeight : 0,
+					clientHeight: found ? el.clientHeight : 0,
 					overflowY: found ? getComputedStyle(el).overflowY : null,
 					composePlacement,
-				};
+				});
 			}, selector),
 		)
-		.toMatchObject({ found: true, scrollable: true });
+		.toBe('ok');
 	const top = await page.evaluate((sel) => {
 		const el = document.querySelector(sel);
 		if (!(el instanceof HTMLElement)) return 0;
@@ -383,9 +382,9 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 			const draftText = 'Unsent board reply draft';
 			await editor.fill(draftText);
 			await editor.focus();
-			const readerScrollBefore = await scrollDown(windowA, '[data-wb-pane="reader"]');
+			const readerSel = '[data-wb-pane-scroll="reader"]';
+			const readerScrollBefore = await scrollDown(windowA, readerSel);
 			await trackActive(windowA, '__trackedComposerEditor', editorSel);
-
 			// C1 control: mutate without notifying -> unrelated topic barrier triggers zero board reads.
 			const beforeBoardCalls = countCalls(central.calls, 'listWorkspaceThreads', 'listThreadPosts');
 			liveBoard = true;
@@ -396,14 +395,13 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 			);
 			expect(await windowA.locator(`[data-board-thread="${ids.t3}"]`).count()).toBe(0);
 			expect(await windowA.locator(`[data-board-post="${ids.p2}"]`).count()).toBe(0);
-
 			// Notify `boards` (zero click/reload/focus change) -> thread & post appear live, deeper page & composer DOM/focus/scroll stay.
 			central.notify('boards');
 			await windowA.locator(`[data-board-thread="${ids.t3}"]`).waitFor();
 			await windowA.locator(`[data-board-post="${ids.p2}"]`).waitFor();
 			expect(await windowA.locator(`[data-board-thread="${ids.t2}"]`).isVisible()).toBe(true);
 			expect(await editor.innerText()).toBe(draftText);
-			expect(await readScrollTop(windowA, '[data-wb-pane="reader"]')).toBe(readerScrollBefore);
+			expect(await readScrollTop(windowA, readerSel)).toBe(readerScrollBefore);
 			await expectSameActive(windowA, '__trackedComposerEditor', editorSel);
 
 			// C1 control + notify `inbox` -> mention appears live.
