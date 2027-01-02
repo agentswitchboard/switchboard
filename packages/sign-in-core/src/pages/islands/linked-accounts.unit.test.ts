@@ -10,7 +10,7 @@ import {
 } from '#sign-in-core/pages/islands/linked-accounts';
 import { LinkedAccountsFallback } from '#sign-in-core/pages/islands/linked-accounts-card';
 
-import { until } from './island-until-test-harness';
+import { until } from './test-harnesses/island-until-test-harness';
 
 let root: Root;
 beforeEach(() => {

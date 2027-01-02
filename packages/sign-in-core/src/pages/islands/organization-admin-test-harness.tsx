@@ -22,7 +22,7 @@ import type { CallerWorkspaceMembership } from '#sign-in-core/person-link/worksp
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
-import { until } from './island-until-test-harness';
+import { until } from './test-harnesses/island-until-test-harness';
 import { armDestructiveButton } from './workspace-members-test-harness';
 
 export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');

@@ -17,7 +17,7 @@ import type {
 import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-link-calls';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
-import { until } from './island-until-test-harness';
+import { until } from './test-harnesses/island-until-test-harness';
 
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 const reviewState = {

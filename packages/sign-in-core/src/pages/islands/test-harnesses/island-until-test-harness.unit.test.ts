@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import * as React from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -58,6 +59,7 @@ it('resolves across chained microtasks without invoking dynamic-import settlemen
 
 it('settles a cold uncached dynamic import and observes the resulting state', async () => {
 	// Arrange
+	vi.resetModules();
 	const settleSpy = vi.spyOn(vi, 'dynamicImportSettled');
 	let loaded = false;
 	void import('#sign-in-core/person-link/workspace-boards-wire').then((wire) => {
@@ -76,6 +78,7 @@ it('settles a cold uncached dynamic import and observes the resulting state', as
 
 it('settles a chained second dynamic import triggered after the first import commits', async () => {
 	// Arrange
+	vi.resetModules();
 	const settleSpy = vi.spyOn(vi, 'dynamicImportSettled');
 	const LazySecondStep = React.lazy(async () => {
 		const secondWire = await import('#sign-in-core/person-link/organization-admin-wire');
@@ -118,7 +121,7 @@ it('settles a chained second dynamic import triggered after the first import com
 	});
 
 	// Act
-	await React.act(async (): Promise<void> => {
+	flushSync(() => {
 		document.getElementById('start-chain')?.click();
 	});
 	await until(
@@ -153,6 +156,7 @@ it.each([
 	'settles a cold dynamic import and still rejects a false condition under %s',
 	async (_label, enableFakeTimers, loadModule) => {
 		// Arrange
+		vi.resetModules();
 		const settleSpy = vi.spyOn(vi, 'dynamicImportSettled');
 		enableFakeTimers();
 		try {
@@ -168,7 +172,7 @@ it.each([
 
 			// Act & Assert (negative under fake timers)
 			await expect(until('never under fake timers', () => false, 3)).rejects.toThrow(
-				'Never happened: never under fake timers',
+				/^Never happened: never under fake timers$/u,
 			);
 		} finally {
 			vi.useRealTimers();
@@ -182,7 +186,7 @@ it('rejects with the exact Never happened error when the condition stays false',
 
 	// Act & Assert
 	await expect(until('missing signal', () => false, 3)).rejects.toThrow(
-		'Never happened: missing signal',
+		/^Never happened: missing signal$/u,
 	);
 	expect(settleSpy).toHaveBeenCalledTimes(2);
 });

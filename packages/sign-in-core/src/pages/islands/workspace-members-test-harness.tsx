@@ -36,7 +36,7 @@ import {
  * and the page actions the tests drive. Never imported by production code.
  */
 import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
-import { until } from './island-until-test-harness';
+import { until } from './test-harnesses/island-until-test-harness';
 
 /** A canonical lowercase UUIDv7 ending in `suffix` (hex). */
 export function uuid7(suffix: string): string {
