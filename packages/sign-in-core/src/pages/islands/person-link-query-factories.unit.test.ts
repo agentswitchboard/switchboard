@@ -28,6 +28,7 @@ import {
 	createSessionApproval,
 } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
+import { organizationAdminOverviewQueryOptions } from './live-sync/organization-admin-overview-query';
 import { OrganizationAdmin } from './organization-admin';
 import type { OrganizationAdminCallOutcome } from './organization-admin-calls';
 import {
@@ -46,7 +47,6 @@ import {
 	createSignedInQueryClient,
 	centralQueryKey,
 	signInQueryKey,
-	organizationAdminOverviewQueryOptions,
 	createWorkspaceMutationOptions,
 	boardsDirectoryQueryOptions,
 	retainedWriteKey,

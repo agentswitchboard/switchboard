@@ -8,11 +8,11 @@ import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-lin
 
 import { signedInPersonLink } from './live-switchboard-shell';
 import {
-	renderOrganizationAdminIsland,
 	mergeBoardWorkspaces,
 	mergeKnownWorkspaces,
 	mergePartialKnownWorkspaces,
-} from './organization-admin-island';
+} from './live-sync/boards-directory-helpers';
+import { renderOrganizationAdminIsland } from './organization-admin-island';
 import {
 	firstOperationId,
 	organizationId,

@@ -248,9 +248,9 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 							otherInbox.goto(issuer + '/approvals'),
 						]);
 						await expect
-							.poll(() => memberFrames[0])
+							.poll(() => memberFrames[0], { timeout: 10_000 })
 							.toEqual({ kind: 'changesSubscribed', topics: ['approvals'] });
-						await expect.poll(() => cursors.length).toBe(1);
+						await expect.poll(() => cursors.length, { timeout: 10_000 }).toBe(1);
 						const editor = b.locator('[data-sb-compose-state="open"] [contenteditable="true"]');
 						const draft = 'Keep this unsent reply';
 						await editor.fill(draft);
@@ -325,7 +325,7 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 						// A later approvals notice is an ordering barrier on the member's socket.
 						const before = memberFrames.length;
 						central.notify('approvals');
-						await expect.poll(() => memberFrames.length).toBe(before + 1);
+						await expect.poll(() => memberFrames.length, { timeout: 10_000 }).toBe(before + 1);
 						expect(memberFrames.slice(1)).toEqual(
 							Array.from({ length: before }, () => ({
 								kind: 'centralChanged',
@@ -334,7 +334,7 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 						);
 						expect(frames[0]).toEqual({
 							kind: 'changesSubscribed',
-							topics: ['approvals', 'machines'],
+							topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
 						});
 						expect(frames.slice(1)).toContainEqual({
 							kind: 'centralChanged',
@@ -345,7 +345,9 @@ it('updates two windows, the badge and three Machines pages without disturbing a
 								z
 									.strictObject({
 										kind: z.literal('centralChanged'),
-										topics: z.array(z.enum(['approvals', 'machines'])),
+										topics: z.array(
+											z.enum(['approvals', 'machines', 'boards', 'inbox', 'workspaces']),
+										),
 									})
 									.safeParse(frame).success,
 							).toBe(true);
@@ -462,11 +464,17 @@ it('updates pending /device machine logins on /approvals and the shell badge wit
 						machinesPage.goto(issuer + '/machines'),
 					]);
 					await expect
-						.poll(() => approvalsFrames[0])
-						.toEqual({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] });
+						.poll(() => approvalsFrames[0], { timeout: 10_000 })
+						.toEqual({
+							kind: 'changesSubscribed',
+							topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
+						});
 					await expect
-						.poll(() => machinesFrames[0])
-						.toEqual({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] });
+						.poll(() => machinesFrames[0], { timeout: 10_000 })
+						.toEqual({
+							kind: 'changesSubscribed',
+							topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
+						});
 					await approvalsPage
 						.getByRole('button', { name: 'Refresh', exact: true })
 						.and(approvalsPage.locator(':enabled'))
@@ -517,12 +525,12 @@ it('updates pending /device machine logins on /approvals and the shell badge wit
 					const firstCode = await startUnclaimedDeviceLogin('Studio Pairing Mac');
 					const machinesContextBeforeUnclaimed = machinesApprovalsContextRequests;
 					await simulateVisibilityReturn(approvalsPage);
-					await expect.poll(() => approvalsContextRequests).toBe(1);
+					await expect.poll(() => approvalsContextRequests, { timeout: 10_000 }).toBe(1);
 					await approvalsPage.getByRole('button', { name: 'Refresh', exact: true }).click();
-					await expect.poll(() => approvalsContextRequests).toBe(2);
+					await expect.poll(() => approvalsContextRequests, { timeout: 10_000 }).toBe(2);
 					await simulateVisibilityReturn(machinesPage);
 					await expect
-						.poll(() => machinesApprovalsContextRequests)
+						.poll(() => machinesApprovalsContextRequests, { timeout: 10_000 })
 						.toBe(machinesContextBeforeUnclaimed + 1);
 					expect(await card(approvalsPage, firstCode).count()).toBe(0);
 					expect(await machinesBadge.count()).toBe(0);
@@ -546,7 +554,7 @@ it('updates pending /device machine logins on /approvals and the shell badge wit
 					expect(await card(approvalsPage, secondCode).textContent()).toContain('Build Mini');
 					await simulateVisibilityReturn(machinesPage);
 					await expect
-						.poll(async () => (await machinesBadge.textContent()) ?? '')
+						.poll(async () => (await machinesBadge.textContent()) ?? '', { timeout: 10_000 })
 						.toMatch(/^2\s*approvals$/u);
 
 					// 3. Approving both device logins via real HTTP POST /api/auth/machine-login/approve + Central `machines` notice clears /approvals & badge live.

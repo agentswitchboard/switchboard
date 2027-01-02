@@ -1,4 +1,5 @@
 import type {
+	OrganizationAdminCall,
 	OrganizationAdminCallOutcome,
 	OrganizationAdminLink,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
@@ -22,6 +23,11 @@ import type {
 	WorkspaceMembershipRequest,
 } from '#sign-in-core/person-link/workspace-membership-wire';
 
+import {
+	outcomeFromCheckedError,
+	workspaceJoinRequest,
+	workspaceMembership,
+} from './person-link-query-factories';
 import type { PersonLinkStore } from './person-link-store';
 
 /** The caller's own membership of each workspace the page's directory listing carried. */
@@ -117,6 +123,18 @@ export function createPersonLinkWorkspacePorts(props: {
 		// In the SPA requestStepUp already retired the captured generation in order.
 		return props.store ? Promise.resolve() : link.renewLink();
 	}
+	function runSend<Name extends 'workspaceMembership' | 'workspaceJoinRequest'>(
+		request: OrganizationAdminCall<Name>,
+		bypassCache: boolean,
+		shouldContinue: ShouldContinue | undefined,
+		onGeneration: (generation: number) => void,
+	): Promise<OrganizationAdminCallOutcome<Name>> {
+		return props.store && bypassCache
+			? props.store.checked
+					.sendOnce(request, shouldContinue, onGeneration)
+					.catch((error: unknown) => outcomeFromCheckedError(error, request.call))
+			: link.sendOnce(request, shouldContinue, onGeneration);
+	}
 	return {
 		confirmSecondFactor: async () => {
 			const refused = challenges.shift();
@@ -137,8 +155,11 @@ export function createPersonLinkWorkspacePorts(props: {
 				shouldContinue?: ShouldContinue,
 			): Promise<WorkspaceSendOutcome<WorkspaceMembershipReply>> => {
 				const attempt = capture(membershipRetries, request);
-				const result = await link.sendOnce(
-					{ call: 'workspaceMembership', body: attempt.body },
+				// Use uncached checked reads for `listMembers` so a live workspaces refresh never
+				// joins an older in-flight initial or load-more read for the same cursor.
+				const result = await runSend(
+					{ call: workspaceMembership, body: attempt.body },
+					attempt.body.operation === 'listMembers',
 					shouldContinue,
 					attempt.onGeneration,
 				);
@@ -159,8 +180,9 @@ export function createPersonLinkWorkspacePorts(props: {
 				shouldContinue?: ShouldContinue,
 			): Promise<WorkspaceSendOutcome<WorkspaceJoinRequestReply>> => {
 				const attempt = capture(joinRetries, request);
-				const result = await link.sendOnce(
-					{ call: 'workspaceJoinRequest', body: attempt.body },
+				const result = await runSend(
+					{ call: workspaceJoinRequest, body: attempt.body },
+					attempt.body.operation === 'listWorkspaceJoinRequests',
 					shouldContinue,
 					attempt.onGeneration,
 				);

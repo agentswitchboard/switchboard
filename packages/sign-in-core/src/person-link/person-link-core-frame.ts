@@ -67,7 +67,7 @@ const replyEnvelopeSchema = z.strictObject({
 	]),
 });
 
-export const liveTopicSchema = z.enum(['approvals', 'machines']);
+export const liveTopicSchema = z.enum(['approvals', 'machines', 'boards', 'inbox', 'workspaces']);
 export type LiveTopic = z.infer<typeof liveTopicSchema>;
 const topics = z.array(liveTopicSchema);
 export const subscribeChangesEnvelopeSchema = z.strictObject({

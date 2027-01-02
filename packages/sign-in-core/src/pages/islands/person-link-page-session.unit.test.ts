@@ -55,13 +55,22 @@ class AnsweringWebSocket extends EventTarget {
 			z
 				.strictObject({
 					kind: z.literal('subscribeChanges'),
-					topics: z.tuple([z.literal('approvals'), z.literal('machines')]),
+					topics: z.tuple([
+						z.literal('approvals'),
+						z.literal('machines'),
+						z.literal('boards'),
+						z.literal('inbox'),
+						z.literal('workspaces'),
+					]),
 				})
 				.safeParse(parsed).success
 		) {
 			this.dispatchEvent(
 				new MessageEvent('message', {
-					data: JSON.stringify({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] }),
+					data: JSON.stringify({
+						kind: 'changesSubscribed',
+						topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
+					}),
 				}),
 			);
 			return;

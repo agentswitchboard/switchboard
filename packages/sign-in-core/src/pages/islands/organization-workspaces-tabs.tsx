@@ -118,6 +118,8 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	readonly viewerPersonId?: string;
 	/** The workspaces Manage listed; null until its listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
+	/** Visible directory refusal or initial load failure to display in Boards. */
+	readonly directoryFailure?: string | null;
 	readonly ports: PersonLinkCallPorts;
 	/** Views added after Boards & Inbox and Manage; absent, the page has exactly those two. */
 	readonly extraTabs?: readonly WorkspacesExtraTab<ExtraTabId>[];
@@ -219,6 +221,9 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 								? {}
 								: { viewerPersonId: props.viewerPersonId })}
 							workspaces={props.workspaces}
+							{...(props.directoryFailure === undefined
+								? {}
+								: { directoryFailure: props.directoryFailure })}
 							ports={props.ports}
 						/>
 					</AgentBoardsActive.Provider>

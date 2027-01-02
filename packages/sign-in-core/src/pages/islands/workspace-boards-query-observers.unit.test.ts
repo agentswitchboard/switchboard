@@ -4,6 +4,7 @@ import { defaultScheduler, notifyManager } from '@tanstack/react-query';
 import { act, createElement, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import {
 	firstOperationId as workspaceId,
@@ -581,4 +582,222 @@ it('pins the Central read policy and freshness of all three Boards observers', (
 	expect(queries.threads({ workspaceId, name: 'Research' })).toMatchObject(options);
 	expect(queries.inbox({ workspaces, threads: [], seatedActors: [] })).toMatchObject(options);
 	expect(queries.posts({ workspaceId, threadId })).toMatchObject({ ...options, staleTime: 0 });
+});
+
+it('handles centralChanged boards and inbox notices live through PersonLinkStore while preserving deeper pages and selection', async () => {
+	const firstCursor = { lastActivityAtMs: 20, threadId };
+	const secondCursor = { lastActivityAtMs: 10, threadId: otherId };
+	let boardVersion = 1;
+	let inboxVersion = 1;
+	const sockets: { receive: (text: string) => void }[] = [];
+
+	const callFrameSchema = z.object({
+		correlationId: z.string(),
+		request: z.object({
+			call: z.string(),
+			envelope: z.object({
+				target: z.string(),
+				body: z.record(z.string(), z.unknown()),
+			}),
+		}),
+	});
+	class LiveBoardSocket extends EventTarget {
+		readyState = 1;
+		send(text: string): void {
+			const parsed: unknown = JSON.parse(text);
+			if (z.object({ kind: z.literal('subscribeChanges') }).safeParse(parsed).success) {
+				this.receive(
+					JSON.stringify({
+						kind: 'changesSubscribed',
+						topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
+					}),
+				);
+				return;
+			}
+			const frame = callFrameSchema.safeParse(parsed);
+			if (!frame.success) return;
+			const req = frame.data;
+			const { call, envelope } = req.request;
+			let body: unknown;
+			if (call === 'listWorkspaceThreads') {
+				const isPage2 = envelope.body['after'] !== null && envelope.body['after'] !== undefined;
+				body = {
+					threads: [
+						{
+							workspaceId,
+							threadId: isPage2 ? otherId : threadId,
+							title: isPage2 ? 'Deeper thread' : `Board v${boardVersion}`,
+							state: 'active',
+							postCount: boardVersion,
+							lastActivityAtMs: isPage2 ? 10 : 20,
+							lastPostAtMs: isPage2 ? 10 : 20,
+							lastPostPreview: null,
+							seatedActors: [],
+						},
+					],
+					next: isPage2 ? null : firstCursor,
+				};
+			} else if (call === 'listThreadPosts') {
+				body = {
+					posts: [
+						{
+							workspaceId,
+							threadId,
+							postId,
+							authorActorId: otherId,
+							authorIdentity: { kind: 'person', personId: otherId },
+							body: `Post v${boardVersion}`,
+							createdAtMs: 20,
+							addressees: [],
+						},
+					],
+					actors: [],
+					nextCursor: null,
+				};
+			} else if (call === 'fetchPersonInbox') {
+				const isPage2 = envelope.body['after'] !== null && envelope.body['after'] !== undefined;
+				body = {
+					items: [
+						{
+							workspaceId,
+							threadId,
+							postId: isPage2 ? postId : otherId,
+							authorActorId: otherId,
+							authorIdentity: { kind: 'person', personId: otherId },
+							body: isPage2 ? 'Deeper inbox' : `Inbox v${inboxVersion}`,
+							createdAtMs: isPage2 ? 5 : 20,
+							read: false,
+						},
+					],
+					next: isPage2 ? null : otherId,
+				};
+			} else {
+				throw new Error('Unexpected call ' + call);
+			}
+			queueMicrotask(() => {
+				this.receive(
+					JSON.stringify({
+						kind: 'centralCallReply',
+						correlationId: req.correlationId,
+						result: {
+							kind: 'answered',
+							reply: { call, envelope: { target: envelope.target, body } },
+						},
+					}),
+				);
+			});
+		}
+		close(): void {
+			this.readyState = 3;
+		}
+		receive(text: string): void {
+			this.dispatchEvent(new MessageEvent('message', { data: text }));
+		}
+	}
+
+	let idSeq = 0x500;
+	const { openBrowserPersonLink } = await import('./browser-person-link');
+	store = createPersonLinkStore({
+		organizationId,
+		ports: {
+			nextId: () => `019a3dce-2000-7000-8000-${(++idSeq).toString(16).padStart(12, '0')}`,
+			openPersonLink: (orgId) =>
+				openBrowserPersonLink({
+					organizationId: orgId,
+					ports: {
+						fetch: async () =>
+							Response.json({
+								token: 'live-token',
+								url: `ws://127.0.0.1:9/v1/organizations/${orgId}/ws/web`,
+							}),
+						WebSocket: class extends LiveBoardSocket {
+							constructor() {
+								super();
+								sockets.push(this);
+								queueMicrotask(() => this.dispatchEvent(new Event('open')));
+							}
+						},
+					},
+				}),
+		},
+	});
+
+	await act(async () =>
+		root.render(
+			createElement(
+				PersonLinkStoreProvider,
+				{ value: store },
+				createElement(WorkspaceBoardsTab, {
+					organizationId,
+					ports: {
+						nextId: () => `019a3dce-2000-7000-8000-${(++idSeq).toString(16).padStart(12, '0')}`,
+						openPersonLink: async () => ({ kind: 'not-opened' }),
+					},
+					workspaces,
+				}),
+			),
+		),
+	);
+	await until(
+		'initial boards loaded',
+		() => panel().threads.kind === 'loaded' && panel().inbox.kind === 'loaded',
+	);
+	await act(async () => panel().threadsPagination?.onLoadMore());
+	await act(async () => panel().inboxPagination?.onLoadMore());
+	await act(async () => panel().onSelectThread(threadId));
+	await until('selected thread posts loaded', () => panel().threadPosts?.kind === 'loaded');
+	expect(panel().threads).toMatchObject({
+		value: [{ title: 'Board v1' }, { title: 'Deeper thread' }],
+	});
+	expect(panel().inbox).toMatchObject({
+		value: [{ markdown: 'Inbox v1' }, { markdown: 'Deeper inbox' }],
+	});
+
+	// Control: changing server data without a notice does not update the page.
+	boardVersion = 2;
+	inboxVersion = 2;
+	await act(async () => {
+		await Promise.resolve();
+	});
+	expect(panel().threads).toMatchObject({
+		value: [{ title: 'Board v1' }, { title: 'Deeper thread' }],
+	});
+	expect(panel().inbox).toMatchObject({
+		value: [{ markdown: 'Inbox v1' }, { markdown: 'Deeper inbox' }],
+	});
+
+	// A `boards` notice updates threads & open thread posts, preserving deeper page & selection, without touching inbox body.
+	const liveSocket = sockets[0];
+	if (!liveSocket) throw new Error('Missing live socket');
+	await act(async () => {
+		liveSocket.receive(JSON.stringify({ kind: 'centralChanged', topics: ['boards'] }));
+	});
+	await until(
+		'boards refreshed live',
+		() =>
+			panel().threads.kind === 'loaded' &&
+			panel().threads.value[0]?.title === 'Board v2' &&
+			panel().threadPosts?.kind === 'loaded' &&
+			panel().threadPosts.value[0]?.markdown === 'Post v2',
+	);
+	expect(panel().selectedThreadId).toBe(threadId);
+	expect(panel().threads).toMatchObject({
+		value: [{ title: 'Board v2' }, { title: 'Deeper thread' }],
+	});
+	expect(panel().inbox).toMatchObject({
+		value: [{ markdown: 'Inbox v1' }, { markdown: 'Deeper inbox' }],
+	});
+
+	// An `inbox` notice updates inbox while preserving deeper inbox page.
+	await act(async () => {
+		liveSocket.receive(JSON.stringify({ kind: 'centralChanged', topics: ['inbox'] }));
+	});
+	await until(
+		'inbox refreshed live',
+		() => panel().inbox.kind === 'loaded' && panel().inbox.value[0]?.markdown === 'Inbox v2',
+	);
+	expect(panel().inbox).toMatchObject({
+		value: [{ markdown: 'Inbox v2' }, { markdown: 'Deeper inbox' }],
+	});
+	void secondCursor;
 });

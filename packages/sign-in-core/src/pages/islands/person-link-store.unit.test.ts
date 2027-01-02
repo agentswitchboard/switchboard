@@ -854,10 +854,16 @@ function keeperHarness(
 		const socket = sockets[index];
 		if (!socket) throw new Error('Missing dial');
 		expect(socket.sent).toEqual([
-			JSON.stringify({ kind: 'subscribeChanges', topics: ['approvals', 'machines'] }),
+			JSON.stringify({
+				kind: 'subscribeChanges',
+				topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
+			}),
 		]);
 		socket.receive(
-			JSON.stringify({ kind: 'changesSubscribed', topics: ['approvals', 'machines'] }),
+			JSON.stringify({
+				kind: 'changesSubscribed',
+				topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
+			}),
 		);
 		await tick();
 		return socket;
@@ -1436,8 +1442,8 @@ it('recovers an active Central error outside the live topics on a first opening'
 	const key = centralQueryKey(
 		store.getSnapshot().sessionGeneration,
 		organizationId,
-		audit.call,
-		audit.body,
+		'organizationTicketSigningKeys',
+		{ operation: 'list' },
 	);
 	const read = vi.fn(async () => 'recovered').mockRejectedValueOnce(new Error('Unavailable'));
 	const observer = new QueryObserver(store.queryClient, { queryKey: key, queryFn: read });
@@ -1462,9 +1468,9 @@ it('leaves a failed history read with its in-flight topic while other Central er
 	const history = vi
 		.fn(async () => 'history')
 		.mockRejectedValueOnce(new Error('History unavailable'));
-	const auditRead = vi
-		.fn(async () => 'records')
-		.mockRejectedValueOnce(new Error('Audit unavailable'));
+	const keysRead = vi
+		.fn(async () => 'keys')
+		.mockRejectedValueOnce(new Error('Signing keys unavailable'));
 	const observers = [
 		new QueryObserver(store.queryClient, {
 			queryKey: centralQueryKey(sessionGeneration, organizationId, 'listPersonApprovals', {
@@ -1483,10 +1489,15 @@ it('leaves a failed history read with its in-flight topic while other Central er
 			queryFn: history,
 		}),
 		new QueryObserver(store.queryClient, {
-			queryKey: centralQueryKey(sessionGeneration, organizationId, audit.call, audit.body),
+			queryKey: centralQueryKey(
+				sessionGeneration,
+				organizationId,
+				'organizationTicketSigningKeys',
+				{ operation: 'list' },
+			),
 			initialData: 'old',
 			staleTime: Infinity,
-			queryFn: auditRead,
+			queryFn: keysRead,
 		}),
 	];
 	const stops = observers.map((observer) => observer.subscribe(() => {}));
@@ -1500,7 +1511,7 @@ it('leaves a failed history read with its in-flight topic while other Central er
 		first.dispatchEvent(new CloseEvent('close', { code: 1006 }));
 		await tick(1000);
 		await acknowledge(1);
-		expect(auditRead).toHaveBeenCalledTimes(2);
+		expect(keysRead).toHaveBeenCalledTimes(2);
 		expect(history).toHaveBeenCalledTimes(1);
 		held.resolve('current');
 		await tick();

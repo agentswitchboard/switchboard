@@ -1,10 +1,12 @@
-import {
-	createOrganizationWorkspace,
-	type ConfirmSecondFactor,
-	type CreateWorkspaceOutcome,
-	type OrganizationAdminLink,
+import type {
+	ConfirmSecondFactor,
+	OrganizationAdminLink,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 
+import {
+	createOrganizationWorkspace,
+	type CreateWorkspaceOutcome,
+} from '../../live-sync/organization-admin-manage-calls';
 import type { CardCommitPort, CardValues, CommitOutcome } from './card-commit-ports';
 
 /** Each create-workspace outcome as the card reports it (program-design `#contracts`). */

@@ -21,7 +21,10 @@ import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-lin
 import type { CallerWorkspaceMembership } from '#sign-in-core/person-link/workspace-membership-wire';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import { openBrowserPersonLink } from './browser-person-link';
 import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
+import { signedInPersonLink } from './live-switchboard-shell';
+import { createPersonLinkStore, type PersonLinkStore } from './person-link-store';
 import { armDestructiveButton } from './workspace-members-test-harness';
 
 export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
@@ -389,4 +392,131 @@ export async function submitStepUp(
 }
 export function creates(central: ScriptedCentral): SentCall[] {
 	return central.sent.filter((sent) => sent.call === 'createOrganizationWorkspace');
+}
+
+export interface LiveCall {
+	readonly call: string;
+	readonly body: Readonly<Record<string, unknown>>;
+}
+
+export type LiveAnswer =
+	| { readonly kind: 'answer'; readonly body: unknown }
+	| { readonly kind: 'refuse'; readonly reason: unknown }
+	| { readonly kind: 'drop' };
+
+const liveCallFrameSchema = z.object({
+	correlationId: z.string(),
+	request: z.object({
+		call: z.string(),
+		envelope: z.object({ target: z.string(), body: z.record(z.string(), z.unknown()) }),
+	}),
+});
+const liveSubscribeFrameSchema = z.object({ kind: z.literal('subscribeChanges') });
+
+export function createLiveCentral(reply: (call: LiveCall) => LiveAnswer | Promise<LiveAnswer>): {
+	readonly store: PersonLinkStore;
+	readonly ports: {
+		readonly openPersonLink: typeof signedInPersonLink.openPersonLink;
+		readonly nextId: () => string;
+		readonly verifySecondFactor: () => Promise<boolean>;
+		readonly reload: () => void;
+	};
+	readonly sent: readonly LiveCall[];
+	readonly notify: (
+		topics: readonly ('approvals' | 'machines' | 'boards' | 'inbox' | 'workspaces')[],
+	) => void;
+	readonly reconnect: () => void;
+} {
+	const sent: LiveCall[] = [];
+	let liveSocket: { receive: (text: string) => void; closeFromServer: () => void } | undefined;
+	let idSeq = 0x900;
+	const nextId = (): string =>
+		`019a3dce-2000-7000-8000-${(++idSeq).toString(16).padStart(12, '0')}`;
+	class LiveSocket extends EventTarget {
+		readyState = 1;
+		constructor() {
+			super();
+			liveSocket = {
+				receive: (text): void => this.receive(text),
+				closeFromServer: (): void => this.closeFromServer(),
+			};
+			queueMicrotask(() => this.dispatchEvent(new Event('open')));
+		}
+		send(text: string): void {
+			const parsed: unknown = JSON.parse(text);
+			if (liveSubscribeFrameSchema.safeParse(parsed).success) {
+				this.receive(
+					JSON.stringify({
+						kind: 'changesSubscribed',
+						topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
+					}),
+				);
+				return;
+			}
+			const frame = liveCallFrameSchema.safeParse(parsed);
+			if (!frame.success) return;
+			const { call, envelope } = frame.data.request;
+			const recorded: LiveCall = { call, body: envelope.body };
+			sent.push(recorded);
+			void Promise.resolve(reply(recorded)).then((answered) => {
+				if (this.readyState !== 1) return;
+				if (answered.kind === 'drop') return this.closeFromServer();
+				this.receive(
+					JSON.stringify({
+						kind: 'centralCallReply',
+						correlationId: frame.data.correlationId,
+						result:
+							answered.kind === 'answer'
+								? {
+										kind: 'answered',
+										reply: { call, envelope: { target: envelope.target, body: answered.body } },
+									}
+								: { kind: 'refused', reason: answered.reason },
+					}),
+				);
+			});
+		}
+		close(): void {
+			this.readyState = 3;
+		}
+		closeFromServer(): void {
+			this.readyState = 3;
+			this.dispatchEvent(new CloseEvent('close', { code: 4104 }));
+		}
+		receive(text: string): void {
+			this.dispatchEvent(new MessageEvent('message', { data: text }));
+		}
+	}
+	const openPersonLink: typeof signedInPersonLink.openPersonLink = (orgId) =>
+		openBrowserPersonLink({
+			organizationId: orgId,
+			ports: {
+				fetch: async () =>
+					Response.json({
+						token: 'live-token',
+						url: `ws://127.0.0.1:9/v1/organizations/${orgId}/ws/web`,
+					}),
+				WebSocket: LiveSocket,
+			},
+		});
+	const ports = {
+		openPersonLink,
+		nextId,
+		verifySecondFactor: async (): Promise<boolean> => true,
+		reload: (): void => undefined,
+	};
+	const store = createPersonLinkStore({ organizationId, ports });
+	return {
+		store,
+		ports,
+		sent,
+		notify: (topics): void => {
+			if (!liveSocket) throw new Error('Missing live socket');
+			liveSocket.receive(JSON.stringify({ kind: 'centralChanged', topics }));
+		},
+		reconnect: (): void => {
+			liveSocket?.closeFromServer();
+			store.preconnect();
+		},
+	};
 }
