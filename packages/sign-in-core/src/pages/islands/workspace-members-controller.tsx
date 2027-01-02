@@ -227,6 +227,12 @@ export function useWorkspaceMembersController(
 		managerAuthority: (workspaceId): number => authorityOf(workspaceId),
 	});
 
+	function clearLastLiveLoadError(): void {
+		if (lastLiveLoadErrorRef.current === null) return;
+		props.onClearStatus?.(lastLiveLoadErrorRef.current);
+		lastLiveLoadErrorRef.current = null;
+	}
+
 	/** The sheet session a write or read started in, if that workspace's sheet was open then. */
 	function sessionFor(workspaceId: string): SheetSession | null {
 		return sheet.current?.workspaceId === workspaceId ? sheet.current : null;
@@ -585,10 +591,7 @@ export function useWorkspaceMembersController(
 				return;
 			case 'loaded':
 				liveRefreshEpoch.current += 1;
-				if (lastLiveLoadErrorRef.current !== null) {
-					props.onClearStatus?.(lastLiveLoadErrorRef.current);
-					lastLiveLoadErrorRef.current = null;
-				}
+				clearLastLiveLoadError();
 				dispatchSync({
 					kind: 'refresh-succeeded',
 					session: target.session,
@@ -640,7 +643,7 @@ export function useWorkspaceMembersController(
 	function openMembers(workspaceId: string): void {
 		sessions.current += 1;
 		readGeneration.current += 1;
-		lastLiveLoadErrorRef.current = null;
+		clearLastLiveLoadError();
 		const session = sessions.current;
 		sheet.current = { workspaceId, session };
 		dispatchSync({ kind: 'open', workspaceId, session, openedAtMs: now() });
@@ -661,7 +664,7 @@ export function useWorkspaceMembersController(
 	function closeSheet(): void {
 		sheet.current = null;
 		readGeneration.current += 1;
-		lastLiveLoadErrorRef.current = null;
+		clearLastLiveLoadError();
 		dispatchSync({ kind: 'close' });
 		setMembers(null);
 		setRefusal(null);

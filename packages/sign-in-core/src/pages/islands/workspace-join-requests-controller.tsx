@@ -213,6 +213,12 @@ export function useWorkspaceJoinRequests(props: {
 	 */
 	const settledById = useRef(new Map<string, WorkspaceJoinRequestRecord>());
 
+	function clearLastLiveLoadError(): void {
+		if (lastLiveLoadErrorRef.current === null) return;
+		props.onClearStatus?.(lastLiveLoadErrorRef.current);
+		lastLiveLoadErrorRef.current = null;
+	}
+
 	function isCurrent(target: JoinRequestsScope): boolean {
 		return scope.current?.session === target.session;
 	}
@@ -372,10 +378,7 @@ export function useWorkspaceJoinRequests(props: {
 			}
 			case 'loaded':
 				liveRefreshEpoch.current += 1;
-				if (lastLiveLoadErrorRef.current !== null) {
-					props.onClearStatus?.(lastLiveLoadErrorRef.current);
-					lastLiveLoadErrorRef.current = null;
-				}
+				clearLastLiveLoadError();
 				dispatchSync({
 					kind: 'refresh-succeeded',
 					session: target.session,
@@ -423,7 +426,7 @@ export function useWorkspaceJoinRequests(props: {
 	function load(workspaceId: string): void {
 		sessions.current += 1;
 		readGeneration.current += 1;
-		lastLiveLoadErrorRef.current = null;
+		clearLastLiveLoadError();
 		const target = { workspaceId, session: sessions.current };
 		scope.current = target;
 		if (client === null) {
@@ -535,7 +538,7 @@ export function useWorkspaceJoinRequests(props: {
 		reset: (): void => {
 			scope.current = null;
 			readGeneration.current += 1;
-			lastLiveLoadErrorRef.current = null;
+			clearLastLiveLoadError();
 			dispatchSync({ kind: 'close' });
 			setState(emptyState);
 		},
