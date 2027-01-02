@@ -13,6 +13,37 @@ import {
 	type CallCodec,
 } from '#sign-in-core/person-link/person-link-core-frame';
 
+// Share each import across its operations without loading the module at registration time.
+function lazyCodecs<Calls>(
+	load: () => Promise<Calls>,
+): <Name extends keyof Calls>(name: Name) => () => Promise<Calls[Name]> {
+	return (name) => async () => (await load())[name];
+}
+
+const personMachineCodec = lazyCodecs(
+	async () => (await import('#sign-in-core/person-link/person-machine-wire')).personMachineCalls,
+);
+const organizationAdminCodec = lazyCodecs(
+	async () =>
+		(await import('#sign-in-core/person-link/organization-admin-wire')).organizationAdminCalls,
+);
+const approvalLeaseCodec = lazyCodecs(
+	async () =>
+		(await import('#sign-in-core/person-link/approval-leases/approval-leases-wire'))
+			.approvalLeaseCalls,
+);
+const personApprovalCodec = lazyCodecs(
+	async () => (await import('#sign-in-core/person-link/person-approval-wire')).personApprovalCalls,
+);
+const workspaceGovernanceCodec = lazyCodecs(
+	async () =>
+		(await import('#sign-in-core/person-link/workspace-membership-wire')).workspaceGovernanceCalls,
+);
+const workspaceBoardsCodec = lazyCodecs(
+	async () =>
+		(await import('#sign-in-core/person-link/workspace-boards-wire')).workspaceBoardsCalls,
+);
+
 // The outgoing call alone selects a codec, before anything reaches the socket.
 export const browserCodecs: {
 	readonly [Name in PersonLinkCallName]: () => Promise<CallCodec<Name>>;
@@ -20,42 +51,23 @@ export const browserCodecs: {
 	organizationTicketSigningKeys: async () =>
 		(await import('#sign-in-core/person-link/organization-ticket-signing-keys-wire'))
 			.organizationTicketSigningKeysCalls.organizationTicketSigningKeys,
-	listOrganizationMachines: async () =>
-		(await import('#sign-in-core/person-link/person-machine-wire')).personMachineCalls
-			.listOrganizationMachines,
-	setMachineWorkspaceAllowance: async () =>
-		(await import('#sign-in-core/person-link/person-machine-wire')).personMachineCalls
-			.setMachineWorkspaceAllowance,
-	listOrganizationWorkspaces: async () =>
-		(await import('#sign-in-core/person-link/organization-admin-wire')).organizationAdminCalls
-			.listOrganizationWorkspaces,
-	createOrganizationWorkspace: async () =>
-		(await import('#sign-in-core/person-link/organization-admin-wire')).organizationAdminCalls
-			.createOrganizationWorkspace,
-	lookupOrganizationWorkspace: async () =>
-		(await import('#sign-in-core/person-link/organization-admin-wire')).organizationAdminCalls
-			.lookupOrganizationWorkspace,
-	readOrganizationChangeRecords: async () =>
-		(await import('#sign-in-core/person-link/organization-admin-wire')).organizationAdminCalls
-			.readOrganizationChangeRecords,
-	revokeOrganizationMachineEnrollment: async () =>
-		(await import('#sign-in-core/person-link/organization-admin-wire')).organizationAdminCalls
-			.revokeOrganizationMachineEnrollment,
-	listPersonApprovals: async () =>
-		(await import('#sign-in-core/person-link/person-approval-wire')).personApprovalCalls
-			.listPersonApprovals,
-	readPersonApproval: async () =>
-		(await import('#sign-in-core/person-link/person-approval-wire')).personApprovalCalls
-			.readPersonApproval,
-	decidePersonApproval: async () =>
-		(await import('#sign-in-core/person-link/person-approval-wire')).personApprovalCalls
-			.decidePersonApproval,
-	workspaceMembership: async () =>
-		(await import('#sign-in-core/person-link/workspace-membership-wire')).workspaceGovernanceCalls
-			.workspaceMembership,
-	workspaceJoinRequest: async () =>
-		(await import('#sign-in-core/person-link/workspace-membership-wire')).workspaceGovernanceCalls
-			.workspaceJoinRequest,
+	listOrganizationMachines: personMachineCodec('listOrganizationMachines'),
+	setMachineWorkspaceAllowance: personMachineCodec('setMachineWorkspaceAllowance'),
+	listOrganizationWorkspaces: organizationAdminCodec('listOrganizationWorkspaces'),
+	createOrganizationWorkspace: organizationAdminCodec('createOrganizationWorkspace'),
+	lookupOrganizationWorkspace: organizationAdminCodec('lookupOrganizationWorkspace'),
+	readOrganizationChangeRecords: organizationAdminCodec('readOrganizationChangeRecords'),
+	revokeOrganizationMachineEnrollment: organizationAdminCodec(
+		'revokeOrganizationMachineEnrollment',
+	),
+	listApprovalLeases: approvalLeaseCodec('listApprovalLeases'),
+	grantApprovalLease: approvalLeaseCodec('grantApprovalLease'),
+	revokeApprovalLease: approvalLeaseCodec('revokeApprovalLease'),
+	listPersonApprovals: personApprovalCodec('listPersonApprovals'),
+	readPersonApproval: personApprovalCodec('readPersonApproval'),
+	decidePersonApproval: personApprovalCodec('decidePersonApproval'),
+	workspaceMembership: workspaceGovernanceCodec('workspaceMembership'),
+	workspaceJoinRequest: workspaceGovernanceCodec('workspaceJoinRequest'),
 	personSessionApproval: async () => {
 		const wire = await import('#sign-in-core/person-link/session-approvals-wire');
 		return {
@@ -63,21 +75,11 @@ export const browserCodecs: {
 			answer: wire.personSessionApprovalReplySchema,
 		};
 	},
-	listWorkspaceThreads: async () =>
-		(await import('#sign-in-core/person-link/workspace-boards-wire')).workspaceBoardsCalls
-			.listWorkspaceThreads,
-	listThreadPosts: async () =>
-		(await import('#sign-in-core/person-link/workspace-boards-wire')).workspaceBoardsCalls
-			.listThreadPosts,
-	postToThread: async () =>
-		(await import('#sign-in-core/person-link/workspace-boards-wire')).workspaceBoardsCalls
-			.postToThread,
-	fetchPersonInbox: async () =>
-		(await import('#sign-in-core/person-link/workspace-boards-wire')).workspaceBoardsCalls
-			.fetchPersonInbox,
-	sendPersonDirectNudge: async () =>
-		(await import('#sign-in-core/person-link/workspace-boards-wire')).workspaceBoardsCalls
-			.sendPersonDirectNudge,
+	listWorkspaceThreads: workspaceBoardsCodec('listWorkspaceThreads'),
+	listThreadPosts: workspaceBoardsCodec('listThreadPosts'),
+	postToThread: workspaceBoardsCodec('postToThread'),
+	fetchPersonInbox: workspaceBoardsCodec('fetchPersonInbox'),
+	sendPersonDirectNudge: workspaceBoardsCodec('sendPersonDirectNudge'),
 	// Only the approval operations: any other is refused here, before a frame is sent.
 	mcpPerson: async () =>
 		(await import('#sign-in-core/person-link/mcp-tool-approval-wire')).mcpToolApprovalCodec,

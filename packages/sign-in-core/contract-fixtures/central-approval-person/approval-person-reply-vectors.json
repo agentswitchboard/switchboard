@@ -19,5 +19,9 @@
 		"{\"kind\":\"request\",\"view\":{\"kind\":\"providerApproval\",\"offer\":{\"description\":null,\"options\":[{\"effect\":\"allow\",\"id\":1,\"label\":\"Allow\",\"lasts\":{\"kind\":\"thisRequest\"}}],\"subject\":null,\"title\":\"Run the tests\"},\"requestId\":\"019a3dce-2000-7000-8000-000000000002\",\"sessionId\":\"019a3dce-2000-7000-8000-000000000003\",\"state\":{\"kind\":\"waiting\",\"status\":\"pending\"},\"window\":{\"deadline\":\"2026-11-23T13:00:00.007Z\",\"raisedAt\":\"2026-11-23T12:00:00.007Z\"}}}",
 		"{\"kind\":\"request\",\"view\":{\"kind\":\"providerApproval\",\"offer\":{\"description\":null,\"options\":[{\"effect\":\"allow\",\"id\":1,\"label\":\"Allow\",\"lasts\":{\"kind\":\"thisRequest\"}}],\"subject\":null,\"title\":\"Run the tests\"},\"requestId\":\"019a3dce-2000-7000-8000-000000000002\",\"sessionId\":\"019a3dce-2000-7000-8000-000000000003\",\"state\":{\"delivery\":{\"kind\":\"owed\"},\"endedAt\":\"2026-11-23T13:00:00.789Z\",\"ending\":{\"ending\":{\"kind\":\"timedOut\"},\"kind\":\"standing\"},\"kind\":\"ended\"},\"window\":{\"deadline\":\"2026-11-23T13:00:00.007Z\",\"raisedAt\":\"2026-11-23T12:00:00.007Z\"}}}",
 		"{\"kind\":\"notVisible\"}"
+	],
+	"ConsumerLeaseDecisions": [
+		"{\"kind\":\"alreadyDecided\",\"at\":\"2026-11-23T12:15:00Z\",\"by\":{\"kind\":\"approvalLease\",\"approvalGrantLeaseId\":\"019a3dce-2000-7000-8000-000000000009\",\"issuerPersonId\":\"019a3dce-2000-7000-8000-000000000005\",\"targetKind\":\"topSession\"}}",
+		"{\"kind\":\"alreadyDecided\",\"at\":\"2026-11-23T12:15:00Z\",\"by\":{\"kind\":\"approvalLease\",\"approvalGrantLeaseId\":\"019a3dce-2000-7000-8000-000000000009\",\"issuerPersonId\":\"019a3dce-2000-7000-8000-000000000005\",\"targetKind\":\"workspaceRoot\"}}"
 	]
 }

@@ -494,3 +494,28 @@ describe('settlementOfDecision and settleApprovalRecord', () => {
 		).toStrictEqual(timedOut);
 	});
 });
+
+it.each(['standing', 'giver'])('carries pass attribution from a %s ending', (kind) => {
+	const decidedByLease = {
+		issuerPersonId: personId,
+		approvalGrantLeaseId: sessionId,
+		targetKind: 'workspaceRoot',
+	};
+	const by = { kind: 'approvalLease', ...decidedByLease };
+	const ending =
+		kind === 'standing'
+			? { kind, ending: { kind: 'decided', by } }
+			: { kind, decision: { by, answer: 1 } };
+	const state = {
+		kind: 'ended',
+		ending,
+		endedAt: approvalWindow.deadline,
+		delivery: { kind: 'owed' },
+	};
+	expect(
+		mapWireRequestViewToApprovalRecord(parseView({ ...providerApprovalView, state }), nowMs),
+	).toMatchObject({ status: 'decided', decidedByLease });
+	expect(mapWireRequestViewToApprovalRecord(providerApprovalView, nowMs)).not.toHaveProperty(
+		'decidedByLease',
+	);
+});

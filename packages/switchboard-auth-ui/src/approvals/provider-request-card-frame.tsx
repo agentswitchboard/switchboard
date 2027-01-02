@@ -16,6 +16,7 @@ import {
 	type OfferedOption,
 } from './approval-schema';
 import { requestPresentation } from './approval-status-presentation';
+import { passAttribution, passScope } from './timed-passes/approval-pass-attribution';
 import type { ApprovalCollapsePhase } from './use-approval-confirmation';
 import { visibleLiteralText } from './visible-literal-text';
 
@@ -43,11 +44,19 @@ export function ProviderRequestCardFrame(props: ProviderRequestCardFrameProps): 
 	const appearance = requestPresentation(request);
 	const statusText = terminal ? appearance.label : props.waiting.heading;
 	const StatusIcon = terminal ? appearance.Icon : props.waiting.Icon;
+	const attribution = passAttribution(request);
 	const statusBadge = (
-		<StatusBadge tone={appearance.variant}>
-			<StatusIcon className="size-3.5" aria-hidden="true" />
-			<span>{statusText}</span>
-		</StatusBadge>
+		<>
+			<StatusBadge tone={appearance.variant}>
+				<StatusIcon className="size-3.5" aria-hidden="true" />
+				<span>{statusText}</span>
+			</StatusBadge>
+			{attribution && request.decidedByLease ? (
+				<Badge variant="info" title={request.decidedByLease.approvalGrantLeaseId}>
+					{passScope(request.decidedByLease.targetKind)}
+				</Badge>
+			) : null}
+		</>
 	);
 	return (
 		<ApprovalCardSurface
@@ -60,7 +69,7 @@ export function ProviderRequestCardFrame(props: ProviderRequestCardFrameProps): 
 			<ApprovalCardDetails
 				surface={props.surface}
 				keepDecidedExpanded={props.keepDecidedExpanded}
-				outcomeDetail={props.outcomeDetail}
+				outcomeDetail={props.outcomeDetail ?? attribution}
 				key={request.requestId}
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}

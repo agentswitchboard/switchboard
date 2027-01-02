@@ -47,12 +47,17 @@ import {
 } from '#sign-in-core/person-link/mcp-tool-approval-test-fixtures';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
+import {
+	createStandInApprovalLeases,
+	orderedLeaseRows,
+} from '../../../../sign-in-test-support/src/test-fixtures/stand-in-approval-leases';
 import { approvalsMachineLabelsQuery } from './approval-directory-queries';
 import { personApprovalsListQuery } from './approval-list-queries';
 import { machinesKnownWorkspacesQuery } from './known-workspaces-query';
 import { LiveApprovalsView } from './live-approvals-view';
 import { signedInPersonLink } from './live-switchboard-shell';
 import { createLiveTopics } from './live-topics';
+import { workspaceEntry } from './organization-admin-test-harness';
 import { PersonLinkQueryFailure, type PersonLinkQueryError } from './person-link-query-factories';
 import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
 import { observeWaitingApprovals } from './waiting-approval-observer';
@@ -1571,6 +1576,106 @@ it('renders a warm Waiting row on the first commit and requests history only on 
 	}
 });
 
+it('keeps the same timed pass form open when the initial Waiting read settles', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const central = standInCentral({
+		views: [],
+		list: (body) =>
+			body['filter'] === 'waiting' ? { kind: 'held', release: held.promise } : undefined,
+		leaseReply: createStandInApprovalLeases('2026-11-23T12:00:00Z'),
+	});
+	await renderLiveApprovals({ ports: central.ports });
+	expect(document.querySelector('[aria-label="Loading approvals"]')).not.toBeNull();
+	await click(pageButton('Timed passes'));
+	await vi.waitFor(() => expect(pageButton('8h')).toBeDefined());
+	const preset = pageButton('8h');
+	await click(pageButton('Session'));
+	const sessionOption = `[data-slot="drawer-body"] option[value="${agentSessionId}"]`;
+	expect(document.querySelector(sessionOption)).toBeNull();
+	await React.act(async () => {
+		held.resolve({
+			kind: 'answer',
+			body: { kind: 'page', items: [providerApprovalView], next: null },
+		});
+	});
+	expect(document.querySelector('[aria-label="Loading approvals"]')).toBeNull();
+	expect(pageButton('8h')).toBe(preset);
+	expect(document.querySelector(sessionOption)).not.toBeNull();
+});
+
+it('loads timed passes only on demand and restores the duration on reopening', async () => {
+	const central = standInCentral({
+		views: [providerApprovalView],
+		leaseReply: createStandInApprovalLeases('2026-11-23T12:00:00Z'),
+	});
+	const key = 'sb:approval-lease-duration-preset:v1';
+	const values = new Map<string, string>();
+	vi.stubGlobal('localStorage', {
+		getItem: (name: string): string | null => values.get(name) ?? null,
+		setItem: (name: string, value: string): void => {
+			values.set(name, value);
+		},
+		removeItem: (name: string): void => {
+			values.delete(name);
+		},
+	});
+
+	await renderLiveApprovals({ ports: central.ports });
+	await vi.waitFor(() => expect(central.workspaceCalls).toHaveLength(1));
+	expect(central.calls.map((row) => row.call)).not.toContain('listApprovalLeases');
+	await click(pageButton('Timed passes'));
+	// Presets render while the lease and workspace queries are still loading.
+	await vi.waitFor(() => {
+		expect(central.calls.some(({ call }) => call === 'listApprovalLeases')).toBe(true);
+		expect(central.workspaceCalls.some(({ call }) => call === 'listOrganizationWorkspaces')).toBe(
+			true,
+		);
+		const drawer = document.querySelector('[data-slot="drawer-body"]');
+		expect(drawer?.textContent).toContain('No active timed passes.');
+		expect(drawer?.textContent).toContain('No active workspaces available.');
+	});
+	expect(central.calls.filter((row) => row.call === 'listApprovalLeases')).toEqual([
+		{ call: 'listApprovalLeases', body: { includeEnded: false, limit: 50 } },
+		{ call: 'listApprovalLeases', body: { includeEnded: true, limit: 50 } },
+	]);
+	expect(central.workspaceCalls).toHaveLength(1);
+	await click(pageButton('8h'));
+	expect(window.localStorage.getItem(key)).toBe('8h');
+	await click(pageButton('Close'));
+	await click(pageButton('Timed passes'));
+	await vi.waitFor(() => expect(pageButton('8h')?.getAttribute('aria-pressed')).toBe('true'));
+});
+it('attributes a pass decision in the inbox and the lost decision race', async () => {
+	const by = {
+		kind: 'approvalLease',
+		issuerPersonId: personId,
+		targetKind: 'topSession',
+		approvalGrantLeaseId: approvalId,
+	} as const;
+	const at = '2026-11-23T12:00:00Z';
+	expect(decisionOutcomeWords({ kind: 'alreadyDecided', by, at })).toBe(
+		'This request was auto-approved by an active timed pass.',
+	);
+	const central = standInCentral({
+		views: [
+			{
+				...providerApprovalView,
+				state: {
+					kind: 'ended',
+					endedAt: at,
+					delivery: { kind: 'owed' },
+					ending: { kind: 'standing', ending: { kind: 'decided', by } },
+				},
+			},
+		],
+	});
+	await renderLiveApprovals({ ports: central.ports, focusedApprovalId: approvalId });
+	expect(card(approvalId)?.textContent).toContain('Auto-approved by pass');
+	expect(document.querySelector('[data-approval-row]')?.textContent).toContain(
+		'Session pass · …000000d1',
+	);
+});
+
 it.each(['Refresh', 'permission loss'])(
 	'keeps both cached approval lists through background failure until %s',
 	async (next) => {
@@ -1941,6 +2046,117 @@ it.each(['person', 'portal', 'person with Waiting unavailable'])(
 	},
 );
 
+it.each([
+	[250, 1],
+	[0, 251],
+] as const)(
+	'keeps the newest pass revocable after %i ended passes with %i active',
+	async (endedCount, activeCount) => {
+		const rows = orderedLeaseRows(endedCount, activeCount);
+		const central = standInCentral({
+			views: [],
+			leaseReply: createStandInApprovalLeases('2026-11-23T12:00:00Z', rows),
+		});
+		await renderLiveApprovals({ ports: central.ports });
+		await click(pageButton('Timed passes'));
+		await vi.waitFor(() =>
+			expect(document.querySelector('[data-sb-approval-lease-row]')).not.toBeNull(),
+		);
+		const section = document.querySelector('[data-slot="drawer-body"] section');
+		expect(section?.textContent).toContain('Active passes');
+		const newest = section?.querySelector(
+			'[data-sb-approval-lease-row="' + rows.at(-1)?.approvalGrantLeaseId + '"]',
+		);
+		expect(newest?.querySelector('button')?.textContent).toBe('Revoke');
+		expect(newest?.querySelector('button')?.disabled).toBe(false);
+		expect(section?.querySelectorAll('[data-sb-approval-lease-row]')).toHaveLength(activeCount);
+		expect(section?.textContent).toContain(
+			'Ended pass history may be incomplete. All active passes are shown above.',
+		);
+	},
+);
+
+async function startTimedPass(): Promise<void> {
+	await vi.waitFor(() => expect(pageButton('Start timed pass')?.disabled).toBe(false));
+	await click(pageButton('Start timed pass'));
+	await vi.waitFor(() => expect(pageButton('Start timed pass')?.disabled).toBe(false));
+}
+
+it.each(['revoked', 'expired', 'original receipt', 'observed active'] as const)(
+	'recovers from a lost grant reply (%s)',
+	async (scenario) => {
+		const now = '2026-11-23T12:00:00Z';
+		const respond = createStandInApprovalLeases(now);
+		const ids: string[] = [];
+		let grantedId: string | undefined;
+		function revokeElsewhere(): void {
+			if (!grantedId) throw new Error('No grant recorded');
+			respond(
+				'revokeApprovalLease',
+				{ approvalGrantLeaseId: grantedId, operationId: approvalId },
+				'other-tab',
+			);
+		}
+		const central = standInCentral({
+			views: [],
+			listWorkspaces: () => ({
+				kind: 'answer',
+				body: { workspaces: [workspaceEntry(organizationId, 'Research')], next: null },
+			}),
+			leaseReply: (call, body, person) => {
+				const answer = respond(call, body, person);
+				if (call !== 'grantApprovalLease' || answer.kind !== 'granted') return answer;
+				const { operationId } = z.object({ operationId: z.uuidv7() }).parse(body);
+				ids.push(operationId);
+				if (ids.length === 1) {
+					grantedId = answer.lease.approvalGrantLeaseId;
+					if (scenario !== 'observed active') revokeElsewhere();
+					return { kind: 'close' };
+				}
+				if (ids.length === 2 && (scenario === 'revoked' || scenario === 'expired'))
+					return {
+						kind: 'granted',
+						lease: {
+							...answer.lease,
+							state: scenario,
+							endedAt: now,
+							endedReason: scenario === 'revoked' ? 'revokedByPerson' : 'hardExpiry',
+							armedRunCount: 0,
+						},
+					};
+				return answer;
+			},
+		});
+		await renderLiveApprovals({ ports: central.ports });
+		await click(pageButton('Timed passes'));
+		await vi.waitFor(() =>
+			expect(document.querySelector('[data-sb-grant-lease-form] select')).not.toBeNull(),
+		);
+		const select = document.querySelector<HTMLSelectElement>('[data-sb-grant-lease-form] select');
+		if (!select) throw new Error('Missing workspace selector');
+		await React.act(async () => {
+			select.value = organizationId;
+			select.dispatchEvent(new Event('change', { bubbles: true }));
+		});
+		await startTimedPass();
+		expect(document.body.textContent).toContain('could not be confirmed');
+		if (scenario === 'observed active') {
+			expect(pageButton('Revoke')).toBeDefined();
+			revokeElsewhere();
+		} else {
+			await startTimedPass();
+			expect(ids[1]).toBe(ids[0]);
+			expect(document.body.textContent).toContain(
+				'A previous pass for this request already ended. Start a new pass if needed.',
+			);
+			expect(document.body.textContent).not.toContain('Timed pass granted.');
+		}
+		await startTimedPass();
+		expect(ids.at(-1)).not.toBe(ids[0]);
+		expect(pageButton('Revoke')).toBeDefined();
+		expect(document.body.textContent).toContain('Timed pass granted.');
+	},
+);
 it('seeds pending machine logins with zero mount fetches, updates them live on Refresh and machines notices, and keeps cached cards with incomplete count on background failure', async () => {
 	const fixedTime = Date.parse('2026-11-23T12:00:30Z');
 	vi.useFakeTimers({ toFake: ['Date'] });

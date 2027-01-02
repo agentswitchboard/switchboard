@@ -11,6 +11,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import { z } from 'zod';
 
+import { createStandInApprovalLeases } from './stand-in-approval-leases';
 import {
 	createStandInPortalApprovals,
 	type PortalApproval,
@@ -240,6 +241,7 @@ export async function startStandInCentralApprovals(props: {
 	}) => StandInCallResult | Promise<StandInCallResult>;
 	readonly onLinkClosed?: () => void;
 }): Promise<StandInCentralApprovals> {
+	const leaseReply = createStandInApprovalLeases(props.endedAt);
 	const passages: StandInLinkPassage[] = [];
 	const calls: StandInCentralCall[] = [];
 	const violations: string[] = [];
@@ -295,6 +297,10 @@ export async function startStandInCentralApprovals(props: {
 	/** Central's answer body to one approval call, or null for a call this stand-in does not serve. */
 	function answer(call: string, body: unknown, personId: string): unknown {
 		switch (call) {
+			case 'grantApprovalLease':
+			case 'revokeApprovalLease':
+			case 'listApprovalLeases':
+				return leaseReply(call, body, personId);
 			case 'personSessionApproval': {
 				const request = personLinkCalls.personSessionApproval.body.parse(body);
 				const approvals = props.sessionApprovals ?? [];

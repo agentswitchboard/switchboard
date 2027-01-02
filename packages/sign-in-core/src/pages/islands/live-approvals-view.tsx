@@ -4,7 +4,6 @@ import {
 	ApprovalsWorkbenchPanel,
 	ApprovalsWorkbenchStatus,
 	LoadMoreSessionApprovals,
-	RefreshApprovals,
 	type ApprovalsViewMode,
 	type M2DecideCallRequest,
 	type PendingMachineLoginRow,
@@ -31,7 +30,6 @@ import {
 	type ReactNode,
 	type ReactElement,
 } from 'react';
-import { createPortal } from 'react-dom';
 
 import { useAgentSurfaceWorkbenchSlots } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
@@ -63,13 +61,17 @@ import {
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { loadedScopeLabel } from './agent-surface/agent-local-search';
+import { focusedApprovalQuery } from './approval-directory-queries';
+import { useApprovalFeeds } from './approval-inbox-feeds';
 import {
 	notPermittedWords,
 	decisionOutcomeWords,
 	unreadAfterDecisionNotice,
-} from './approval-decision-notices';
-import { focusedApprovalQuery } from './approval-directory-queries';
-import { useApprovalFeeds } from './approval-inbox-feeds';
+} from './approval-leases/approval-decision-notices';
+import {
+	ApprovalInboxControls,
+	useApprovalPassDrawer,
+} from './approval-leases/approval-inbox-controls';
 import {
 	personApprovalsListQuery,
 	type LoadedPersonApprovals,
@@ -214,14 +216,18 @@ function ApprovalsWithFocus(
 	);
 	usePrefetchQuery(waitingQuery, connection.queryClient);
 	const feeds = useApprovalFeeds({ ...props, connection, focus });
-	const inbox = { ...props, connection, feeds };
+	const passDrawer = useApprovalPassDrawer(feeds.loadedFor, connection, feeds.deadlineTick);
+	const inbox = { ...props, connection, feeds, passDrawer };
 	return (
-		<RouteDataBoundary
-			pending={<WaitingPendingFallback {...inbox} />}
-			renderFailure={() => <WaitingRecoveryFallback {...inbox} mountRecovery={mountRecovery} />}
-		>
-			<WaitingApprovals {...inbox} />
-		</RouteDataBoundary>
+		<>
+			<RouteDataBoundary
+				pending={<WaitingPendingFallback {...inbox} />}
+				renderFailure={() => <WaitingRecoveryFallback {...inbox} mountRecovery={mountRecovery} />}
+			>
+				<WaitingApprovals {...inbox} />
+			</RouteDataBoundary>
+			{passDrawer.content}
+		</>
 	);
 }
 function FocusFirst({
@@ -235,6 +241,7 @@ function FocusFirst({
 	return null;
 }
 interface InboxProps extends LiveApprovalsViewProps {
+	readonly passDrawer: ReturnType<typeof useApprovalPassDrawer>;
 	readonly feeds: ReturnType<typeof useApprovalFeeds>;
 	readonly connection: PersonLinkStore;
 }
@@ -755,22 +762,18 @@ function ApprovalSources(
 		if (historyEnabled) refreshPersonHistory();
 		void labels.refetch();
 	}
-	const refresh = <RefreshApprovals refreshing={refreshing} onRefresh={refreshApprovals} />;
 
 	return (
 		<div ref={attachInbox} className="flex min-h-0 min-w-0 flex-1 flex-col">
 			<span hidden ref={markProgress} />
-			{props.phoneRefreshSlot
-				? createPortal(
-						<RefreshApprovals iconOnly refreshing={refreshing} onRefresh={refreshApprovals} />,
-						props.phoneRefreshSlot,
-					)
-				: null}
-			{props.refreshSlot
-				? createPortal(refresh, props.refreshSlot)
-				: props.refreshSlot === undefined
-					? refresh
-					: null}
+			<ApprovalInboxControls
+				passDrawer={props.passDrawer}
+				requests={records}
+				refreshing={refreshing}
+				onRefresh={refreshApprovals}
+				phoneRefreshSlot={props.phoneRefreshSlot}
+				refreshSlot={props.refreshSlot}
+			/>
 			<ApprovalsWorkbenchPanel
 				onStatusChange={setStatusFilter}
 				key={`${organizationId}:${focusedApprovalId ?? ''}`}

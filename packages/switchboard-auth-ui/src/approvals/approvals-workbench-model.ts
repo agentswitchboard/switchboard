@@ -9,6 +9,7 @@ import type { PortalApprovalCardRecord } from './portal-approval-schema';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
 import { formatSessionMode } from './session-mode-label';
+import { passAttribution } from './timed-passes/approval-pass-attribution';
 import { isBlankLiteralText, visibleLiteralText } from './visible-literal-text';
 
 export type ApprovalsViewMode = 'all' | 'focus';
@@ -340,12 +341,16 @@ function projectItem(
 		deadline !== undefined && Number.isFinite(deadline) && inputs.nowMs !== undefined
 			? (deadline - inputs.nowMs) / 60000
 			: remainingApprovalMinutes(expiresLabel);
+	const attribution =
+		source.kind === 'providerApproval' || source.kind === 'providerToolRequest'
+			? passAttribution(source.request)
+			: undefined;
 	const outcomeLabel =
 		source.kind === 'machineLogin'
 			? 'Waiting'
 			: source.kind === 'external'
 				? externalOutcomeLabel(source.request.status)
-				: approvalOutcomeLabel(source.request);
+				: (attribution ?? approvalOutcomeLabel(source.request));
 	return {
 		...(source.kind === 'machineLogin' ? source : { ...source, status }),
 		...summary,

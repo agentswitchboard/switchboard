@@ -1,6 +1,6 @@
 import { Alert, AlertDescription, Button, Spinner } from '@agent-collaboration/switchboard-ui';
 import { TopbarRefreshButton } from '@agent-collaboration/switchboard-ui/shell';
-import { ChevronDownIcon } from 'lucide-react';
+import { ChevronDownIcon, ClockIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
 export function ApprovalsWorkbenchStatus(props: {
@@ -86,4 +86,24 @@ export function RefreshApprovals(props: {
 	readonly onRefresh: () => void;
 }): ReactElement {
 	return <TopbarRefreshButton {...props} />;
+}
+
+export function TimedPassesButton(props: {
+	readonly compact?: boolean;
+	readonly onOpen: () => void;
+}): ReactElement {
+	return (
+		<Button
+			type="button"
+			variant="outline"
+			size={props.compact ? 'phone-control-label' : 'sm'}
+			phoneHitbox
+			data-sb-timed-passes-trigger=""
+			aria-haspopup="dialog"
+			onClick={props.onOpen}
+		>
+			<ClockIcon className="size-3.5 shrink-0" aria-hidden="true" />
+			{props.compact ? 'Passes' : 'Timed passes'}
+		</Button>
+	);
 }

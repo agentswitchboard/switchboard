@@ -131,7 +131,9 @@ const optionOutcomes = {
 	abort: APPROVAL_REQUEST_STATUS_PRESENTATION.aborted,
 } as const satisfies Readonly<Record<OptionEffect, StatusPresentation>>;
 
+export const autoApproved = { ...approved, label: 'Auto-approved by pass' } as const;
 type RequestPresentation =
+	| typeof autoApproved
 	| (typeof APPROVAL_REQUEST_STATUS_PRESENTATION)[ApprovalRequestStatus]
 	| (typeof optionOutcomes)[OptionEffect]
 	| typeof ended
@@ -142,6 +144,7 @@ export function requestPresentation(request: ApprovalRequestRecord): RequestPres
 	if (request.kind === 'providerQuestion')
 		return request.answerWithheld ? decided : ({ ...approved, label: 'Answered' } as const);
 	if (request.kind === 'unknownApproval') return ended;
+	if (request.decidedByLease) return autoApproved;
 	const option = request.offer.options.find(({ id }) => id === request.chosenOptionId);
 	return option === undefined ? decided : optionOutcomes[option.effect];
 }

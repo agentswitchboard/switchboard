@@ -1,4 +1,4 @@
-import type { PersonApprovalDecisionOutcome } from './person-approvals-calls';
+import type { PersonApprovalDecisionOutcome } from '../person-approvals-calls';
 const unreadAfterDecisionWords =
 	'Its latest state could not be loaded right now. Refresh to try again.';
 
@@ -15,6 +15,8 @@ export function decisionOutcomeWords(outcome: PersonApprovalDecisionOutcome): st
 		case 'savedDecision':
 			return null;
 		case 'alreadyDecided':
+			if (outcome.by.kind === 'approvalLease')
+				return 'This request was auto-approved by an active timed pass.';
 			return 'This request was already decided.';
 		case 'tooLate':
 			return 'This request ended before your decision arrived.';

@@ -27,9 +27,16 @@ const questionNumberSchema = z
 	.regex(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u)
 	.refine((spelling) => spelling !== '-0', { message: 'QuestionNumber is never -0' });
 
+export const approvalLeaseTargetKindSchema = z.enum(['topSession', 'workspaceRoot']);
 export const decidedBySchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('person'), personId: z.string().min(1) }),
 	z.strictObject({ kind: z.literal('session'), session: uuidV7 }),
+	z.strictObject({
+		kind: z.literal('approvalLease'),
+		approvalGrantLeaseId: uuidV7,
+		issuerPersonId: z.string().min(1),
+		targetKind: approvalLeaseTargetKindSchema,
+	}),
 ]);
 export type DecidedBy = z.infer<typeof decidedBySchema>;
 
@@ -379,7 +386,7 @@ export const approvalDecideReplySchema = z.discriminatedUnion('kind', [
 ]);
 export type ApprovalDecideReply = z.infer<typeof approvalDecideReplySchema>;
 
-/** The three person approval calls' bodies and answers, keyed by central's call names. */
+/** The person approval calls' bodies and answers, keyed by central's call names. */
 export const personApprovalCalls = {
 	listPersonApprovals: {
 		body: z.strictObject({

@@ -164,3 +164,17 @@ export {
 	type EncodedQuestionAnswer,
 	type QuestionAnswerValue,
 } from './question-answer';
+
+export {
+	type ApprovalLeaseDurationPreset,
+	type ApprovalLeaseTarget,
+	type ApprovalLeaseEndedReason,
+	type ApprovalLeaseState,
+	type ApprovalLeaseRecord,
+	type DecidedByLease,
+} from './approval-schema';
+
+export {
+	TimedApprovalPassesDrawer,
+	type TimedApprovalPassesDrawerProps,
+} from './timed-passes/timed-approval-passes-drawer';

@@ -79,6 +79,7 @@ const buttonVariants = cva(
 				/** Touch-target height used by ceremony actions on phone viewports (3.25rem = 45.5px at 14px root). */
 				xl: 'h-13 px-4 text-sm',
 				'phone-control': 'size-phone-control p-0',
+				'phone-control-label': 'h-phone-control px-2.5 text-xs',
 				icon: 'size-8 p-0',
 				'icon-xs': 'size-7 p-0',
 			},

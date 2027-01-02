@@ -466,7 +466,14 @@ type ApprovalBrowserScenario = (input: {
 
 async function withApprovalsBrowser(
 	host: SignInHost,
-	route: 'deeplink' | 'inbox' | 'history-failure' | 'tool-request' | 'portal' | 'portal-deeplink',
+	route:
+		| 'leases'
+		| 'deeplink'
+		| 'inbox'
+		| 'history-failure'
+		| 'tool-request'
+		| 'portal'
+		| 'portal-deeplink',
 	run: ApprovalBrowserScenario,
 ): Promise<void> {
 	await runProofBrowserScenario(async (signal) => {
@@ -474,11 +481,54 @@ async function withApprovalsBrowser(
 		const portal = route === 'portal' || route === 'portal-deeplink';
 		const portalFault = portalFaults();
 		const central = await startStandInCentralApprovals({
-			views: route === 'tool-request' ? toolRequestViews : portal ? [] : waitingViews,
+			views:
+				route === 'leases'
+					? [
+							longToolRequest(toolRequestId, {
+								kind: 'ended',
+								endedAt,
+								delivery: { kind: 'receivedByHolder' },
+								ending: {
+									kind: 'standing',
+									ending: {
+										kind: 'decided',
+										by: {
+											kind: 'approvalLease',
+											issuerPersonId: questionId,
+											targetKind: 'workspaceRoot',
+											approvalGrantLeaseId: allowDeclineId,
+										},
+									},
+								},
+							}),
+						]
+					: route === 'tool-request'
+						? toolRequestViews
+						: portal
+							? []
+							: waitingViews,
 			...(portal ? { portalApprovals: portalScenario } : {}),
 			...(route === 'tool-request' ? { futureRequests: [futureRequest] } : {}),
 			endedAt,
 			onCall: ({ call, body, dropConnection }) => {
+				if (route === 'leases' && call === 'listOrganizationWorkspaces')
+					return {
+						kind: 'handled',
+						body: {
+							workspaces: [
+								{
+									workspace: {
+										workspaceId: approvalId,
+										name: 'Research',
+										description: '',
+										state: 'active',
+									},
+									callerMembership: 'activeMember',
+								},
+							],
+							next: null,
+						},
+					};
 				if (route === 'portal') return portalFault({ call, body, dropConnection });
 				if (
 					route === 'history-failure' &&
@@ -511,7 +561,9 @@ async function withApprovalsBrowser(
 				if (route === 'deeplink')
 					expect((await harness.auth('/approvals/not-a-uuid')).status).toBe(404);
 				const viewport =
-					route === 'deeplink' ? { width: 1440, height: 900 } : { width: 1280, height: 840 };
+					route === 'deeplink' || route === 'leases'
+						? { width: 1440, height: 900 }
+						: { width: 1280, height: 840 };
 				proof = await launchProofBrowser({
 					evidence,
 					origin: harness.issuer,
@@ -1017,5 +1069,129 @@ it.each(hosts)('keeps waiting requests when history fails on %s', async (host) =
 		// Both history reads can be in flight on the dropped socket. Observe the actual reconnect.
 		await awaitApprovalReadsAfter({ central }, readsBeforeAll);
 		await expect.poll(() => central.passages.length, { timeout: 10000 }).toBe(2);
+	});
+});
+
+it.each(hosts)('grants, revokes and remembers timed passes on %s', async (host) => {
+	await withApprovalsBrowser(host, 'leases', async ({ proof, harness, central, trackers }) => {
+		const { page } = proof;
+		const leaseAssets: string[] = [];
+		page.on('request', (request) => {
+			const pathname = new URL(request.url()).pathname;
+			if (pathname.startsWith('/assets/approval-leases-wire-')) leaseAssets.push(pathname);
+		});
+		await page.clock.setFixedTime(new Date(endedAt));
+		await page.goto(harness.issuer + '/approvals');
+		const trigger = page.locator('[data-sb-topbar-right] [data-sb-timed-passes-trigger]');
+		expect(await trigger.innerText()).toBe('Timed passes');
+		await trigger.waitFor();
+		const directoryCalls = (): typeof central.calls =>
+			central.calls.filter(({ call }) => call === 'listOrganizationWorkspaces');
+		await expect.poll(directoryCalls).toHaveLength(1);
+		expect(leaseAssets).toEqual([]);
+		expect(central.calls.some((row) => row.call === 'listApprovalLeases')).toBe(false);
+		await trigger.click();
+		const drawer = page.getByRole('dialog', { name: 'Timed approval passes' });
+		await drawer.getByText('No active timed passes.').waitFor();
+		const workspaceScopeWarning = drawer.locator('[data-sb-workspace-scope-warning]');
+		await workspaceScopeWarning.waitFor({ state: 'visible' });
+		expect(await workspaceScopeWarning.getAttribute('role')).toBe('note');
+		expect(await workspaceScopeWarning.innerText()).toBe(
+			'Covers every agent session on every Mac allowed in this workspace for the selected duration. Choose Session to limit auto-approval to one top-level session and its delegates.',
+		);
+		expect(leaseAssets).toHaveLength(1);
+		expect(directoryCalls()).toHaveLength(1);
+		expect(
+			central.calls.filter(({ call }) => call === 'listApprovalLeases').map(({ body }) => body),
+		).toEqual([
+			{ includeEnded: false, limit: 50 },
+			{ includeEnded: true, limit: 50 },
+		]);
+		await drawer.getByRole('combobox', { name: 'Workspace' }).selectOption(approvalId);
+		await drawer.getByRole('button', { name: '8h', exact: true }).click();
+		await drawer.getByRole('button', { name: 'Start timed pass' }).click();
+		const passRow = drawer.locator('[data-sb-approval-lease-row]');
+		await passRow.getByText('Active', { exact: true }).waitFor();
+		expect(await passRow.innerText()).toContain('Research');
+		expect(await passRow.innerText()).toContain('8h left');
+		await proof.recordScreenshot(
+			'timed-pass-active-' + host,
+			await page.screenshot({ animations: 'disabled' }),
+		);
+		const id = await passRow.getAttribute('data-sb-approval-lease-row');
+		await passRow.getByRole('button', { name: 'Revoke', exact: true }).click();
+		await passRow.locator('[data-sb-confirm-phase="armed"]').click();
+		const dialog = page.getByRole('alertdialog', { name: 'Revoke timed pass?' });
+		expect(await dialog.innerText()).toContain('Research');
+		const confirm = dialog.getByRole('button', { name: 'Revoke pass', disabled: false });
+		await confirm.waitFor();
+		await proof.recordScreenshot(
+			'timed-pass-revoke-confirm-' + host,
+			await page.screenshot({ animations: 'disabled' }),
+		);
+		await confirm.click();
+		await drawer.getByText('No active timed passes.').waitFor();
+		await drawer.getByText('Show ended (1)').click();
+		await passRow.getByText('Revoked by person').waitFor();
+		expect(
+			central.calls.filter((row) => row.call === 'grantApprovalLease').map((row) => row.body),
+		).toMatchObject([
+			{ target: { kind: 'workspaceRoot', workspaceId: approvalId }, durationPreset: '8h' },
+		]);
+		expect(
+			central.calls.filter((row) => row.call === 'revokeApprovalLease').map((row) => row.body),
+		).toMatchObject([{ approvalGrantLeaseId: id }]);
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.reload();
+		const phoneBar = page.locator('[data-sb-top-bar="phone"]');
+		const compact = phoneBar.getByRole('button', { name: 'Passes', exact: true });
+		// The Waiting fallback replaces its topbar when the inbox is ready. Measure one settled pair.
+		const phoneRefresh = phoneBar.getByRole('button', {
+			name: 'Refresh',
+			exact: true,
+			disabled: false,
+		});
+		await phoneRefresh.waitFor();
+		await compact.waitFor();
+		const bounds = await compact.boundingBox();
+		const refresh = await phoneRefresh.boundingBox();
+		if (!bounds || !refresh) throw new Error('Missing phone approvals controls');
+		expect(bounds.width).toBeGreaterThanOrEqual(44);
+		expect(Math.abs(bounds.y + bounds.height / 2 - refresh.y - refresh.height / 2)).toBeLessThan(1);
+		expect(
+			await compact.evaluate((node) =>
+				Number.parseFloat(getComputedStyle(node, '::after').minHeight),
+			),
+		).toBeGreaterThanOrEqual(44);
+		await compact.click();
+		await drawer.locator('button[aria-label="8h"][aria-pressed="true"]').waitFor();
+		await drawer.getByText('Show ended (1)').click();
+		await passRow.getByText('Revoked by person').waitFor();
+		await proof.recordScreenshot(
+			'timed-pass-history-' + host,
+			await page.screenshot({ animations: 'disabled' }),
+		);
+		await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await chooseStatus(page, 'Decided');
+		await waitForCards(page, [toolRequestId]);
+		expect(await page.locator('[data-sb-approval-card]').innerText()).toContain(
+			'Auto-approved by pass',
+		);
+		expect(await page.locator('[data-approval-row]').innerText()).toContain(
+			'Workspace pass · …000000d2',
+		);
+		await page
+			.locator('[data-sb-approval-card]')
+			.getByText('Auto-approved by pass · Workspace pass · …000000d2', { exact: true })
+			.scrollIntoViewIfNeeded();
+		await proof.recordScreenshot(
+			'timed-pass-decided-card-' + host,
+			await page.screenshot({ animations: 'disabled' }),
+		);
+		expect(central.violations).toEqual([]);
+		expect(await trackers.cspViolations()).toBe(0);
+		expect(trackers.pageErrors).toEqual([]);
+		expect(trackers.consoleErrors).toEqual([]);
 	});
 });

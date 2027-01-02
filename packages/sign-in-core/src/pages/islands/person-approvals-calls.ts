@@ -2,6 +2,7 @@ import {
 	encodeQuestionAnswer,
 	questionAnswerExcessBytes,
 	type ApprovalRequestRecord,
+	type DecidedByLease,
 	type ApprovalRequestStatus,
 	type M2DecideAnswer,
 	type OfferedOption,
@@ -359,15 +360,33 @@ function mapOptionApproval(
 	readonly sessionId: string;
 	readonly decidedAt?: string;
 	readonly chosenOptionId?: number;
+	readonly decidedByLease?: DecidedByLease;
 } {
 	const shared = { requestId: view.requestId, sessionId: view.sessionId, expiresLabel };
 	if (view.state.kind !== 'ended') return { ...shared, status: 'waiting' };
 	const { ending, endedAt } = view.state;
-	if (ending.kind === 'standing')
-		return { ...shared, decidedAt: endedAt, status: standingStatus(ending.ending) };
+	const by =
+		ending.kind === 'giver'
+			? ending.decision.by
+			: ending.ending.kind === 'decided'
+				? ending.ending.by
+				: undefined;
+	const decided =
+		by?.kind === 'approvalLease'
+			? {
+					...shared,
+					decidedAt: endedAt,
+					decidedByLease: {
+						approvalGrantLeaseId: by.approvalGrantLeaseId,
+						issuerPersonId: by.issuerPersonId,
+						targetKind: by.targetKind,
+					},
+				}
+			: { ...shared, decidedAt: endedAt };
+	if (ending.kind === 'standing') return { ...decided, status: standingStatus(ending.ending) };
 	const chosenOptionId = ending.decision.answer;
 	const chosen = view.offer.options.find((option) => option.id === chosenOptionId);
-	return { ...shared, decidedAt: endedAt, status: statusOfEffect(chosen?.effect), chosenOptionId };
+	return { ...decided, status: statusOfEffect(chosen?.effect), chosenOptionId };
 }
 
 function mapOfferedOptions(options: WireOptionApprovalView['offer']['options']): OfferedOption[] {

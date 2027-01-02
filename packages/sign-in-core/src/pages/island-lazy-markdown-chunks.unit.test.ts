@@ -256,6 +256,18 @@ it.each([
 	).toBeLessThanOrEqual(ceiling);
 });
 
+it('loads the timed pass codec on demand without a static import from the composer or any route', () => {
+	const codecs = assetsContaining(reachable, 'armedRunCount');
+	expect(codecs).toHaveLength(1);
+	for (const route of ['approvals', 'organization-admin']) {
+		expect(assetsContaining(signedInFirstLoad(route), 'armedRunCount')).toEqual([]);
+	}
+	const importers = signInPageJsAssets
+		.filter(([, source]) => staticImports(source).some((path) => codecs.includes(path)))
+		.map(([path]) => path);
+	expect(importers).toEqual([]);
+});
+
 it('defers the Manage panel past the first Boards & Inbox render', () => {
 	const firstLoad = signedInFirstLoad('organization-admin');
 	for (const marker of ['data-workspace-row', 'Loading workspaces']) {

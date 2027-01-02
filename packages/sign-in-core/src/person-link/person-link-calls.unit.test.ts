@@ -173,8 +173,9 @@ it('refuses to encode a body central would reject', () => {
 	).toThrow();
 });
 
-/** Central's own reply vectors, each the exact JSON text its serializer writes. */
+/** Preserve the producer's fifteen vectors separately from consumer lease cases. */
 const approvalVectorsSchema = z.strictObject({
+	ConsumerLeaseDecisions: z.array(z.string()).length(2),
 	ApprovalListReply: z.array(z.string()).length(3),
 	ApprovalReadReply: z.array(z.string()).length(4),
 	ApprovalDecideReply: z.array(z.string()).length(8),
@@ -294,6 +295,7 @@ const providerQuestionView = {
 
 describe("central's person approval reply vectors", () => {
 	it.each<{ readonly family: ApprovalVectorFamily; readonly call: ApprovalCallName }>([
+		{ family: 'ConsumerLeaseDecisions', call: 'decidePersonApproval' },
 		{ family: 'ApprovalListReply', call: 'listPersonApprovals' },
 		{ family: 'ApprovalReadReply', call: 'readPersonApproval' },
 		{ family: 'ApprovalDecideReply', call: 'decidePersonApproval' },
@@ -894,3 +896,92 @@ it.each(['0', '-42.5', '100', '0.007'])(
 		});
 	},
 );
+
+it('rejects the retired lease limit reply at the grant decoder', () => {
+	const call = 'grantApprovalLease';
+	const text = reply(call, { kind: 'leaseLimitReached' });
+	const result = decodePersonLinkReply({ call, correlationId, organizationId, text });
+	expect(result).toStrictEqual({ kind: 'protocol-violation', detail: 'answer shape' });
+});
+
+it('checks lease requests and replies at the Person Link boundary', () => {
+	const target = { kind: 'workspaceRoot', workspaceId: organizationId };
+	const grant = { target, durationPreset: '8h', operationId };
+	const view = {
+		target,
+		durationPreset: grant.durationPreset,
+		approvalGrantLeaseId: requestId,
+		workspaceId: organizationId,
+		issuerPersonId: personId,
+		grantedAt: approvalWindow.raisedAt,
+		hardExpiresAt: approvalWindow.deadline,
+		state: 'active',
+		endedAt: null,
+		endedReason: null,
+		armedRunCount: 1,
+	};
+
+	for (const [call, body, answer] of [
+		['grantApprovalLease', grant, { kind: 'granted', lease: view }],
+		[
+			'revokeApprovalLease',
+			{ approvalGrantLeaseId: requestId, operationId },
+			{
+				kind: 'revoked',
+				lease: {
+					...view,
+					state: 'revoked',
+					endedReason: 'revokedByPerson',
+					endedAt: approvalWindow.deadline,
+				},
+			},
+		],
+		[
+			'listApprovalLeases',
+			{ includeEnded: true, limit: 50 },
+			{ kind: 'page', items: [view], next: null },
+		],
+	] as const) {
+		const decode = (value: unknown): ReturnType<typeof decodePersonLinkReply> =>
+			decodePersonLinkReply({ call, correlationId, organizationId, text: reply(call, value) });
+		expect(personLinkCalls[call].body.safeParse(body).success).toBe(true);
+		expect(personLinkCalls[call].body.safeParse({ ...body, extra: true }).success).toBe(false);
+		expect(decode(answer)).toStrictEqual({ kind: 'answered', answer });
+		expect(decode({ ...answer, extra: true })).toMatchObject({ kind: 'protocol-violation' });
+	}
+	for (const change of [
+		{ durationPreset: '2h' },
+		{ target: { ...target, kind: 'child' } },
+		{ target: { ...target, sessionId } },
+	])
+		expect(personLinkCalls.grantApprovalLease.body.safeParse({ ...grant, ...change }).success).toBe(
+			false,
+		);
+	for (const change of [
+		{ state: 'renewed' },
+		{ endedReason: 'invalid' },
+		{ extra: true },
+		{ durationPreset: '2h' },
+	])
+		expect(
+			personLinkCalls.listApprovalLeases.answer.safeParse({
+				kind: 'page',
+				items: [{ ...view, ...change }],
+				next: null,
+			}).success,
+		).toBe(false);
+	const by = {
+		kind: 'approvalLease',
+		issuerPersonId: personId,
+		approvalGrantLeaseId: requestId,
+		targetKind: 'topSession',
+	};
+	for (const change of [{ extra: true }, { targetKind: 'delegate' }, { issuerPersonId: '' }])
+		expect(
+			decodeApprovalAnswer('decidePersonApproval', {
+				kind: 'alreadyDecided',
+				by: { ...by, ...change },
+				at: approvalWindow.deadline,
+			}),
+		).toMatchObject({ kind: 'protocol-violation' });
+});

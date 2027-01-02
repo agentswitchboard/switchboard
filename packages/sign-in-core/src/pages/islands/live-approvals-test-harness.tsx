@@ -118,6 +118,11 @@ export function readReply(
 export function standInCentral(props: {
 	readonly views: readonly WireApprovalRequestView[];
 	readonly organizationId?: typeof organizationId;
+	readonly leaseReply?: (
+		call: 'grantApprovalLease' | 'revokeApprovalLease' | 'listApprovalLeases',
+		body: unknown,
+		personId: string,
+	) => unknown;
 	readonly listMachines?: () => ScriptedReply;
 	readonly sessionApproval?: (sent: SentCall & { readonly link: number }) => ScriptedReply;
 	/** Central's answer to one Portal approval operation. By default there are none. */
@@ -136,6 +141,15 @@ export function standInCentral(props: {
 	let ids = 0x100;
 	function answerCall(sent: SentCall & { readonly link: number }): ScriptedReply {
 		switch (sent.call) {
+			case 'grantApprovalLease':
+			case 'revokeApprovalLease':
+			case 'listApprovalLeases': {
+				if (!props.leaseReply) return { kind: 'refuse', reason: { kind: 'notPermitted' } };
+				const body = props.leaseReply(sent.call, sent.body, personId);
+				return typeof body === 'object' && body !== null && 'kind' in body && body.kind === 'close'
+					? { kind: 'close' }
+					: { kind: 'answer', body };
+			}
 			case 'personSessionApproval':
 				return (
 					props.sessionApproval?.(sent) ?? {

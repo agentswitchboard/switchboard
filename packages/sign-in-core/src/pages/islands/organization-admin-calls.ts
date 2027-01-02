@@ -165,6 +165,7 @@ export function protectedResource({ body }: OrganizationAdminCall<PersonLinkCall
 function isParallelRead({ call, body }: OrganizationAdminCall<PersonLinkCallName>): boolean {
 	const operation = 'operation' in body ? body.operation : undefined;
 	switch (call) {
+		case 'listApprovalLeases':
 		case 'listPersonApprovals':
 		case 'readPersonApproval':
 		case 'listOrganizationMachines':
@@ -190,6 +191,8 @@ function isParallelRead({ call, body }: OrganizationAdminCall<PersonLinkCallName
 		case 'organizationTicketSigningKeys':
 			return operation === 'list';
 		case 'createOrganizationWorkspace':
+		case 'grantApprovalLease':
+		case 'revokeApprovalLease':
 		case 'decidePersonApproval':
 		case 'postToThread':
 		case 'revokeOrganizationMachineEnrollment':

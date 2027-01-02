@@ -56,6 +56,7 @@ it.each([
 	'./person-link-calls.ts',
 	'./mcp-person-wire.ts',
 	'./person-approval-wire.ts',
+	'./approval-leases/approval-leases-wire.ts',
 	'./session-approvals-wire.ts',
 	'./workspace-boards-wire.ts',
 	'./workspace-membership-wire.ts',
@@ -85,6 +86,7 @@ function expectEncodedBody<Name extends PersonLinkCallName>(
 }
 
 it.each([
+	['listApprovalLeases', { includeEnded: true, limit: 50 }, { workspaceId: null, cursor: null }],
 	['listPersonApprovals', { filter: 'all' }, { cursor: null, sessionId: null }],
 	['listOrganizationWorkspaces', { operationId, limit: 10 }, { after: null }],
 	['readOrganizationChangeRecords', { limit: 10 }, { after: null }],
@@ -221,4 +223,18 @@ it.each([
 		kind: 'protocol-violation',
 		detail: 'answer shape',
 	});
+});
+
+it('preserves both lease targets and the operation IDs on writes', () => {
+	expectEncodedBody('grantApprovalLease', {
+		target: { kind: 'topSession', workspaceId, sessionId: threadId },
+		durationPreset: '24h',
+		operationId,
+	});
+	expectEncodedBody('grantApprovalLease', {
+		target: { kind: 'workspaceRoot', workspaceId },
+		durationPreset: '1h',
+		operationId,
+	});
+	expectEncodedBody('revokeApprovalLease', { approvalGrantLeaseId: threadId, operationId });
 });
