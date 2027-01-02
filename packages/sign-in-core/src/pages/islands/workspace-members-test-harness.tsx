@@ -36,6 +36,7 @@ import {
  * and the page actions the tests drive. Never imported by production code.
  */
 import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
+import { until } from './test-harnesses/island-until-test-harness';
 
 /** A canonical lowercase UUIDv7 ending in `suffix` (hex). */
 export function uuid7(suffix: string): string {
@@ -318,19 +319,7 @@ export async function renderHost(props: Omit<HostProps, 'onController'>): Promis
 	});
 }
 
-/** Lets chained replies run, one act-wrapped microtask turn at a time; never a real-time sleep. */
-export async function until(
-	description: string,
-	condition: () => boolean,
-	turns = 200,
-): Promise<void> {
-	if (condition()) return;
-	if (turns === 0) throw new Error(`Never happened: ${description}`);
-	await React.act(async (): Promise<void> => {
-		await Promise.resolve();
-	});
-	await until(description, condition, turns - 1);
-}
+export { until };
 
 /** Runs `turns` act-wrapped microtask turns, for asserting that nothing more happens. */
 export async function settle(turns = 50): Promise<void> {
