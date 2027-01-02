@@ -79,8 +79,20 @@ it('settles a cold uncached dynamic import and observes the resulting state', as
 it('settles a chained second dynamic import triggered after the first import commits', async () => {
 	// Arrange
 	vi.resetModules();
-	const settleSpy = vi.spyOn(vi, 'dynamicImportSettled');
+	const secondImportGate = Promise.withResolvers<void>();
+	const realDynamicImportSettled = vi.dynamicImportSettled.bind(vi);
+	let settleCalls = 0;
+	let fallbackVisibleBeforeSecondPass = false;
+	const settleSpy = vi.spyOn(vi, 'dynamicImportSettled').mockImplementation(async () => {
+		settleCalls += 1;
+		if (settleCalls === 2) {
+			fallbackVisibleBeforeSecondPass = document.getElementById('second-loading') !== null;
+			secondImportGate.resolve();
+		}
+		return realDynamicImportSettled();
+	});
 	const LazySecondStep = React.lazy(async () => {
+		await secondImportGate.promise;
 		const secondWire = await import('#sign-in-core/person-link/organization-admin-wire');
 		const names = Object.keys(secondWire.organizationAdminCalls).join(',');
 		return {
@@ -93,7 +105,7 @@ it('settles a chained second dynamic import triggered after the first import com
 		return phase === 'second'
 			? React.createElement(
 					React.Suspense,
-					{ fallback: React.createElement('div', null, 'loading') },
+					{ fallback: React.createElement('div', { id: 'second-loading' }, 'loading') },
 					React.createElement(LazySecondStep),
 				)
 			: React.createElement(
@@ -121,16 +133,21 @@ it('settles a chained second dynamic import triggered after the first import com
 	});
 
 	// Act
-	flushSync(() => {
-		document.getElementById('start-chain')?.click();
-	});
-	await until(
-		'chained lazy import rendered',
-		() => document.getElementById('second-ready') !== null,
-		0,
-	);
+	try {
+		flushSync(() => {
+			document.getElementById('start-chain')?.click();
+		});
+		await until(
+			'chained lazy import rendered',
+			() => document.getElementById('second-ready') !== null,
+			0,
+		);
+	} finally {
+		secondImportGate.resolve();
+	}
 
 	// Assert
+	expect(fallbackVisibleBeforeSecondPass).toBe(true);
 	expect(document.getElementById('second-ready')?.textContent).toContain(
 		'listOrganizationWorkspaces',
 	);
