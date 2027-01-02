@@ -30,6 +30,10 @@ const SEMANTIC_TINT_CLASSES: ReadonlySet<string> = new Set([
 	'bg-composer-tint',
 ]);
 const RAW_STATUS_BADGE_VARIANTS: ReadonlySet<string> = new Set(['positive', 'destructive']);
+const RAW_STATUS_BADGE_EXEMPT_FILES: ReadonlySet<string> = new Set([
+	'chips/status-badge.tsx',
+	'chips/entity-chip.tsx',
+]);
 const INVALID_ENTITY_CHIP_KINDS: ReadonlySet<string> = new Set([
 	'positive',
 	'destructive',
@@ -80,7 +84,16 @@ function populated(expr: ts.Expression): boolean {
 	return !['null', 'undefined', 'false'].includes(expr.getText());
 }
 
-function checkElement(node: Opening, checkConsumerGates: boolean): Gate[] {
+function shouldCheckRawStatusBadge(checkConsumerGates: boolean, file: string): boolean {
+	if (checkConsumerGates) return true;
+	return !RAW_STATUS_BADGE_EXEMPT_FILES.has(file.replaceAll('\\', '/'));
+}
+
+function checkElement(
+	node: Opening,
+	checkConsumerGates: boolean,
+	checkRawStatusBadge: boolean,
+): Gate[] {
 	const found: Gate[] = [];
 	const tag = node.tagName.getText();
 	const values = (name: string): string[] => strings(attribute(node, name)?.initializer);
@@ -89,7 +102,7 @@ function checkElement(node: Opening, checkConsumerGates: boolean): Gate[] {
 	);
 	if (tag === 'Badge' && values('variant').includes('accent')) found.push('accent badge');
 	if (
-		checkConsumerGates &&
+		checkRawStatusBadge &&
 		tag === 'Badge' &&
 		values('variant').some((variant) => RAW_STATUS_BADGE_VARIANTS.has(variant))
 	)
@@ -132,6 +145,7 @@ function checkElement(node: Opening, checkConsumerGates: boolean): Gate[] {
 
 // Bind each file without the DOM library so an unbound identifier has no declaration.
 function violations(source: string, checkConsumerGates = true, file = 'fixture.tsx'): Gate[] {
+	const checkRawStatusBadge = shouldCheckRawStatusBadge(checkConsumerGates, file);
 	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 	const failures: Gate[] = [];
 	let checker: ts.TypeChecker | undefined;
@@ -175,7 +189,7 @@ function violations(source: string, checkConsumerGates = true, file = 'fixture.t
 	function isRawStatusBadgeVariants(call: ts.CallExpression): boolean {
 		const options = call.arguments[0];
 		return (
-			checkConsumerGates &&
+			checkRawStatusBadge &&
 			call.expression.getText() === 'badgeVariants' &&
 			options !== undefined &&
 			ts.isObjectLiteralExpression(options) &&
@@ -205,7 +219,7 @@ function violations(source: string, checkConsumerGates = true, file = 'fixture.t
 	}
 	function visit(node: ts.Node): void {
 		if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-			failures.push(...checkElement(node, checkConsumerGates));
+			failures.push(...checkElement(node, checkConsumerGates, checkRawStatusBadge));
 		}
 		if (ts.isCallExpression(node)) {
 			if (isGlobalConfirm(node)) failures.push('global confirm');
@@ -293,4 +307,27 @@ it('resolves local declarations, parameters and destructuring within their own s
 	expect(
 		violations('function accept(confirm){confirm()} function call({confirm}){confirm()} confirm()'),
 	).toEqual(['global confirm']);
+});
+
+it('rejects raw status badges inside switchboard-ui outside chip primitives', (): void => {
+	expect(
+		violations(
+			'<Badge variant="positive">Active</Badge>',
+			false,
+			'markdown/floating-nudge-composer.tsx',
+		),
+	).toEqual(['raw status badge']);
+	expect(
+		violations(
+			"badgeVariants({ variant: 'destructive' })",
+			false,
+			'topology/switchboard-graph-canvas.tsx',
+		),
+	).toEqual(['raw status badge']);
+	expect(
+		violations('<Badge variant="positive">Active</Badge>', false, 'chips/status-badge.tsx'),
+	).toEqual([]);
+	expect(
+		violations("badgeVariants({ variant: 'positive' })", false, 'chips/entity-chip.tsx'),
+	).toEqual([]);
 });

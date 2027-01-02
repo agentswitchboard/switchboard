@@ -1,6 +1,7 @@
 import { SendIcon, MessageSquareIcon, MinusIcon, XIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
+import { StatusBadge } from '../chips/status-badge';
 import { resolveLivenessTone } from '../tokens/semantic-tones';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { Badge } from '../ui/badge';
@@ -287,9 +288,9 @@ export function FloatingNudgeComposer({
 							<>
 								<h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</h2>
 								{presence !== undefined ? (
-									<Badge variant={presence.tone} dot={presence.dot}>
+									<StatusBadge tone={presence.tone} dot={presence.dot}>
 										{presence.label}
-									</Badge>
+									</StatusBadge>
 								) : null}
 								<span aria-hidden="true" className="shrink-0 text-faint-foreground">
 									·
@@ -303,9 +304,9 @@ export function FloatingNudgeComposer({
 						<div className="flex min-w-0 items-center gap-2">
 							<h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</h2>
 							{target.kind === 'directNudge' && presence !== undefined ? (
-								<Badge variant={presence.tone} dot={presence.dot}>
+								<StatusBadge tone={presence.tone} dot={presence.dot}>
 									{presence.label}
-								</Badge>
+								</StatusBadge>
 							) : null}
 						</div>
 						<p className="truncate text-xs text-muted-foreground">{subtitle}</p>

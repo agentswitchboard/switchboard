@@ -487,6 +487,13 @@ it.each(sizes)(
 		expect(onLoadMore).toHaveBeenCalledOnce();
 		await userEvent.click(page.getByRole('tab', { name: 'All (3)' }));
 		await expect.element(graph.getByText('Research', { exact: true })).toBeVisible();
+		const connectedMapBadge = graph.getByText('Connected', { exact: true }).element();
+		expect(connectedMapBadge.getAttribute('data-sb-chip-family')).toBe('status');
+		expect(connectedMapBadge.classList).toContain('text-positive');
+		const revokedMapBadge = graph.getByText('Revoked', { exact: true }).element();
+		expect(revokedMapBadge.getAttribute('data-sb-chip-family')).toBe('status');
+		expect(revokedMapBadge.classList).toContain('text-destructive');
+		expect(revokedMapBadge.querySelector('[aria-hidden="true"]')).toBeNull();
 		render({ focusedEnrollmentId: laptop.enrollmentId, onClearFocus: vi.fn() });
 		await expect.element(graph.getByText('Research', { exact: true })).not.toBeInTheDocument();
 		await expect.element(graph.getByText(desktop.label, { exact: true })).not.toBeInTheDocument();
