@@ -9,6 +9,20 @@ export const SEMANTIC_TONES = [
 
 export type SemanticTone = (typeof SEMANTIC_TONES)[number];
 
+export const STATUS_BADGE_TONES = ['positive', 'destructive', 'warning', 'neutral'] as const;
+
+export type StatusBadgeTone = (typeof STATUS_BADGE_TONES)[number];
+
+export const ENTITY_CHIP_KINDS = ['neutral', 'workspace', 'agent'] as const;
+
+export type EntityChipKind = (typeof ENTITY_CHIP_KINDS)[number];
+
+export const entityChipToneMap: Readonly<Record<EntityChipKind, SemanticTone>> = {
+	neutral: 'neutral',
+	workspace: 'info',
+	agent: 'composer',
+};
+
 export const semanticBadgeToneClasses: Readonly<Record<SemanticTone, string>> = {
 	neutral: 'border-border-subtle bg-elevated text-muted-foreground',
 	info: 'border-primary-border bg-primary-tint text-primary-text',

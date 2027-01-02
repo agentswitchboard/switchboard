@@ -1,4 +1,5 @@
-import { Badge, badgeVariants } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { EntityChip, entityChipVariants } from '@agent-collaboration/switchboard-ui/ui/entity-chip';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { BotIcon, CpuIcon, LayersIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
@@ -31,9 +32,9 @@ export function FilterableWorkspaceBadge(props: {
 	);
 	if (props.onSelect === undefined) {
 		return (
-			<Badge variant="info" mono title={props.title}>
+			<EntityChip kind="workspace" mono title={props.title}>
 				{content}
-			</Badge>
+			</EntityChip>
 		);
 	}
 	return (
@@ -41,8 +42,8 @@ export function FilterableWorkspaceBadge(props: {
 			type="button"
 			title={props.title}
 			aria-label={`Filter by workspace: ${props.label}`}
-			className={badgeVariants({
-				variant: 'info',
+			className={entityChipVariants({
+				kind: 'workspace',
 				mono: true,
 				className:
 					'max-w-full cursor-pointer text-left hover:bg-primary/20 focus-visible:ring-2 focus-visible:ring-ring',
@@ -66,16 +67,21 @@ export function ApprovalOriginBadges(props: ApprovalOriginBadgesProps): ReactEle
 				<FilterableWorkspaceBadge label={props.workspace} onSelect={props.onSelectWorkspace} />
 			) : null}
 			{props.originKind === 'switchboard_bot' ? (
-				<Badge variant="composer">
+				<EntityChip kind="agent">
 					<BotIcon className="size-3.5" aria-hidden="true" />
 					<span>Switchboard bot</span>
-				</Badge>
+				</EntityChip>
 			) : null}
 			{props.machineId !== null && props.machineId !== undefined ? (
-				<Badge variant="neutral" mono title={props.machineId} data-sb-machine-id={props.machineId}>
+				<EntityChip
+					kind="neutral"
+					mono
+					title={props.machineId}
+					data-sb-machine-id={props.machineId}
+				>
 					<CpuIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
 					<span>{formatDisplayIdentifier(props.machineId)}</span>
-				</Badge>
+				</EntityChip>
 			) : null}
 		</div>
 	);
@@ -91,10 +97,10 @@ export function OptionLifetimeWarningBadge(props: {
 }): ReactElement | null {
 	const lifetime = formatOptionLifetime(props.lasts);
 	if (lifetime.persistent) {
-		return <Badge variant="warning">Persistent</Badge>;
+		return <StatusBadge tone="warning">Persistent</StatusBadge>;
 	}
 	if (lifetime.unverified) {
-		return <Badge variant="warning">Not verified</Badge>;
+		return <StatusBadge tone="warning">Not verified</StatusBadge>;
 	}
 	return null;
 }
@@ -102,6 +108,6 @@ export function OptionLifetimeWarningBadge(props: {
 /** Compact badge showing the formatted option lifetime (`lasts` / `whereKept`) clearly. */
 export function OptionLifetimeBadge(props: { readonly lasts: OptionLifetime }): ReactElement {
 	const lifetime = formatOptionLifetime(props.lasts);
-	const variant = lifetime.unverified || lifetime.persistent ? 'warning' : 'neutral';
-	return <Badge variant={variant}>{lifetime.text}</Badge>;
+	const tone = lifetime.unverified || lifetime.persistent ? 'warning' : 'neutral';
+	return <StatusBadge tone={tone}>{lifetime.text}</StatusBadge>;
 }

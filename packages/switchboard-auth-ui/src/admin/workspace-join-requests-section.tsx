@@ -1,9 +1,10 @@
-import type { SemanticTone } from '@agent-collaboration/switchboard-ui';
+import type { StatusBadgeTone } from '@agent-collaboration/switchboard-ui';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import {
 	type LucideIcon,
 	ClockIcon,
@@ -78,7 +79,7 @@ export const WORKSPACE_JOIN_REQUEST_PRESENTATION = {
 		Icon: HistoryIcon,
 	},
 } satisfies Readonly<
-	Record<WorkspaceJoinRequestState, { label: string; variant: SemanticTone; Icon: LucideIcon }>
+	Record<WorkspaceJoinRequestState, { label: string; variant: StatusBadgeTone; Icon: LucideIcon }>
 >;
 
 function JoinRequestItem(props: {
@@ -107,10 +108,10 @@ function JoinRequestItem(props: {
 						)}
 						{formatWorkspaceRoleLabel(request.requestedRole)}
 					</Badge>
-					<Badge variant={variant}>
+					<StatusBadge tone={variant}>
 						<Icon className="size-3" aria-hidden="true" />
 						{label}
-					</Badge>
+					</StatusBadge>
 				</div>
 			</div>
 			{request.note !== null ? (

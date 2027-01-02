@@ -409,6 +409,16 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		await Promise.all(document.getAnimations().map((animation) => animation.finished));
 
 		const bar = page.getByRole('tablist', { name: 'Board view' }).element();
+		expect(segmentLabels()).toEqual(['Inbox 0', 'Mentions 0', 'All 0']);
+		const counts = [...bar.querySelectorAll('[data-boards-segment-count]')];
+		expect(counts).toHaveLength(3);
+		for (const count of counts) {
+			expect(count.classList).toContain('ml-0.5');
+			expect(count.classList).toContain('font-normal');
+			expect(count.classList).toContain('text-faint-foreground');
+			expect(count.classList).toContain('tabular-nums');
+			expect(Number.parseFloat(getComputedStyle(count).marginLeft)).toBeGreaterThan(0);
+		}
 		const triggers = [...bar.querySelectorAll('[data-boards-segment]')];
 		expect(triggers).toHaveLength(3);
 		const bounds = triggers.map((trigger) => trigger.getBoundingClientRect());
@@ -535,6 +545,18 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			await expect.element(segment('Inbox')).toHaveTextContent('Inbox 3');
 			await expect.element(segment('Mentions')).toHaveTextContent('Mentions 2');
 			await expect.element(segment('All')).toHaveTextContent('All 3');
+			const segmentCounts = [...document.querySelectorAll('[data-boards-segment-count]')];
+			expect(segmentCounts).toHaveLength(3);
+			for (const count of segmentCounts) {
+				expect(count.classList).toContain('ml-0.5');
+				expect(count.classList).toContain('font-normal');
+				expect(count.classList).toContain('text-faint-foreground');
+				expect(count.classList).toContain('tabular-nums');
+				expect(Number.parseFloat(getComputedStyle(count).marginLeft)).toBeGreaterThan(0);
+			}
+			for (const trigger of document.querySelectorAll('button[data-boards-segment]')) {
+				expect(trigger.scrollWidth, trigger.textContent).toBeLessThanOrEqual(trigger.clientWidth);
+			}
 			const groups = [...document.querySelectorAll('[data-board-workspace-group]')];
 			expect(groups.map((group) => group.getAttribute('data-board-workspace-group'))).toEqual([
 				'ws-staging',

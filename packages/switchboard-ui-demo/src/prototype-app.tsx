@@ -15,6 +15,7 @@ import {
 	SheetFooter,
 	SheetHeader,
 	SheetTitle,
+	StatusBadge,
 	Textarea,
 	toast,
 	type SwitchboardDestination,
@@ -655,12 +656,12 @@ export function SwitchboardPrototypeApp(): ReactElement {
 										</div>
 										<div className="font-mono text-xs text-faint-foreground">{machine.id}</div>
 									</div>
-									<Badge
-										variant={machine.state === 'connected' ? 'positive' : 'neutral'}
+									<StatusBadge
+										tone={machine.state === 'connected' ? 'positive' : 'neutral'}
 										dot={machine.state === 'connected'}
 									>
 										{machine.state}
-									</Badge>
+									</StatusBadge>
 								</div>
 								<div className="flex flex-wrap items-center justify-between gap-2">
 									<div className="flex flex-wrap gap-1.5">
@@ -713,12 +714,12 @@ export function SwitchboardPrototypeApp(): ReactElement {
 								</div>
 								<div className="flex items-center justify-between">
 									<span className="text-faint-foreground">Status</span>
-									<Badge
-										variant={inspectedMachine.state === 'connected' ? 'positive' : 'neutral'}
+									<StatusBadge
+										tone={inspectedMachine.state === 'connected' ? 'positive' : 'neutral'}
 										dot={inspectedMachine.state === 'connected'}
 									>
 										{inspectedMachine.state}
-									</Badge>
+									</StatusBadge>
 								</div>
 								<div className="flex items-center justify-between">
 									<span className="text-faint-foreground">Workspaces</span>

@@ -1,13 +1,13 @@
 import {
 	Alert,
 	AlertDescription,
-	Badge,
 	Button,
 	buttonVariants,
 	Card,
 	CeremonyHeader,
 	Input,
 	Separator,
+	StatusBadge,
 } from '@agent-collaboration/switchboard-ui';
 import {
 	AlertCircleIcon,
@@ -239,8 +239,8 @@ export function ApprovalBootstrapView(props: {
 								className="flex items-center justify-between gap-3 rounded-md border border-border-subtle bg-input px-3.5 py-2.5 text-sm"
 							>
 								<span className="font-medium text-foreground">{application.label}</span>
-								<Badge
-									variant={
+								<StatusBadge
+									tone={
 										application.status === 'completed'
 											? 'positive'
 											: application.status === 'failed'
@@ -249,7 +249,7 @@ export function ApprovalBootstrapView(props: {
 									}
 								>
 									{application.status}
-								</Badge>
+								</StatusBadge>
 							</li>
 						))}
 					</ol>

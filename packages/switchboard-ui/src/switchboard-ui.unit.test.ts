@@ -193,10 +193,20 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 			/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*)\}\s*$/u.exec(css)?.[1] ?? '';
 		expect(reducedMotionBlock).toContain("data-sb-confirm-phase='arming'");
 		expect(reducedMotionBlock).toContain("data-sb-confirm-phase='armed'");
+		expect(css).toMatch(
+			/:is\(\[data-slot='button'\],\s*\[data-slot='confirm-action-button'\]\):is\(\s*\[data-sb-confirm-phase='arming'\],\s*\[data-sb-confirm-phase='armed'\]\s*\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--sb-ring\);[^}]*outline-offset:\s*2px;/u,
+		);
 		expect(tokens.has('--sb-portal-accent')).toBe(false);
 		expect(tokens.has('--sb-portal-rail-border')).toBe(false);
+		expect(tokens.has('--sb-portal-text')).toBe(false);
+		expect(tokens.has('--sb-portal-tint')).toBe(false);
+		expect(tokens.has('--sb-portal-border')).toBe(false);
 		expect(css).not.toContain('--color-portal-accent');
 		expect(css).not.toContain('--color-portal-rail-border');
+		expect(css).not.toContain('--color-portal-text');
+		expect(css).not.toContain('--color-portal-tint');
+		expect(css).not.toContain('--color-portal-border');
+		expect(css).not.toContain('@utility portal-badge');
 		expect(css.toLowerCase()).not.toContain('#282c34');
 	});
 

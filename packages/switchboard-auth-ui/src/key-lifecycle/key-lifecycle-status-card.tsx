@@ -2,6 +2,7 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { RotateCwIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
@@ -123,9 +124,9 @@ export function KeyLifecycleStatusCard({
 									<span className="text-xl font-semibold tracking-tight text-foreground">
 										v{active.generationNumber}
 									</span>
-									<Badge variant="positive" dot>
+									<StatusBadge tone="positive" dot>
 										Active
-									</Badge>
+									</StatusBadge>
 								</>
 							) : (
 								<Badge variant="warning">No active generation</Badge>

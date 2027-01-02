@@ -67,10 +67,15 @@ export {
 	type ArmedActionPhase,
 } from './ui/armed-action-button';
 export {
+	ENTITY_CHIP_KINDS,
 	SEMANTIC_TONES,
+	STATUS_BADGE_TONES,
+	entityChipToneMap,
 	semanticBadgeToneClasses,
 	resolveLivenessTone,
+	type EntityChipKind,
 	type SemanticTone,
+	type StatusBadgeTone,
 	type LivenessState,
 	type LivenessToneSpec,
 } from './tokens/semantic-tones';
@@ -82,6 +87,13 @@ export {
 } from './ui/destructive-confirm-dialog';
 export { ToggleChip, type ToggleChipProps } from './ui/toggle-chip';
 export { Badge, badgeVariants, type BadgeProps } from './ui/badge';
+export {
+	EntityChip,
+	entityChipVariants,
+	type EntityChipProps,
+	type EntityChipVariantOptions,
+} from './chips/entity-chip';
+export { StatusBadge, type StatusBadgeProps } from './chips/status-badge';
 export { Button, buttonVariants, type ButtonProps } from './ui/button';
 export {
 	ConfirmActionButton,

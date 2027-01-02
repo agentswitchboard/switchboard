@@ -6,6 +6,7 @@ import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import {
 	Table,
 	TableBody,
@@ -294,9 +295,9 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 													<Badge variant="neutral">{member.roleLabel}</Badge>
 												</TableCell>
 												<TableCell>
-													<Badge variant="positive" dot>
+													<StatusBadge tone="positive" dot>
 														{member.statusLabel ?? 'Active'}
-													</Badge>
+													</StatusBadge>
 												</TableCell>
 												<TableCell tone="muted">
 													<div className="flex items-center justify-between gap-2">

@@ -18,8 +18,9 @@ import {
 import {
 	ArmedActionButton,
 	Badge,
+	StatusBadge,
 	type ArmedActionPhase,
-	type BadgeProps,
+	type StatusBadgeTone,
 } from '@agent-collaboration/switchboard-ui';
 import {
 	CheckCircle2Icon,
@@ -78,7 +79,7 @@ const statusAppearance = {
 	Exclude<SessionActionApprovalCardRecord['status'], 'waiting'>,
 	{
 		readonly label: string;
-		readonly variant: BadgeProps['variant'];
+		readonly variant: StatusBadgeTone;
 		readonly Icon: typeof CheckCircle2Icon;
 	}
 >;
@@ -365,10 +366,10 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 						: {
 								outcomeLabel: approvalOutcomeLabel(request),
 								status: (
-									<Badge variant={status.variant}>
+									<StatusBadge tone={status.variant}>
 										<status.Icon className="size-3.5" aria-hidden="true" />
 										<span>{status.label}</span>
-									</Badge>
+									</StatusBadge>
 								),
 								workspace: (
 									<FilterableWorkspaceBadge label={request.workspace} title={request.workspaceId} />
