@@ -136,6 +136,7 @@ const noSecondFactor = async (): Promise<boolean> => false;
 
 afterEach(() => {
 	AnsweringWebSocket.constructed.length = 0;
+	vi.doUnmock('./agent-surface/agent-surface-sign-out');
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -188,6 +189,7 @@ it('mints again only after central closes the shared socket, and then reuses the
 	]);
 });
 
+const departingPerson = '019a3dce-2000-7000-8000-0000000000f1';
 const authOrigin = 'https://auth.example.invalid';
 const proofTarget =
 	authOrigin +
@@ -209,6 +211,7 @@ function splitOriginSession(
 	const choice = { organizationId, organizationName: 'Synthetic organization', role: 'owner' };
 	const session = createSignedInSession({
 		navigation: signedInNavigationStateSchema.parse({
+			personId: departingPerson,
 			page: '/approvals',
 			activeOrganization: choice,
 			choices: [choice],
@@ -274,22 +277,51 @@ it.each([
 	},
 );
 
-it.each([true, false])('signs out despite missing cleanup code (split=%s)', async (split) => {
-	vi.doMock('./agent-surface/agent-surface-sign-out', () => {
-		throw new Error('missing cleanup');
-	});
-	const { session, request, replaceDocument } = splitOriginSession(proofTarget, split);
-	if (!split) request.mockResolvedValue({ type: 'opaqueredirect' });
-	try {
-		await session.signOut();
-		expect(request).toHaveBeenCalledExactlyOnceWith(
-			split ? '/auth/sign-out' : '/api/auth/switchboard/sign-out',
-			expect.objectContaining({ method: 'POST' }),
+it.each(['single', 'split', 'leave', 'memory-error', 'switch'])(
+	'clears only the departing person before navigation (%s)',
+	async (action) => {
+		const keys = ['compose-draft', 'compose-recipient', 'agent-surface'].map(
+			(kind) => 'switchboard:' + kind + ':v1:' + departingPerson + ':' + organizationId,
 		);
-		expect(replaceDocument).toHaveBeenCalledExactlyOnceWith(split ? proofTarget : '/sign-in');
+		const other = keys.map((key) => key.replace(departingPerson, 'other'));
+		const entries = new Map([...keys, ...other].map((key) => [key, 'private']));
+		vi.stubGlobal('window', {
+			localStorage: {
+				get length() {
+					return entries.size;
+				},
+				key: (index: number) => Array.from(entries.keys())[index] ?? null,
+				getItem: (key: string) => entries.get(key) ?? null,
+				setItem: (key: string, value: string) => entries.set(key, value),
+				removeItem: (key: string) => entries.delete(key),
+			},
+		});
+		vi.doMock('./agent-surface/agent-surface-sign-out', () => {
+			throw new Error('late cleanup import');
+		});
+		const split = action === 'split';
+		const { session, request, replaceDocument } = splitOriginSession(proofTarget, split);
+		const clearPerson = vi.fn(() => {
+			if (action === 'memory-error') throw new Error('memory unavailable');
+		});
+		session.rememberTasks({ clearPerson, read: vi.fn(), write: vi.fn() });
+		const remaining: string[] = [];
+		replaceDocument.mockImplementation(() => remaining.push(...entries.keys()));
+		if (action === 'switch') session.switchOrganization();
+		else if (action === 'leave' || action === 'memory-error') session.leave('/sign-in');
+		else {
+			if (!split) request.mockResolvedValue({ type: 'opaqueredirect' });
+			await session.signOut();
+			expect(request).toHaveBeenCalledExactlyOnceWith(
+				split ? '/auth/sign-out' : '/api/auth/switchboard/sign-out',
+				expect.objectContaining({ method: 'POST' }),
+			);
+		}
+		expect(replaceDocument).toHaveBeenCalledExactlyOnceWith(
+			action === 'switch' ? '/approvals' : split ? proofTarget : '/sign-in',
+		);
+		expect(clearPerson).toHaveBeenCalledExactlyOnceWith(departingPerson);
+		expect(remaining).toEqual(action === 'switch' ? [...keys.slice(0, 2), ...other] : other);
 		expect(session.store.isActive()).toBe(false);
-	} finally {
-		session.store.close();
-		vi.doUnmock('./agent-surface/agent-surface-sign-out');
-	}
-});
+	},
+);

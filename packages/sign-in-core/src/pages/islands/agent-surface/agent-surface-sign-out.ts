@@ -1,8 +1,8 @@
+import type { AgentTaskMemory } from '@agent-collaboration/switchboard-genui';
 import {
-	clearAgentSurfaceForPerson as clearAgentSurfaceInMemoryAndStorage,
+	clearAgentSurfaceKeysForPerson,
 	type AgentSurfaceEnumerableStorage,
-	type AgentTaskMemory,
-} from '@agent-collaboration/switchboard-genui';
+} from '@agent-collaboration/switchboard-genui/agent-surface-placement';
 import { clearComposeDraftKeysForPerson } from '@agent-collaboration/switchboard-ui/compose-draft';
 
 import { clearComposeRecipientKeysForPerson } from '#sign-in-core/pages/islands/compose-recipient-store';
@@ -19,15 +19,14 @@ export function clearAgentSurfaceForPerson(props: {
 	readonly clearComposeDrafts?: boolean;
 	readonly knownOrganizationIds?: readonly string[];
 }): void {
-	clearAgentSurfaceInMemoryAndStorage({
-		memory: props.taskMemory,
-		storage: props.storage,
-		personId: props.personId,
-		...(props.knownOrganizationIds === undefined
-			? {}
-			: { knownOrganizationIds: props.knownOrganizationIds }),
-	});
-	if (props.storage !== null && props.clearComposeDrafts !== false) {
+	try {
+		props.taskMemory?.clearPerson(props.personId);
+	} catch {
+		// A failed task-memory reset must not leave browser drafts behind.
+	}
+	if (props.storage === null) return;
+	clearAgentSurfaceKeysForPerson(props.storage, props.personId, props.knownOrganizationIds ?? []);
+	if (props.clearComposeDrafts !== false) {
 		clearComposeDraftKeysForPerson(props.storage, props.personId, props.knownOrganizationIds);
 		clearComposeRecipientKeysForPerson(props.storage, props.personId, props.knownOrganizationIds);
 	}

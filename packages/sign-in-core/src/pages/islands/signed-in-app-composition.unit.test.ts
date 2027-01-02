@@ -729,24 +729,44 @@ it('drives a focused path and a malformed path through browser history without s
 	}
 });
 
-it('uses the ceremony frame for a refused first load without a previous shell', async () => {
+it.each([true, false])('loads a refusal without a previous shell (stale=%s)', async (stale) => {
 	const history = createMemoryHistory({ initialEntries: ['/people'] });
-	const { router } = createSignedInApp({ history });
-	vi.stubGlobal('fetch', async () => Response.json({ kind: 'refused' }, { status: 403 }));
+	const replaceDocument = vi.fn();
+	const app = createSignedInApp({ history, replaceDocument, assetVersion: 'current' });
+	vi.stubGlobal('fetch', async () =>
+		Response.json(
+			{ kind: 'refused' },
+			{ status: 403, headers: { 'x-switchboard-asset-version': stale ? 'new' : 'current' } },
+		),
+	);
 	vi.stubGlobal('scrollTo', vi.fn());
 	const root = createRoot(document.body.appendChild(document.createElement('div')));
 	try {
-		root.render(createElement(RouterProvider, { router }));
-		await vi.waitFor(() =>
-			expect(
-				document
-					.querySelector('[data-sb-frame="ceremony-frame"] [role="alert"] a')
-					?.getAttribute('href'),
-			).toBe('/me'),
-		);
+		root.render(createElement(RouterProvider, { router: app.router }));
+		if (stale) {
+			await vi.waitFor(() => expect(replaceDocument).toHaveBeenCalledExactlyOnceWith('/people'));
+			await vi.waitFor(() =>
+				expect(app.router.state.matches.at(-1)?.loaderData).toEqual({ kind: 'reloading' }),
+			);
+			await vi.waitFor(() => expect(document.body.textContent).toContain('Loading page…'));
+			expect(document.body.textContent).not.toMatch(
+				/You do not have access|This page is unavailable/u,
+			);
+			expect(document.querySelector('[role="alert"]')).toBeNull();
+		} else {
+			await vi.waitFor(() =>
+				expect(
+					document
+						.querySelector('[data-sb-frame="ceremony-frame"] [role="alert"] a')
+						?.getAttribute('href'),
+				).toBe('/me'),
+			);
+			expect(replaceDocument).not.toHaveBeenCalled();
+		}
 		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBeNull();
 	} finally {
 		root.unmount();
+		app.dispose();
 		history.destroy();
 	}
 });
@@ -839,25 +859,6 @@ it('passes the document asset version from the island root into the signed-in ap
 		if (result?.type === 'return') result.value.dispose();
 		history.destroy();
 	}
-});
-
-it('replaces a stale 403 refusal with the requested document', async () => {
-	const replaceDocument = vi.fn();
-	vi.stubGlobal('fetch', async () =>
-		Response.json(
-			{ kind: 'refused' },
-			{ status: 403, headers: { 'x-switchboard-asset-version': 'new' } },
-		),
-	);
-	expect(
-		await loadSignedInRoute({
-			href: '/people',
-			signal: new AbortController().signal,
-			replaceDocument,
-			isStaleAssetVersion: (v) => v === 'new',
-		}),
-	).toEqual({ kind: 'reloading' });
-	expect(replaceDocument).toHaveBeenCalledExactlyOnceWith('/people');
 });
 
 it.each([false, true])(

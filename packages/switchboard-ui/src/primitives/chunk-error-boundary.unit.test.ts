@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Suspense, createElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { IconTooltip } from '../ui/icon-tooltip';
 import { ChunkErrorRecoveryProvider, ChunkErrorBoundary, lazyChunk } from './chunk-error-boundary';
 
 afterEach(cleanup);
@@ -88,4 +89,38 @@ it('reports a missing tooltip without rendering fallback controls', async () => 
 	expect(onFailure).toHaveBeenCalledOnce();
 	expect(document.body.textContent).toBe('');
 	expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the rail trigger usable without rendering controls when its tooltip fails', async () => {
+	vi.doMock('./icon-tooltip-popup', () => {
+		throw new Error('missing tooltip');
+	});
+	try {
+		const onFailure = vi.fn();
+		const tooltipProps = {
+			label: 'Security',
+			children: createElement('button', { type: 'button' }, 'Sec'),
+		};
+		render(
+			createElement(
+				ChunkErrorRecoveryProvider,
+				{ value: { onFailure, onReload: vi.fn() } },
+				createElement(IconTooltip, tooltipProps),
+			),
+		);
+		const trigger = screen.getByRole('button', { name: 'Sec' });
+		await act(async () => {
+			trigger.focus();
+			await vi.dynamicImportSettled();
+		});
+		expect(onFailure).toHaveBeenCalledOnce();
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(document.body.textContent).not.toMatch(
+			/This section couldn’t load|Try again|Reload page/u,
+		);
+		expect(screen.getByRole('button', { name: 'Sec' })).toBe(trigger);
+		expect(document.activeElement).toBe(trigger);
+	} finally {
+		vi.doUnmock('./icon-tooltip-popup');
+	}
 });

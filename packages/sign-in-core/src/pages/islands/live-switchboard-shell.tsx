@@ -44,6 +44,7 @@ import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { clearAgentSurfaceForPerson } from './agent-surface/agent-surface-sign-out';
 import { personLinkCallPorts } from './browser-person-link-ports';
 import {
 	createPagePublication,
@@ -330,19 +331,19 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 		setSignOutError(null);
 		const signOut =
 			session?.signOut() ??
-			import('./agent-surface/agent-surface-sign-out')
-				.catch(() => null)
-				.then(async (cleanup) => {
-					await postSignOut(fetch);
-					cleanup?.clearAgentSurfaceForPerson({
+			postSignOut(fetch).then(() => {
+				try {
+					clearAgentSurfaceForPerson({
 						taskMemory,
 						storage: browserLocalStorage(),
 						personId,
 						clearComposeDrafts: true,
 						knownOrganizationIds: navigation.choices.map((choice) => choice.organizationId),
 					});
+				} finally {
 					location.replace('/sign-in');
-				});
+				}
+			});
 		void signOut.catch((): void => {
 			signOutPendingRef.current = false;
 			setSignOutError(signOutFailureMessage);
