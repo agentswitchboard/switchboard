@@ -154,7 +154,7 @@ function machineNode(
 		title: machine.label,
 		subtitle: `${summary} · gen ${machine.enrollmentGeneration}`,
 		statusLabel: revoked ? 'Revoked' : presence.label,
-		statusTone: revoked ? 'neutral' : presence.variant,
+		statusTone: revoked ? 'destructive' : presence.variant,
 		statusDot: !revoked && presence.dot,
 		interactive: true,
 		enrollmentId: machine.enrollmentId,

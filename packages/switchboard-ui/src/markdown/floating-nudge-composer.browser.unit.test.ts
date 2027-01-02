@@ -185,7 +185,9 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 			const panel = page.getByRole('region', { name: 'Nudge · reviewer-agent' });
 			await expect.element(panel).toBeVisible();
 			await expect.element(panel.getByText('build-mac · staging')).toBeVisible();
-			await expect.element(panel.getByText('Active')).toBeVisible();
+			const activeBadge = panel.getByText('Active');
+			await expect.element(activeBadge).toBeVisible();
+			expect(activeBadge.element().getAttribute('data-sb-chip-family')).toBe('status');
 			await expect.element(panel.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
 			const sendButton = panel.getByRole('button', { name: 'Send nudge' });
 			expect(sendButton.element().querySelector('[data-slot="shortcut-hint"]')).not.toBeNull();
@@ -204,7 +206,9 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 
 			const pill = page.getByRole('button', { name: /^Expand composer: Nudge · reviewer-agent/u });
 			await expect.element(pill).toBeVisible();
-			await expect.element(pill.getByText('Draft')).toBeVisible();
+			const draftBadge = pill.getByText('Draft');
+			await expect.element(draftBadge).toBeVisible();
+			expect(draftBadge.element().getAttribute('data-sb-chip-family')).toBeNull();
 			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 			const pillBox = pill.element().getBoundingClientRect();
 			expect(pillBox.right).toBeLessThanOrEqual(window.innerWidth);
@@ -601,5 +605,27 @@ describe('FloatingNudgeComposer pane-bottom desktop island in a real browser', (
 
 		await expect.element(page.getByText('Deploy notes')).toBeVisible();
 		expect(document.querySelector('[aria-label="Choose a board thread"]')).toBeNull();
+	});
+
+	it('renders the docked direct-nudge presence chip as a StatusBadge', async () => {
+		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+		const store = createBrowserDraftStore();
+		mountInBrowser(
+			createElement(NudgeComposerHarness, {
+				initialDraft: createComposeDraft(nudgeTarget, 'Checking in'),
+				store,
+				onSend: vi.fn(),
+				recipientLiveness: 'active',
+				placement: 'pane-bottom',
+				createOperationId: createSequentialUuidV7s(),
+			}),
+		);
+
+		const panel = page.getByRole('region', { name: 'Nudge · reviewer-agent' });
+		await expect.element(panel).toBeVisible();
+		const presenceBadge = panel.getByText('Active', { exact: true });
+		await expect.element(presenceBadge).toBeVisible();
+		expect(presenceBadge.element().getAttribute('data-sb-chip-family')).toBe('status');
+		expect(presenceBadge.element().classList).toContain('text-positive');
 	});
 });

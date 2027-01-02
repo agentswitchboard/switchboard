@@ -169,6 +169,8 @@ const coreRoutePreloaders = {
 	),
 };
 
+const WARMUP_INTERACTION_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'pointermove'] as const;
+
 // Only warm code. Admission and every piece of session data still belong to the loader.
 function preloadRouteChunks(path: string): void {
 	if (!isSignedInNavigationPath(path) && path !== '/organization-admin') return;
@@ -409,11 +411,34 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 	}
 	let idleId: number | undefined;
 	let scheduled = false;
+	let waitingForInteraction = false;
+	function removeWarmupInteractionListeners(): void {
+		if (!waitingForInteraction) return;
+		waitingForInteraction = false;
+		if (typeof window === 'undefined') return;
+		for (const eventName of WARMUP_INTERACTION_EVENTS) {
+			window.removeEventListener(eventName, onFirstInteraction, { capture: true });
+		}
+	}
 	function cancelWarmup(): void {
+		removeWarmupInteractionListeners();
 		if (idleId !== undefined) window.cancelIdleCallback(idleId);
 		idleId = undefined;
 		if (typeof document !== 'undefined')
 			document.removeEventListener('visibilitychange', cancelWarmup);
+	}
+	function onFirstInteraction(): void {
+		removeWarmupInteractionListeners();
+		if (!canWarm() || disposed) {
+			cancelWarmup();
+			return;
+		}
+		const sibling = '/organization-admin';
+		idleId = window.requestIdleCallback((deadline) => {
+			cancelWarmup();
+			if (canWarm() && deadline.timeRemaining() > 0 && queryClient.isFetching() === 0)
+				void coreRoutePreloaders[sibling].preload().catch(() => undefined);
+		});
 	}
 	function canWarm(): boolean {
 		return (
@@ -722,18 +747,11 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		scheduled = true;
 		// Only warm the small Workspaces entry, without Boards or the editor.
 		if (match.routeId === '/organization-admin') return;
-		const sibling = '/organization-admin';
+		waitingForInteraction = true;
 		document.addEventListener('visibilitychange', cancelWarmup);
-		idleId = window.requestIdleCallback((deadline) => {
-			cancelWarmup();
-			if (
-				canWarm() &&
-				deadline.timeRemaining() > 0 &&
-				queryClient.isFetching() === 0 &&
-				(!navigator.userActivation || navigator.userActivation.hasBeenActive)
-			)
-				void coreRoutePreloaders[sibling].preload().catch(() => undefined);
-		});
+		for (const eventName of WARMUP_INTERACTION_EVENTS) {
+			window.addEventListener(eventName, onFirstInteraction, { capture: true, passive: true });
+		}
 	});
 	const navItems = extraRoutes.flatMap((item): NavItem[] =>
 		item.nav === undefined
