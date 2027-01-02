@@ -556,11 +556,12 @@ export function useWorkspaceMembersController(
 				dispatchSync({ kind: 'refresh-failed', session: target.session });
 				throw new Error(unavailableWords);
 			case 'refused':
-				dispatchSync({ kind: 'authority-lost', session: target.session });
 				if (result.reason.kind === 'notMember') {
+					dispatchSync({ kind: 'authority-lost', session: target.session });
 					showRefusal(target.workspaceId, started, result.reason);
 					return;
 				}
+				dispatchSync({ kind: 'refresh-failed', session: target.session });
 				setMembers((current) =>
 					current?.workspaceId === target.workspaceId
 						? {

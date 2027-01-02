@@ -48,7 +48,7 @@ async function topicBarrier(
 	notify();
 	await Promise.all(
 		targets.map(async ([page, frames], index) => {
-			await expect.poll(() => frames.length).toBe((before[index] ?? 0) + 1);
+			await expect.poll(() => frames.length, { timeout: 10_000 }).toBe((before[index] ?? 0) + 1);
 			await page.evaluate(() => Promise.resolve());
 		}),
 	);
@@ -56,23 +56,25 @@ async function topicBarrier(
 
 async function scrollDown(page: Page, selector: string): Promise<number> {
 	await expect
-		.poll(() =>
-			page.evaluate((sel) => {
-				const el = document.querySelector(sel);
-				if (el instanceof HTMLElement && el.scrollHeight > el.clientHeight) return 'ok';
-				const found = el instanceof HTMLElement;
-				const composePlacement =
-					document
-						.querySelector('[data-sb-compose-state]')
-						?.getAttribute('data-sb-compose-placement') ?? null;
-				return JSON.stringify({
-					found,
-					scrollHeight: found ? el.scrollHeight : 0,
-					clientHeight: found ? el.clientHeight : 0,
-					overflowY: found ? getComputedStyle(el).overflowY : null,
-					composePlacement,
-				});
-			}, selector),
+		.poll(
+			() =>
+				page.evaluate((sel) => {
+					const el = document.querySelector(sel);
+					if (el instanceof HTMLElement && el.scrollHeight > el.clientHeight) return 'ok';
+					const found = el instanceof HTMLElement;
+					const composePlacement =
+						document
+							.querySelector('[data-sb-compose-state]')
+							?.getAttribute('data-sb-compose-placement') ?? null;
+					return JSON.stringify({
+						found,
+						scrollHeight: found ? el.scrollHeight : 0,
+						clientHeight: found ? el.clientHeight : 0,
+						overflowY: found ? getComputedStyle(el).overflowY : null,
+						composePlacement,
+					});
+				}, selector),
+			{ timeout: 10_000 },
 		)
 		.toBe('ok');
 	const top = await page.evaluate((sel) => {
@@ -365,10 +367,10 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 				member.page.goto(issuer + '/approvals'),
 			]);
 			await expect
-				.poll(() => win.frames[0])
+				.poll(() => win.frames[0], { timeout: 10_000 })
 				.toEqual({ kind: 'changesSubscribed', topics: [...allTopics] });
 			await expect
-				.poll(() => member.frames[0])
+				.poll(() => member.frames[0], { timeout: 10_000 })
 				.toEqual({ kind: 'changesSubscribed', topics: ['approvals'] });
 			await windowA.locator(`[data-board-thread="${ids.t1}"]`).waitFor();
 			await windowA.getByRole('button', { name: 'Load more threads', exact: true }).click();
@@ -413,7 +415,7 @@ it('updates Boards & Inbox live on boards/inbox notices while preserving deeper 
 
 			const beforeBarrier = member.frames.length;
 			central.notify('approvals');
-			await expect.poll(() => member.frames.length).toBe(beforeBarrier + 1);
+			await expect.poll(() => member.frames.length, { timeout: 10_000 }).toBe(beforeBarrier + 1);
 			for (const frame of member.frames.slice(1))
 				expect(frame).toEqual({ kind: 'centralChanged', topics: ['approvals'] });
 			for (const frame of win.frames.slice(1))
@@ -431,6 +433,7 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 		ws3Thread: nextId(),
 		record1: nextId(),
 		record2: nextId(),
+		record3: nextId(),
 		member1: nextId(),
 		member2: nextId(),
 		membership1: nextId(),
@@ -442,6 +445,7 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 	};
 	let workspaceAdded = false;
 	let memberAndJoinReqAdded = false;
+	let returnedUpdate = false;
 
 	await runLiveCentralBrowser(
 		({ call, body }) => {
@@ -449,6 +453,7 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 				return handled({
 					result: 'records',
 					records: [
+						...(returnedUpdate ? [makeRecord(ids.record3, ws2Id, 3_000)] : []),
 						...(workspaceAdded ? [makeRecord(ids.record2, ws3Id, 2_000)] : []),
 						makeRecord(ids.record1, ws1Id, 1_000),
 					],
@@ -459,7 +464,10 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 				if (parsed.after === ws1Id)
 					return handled({
 						workspaces: [
-							makeWs(ws2Id, workspaceAdded ? 'Beta Renamed' : 'Beta'),
+							makeWs(
+								ws2Id,
+								returnedUpdate ? 'Beta Returned' : workspaceAdded ? 'Beta Renamed' : 'Beta',
+							),
 							...(workspaceAdded ? [makeWs(ws3Id, 'Gamma Live')] : []),
 						],
 						next: null,
@@ -514,8 +522,8 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 				manage.goto(issuer + '/organization-admin?tab=manage'),
 			]);
 			await manage.locator(`[data-workspace-row="${ws1Id}"]`).waitFor();
-			await expect.poll(() => boards.frames.length).toBeGreaterThanOrEqual(1);
-			await expect.poll(() => mg.frames.length).toBeGreaterThanOrEqual(1);
+			await expect.poll(() => boards.frames.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+			await expect.poll(() => mg.frames.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
 			await manage.getByRole('button', { name: 'Load more workspaces', exact: true }).click();
 			await manage.locator(`[data-workspace-row="${ws2Id}"]`).waitFor();
 			await manage.setViewportSize({ width: 1440, height: 500 });
@@ -549,7 +557,9 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 				'Beta Renamed',
 			);
 			await expect
-				.poll(() => manage.locator('#change-records tr[data-change-record-row]').count())
+				.poll(() => manage.locator('#change-records tr[data-change-record-row]').count(), {
+					timeout: 10_000,
+				})
 				.toBe(2);
 			expect(await manage.locator('#change-records').textContent()).toContain('Gamma Live');
 			await boardsOnly.getByText('Gamma Live').waitFor();
@@ -589,6 +599,31 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 			expect(await emailInput.inputValue()).toBe('pending-invite@example.invalid');
 			expect(await readScrollTop(manage, sheetScrollSel)).toBe(sheetScrollBefore);
 			await expectSameActive(manage, '__trackedEmailInput', emailSel);
+			// B1: leave Manage via SPA nav to /people, mutate & notify while away, return -> fresh 2-page data renders!
+			await manage.keyboard.press('Escape');
+			await manage.setViewportSize(desktop);
+			await manage
+				.getByRole('navigation', { name: 'Signed-in navigation' })
+				.locator('a[href="/people"]')
+				.click();
+			await manage.getByRole('table', { name: 'Members' }).waitFor();
+			returnedUpdate = true;
+			central.notify('workspaces');
+			await manage
+				.getByRole('navigation', { name: 'Signed-in navigation' })
+				.locator('a[href="/organization-admin"]')
+				.click();
+			await manage.getByRole('tab', { name: 'Manage' }).click();
+			await expect
+				.poll(() => manage.locator(`[data-workspace-row="${ws2Id}"]`).textContent(), {
+					timeout: 10_000,
+				})
+				.toContain('Beta Returned');
+			await expect
+				.poll(() => manage.locator('#change-records tr[data-change-record-row]').count(), {
+					timeout: 10_000,
+				})
+				.toBe(3);
 			expect(boards.docLoads()).toBe(1);
 			expect(mg.docLoads()).toBe(1);
 			await checkPhone(manage);

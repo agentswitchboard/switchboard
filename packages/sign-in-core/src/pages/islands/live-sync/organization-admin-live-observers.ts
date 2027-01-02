@@ -1,4 +1,4 @@
-import { QueryObserver } from '@tanstack/react-query';
+import { hashKey, QueryObserver, type QueryClient } from '@tanstack/react-query';
 
 import {
 	loadOrganizationAdminOverview,
@@ -182,6 +182,7 @@ export function reduceOverviewSyncState(
 				? { kind: 'loading-initial', latestStartedAt: state.latestStartedAt }
 				: state;
 		case 'initial-succeeded':
+		case 'refresh-succeeded':
 			return event.startedAt <= state.latestStartedAt
 				? state
 				: {
@@ -202,16 +203,6 @@ export function reduceOverviewSyncState(
 			if (state.kind === 'loading-more')
 				return { ...state, kind: 'refreshing', targetPages: state.loadedPages + 1 };
 			return state;
-		case 'refresh-succeeded':
-			return event.startedAt <= state.latestStartedAt
-				? state
-				: {
-						kind: 'ready',
-						overview: event.overview,
-						loadedPages: Math.max(1, event.loadedPages),
-						latestStartedAt: event.startedAt,
-						seenCursors: event.seenCursors,
-					};
 		case 'refresh-refused':
 			return event.startedAt <= state.latestStartedAt
 				? state
@@ -357,6 +348,33 @@ export interface OverviewLiveController extends IslandStore<OverviewSyncState> {
 	readonly loadMore: () => void;
 }
 
+interface CachedOverviewPageMeta {
+	readonly loadedPages: number;
+	readonly seenCursors: ReadonlySet<string>;
+}
+const overviewPageMeta = new WeakMap<QueryClient, Map<string, CachedOverviewPageMeta>>();
+const readCachedPageMeta = (
+	queryClient: QueryClient,
+	key: readonly unknown[],
+	fallbackCursor: string | null,
+): CachedOverviewPageMeta =>
+	overviewPageMeta.get(queryClient)?.get(hashKey(key)) ?? {
+		loadedPages: 1,
+		seenCursors: cursorsFrom(fallbackCursor),
+	};
+function writeCachedPageMeta(
+	queryClient: QueryClient,
+	key: readonly unknown[],
+	meta: CachedOverviewPageMeta,
+): void {
+	const map = overviewPageMeta.get(queryClient) ?? new Map<string, CachedOverviewPageMeta>();
+	overviewPageMeta.set(queryClient, map);
+	map.set(hashKey(key), meta);
+}
+const clearCachedPageMeta = (queryClient: QueryClient, key: readonly unknown[]): void => {
+	overviewPageMeta.get(queryClient)?.delete(hashKey(key));
+};
+
 export function createOverviewLiveController(props: {
 	readonly store: PersonLinkStore | null;
 	readonly link: OrganizationAdminLink;
@@ -412,15 +430,22 @@ export function createOverviewLiveController(props: {
 		if (isOverviewLoaded(before)) {
 			if (failure.kind === 'refused' && isPermissionOrAuthorityRefusal(failure.reason)) {
 				if (startedAt <= before.latestStartedAt) return;
+				if (props.store !== null)
+					clearCachedPageMeta(props.store.queryClient, overviewKeyOf(props.store));
 				const cleared = new Set(before.overview.workspaces.map((item) => item.workspaceId));
 				dispatch({ kind: 'refresh-refused', overview: failure, startedAt });
 				handlers?.onRefreshRefused(failure, cleared);
 				return;
 			}
+			const queuedLoadMore =
+				before.kind === 'refreshing-load-more' && before.overview.nextWorkspacesCursor !== null;
 			dispatch({ kind: 'refresh-unavailable' });
+			if (queuedLoadMore) loadMore();
 			return;
 		}
 		if (startedAt <= before.latestStartedAt) return;
+		if (props.store !== null)
+			clearCachedPageMeta(props.store.queryClient, overviewKeyOf(props.store));
 		dispatch({ kind: 'initial-failed', overview: failure, startedAt });
 		handlers?.onInitialFailure(failure);
 	}
@@ -446,11 +471,17 @@ export function createOverviewLiveController(props: {
 				dispatch({ kind: 'reset' });
 			};
 		}
+		const key = overviewKeyOf(store);
+		const cachedData = store.queryClient.getQueryData<LoadedOrganizationAdminOverview>(key);
+		if (cachedData !== undefined && !isOverviewLoaded(syncStore.getSnapshot())) {
+			const meta = readCachedPageMeta(store.queryClient, key, cachedData.nextWorkspacesCursor);
+			applyLoaded(cachedData, props.orderClock.next(), meta.loadedPages, meta.seenCursors);
+		}
 		const observer = new QueryObserver<LoadedOrganizationAdminOverview, PersonLinkQueryFailure>(
 			store.queryClient,
 			{
 				...liveObserverOptions,
-				queryKey: overviewKeyOf(store),
+				queryKey: key,
 				queryFn: async (): Promise<LoadedOrganizationAdminOverview> => {
 					const before = syncStore.getSnapshot();
 					dispatch(
@@ -470,6 +501,10 @@ export function createOverviewLiveController(props: {
 							applyFailure(result, startedAt);
 							throw new PersonLinkQueryFailure({ kind: 'unavailable' });
 						}
+						writeCachedPageMeta(store.queryClient, key, {
+							loadedPages: result.loadedPages,
+							seenCursors: result.seenCursors,
+						});
 						applyLoaded(result.overview, startedAt, result.loadedPages, result.seenCursors);
 						return result.overview;
 					} catch (error) {
@@ -495,14 +530,6 @@ export function createOverviewLiveController(props: {
 				applyFailure({ kind: 'refused', reason: 'authorityLapsed' }, props.orderClock.next());
 			}
 		});
-		const cached = observer.getCurrentResult();
-		if (cached.data !== undefined && !isOverviewLoaded(syncStore.getSnapshot()))
-			applyLoaded(
-				cached.data,
-				props.orderClock.next(),
-				1,
-				cursorsFrom(cached.data.nextWorkspacesCursor),
-			);
 		return (): void => {
 			unsubscribe();
 			if (activeObserver === observer) activeObserver = null;
@@ -556,6 +583,12 @@ export function createOverviewLiveController(props: {
 				});
 				if (props.store !== null) {
 					const key = overviewKeyOf(props.store);
+					const after = syncStore.getSnapshot();
+					if (isOverviewLoaded(after))
+						writeCachedPageMeta(props.store.queryClient, key, {
+							loadedPages: after.loadedPages,
+							seenCursors: after.seenCursors,
+						});
 					const query = props.store.queryClient
 						.getQueryCache()
 						.find({ queryKey: key, exact: true });

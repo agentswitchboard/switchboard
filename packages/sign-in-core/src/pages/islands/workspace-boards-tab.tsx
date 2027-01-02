@@ -76,6 +76,7 @@ function ActiveBoardsPanel(props: BoardsInboxPanelProps): ReactElement {
 
 const NO_THREADS: readonly BoardThreadView[] = [];
 const NO_INBOX: readonly BoardInboxItemView[] = [];
+const NO_FAILURES: readonly never[] = [];
 const LOADING = { kind: 'loading' } as const;
 
 interface WorkspaceBoardsTabProps {
@@ -84,6 +85,8 @@ interface WorkspaceBoardsTabProps {
 	readonly viewerPersonId?: string;
 	/** The workspaces the Manage listing showed; null until that listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
+	/** Visible directory refusal or initial load failure to display instead of an empty list. */
+	readonly directoryFailure?: string | null;
 	readonly ports: PersonLinkCallPorts;
 }
 
@@ -564,10 +567,20 @@ function ConnectedBoards(
 			(workspaces ?? []).map((workspace) => ({ id: workspace.workspaceId, name: workspace.name })),
 		[workspaces],
 	);
+	const directoryFailure =
+		typeof props.directoryFailure === 'string' && props.directoryFailure.length > 0
+			? props.directoryFailure
+			: null;
+	const directoryFailedState = useMemo(
+		() =>
+			directoryFailure !== null ? ({ kind: 'failed', message: directoryFailure } as const) : null,
+		[directoryFailure],
+	);
 	const threadsProp = useMemo(
 		(): typeof threads =>
-			threads.kind === 'loaded' ? { kind: 'loaded', value: displayed } : threads,
-		[threads, displayed],
+			directoryFailedState ??
+			(threads.kind === 'loaded' ? { kind: 'loaded', value: displayed } : threads),
+		[directoryFailedState, threads, displayed],
 	);
 	const handleFilterChange = useCallback((next: BoardsInboxFilter): void => {
 		setNeedsYou(false);
@@ -579,9 +592,9 @@ function ConnectedBoards(
 			connectedMachineIds={connectedMachineIds}
 			machineLabels={machineLabels}
 			workspaces={panelWorkspaces}
-			inbox={inbox}
-			inboxFailures={inboxFailures}
-			workspaceFailures={workspaceFailures}
+			inbox={directoryFailedState ?? inbox}
+			inboxFailures={directoryFailedState ? NO_FAILURES : inboxFailures}
+			workspaceFailures={directoryFailedState ? NO_FAILURES : workspaceFailures}
 			threads={threadsProp}
 			threadsPagination={threadsPagination}
 			inboxPagination={inboxPagination}

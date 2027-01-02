@@ -43,7 +43,21 @@ import {
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 
-import { boardsDirectoryQuery, isPermissionOrAuthorityRefusal } from './boards-directory-query';
+import {
+	boardsDirectoryFailureMessage,
+	boardsDirectoryQuery,
+	isPermissionOrAuthorityRefusal,
+	mergeBoardWorkspaces,
+	mergeKnownWorkspaces,
+	mergePartialKnownWorkspaces,
+	withoutHiddenBoardWorkspaces,
+} from './boards-directory-query';
+export {
+	mergeBoardWorkspaces,
+	mergeKnownWorkspaces,
+	mergePartialKnownWorkspaces,
+	withoutHiddenBoardWorkspaces,
+};
 import {
 	buildCleanedCreateWorkspaceUrl,
 	readCreateWorkspaceDraftFromSearch,
@@ -134,6 +148,7 @@ function BoardsDirectoryRead({
 	owner,
 	publish,
 	onRefused,
+	onInitialFailure,
 }: {
 	readonly store: PersonLinkStore;
 	readonly owner: boolean;
@@ -141,7 +156,8 @@ function BoardsDirectoryRead({
 		items: readonly OrganizationWorkspace[],
 		meta: { readonly complete: boolean; readonly hiddenWorkspaceIds: ReadonlySet<string> },
 	) => void;
-	readonly onRefused: () => void;
+	readonly onRefused: (message: string) => void;
+	readonly onInitialFailure: (message: string) => void;
 }): ReactElement | null {
 	const { data } = useSuspenseQuery(
 		boardsDirectoryQuery(store, owner, signedInPersonLink.nextId),
@@ -152,9 +168,11 @@ function BoardsDirectoryRead({
 			if (!store.isActive()) return;
 			if (next.kind === 'listed')
 				publish(next.workspaces, { complete: true, hiddenWorkspaceIds: new Set() });
-			else if (next.kind === 'refused' && isPermissionOrAuthorityRefusal(next.reason)) onRefused();
+			else if (next.kind === 'refused' && isPermissionOrAuthorityRefusal(next.reason))
+				onRefused(boardsDirectoryFailureMessage(next));
+			else onInitialFailure(boardsDirectoryFailureMessage(next));
 		},
-		[store, publish, onRefused],
+		[store, publish, onRefused, onInitialFailure],
 	);
 	usePublishedValue(data, publishDirectory);
 	if (data.kind !== 'listed')
@@ -176,7 +194,7 @@ function BoardsDirectoryRecovery({
 }: {
 	readonly store: PersonLinkStore;
 	readonly owner: boolean;
-	readonly onEvicted: () => void;
+	readonly onEvicted: (message: string) => void;
 	readonly onRecovered: () => void;
 }): ReactElement {
 	const query = useQuery(
@@ -188,14 +206,14 @@ function BoardsDirectoryRecovery({
 		store.queryClient,
 	);
 	const onSignal = useCallback(
-		(signal: 'evicted' | 'listed' | 'idle'): void => {
-			if (signal === 'evicted') onEvicted();
-			else if (signal === 'listed') onRecovered();
+		(signal: string): void => {
+			if (signal === 'listed') onRecovered();
+			else if (signal !== 'idle') onEvicted(signal);
 		},
 		[onEvicted, onRecovered],
 	);
 	const signal = isEvictedProtectedReadError(query.error)
-		? 'evicted'
+		? boardsDirectoryFailureMessage({ kind: 'refused', reason: query.error.evictedReason })
 		: query.data?.kind === 'listed'
 			? 'listed'
 			: 'idle';
@@ -236,68 +254,6 @@ function OrganizationAdminShellRoute(props: ComponentProps<typeof WorkspaceRoute
 	);
 }
 
-export function mergeKnownWorkspaces(
-	previous: readonly KnownWorkspaceSummary[],
-	items: readonly OrganizationWorkspace[],
-): readonly KnownWorkspaceSummary[] {
-	if (
-		previous.length === items.length &&
-		previous.every(
-			({ id, name }, index) => id === items[index]?.workspaceId && name === items[index]?.name,
-		)
-	)
-		return previous;
-	return items.map(({ workspaceId, name }) => ({ id: workspaceId, name }));
-}
-
-export function mergeBoardWorkspaces(
-	previous: readonly BoardWorkspace[] | null,
-	items: readonly OrganizationWorkspace[],
-): readonly BoardWorkspace[] {
-	const active = items.filter((item) => item.state === 'active');
-	if (
-		previous !== null &&
-		previous.length === active.length &&
-		previous.every(
-			({ workspaceId, name }, index) =>
-				workspaceId === active[index]?.workspaceId && name === active[index]?.name,
-		)
-	)
-		return previous;
-	return active.map(({ workspaceId, name }) => ({ workspaceId, name }));
-}
-
-/** A partial Manage read can rename or hide known rows, but cannot narrow a complete directory. */
-export function mergePartialKnownWorkspaces(
-	previous: readonly KnownWorkspaceSummary[],
-	items: readonly OrganizationWorkspace[],
-	hiddenWorkspaceIds: ReadonlySet<string>,
-): readonly KnownWorkspaceSummary[] {
-	const names = new Map(items.map((workspace) => [workspace.workspaceId, workspace.name]));
-	const next = previous
-		.filter((workspace) => !hiddenWorkspaceIds.has(workspace.id))
-		.map((workspace) => {
-			const name = names.get(workspace.id);
-			return name === undefined || name === workspace.name ? workspace : { ...workspace, name };
-		});
-	return next.length === previous.length &&
-		next.every((workspace, index) => workspace === previous[index])
-		? previous
-		: next;
-}
-
-export function withoutHiddenBoardWorkspaces(
-	previous: readonly BoardWorkspace[] | null,
-	hiddenWorkspaceIds: ReadonlySet<string>,
-): readonly BoardWorkspace[] | null {
-	if (
-		previous === null ||
-		!previous.some((workspace) => hiddenWorkspaceIds.has(workspace.workspaceId))
-	)
-		return previous;
-	return previous.filter((workspace) => !hiddenWorkspaceIds.has(workspace.workspaceId));
-}
-
 const signingKeysDestination = '/me?tab=signing-keys';
 function WorkspaceRoute(props: {
 	readonly redirectToSigningKeys?: () => void;
@@ -321,6 +277,8 @@ function WorkspaceRoute(props: {
 	const knownWorkspacesComplete = useRef(false);
 
 	const [boardWorkspaces, setBoardWorkspaces] = useState<readonly BoardWorkspace[] | null>(null);
+	const boardWorkspacesRef = useRef<readonly BoardWorkspace[] | null>(null);
+	const [boardsDirectoryFailure, setBoardsDirectoryFailure] = useState<string | null>(null);
 	const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
 	const topbarTitleSlot = useMemo(
 		() => <div ref={setTabSlot} data-workspaces-switch="" className="flex items-center" />,
@@ -346,10 +304,15 @@ function WorkspaceRoute(props: {
 			items: readonly OrganizationWorkspace[],
 			meta?: { readonly complete: boolean; readonly hiddenWorkspaceIds: ReadonlySet<string> },
 		): void => {
+			setBoardsDirectoryFailure(null);
 			if (meta?.complete === true) {
 				knownWorkspacesComplete.current = true;
 				setKnownWorkspaces((previous) => mergeKnownWorkspaces(previous, items));
-				setBoardWorkspaces((previous) => mergeBoardWorkspaces(previous, items));
+				setBoardWorkspaces((previous) => {
+					const next = mergeBoardWorkspaces(previous, items);
+					boardWorkspacesRef.current = next;
+					return next;
+				});
 				return;
 			}
 			setKnownWorkspaces((previous) => {
@@ -357,9 +320,11 @@ function WorkspaceRoute(props: {
 				return mergePartialKnownWorkspaces(previous, items, meta?.hiddenWorkspaceIds ?? new Set());
 			});
 			if (meta)
-				setBoardWorkspaces((previous) =>
-					withoutHiddenBoardWorkspaces(previous, meta.hiddenWorkspaceIds),
-				);
+				setBoardWorkspaces((previous) => {
+					const next = withoutHiddenBoardWorkspaces(previous, meta.hiddenWorkspaceIds);
+					boardWorkspacesRef.current = next;
+					return next;
+				});
 		},
 		[],
 	);
@@ -368,10 +333,16 @@ function WorkspaceRoute(props: {
 		state.navigation === undefined || initialSubTab === 'manage' || createSheetOpen,
 	);
 	const [manageDirectoryComplete, setManageDirectoryComplete] = useState(false);
-	const handleBoardsDirectoryRefused = useCallback((): void => {
+	const handleBoardsDirectoryRefused = useCallback((message: string): void => {
 		knownWorkspacesComplete.current = false;
 		setKnownWorkspaces([]);
-		setBoardWorkspaces([]);
+		boardWorkspacesRef.current = null;
+		setBoardWorkspaces(null);
+		setBoardsDirectoryFailure(message);
+	}, []);
+	const handleBoardsDirectoryInitialFailure = useCallback((message: string): void => {
+		if (boardWorkspacesRef.current !== null) return;
+		setBoardsDirectoryFailure(message);
 	}, []);
 	const handleManageWorkspacesChanged = useCallback(
 		(
@@ -380,11 +351,17 @@ function WorkspaceRoute(props: {
 				readonly complete: boolean;
 				readonly hiddenWorkspaceIds: ReadonlySet<string>;
 				readonly cleared?: boolean;
+				readonly failureReason?: string;
 			},
 		): void => {
 			if (meta?.cleared === true) {
 				setManageDirectoryComplete(false);
-				handleBoardsDirectoryRefused();
+				handleBoardsDirectoryRefused(
+					boardsDirectoryFailureMessage({
+						kind: 'refused',
+						reason: meta.failureReason ?? 'notPermitted',
+					}),
+				);
 				return;
 			}
 			setManageDirectoryComplete(meta?.complete === true);
@@ -503,6 +480,7 @@ function WorkspaceRoute(props: {
 							owner={owner}
 							publish={handleWorkspacesChanged}
 							onRefused={handleBoardsDirectoryRefused}
+							onInitialFailure={handleBoardsDirectoryInitialFailure}
 						/>
 					</RouteDataBoundary>
 				) : null}
@@ -530,6 +508,7 @@ function WorkspaceRoute(props: {
 					organizationId={state.organizationId}
 					{...(viewerPersonId === undefined ? {} : { viewerPersonId })}
 					workspaces={boardWorkspaces}
+					directoryFailure={boardsDirectoryFailure}
 					ports={signedInPersonLink}
 					onTabChange={handleSubTabChange}
 				/>

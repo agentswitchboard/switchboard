@@ -342,11 +342,26 @@ export function useWorkspaceJoinRequests(props: {
 			case 'unavailable':
 				dispatchSync({ kind: 'refresh-failed', session: target.session });
 				throw new Error(unavailableWords);
-			case 'refused':
-				dispatchSync({ kind: 'authority-lost', session: target.session });
-				setState(emptyState);
+			case 'refused': {
+				const structural =
+					result.reason.kind === 'notMember' || result.reason.kind === 'notWorkspaceManager';
+				dispatchSync({
+					kind: structural ? 'authority-lost' : 'refresh-failed',
+					session: target.session,
+				});
+				if (structural) setState(emptyState);
+				else
+					setState((current) => ({
+						...current,
+						requests: [],
+						next: null,
+						loading: false,
+						loadingMore: false,
+						loadError: mapWorkspaceJoinRequestRefusalMessage(result.reason),
+					}));
 				refused(target, result.reason);
 				return;
+			}
 			case 'loaded':
 				liveRefreshEpoch.current += 1;
 				dispatchSync({
@@ -361,6 +376,10 @@ export function useWorkspaceJoinRequests(props: {
 					loading: false,
 					loadingMore: false,
 					loadError: null,
+					statusMessage:
+						current.loadError !== null && current.statusMessage === current.loadError
+							? null
+							: current.statusMessage,
 				}));
 				return;
 			default:
