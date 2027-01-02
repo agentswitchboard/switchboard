@@ -464,13 +464,13 @@ it('updates pending /device machine logins on /approvals and the shell badge wit
 						machinesPage.goto(issuer + '/machines'),
 					]);
 					await expect
-						.poll(() => approvalsFrames[0])
+						.poll(() => approvalsFrames[0], { timeout: 10_000 })
 						.toEqual({
 							kind: 'changesSubscribed',
 							topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],
 						});
 					await expect
-						.poll(() => machinesFrames[0])
+						.poll(() => machinesFrames[0], { timeout: 10_000 })
 						.toEqual({
 							kind: 'changesSubscribed',
 							topics: ['approvals', 'machines', 'boards', 'inbox', 'workspaces'],

@@ -161,6 +161,7 @@ export function useWorkspaceJoinRequests(props: {
 	readonly confirmSecondFactor: ConfirmSecondFactor;
 	readonly nextId: () => string;
 	readonly onStatus: (message: string, tone: WorkspaceMembersStatusTone) => void;
+	readonly onClearStatus?: (message: string) => void;
 	/**
 	 * An approval's new membership, so the members list shows the requester. `startedEpoch` is the
 	 * workspace's invalidation epoch when the decision was sent; a later `notMember` outdates it.
@@ -203,6 +204,7 @@ export function useWorkspaceJoinRequests(props: {
 	const readGeneration = useRef(0);
 	/** Bumped when a live refresh applies fresh rows; an older imperative read must not overwrite it. */
 	const liveRefreshEpoch = useRef(0);
+	const lastLiveLoadErrorRef = useRef<string | null>(null);
 	const unansweredDecisions = useRef(new Map<string, string>());
 	/**
 	 * Every request a decision settled, by its (globally unique) ID. A page read before that
@@ -349,21 +351,31 @@ export function useWorkspaceJoinRequests(props: {
 					kind: structural ? 'authority-lost' : 'refresh-failed',
 					session: target.session,
 				});
-				if (structural) setState(emptyState);
-				else
+				if (structural) {
+					setState(emptyState);
+					refused(target, result.reason);
+				} else {
+					const message = mapWorkspaceJoinRequestRefusalMessage(result.reason);
+					lastLiveLoadErrorRef.current = message;
 					setState((current) => ({
 						...current,
 						requests: [],
 						next: null,
 						loading: false,
 						loadingMore: false,
-						loadError: mapWorkspaceJoinRequestRefusalMessage(result.reason),
+						loadError: message,
+						statusMessage: null,
 					}));
-				refused(target, result.reason);
+					onStatus(message, 'destructive');
+				}
 				return;
 			}
 			case 'loaded':
 				liveRefreshEpoch.current += 1;
+				if (lastLiveLoadErrorRef.current !== null) {
+					props.onClearStatus?.(lastLiveLoadErrorRef.current);
+					lastLiveLoadErrorRef.current = null;
+				}
 				dispatchSync({
 					kind: 'refresh-succeeded',
 					session: target.session,
@@ -411,6 +423,7 @@ export function useWorkspaceJoinRequests(props: {
 	function load(workspaceId: string): void {
 		sessions.current += 1;
 		readGeneration.current += 1;
+		lastLiveLoadErrorRef.current = null;
 		const target = { workspaceId, session: sessions.current };
 		scope.current = target;
 		if (client === null) {
@@ -522,6 +535,7 @@ export function useWorkspaceJoinRequests(props: {
 		reset: (): void => {
 			scope.current = null;
 			readGeneration.current += 1;
+			lastLiveLoadErrorRef.current = null;
 			dispatchSync({ kind: 'close' });
 			setState(emptyState);
 		},

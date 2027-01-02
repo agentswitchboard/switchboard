@@ -43,29 +43,30 @@ import {
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 
-import {
-	boardsDirectoryFailureMessage,
-	boardsDirectoryQuery,
-	isPermissionOrAuthorityRefusal,
-	mergeBoardWorkspaces,
-	mergeKnownWorkspaces,
-	mergePartialKnownWorkspaces,
-	withoutHiddenBoardWorkspaces,
-} from './boards-directory-query';
-export {
-	mergeBoardWorkspaces,
-	mergeKnownWorkspaces,
-	mergePartialKnownWorkspaces,
-	withoutHiddenBoardWorkspaces,
-};
+import { boardsDirectoryQuery } from './boards-directory-query';
 import {
 	buildCleanedCreateWorkspaceUrl,
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
 import { noSnapshot, usePublishedValue } from './island-subscriptions';
+import {
+	mergeBoardWorkspaces,
+	mergeKnownWorkspaces,
+	mergePartialKnownWorkspaces,
+	withoutHiddenBoardWorkspaces,
+} from './live-sync/boards-directory-helpers';
+export {
+	mergeBoardWorkspaces,
+	mergeKnownWorkspaces,
+	mergePartialKnownWorkspaces,
+	withoutHiddenBoardWorkspaces,
+};
 import type { OrganizationAdminProps } from './organization-admin';
-import { isEvictedProtectedReadError } from './person-link-query-factories';
+import {
+	isEvictedProtectedReadError,
+	isPermissionOrAuthorityRefusal,
+} from './person-link-query-factories';
 import {
 	createPersonLinkStore,
 	type PersonLinkStore,
@@ -143,12 +144,13 @@ function ManageLoading(): ReactElement {
 	);
 }
 
+const workspacesUnavailable = 'Workspaces are unavailable. Refresh to try again.';
+
 function BoardsDirectoryRead({
 	store,
 	owner,
 	publish,
-	onRefused,
-	onInitialFailure,
+	onFailure,
 }: {
 	readonly store: PersonLinkStore;
 	readonly owner: boolean;
@@ -156,8 +158,7 @@ function BoardsDirectoryRead({
 		items: readonly OrganizationWorkspace[],
 		meta: { readonly complete: boolean; readonly hiddenWorkspaceIds: ReadonlySet<string> },
 	) => void;
-	readonly onRefused: (message: string) => void;
-	readonly onInitialFailure: (message: string) => void;
+	readonly onFailure: (reason: string, clear: boolean) => void;
 }): ReactElement | null {
 	const { data } = useSuspenseQuery(
 		boardsDirectoryQuery(store, owner, signedInPersonLink.nextId),
@@ -168,11 +169,13 @@ function BoardsDirectoryRead({
 			if (!store.isActive()) return;
 			if (next.kind === 'listed')
 				publish(next.workspaces, { complete: true, hiddenWorkspaceIds: new Set() });
-			else if (next.kind === 'refused' && isPermissionOrAuthorityRefusal(next.reason))
-				onRefused(boardsDirectoryFailureMessage(next));
-			else onInitialFailure(boardsDirectoryFailureMessage(next));
+			else
+				onFailure(
+					next.kind === 'refused' ? next.reason : 'unavailable',
+					next.kind === 'refused' && isPermissionOrAuthorityRefusal(next.reason),
+				);
 		},
-		[store, publish, onRefused, onInitialFailure],
+		[store, publish, onFailure],
 	);
 	usePublishedValue(data, publishDirectory);
 	if (data.kind !== 'listed')
@@ -180,7 +183,7 @@ function BoardsDirectoryRead({
 			<span>
 				{data.kind === 'refused'
 					? 'Switchboard could not load this information. Refresh to try again.'
-					: 'Workspaces are unavailable. Refresh to try again.'}
+					: workspacesUnavailable}
 			</span>
 		);
 	return null;
@@ -189,15 +192,15 @@ function BoardsDirectoryRead({
 function BoardsDirectoryRecovery({
 	store,
 	owner,
-	onEvicted,
+	onFailure,
 	onRecovered,
 }: {
 	readonly store: PersonLinkStore;
 	readonly owner: boolean;
-	readonly onEvicted: (message: string) => void;
+	readonly onFailure: (reason: string, clear: boolean) => void;
 	readonly onRecovered: () => void;
 }): ReactElement {
-	const query = useQuery(
+	const { error, data } = useQuery(
 		{
 			...boardsDirectoryQuery(store, owner, signedInPersonLink.nextId),
 			refetchOnMount: false,
@@ -208,17 +211,17 @@ function BoardsDirectoryRecovery({
 	const onSignal = useCallback(
 		(signal: string): void => {
 			if (signal === 'listed') onRecovered();
-			else if (signal !== 'idle') onEvicted(signal);
+			else if (signal !== '') onFailure(signal, true);
 		},
-		[onEvicted, onRecovered],
+		[onFailure, onRecovered],
 	);
-	const signal = isEvictedProtectedReadError(query.error)
-		? boardsDirectoryFailureMessage({ kind: 'refused', reason: query.error.evictedReason })
-		: query.data?.kind === 'listed'
+	const signal = isEvictedProtectedReadError(error)
+		? error.evictedReason
+		: data?.kind === 'listed'
 			? 'listed'
-			: 'idle';
+			: '';
 	usePublishedValue(signal, onSignal);
-	return <span>Workspaces are unavailable. Refresh to try again.</span>;
+	return <span>{workspacesUnavailable}</span>;
 }
 function OrganizationAdminShellRoute(props: ComponentProps<typeof WorkspaceRoute>): ReactElement {
 	const shared = usePersonLinkStore();
@@ -333,16 +336,16 @@ function WorkspaceRoute(props: {
 		state.navigation === undefined || initialSubTab === 'manage' || createSheetOpen,
 	);
 	const [manageDirectoryComplete, setManageDirectoryComplete] = useState(false);
-	const handleBoardsDirectoryRefused = useCallback((message: string): void => {
-		knownWorkspacesComplete.current = false;
-		setKnownWorkspaces([]);
-		boardWorkspacesRef.current = null;
-		setBoardWorkspaces(null);
-		setBoardsDirectoryFailure(message);
-	}, []);
-	const handleBoardsDirectoryInitialFailure = useCallback((message: string): void => {
-		if (boardWorkspacesRef.current !== null) return;
-		setBoardsDirectoryFailure(message);
+	const handleBoardsDirectoryFailure = useCallback((reason: string, clear: boolean): void => {
+		if (clear) {
+			knownWorkspacesComplete.current = false;
+			setKnownWorkspaces([]);
+			boardWorkspacesRef.current = null;
+			setBoardWorkspaces(null);
+			setBoardsDirectoryFailure(reason);
+		} else if (boardWorkspacesRef.current === null) {
+			setBoardsDirectoryFailure(reason);
+		}
 	}, []);
 	const handleManageWorkspacesChanged = useCallback(
 		(
@@ -356,18 +359,13 @@ function WorkspaceRoute(props: {
 		): void => {
 			if (meta?.cleared === true) {
 				setManageDirectoryComplete(false);
-				handleBoardsDirectoryRefused(
-					boardsDirectoryFailureMessage({
-						kind: 'refused',
-						reason: meta.failureReason ?? 'notPermitted',
-					}),
-				);
+				handleBoardsDirectoryFailure(meta.failureReason ?? 'notPermitted', true);
 				return;
 			}
 			setManageDirectoryComplete(meta?.complete === true);
 			handleWorkspacesChanged(items, meta);
 		},
-		[handleBoardsDirectoryRefused, handleWorkspacesChanged],
+		[handleBoardsDirectoryFailure, handleWorkspacesChanged],
 	);
 
 	const store = usePersonLinkStore();
@@ -470,7 +468,7 @@ function WorkspaceRoute(props: {
 							<BoardsDirectoryRecovery
 								store={store}
 								owner={owner}
-								onEvicted={handleBoardsDirectoryRefused}
+								onFailure={handleBoardsDirectoryFailure}
 								onRecovered={retry}
 							/>
 						)}
@@ -479,8 +477,7 @@ function WorkspaceRoute(props: {
 							store={store}
 							owner={owner}
 							publish={handleWorkspacesChanged}
-							onRefused={handleBoardsDirectoryRefused}
-							onInitialFailure={handleBoardsDirectoryInitialFailure}
+							onFailure={handleBoardsDirectoryFailure}
 						/>
 					</RouteDataBoundary>
 				) : null}

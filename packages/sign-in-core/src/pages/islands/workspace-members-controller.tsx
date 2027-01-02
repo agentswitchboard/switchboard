@@ -82,6 +82,7 @@ export interface WorkspaceMembersControllerProps {
 	/** The page's step-up prompt, shown inside the open sheet so the modal never hides it. */
 	readonly stepUpSlot: ReactNode;
 	readonly onStatus: (message: string, tone: WorkspaceMembersStatusTone) => void;
+	readonly onClearStatus?: (message: string) => void;
 	/**
 	 * Declines the page's waiting step-up at once (it settles `false`, so no retry is sent). Called
 	 * when the person closes the sheet and when central hides the open sheet's workspace.
@@ -185,6 +186,7 @@ export function useWorkspaceMembersController(
 	const readGeneration = useRef(0);
 	/** Bumped when a live refresh applies fresh rows; an older imperative read must not overwrite it. */
 	const liveRefreshEpoch = useRef(0);
+	const lastLiveLoadErrorRef = useRef<string | null>(null);
 	/** Per workspace, bumped by `notMember` or `left`: nothing sent before may touch its roster. */
 	const epochs = useRef(new Map<string, number>());
 	/**
@@ -205,6 +207,7 @@ export function useWorkspaceMembersController(
 		confirmSecondFactor,
 		nextId,
 		onStatus,
+		...(props.onClearStatus === undefined ? {} : { onClearStatus: props.onClearStatus }),
 		onMembershipAdded: (workspaceId, membership, startedEpoch): void => {
 			if (epochOf(workspaceId) !== startedEpoch) return;
 			readGeneration.current += 1;
@@ -562,22 +565,30 @@ export function useWorkspaceMembersController(
 					return;
 				}
 				dispatchSync({ kind: 'refresh-failed', session: target.session });
-				setMembers((current) =>
-					current?.workspaceId === target.workspaceId
-						? {
-								...current,
-								records: [],
-								next: null,
-								loading: false,
-								loadingMore: false,
-								loadError: mapWorkspaceMembershipRefusalMessage(result.reason),
-							}
-						: current,
-				);
+				{
+					const message = mapWorkspaceMembershipRefusalMessage(result.reason);
+					lastLiveLoadErrorRef.current = message;
+					setMembers((current) =>
+						current?.workspaceId === target.workspaceId
+							? {
+									...current,
+									records: [],
+									next: null,
+									loading: false,
+									loadingMore: false,
+									loadError: message,
+								}
+							: current,
+					);
+				}
 				showRefusal(target.workspaceId, started, result.reason);
 				return;
 			case 'loaded':
 				liveRefreshEpoch.current += 1;
+				if (lastLiveLoadErrorRef.current !== null) {
+					props.onClearStatus?.(lastLiveLoadErrorRef.current);
+					lastLiveLoadErrorRef.current = null;
+				}
 				dispatchSync({
 					kind: 'refresh-succeeded',
 					session: target.session,
@@ -629,6 +640,7 @@ export function useWorkspaceMembersController(
 	function openMembers(workspaceId: string): void {
 		sessions.current += 1;
 		readGeneration.current += 1;
+		lastLiveLoadErrorRef.current = null;
 		const session = sessions.current;
 		sheet.current = { workspaceId, session };
 		dispatchSync({ kind: 'open', workspaceId, session, openedAtMs: now() });
@@ -649,6 +661,7 @@ export function useWorkspaceMembersController(
 	function closeSheet(): void {
 		sheet.current = null;
 		readGeneration.current += 1;
+		lastLiveLoadErrorRef.current = null;
 		dispatchSync({ kind: 'close' });
 		setMembers(null);
 		setRefusal(null);

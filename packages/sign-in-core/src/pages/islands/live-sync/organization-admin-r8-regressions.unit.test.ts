@@ -182,12 +182,13 @@ it('B1: returning to Manage applies fresh data after notice while away, >16s sta
 	spyNow.mockRestore();
 });
 
-it('B3: Manage clears overview-load errors on reconnect and notice recovery while preserving action status messages', async () => {
-	let auditMode: 'drop' | 'centralFault' | 'ok' = 'drop';
+it('B3 + F3: Manage shows unavailable copy (never empty copy) when failed/refused, clears overview-load errors on recovery, and preserves action status messages', async () => {
+	let auditMode: 'drop' | 'centralFault' | 'notPermitted' | 'ok' = 'drop';
 	const central = createLiveCentral(({ call }) => {
 		if (call === 'readOrganizationChangeRecords') {
 			if (auditMode === 'drop') return { kind: 'drop' };
 			if (auditMode === 'centralFault') return { kind: 'refuse', reason: { kind: 'centralFault' } };
+			if (auditMode === 'notPermitted') return { kind: 'refuse', reason: { kind: 'notPermitted' } };
 			return { kind: 'answer', body: noRecords };
 		}
 		if (call === 'listOrganizationWorkspaces')
@@ -198,7 +199,16 @@ it('B3: Manage clears overview-load errors on reconnect and notice recovery whil
 	});
 	activeStores.push(central.store);
 
-	// 1. Dropped first load -> error shown -> reconnect recovers -> `#status` cleared to ''!
+	const expectUnavailableNotEmpty = (): void => {
+		const body = document.body.textContent ?? '';
+		expect(body).toContain('Workspaces unavailable. Refresh to try again.');
+		expect(body).toContain('Change records unavailable. Refresh to try again.');
+		expect(body).not.toContain('Active Workspaces (0)');
+		expect(body).not.toContain('No active workspaces yet.');
+		expect(body).not.toContain('No change records yet.');
+	};
+
+	// 1. Dropped first load -> error & unavailable copy shown (never empty) -> reconnect recovers -> `#status` cleared to ''!
 	await renderManage(central);
 	await until(
 		'dropped first load error shown',
@@ -206,6 +216,7 @@ it('B3: Manage clears overview-load errors on reconnect and notice recovery whil
 			document.querySelector('#status')?.textContent ===
 			'Change records are unavailable. Refresh to try again.',
 	);
+	expectUnavailableNotEmpty();
 	auditMode = 'ok';
 	await act(async () => central.reconnect());
 	await until(
@@ -214,16 +225,21 @@ it('B3: Manage clears overview-load errors on reconnect and notice recovery whil
 			document.querySelector(`[data-workspace-row="${ws1}"]`) !== null &&
 			document.querySelector('#status')?.textContent === '',
 	);
+	expect(document.body.textContent).toContain('Active Workspaces (1)');
+	expect(document.body.textContent).not.toContain('Workspaces unavailable. Refresh to try again.');
 
-	// 2. Fresh mount with initial `centralFault` -> error shown -> `workspaces` notice recovers -> `#status` cleared to ''!
+	// 2. Fresh mount with initial `centralFault` -> error & unavailable copy shown -> `workspaces` notice recovers -> `#status` cleared to ''!
 	await unmountAndRecreateRoot();
 	const secondCentral = createLiveCentral(({ call }) => {
 		if (call === 'readOrganizationChangeRecords') {
 			if (auditMode === 'centralFault') return { kind: 'refuse', reason: { kind: 'centralFault' } };
+			if (auditMode === 'notPermitted') return { kind: 'refuse', reason: { kind: 'notPermitted' } };
 			return { kind: 'answer', body: noRecords };
 		}
-		if (call === 'listOrganizationWorkspaces')
+		if (call === 'listOrganizationWorkspaces') {
+			if (auditMode === 'notPermitted') return { kind: 'refuse', reason: { kind: 'notPermitted' } };
 			return { kind: 'answer', body: { workspaces: [workspaceEntry(ws1, 'Alpha')], next: null } };
+		}
 		if (call === 'createOrganizationWorkspace')
 			return { kind: 'refuse', reason: { kind: 'notPermitted' } };
 		throw new Error('Unexpected ' + call);
@@ -237,6 +253,7 @@ it('B3: Manage clears overview-load errors on reconnect and notice recovery whil
 			document.querySelector('#status')?.textContent ===
 			'Switchboard could not load this information. Refresh to try again.',
 	);
+	expectUnavailableNotEmpty();
 	auditMode = 'ok';
 	await act(async () => secondCentral.notify(['workspaces']));
 	await until(
@@ -245,6 +262,27 @@ it('B3: Manage clears overview-load errors on reconnect and notice recovery whil
 			document.querySelector(`[data-workspace-row="${ws1}"]`) !== null &&
 			document.querySelector('#status')?.textContent === '',
 	);
+
+	// 2b. Live `notPermitted` refusal clears rows and shows unavailable copy (never empty) -> recovers cleanly on notice!
+	auditMode = 'notPermitted';
+	await act(async () => secondCentral.notify(['workspaces']));
+	await until(
+		'live notPermitted refusal shown',
+		() =>
+			document.querySelector(`[data-workspace-row="${ws1}"]`) === null &&
+			document.querySelector('#status')?.textContent ===
+				'Switchboard could not load this information. Refresh to try again.',
+	);
+	expectUnavailableNotEmpty();
+	auditMode = 'ok';
+	await act(async () => secondCentral.notify(['workspaces']));
+	await until(
+		'live notPermitted recovered rows and cleared status',
+		() =>
+			document.querySelector(`[data-workspace-row="${ws1}"]`) !== null &&
+			document.querySelector('#status')?.textContent === '',
+	);
+	expect(document.body.textContent).not.toContain('Workspaces unavailable. Refresh to try again.');
 
 	// 3. Action status (create refusal) is preserved across a subsequent live `workspaces` refresh!
 	await click('New workspace');

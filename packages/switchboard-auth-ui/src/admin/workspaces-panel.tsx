@@ -110,6 +110,8 @@ export interface WorkspacesPanelProps {
 	 * instead of claiming there are none.
 	 */
 	readonly auditRestricted?: boolean;
+	/** The overview read failed or was refused: show unavailable copy instead of empty-list copy. */
+	readonly overviewUnavailable?: boolean;
 	readonly loading?: boolean;
 	readonly statusMessage?: string | null;
 	readonly statusTone?: 'info' | 'destructive';
@@ -266,6 +268,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	};
 
 	const auditRestricted = props.auditRestricted === true;
+	const overviewUnavailable = props.overviewUnavailable === true;
 	const creatingWorkspace = props.creatingWorkspace === true;
 	const showMembership = props.membershipStatus !== undefined;
 	const hasMoreWorkspaces = loading !== true && workspacesPagination?.hasMore === true;
@@ -360,10 +363,14 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 
 			<Card padding="flush">
 				{tableHeading(
-					<>
-						Active Workspaces ({workspaces.length}
-						{hasMoreWorkspaces ? '+' : null})
-					</>,
+					overviewUnavailable ? (
+						'Active Workspaces'
+					) : (
+						<>
+							Active Workspaces ({workspaces.length}
+							{hasMoreWorkspaces ? '+' : null})
+						</>
+					),
 				)}
 				<Table id="workspaces" aria-label="Workspaces">
 					<TableHeader>
@@ -405,7 +412,11 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 						) : workspaces.length === 0 ? (
 							<TableRow>
 								<TableCell colSpan={4} tone="muted">
-									{hasMoreWorkspaces ? 'No workspaces on this page.' : 'No active workspaces yet.'}
+									{overviewUnavailable
+										? 'Workspaces unavailable. Refresh to try again.'
+										: hasMoreWorkspaces
+											? 'No workspaces on this page.'
+											: 'No active workspaces yet.'}
 								</TableCell>
 							</TableRow>
 						) : (
@@ -582,7 +593,9 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 								<TableCell colSpan={5} tone="muted">
 									{auditRestricted
 										? 'Organization change records require audit access.'
-										: 'No change records yet.'}
+										: overviewUnavailable
+											? 'Change records unavailable. Refresh to try again.'
+											: 'No change records yet.'}
 								</TableCell>
 							</TableRow>
 						) : (

@@ -54,6 +54,7 @@ import { type PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { usePublishedValue, useMountedRef } from './island-subscriptions';
+import { boardsDirectoryFailureMessage } from './live-sync/boards-directory-failure-message';
 import { centralQueryKey } from './person-link-query-factories';
 import {
 	createPersonLinkStore,
@@ -569,7 +570,7 @@ function ConnectedBoards(
 	);
 	const directoryFailure =
 		typeof props.directoryFailure === 'string' && props.directoryFailure.length > 0
-			? props.directoryFailure
+			? boardsDirectoryFailureMessage(props.directoryFailure)
 			: null;
 	const directoryFailedState = useMemo(
 		() =>

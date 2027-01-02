@@ -34,19 +34,18 @@ export type PersonLinkQueryError<TCallRefusal = never> =
 	| { readonly kind: 'call-refused'; readonly reason: TCallRefusal };
 
 export class PersonLinkQueryFailure<TCallRefusal = never> extends Error {
-	constructor(readonly detail: PersonLinkQueryError<TCallRefusal>) {
+	constructor(
+		readonly detail: PersonLinkQueryError<TCallRefusal>,
+		readonly evictedReason?: string,
+	) {
 		super(detail.kind);
 	}
 }
 
-export class EvictedProtectedReadFailure extends PersonLinkQueryFailure {
-	constructor(readonly evictedReason: string) {
-		super({ kind: 'unavailable' });
-	}
-}
-
-export function isEvictedProtectedReadError(error: unknown): error is EvictedProtectedReadFailure {
-	return error instanceof EvictedProtectedReadFailure;
+export function isEvictedProtectedReadError(
+	error: unknown,
+): error is PersonLinkQueryFailure & { readonly evictedReason: string } {
+	return error instanceof PersonLinkQueryFailure && error.evictedReason !== undefined;
 }
 type CallRefusal<Name extends PersonLinkCallName> = Extract<
 	PersonLinkCallAnswer<Name>,
@@ -249,41 +248,26 @@ const writableCalls: ReadonlySet<PersonLinkCallName> = new Set([
 	mcpPerson,
 ]);
 
+const invalidationTargets: Partial<
+	Record<PersonLinkCallName, 'organization-namespace' | readonly PersonLinkCallName[]>
+> = {
+	[organizationTicketSigningKeys]: [organizationTicketSigningKeys, readOrganizationChangeRecords],
+	[postToThread]: [listThreadPosts, listWorkspaceThreads, fetchPersonInbox],
+	[sendPersonDirectNudge]: [fetchPersonInbox],
+	[decidePersonApproval]: [listPersonApprovals, readPersonApproval],
+	[personSessionApproval]: [personSessionApproval],
+	[mcpPerson]: [mcpPerson],
+	[setMachineWorkspaceAllowance]: 'organization-namespace',
+	[createOrganizationWorkspace]: 'organization-namespace',
+	[revokeOrganizationMachineEnrollment]: 'organization-namespace',
+	[workspaceMembership]: 'organization-namespace',
+	[workspaceJoinRequest]: 'organization-namespace',
+};
+
 function invalidationTargetsForMutation(
 	call: PersonLinkCallName,
 ): 'organization-namespace' | readonly PersonLinkCallName[] {
-	switch (call) {
-		case organizationTicketSigningKeys:
-			return [organizationTicketSigningKeys, readOrganizationChangeRecords];
-		case postToThread:
-			return [listThreadPosts, listWorkspaceThreads, fetchPersonInbox];
-		case sendPersonDirectNudge:
-			return [fetchPersonInbox];
-		case decidePersonApproval:
-			return [listPersonApprovals, readPersonApproval];
-		case personSessionApproval:
-			return [personSessionApproval];
-		case mcpPerson:
-			return [mcpPerson];
-		case setMachineWorkspaceAllowance:
-		case createOrganizationWorkspace:
-		case revokeOrganizationMachineEnrollment:
-		case workspaceMembership:
-		case workspaceJoinRequest:
-			return 'organization-namespace';
-		case listOrganizationMachines:
-		case fetchPersonInbox:
-		case listOrganizationWorkspaces:
-		case listPersonApprovals:
-		case listThreadPosts:
-		case listWorkspaceThreads:
-		case lookupOrganizationWorkspace:
-		case readOrganizationChangeRecords:
-		case readPersonApproval:
-			return [];
-		default:
-			return call satisfies never;
-	}
+	return invalidationTargets[call] ?? [];
 }
 
 interface QueryLinkOptions extends Pick<
@@ -303,52 +287,34 @@ export function retainedWriteKey(
 	request: OrganizationAdminCall<PersonLinkCallName>,
 ): string | undefined {
 	const { call, body } = request;
-	switch (call) {
-		case organizationTicketSigningKeys:
-			return 'operationId' in body && 'operation' in body
-				? JSON.stringify([call, body.operation, 'kid' in body ? body.kid : null])
-				: undefined;
-		case decidePersonApproval:
-			return 'requestId' in body ? call + body.requestId : undefined;
-		case personSessionApproval:
-			return 'approvalId' in body ? call + body.approvalId : undefined;
-		case workspaceMembership:
-		case workspaceJoinRequest:
-			return 'operation' in body
-				? JSON.stringify([
-						call,
-						body.operation,
-						'workspaceId' in body ? body.workspaceId : null,
-						'targetPersonId' in body ? body.targetPersonId : null,
-						'joinRequestId' in body ? body.joinRequestId : null,
-					])
-				: undefined;
-		case setMachineWorkspaceAllowance:
-			return 'machineId' in body && 'workspaceId' in body
-				? JSON.stringify([call, body.machineId, body.workspaceId])
-				: undefined;
-		case revokeOrganizationMachineEnrollment:
-			return 'enrollmentId' in body ? call + ':' + body.enrollmentId : undefined;
-		case listOrganizationMachines:
-		case createOrganizationWorkspace:
-		case postToThread:
-		case sendPersonDirectNudge:
-		case fetchPersonInbox:
-		case listOrganizationWorkspaces:
-		case listPersonApprovals:
-		case listThreadPosts:
-		case listWorkspaceThreads:
-		case lookupOrganizationWorkspace:
-		case readOrganizationChangeRecords:
-		case readPersonApproval:
-			return undefined;
-		case mcpPerson:
-			return 'operation' in body && body.operation === 'decideMcpToolApproval'
-				? call + ':' + body.operation + ':' + body.approvalId
-				: undefined;
-		default:
-			return call satisfies never;
-	}
+	if (call === organizationTicketSigningKeys)
+		return 'operationId' in body && 'operation' in body
+			? JSON.stringify([call, body.operation, 'kid' in body ? body.kid : null])
+			: undefined;
+	if (call === decidePersonApproval) return 'requestId' in body ? call + body.requestId : undefined;
+	if (call === personSessionApproval)
+		return 'approvalId' in body ? call + body.approvalId : undefined;
+	if (call === workspaceMembership || call === workspaceJoinRequest)
+		return 'operation' in body
+			? JSON.stringify([
+					call,
+					body.operation,
+					'workspaceId' in body ? body.workspaceId : null,
+					'targetPersonId' in body ? body.targetPersonId : null,
+					'joinRequestId' in body ? body.joinRequestId : null,
+				])
+			: undefined;
+	if (call === setMachineWorkspaceAllowance)
+		return 'machineId' in body && 'workspaceId' in body
+			? JSON.stringify([call, body.machineId, body.workspaceId])
+			: undefined;
+	if (call === revokeOrganizationMachineEnrollment)
+		return 'enrollmentId' in body ? call + ':' + body.enrollmentId : undefined;
+	if (call === mcpPerson)
+		return 'operation' in body && body.operation === 'decideMcpToolApproval'
+			? call + ':' + body.operation + ':' + body.approvalId
+			: undefined;
+	return undefined;
 }
 
 class RefusedAnswer<Name extends PersonLinkCallName> extends PersonLinkQueryFailure<unknown> {
@@ -442,7 +408,7 @@ export function evictProtectedReads(
 				data: undefined,
 				dataUpdatedAt: 0,
 				status: 'error',
-				error: new EvictedProtectedReadFailure(reason),
+				error: new PersonLinkQueryFailure({ kind: 'unavailable' }, reason),
 			});
 			if (!keepObserver) cache.remove(query);
 		}

@@ -27,6 +27,9 @@ const joinSectionText = (): string =>
 	document.querySelector('[data-sb-join-requests]')?.textContent ?? '';
 const sheetText = (): string =>
 	document.querySelector('[data-sb-workspace-members]')?.textContent ?? '';
+const pageStatusText = (): string => document.querySelector('#status')?.textContent ?? '';
+const countOccurrences = (haystack: string, needle: string): number =>
+	haystack.split(needle).length - 1;
 
 let root: Root;
 let activeStore: PersonLinkStore | null = null;
@@ -106,66 +109,89 @@ it('B2 + C6: Join Requests and Members show visible refusal errors (never empty 
 			document.querySelector(`[data-sb-join-request="${joanReq.joinRequestId}"]`) !== null,
 	);
 
-	// 1. Answered `notPermitted` on Join Requests -> shows refusal copy, NOT "No join requests.", recovers automatically on notice!
+	// 1. Answered `notPermitted` on Join Requests -> shows refusal copy ONCE (no duplicate alert), NOT "No join requests.", recovers automatically on notice and clears page `#status`!
+	const joinNotPermitted = "You don't have permission to request or decide workspace access.";
 	joinMode = 'notPermitted';
 	await act(async () => central.notify(['workspaces']));
 	await until(
 		'Join Requests shows notPermitted refusal',
 		() =>
 			document.querySelector(`[data-sb-join-request="${joanReq.joinRequestId}"]`) === null &&
-			joinSectionText().includes(
-				"You don't have permission to request or decide workspace access.",
-			),
+			joinSectionText().includes(joinNotPermitted),
 	);
 	expect(joinSectionText()).not.toContain('No join requests.');
+	expect(countOccurrences(joinSectionText(), joinNotPermitted)).toBe(1);
+	expect(pageStatusText()).toBe(joinNotPermitted);
 
 	joinMode = 'ok';
 	await act(async () => central.notify(['workspaces']));
 	await until(
-		'Join Requests recovered after notPermitted',
+		'Join Requests recovered after notPermitted and cleared page status',
 		() =>
 			document.querySelector(`[data-sb-join-request="${joanReq.joinRequestId}"]`) !== null &&
-			!joinSectionText().includes(
-				"You don't have permission to request or decide workspace access.",
-			),
+			!joinSectionText().includes(joinNotPermitted) &&
+			pageStatusText() === '',
 	);
 
-	// 2. Answered `invalidCursor` on Join Requests -> shows refusal copy, NOT "No join requests.", recovers automatically on notice!
+	// 2. Answered `invalidCursor` on Join Requests -> shows refusal copy ONCE, NOT "No join requests.", recovers automatically on notice and clears page `#status`!
+	const joinInvalidCursor = 'The request list changed while it was loading. Open it again.';
 	joinMode = 'invalidCursor';
 	await act(async () => central.notify(['workspaces']));
 	await until(
 		'Join Requests shows invalidCursor refusal',
 		() =>
 			document.querySelector(`[data-sb-join-request="${joanReq.joinRequestId}"]`) === null &&
-			joinSectionText().includes('The request list changed while it was loading. Open it again.'),
+			joinSectionText().includes(joinInvalidCursor),
 	);
 	expect(joinSectionText()).not.toContain('No join requests.');
+	expect(countOccurrences(joinSectionText(), joinInvalidCursor)).toBe(1);
+	expect(pageStatusText()).toBe(joinInvalidCursor);
 
 	joinMode = 'ok';
 	await act(async () => central.notify(['workspaces']));
 	await until(
-		'Join Requests recovered after invalidCursor',
+		'Join Requests recovered after invalidCursor and cleared page status',
 		() =>
 			document.querySelector(`[data-sb-join-request="${joanReq.joinRequestId}"]`) !== null &&
-			!joinSectionText().includes('The request list changed while it was loading. Open it again.'),
+			!joinSectionText().includes(joinInvalidCursor) &&
+			pageStatusText() === '',
 	);
 
-	// 3. Answered `notPermitted` on Members -> clears rows, shows refusal copy, recovers automatically on notice!
+	// 3. Answered `notPermitted` on Join Requests then Members -> both recover on notice -> page `#status` clears immediately and stays empty after closing the sheet!
+	const memberNotPermitted = "You don't have permission to change this workspace's members.";
+	joinMode = 'notPermitted';
+	await act(async () => central.notify(['workspaces']));
+	await until(
+		'Join Requests shows notPermitted before Members refusal',
+		() =>
+			document.querySelector(`[data-sb-join-request="${joanReq.joinRequestId}"]`) === null &&
+			joinSectionText().includes(joinNotPermitted),
+	);
+
 	memberMode = 'notPermitted';
 	await act(async () => central.notify(['workspaces']));
 	await until(
 		'Members shows notPermitted refusal',
-		() =>
-			memberRow(memberA.membershipId) === null &&
-			sheetText().includes("You don't have permission to change this workspace's members."),
+		() => memberRow(memberA.membershipId) === null && sheetText().includes(memberNotPermitted),
 	);
+	expect(pageStatusText()).toBe(memberNotPermitted);
 
+	joinMode = 'ok';
 	memberMode = 'ok';
 	await act(async () => central.notify(['workspaces']));
 	await until(
-		'Members recovered after notPermitted',
+		'Members and Join Requests both recovered and cleared page status',
 		() =>
 			memberRow(memberA.membershipId) !== null &&
-			!sheetText().includes("You don't have permission to change this workspace's members."),
+			document.querySelector(`[data-sb-join-request="${joanReq.joinRequestId}"]`) !== null &&
+			!sheetText().includes(memberNotPermitted) &&
+			pageStatusText() === '',
 	);
+
+	await click('Close');
+	await until(
+		'members sheet closed',
+		() => document.querySelector('[data-sb-workspace-members]') === null,
+	);
+	expect(pageStatusText()).toBe('');
 });

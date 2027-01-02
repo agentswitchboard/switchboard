@@ -53,7 +53,6 @@ import {
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-import { isPermissionOrAuthorityRefusal } from './boards-directory-query';
 import {
 	buildCleanedCreateWorkspaceUrl,
 	readCreateWorkspaceDraftFromSearch,
@@ -77,6 +76,7 @@ import {
 import {
 	centralQueryKey,
 	isEvictedProtectedReadError,
+	isPermissionOrAuthorityRefusal,
 	PersonLinkQueryFailure,
 } from './person-link-query-factories';
 import { usePersonLinkStore, type PersonLinkStore } from './person-link-store';
@@ -471,6 +471,13 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		},
 		[],
 	);
+	const clearMatchingStatus = useCallback((message: string): void => {
+		say((current) => {
+			if (current !== message) return current;
+			statusSource.current = null;
+			return '';
+		});
+	}, []);
 
 	const machinesEnabled = props.machines !== undefined;
 	const directory = useMemo(
@@ -824,6 +831,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		nextId: nextId,
 		stepUpSlot: stepUp,
 		onStatus: showMembershipStatus,
+		onClearStatus: clearMatchingStatus,
 		cancelSecondFactor: cancelPendingConfirmation,
 		...(props.addMemberCandidates === undefined
 			? {}
@@ -908,6 +916,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			workspacesPagination={workspacesPagination}
 			audit={auditRows}
 			auditRestricted={overview.kind === 'loaded' && overview.auditAccess === 'restricted'}
+			overviewUnavailable={overview.kind === 'refused' || overview.kind === 'unavailable'}
 			createSheetOpen={createSheetOpen}
 			onCreateSheetOpenChange={handleCreateSheetOpenChange}
 			workspaceNameValue={workspaceName}
