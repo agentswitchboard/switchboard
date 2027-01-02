@@ -10,6 +10,8 @@ import {
 } from '#sign-in-core/pages/islands/linked-accounts';
 import { LinkedAccountsFallback } from '#sign-in-core/pages/islands/linked-accounts-card';
 
+import { until } from './island-until-test-harness';
+
 let root: Root;
 beforeEach(() => {
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -75,15 +77,6 @@ async function render(ports: LinkedAccountsPorts): Promise<void> {
 	await React.act(async (): Promise<void> => {
 		root.render(React.createElement(LinkedAccounts, { ports }));
 	});
-}
-/** Lets chained replies run, one act-wrapped microtask turn at a time. */
-async function until(description: string, condition: () => boolean, turns = 100): Promise<void> {
-	if (condition()) return;
-	if (turns === 0) throw new Error(`Never happened: ${description}`);
-	await React.act(async (): Promise<void> => {
-		await Promise.resolve();
-	});
-	await until(description, condition, turns - 1);
 }
 function rows(): string[] {
 	return Array.from(

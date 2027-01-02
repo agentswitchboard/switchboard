@@ -24,7 +24,7 @@ Load `AGENTS.md`, [REVIEW.md](../../../REVIEW.md), this skill, and the matching 
 
 ## Evidence boundaries
 
-- Required `check` CI gate runs `pnpm check` (12 gates), unit, integration, browser component tests, 5-shard Cloudflare `e2e-host`, and focused Node parity — do not ask for duplicate hand receipts for `pnpm check` once `check` is green.
+- Required `check` CI gate runs `pnpm check` (12 gates), unit, integration, browser component tests, 4-shard Cloudflare `e2e-host`, and focused Node parity — do not ask for duplicate hand receipts for `pnpm check` once `check` is green.
 - Keep static/AST checks (`ui-architecture-gates.unit.test.ts`, `audit-portal-architecture.ts`) apart from runtime behavioral tests.
 - Local fixtures (controlled Central, Turnstile, providers, software passkeys, injected clock) prove local behavior only, never hosted Cloudflare, physical iOS Safari, or live providers.
 - Keep review scratch, logs, and screenshots outside Git and redact private identifiers from public text.

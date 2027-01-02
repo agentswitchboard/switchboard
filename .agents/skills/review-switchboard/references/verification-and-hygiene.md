@@ -6,7 +6,7 @@ Load this reference at `<policy-revision>` for `packages/sign-in-test-support/**
 
 General testing craft (choosing layers, writing falsifiable assertions, property-test reachability) lives in shared skills (`practices-testing`, `hegel-review`, `principle-write-tests-that-can-fail`). Check these Switchboard rules here:
 
-- **Required CI gate vs local dual-host proof.** Required `check` CI gate runs `pnpm check` (12 gates), unit, integration, `pnpm test:browser`, 5-shard Cloudflare `e2e-host`, and focused Node parity (`ci.yml`). Because `local-auth-harness.ts` defaults to `cloudflare`, match each host receipt to its real selector:
+- **Required CI gate vs local dual-host proof.** Required `check` CI gate runs `pnpm check` (12 gates), unit, integration, `pnpm test:browser`, 4-shard Cloudflare `e2e-host`, and focused Node parity (`ci.yml`). Because `local-auth-harness.ts` defaults to `cloudflare`, match each host receipt to its real selector:
   - **Env-selectable dual-host suites** outside CI's focused Node list: run both `SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node`.
   - **Fixed-host suites** (pinning `options.host`): count only for their pinned host claim.
   - **Self-parameterized dual-leg suites** (running both `better-sqlite3` and `d1-workerd` in one run) and **standalone loopback fixtures**: run once, confirming observed legs.

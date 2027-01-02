@@ -22,6 +22,7 @@ import type { CallerWorkspaceMembership } from '#sign-in-core/person-link/worksp
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 import { openDialogAndAdvanceGuard } from './confirmation-test-harness';
+import { until } from './island-until-test-harness';
 import { armDestructiveButton } from './workspace-members-test-harness';
 
 export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
@@ -271,19 +272,7 @@ export async function render(
 	});
 }
 
-/** Lets the island's chained replies run, one act-wrapped microtask turn at a time. */
-export async function until(
-	description: string,
-	condition: () => boolean,
-	turns = 200,
-): Promise<void> {
-	if (condition()) return;
-	if (turns === 0) throw new Error(`Never happened: ${description}`);
-	await React.act(async (): Promise<void> => {
-		await Promise.resolve();
-	});
-	await until(description, condition, turns - 1);
-}
+export { until };
 
 export function status(): string {
 	return document.getElementById('status')?.textContent ?? '';
