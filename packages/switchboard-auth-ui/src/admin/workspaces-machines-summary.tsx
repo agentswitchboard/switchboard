@@ -4,6 +4,7 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { ArrowRightIcon, CpuIcon } from 'lucide-react';
 import type { MouseEvent, ReactElement } from 'react';
 
@@ -47,9 +48,9 @@ function renderMachineCounts(view: WorkspacesMachinesSummaryView): ReactElement 
 			const suffix = hasMore === true ? '+' : '';
 			return (
 				<div className="flex flex-wrap items-center gap-2">
-					<Badge variant="positive">{`${activeCount}${suffix} active`}</Badge>
+					<StatusBadge tone="positive">{`${activeCount}${suffix} active`}</StatusBadge>
 					{connectedCount > 0 ? (
-						<Badge variant="positive" dot>{`${connectedCount}${suffix} connected`}</Badge>
+						<StatusBadge tone="positive" dot>{`${connectedCount}${suffix} connected`}</StatusBadge>
 					) : null}
 					{revokedCount > 0 ? (
 						<Badge variant="neutral">{`${revokedCount}${suffix} revoked`}</Badge>

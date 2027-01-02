@@ -413,9 +413,11 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		const counts = [...bar.querySelectorAll('[data-boards-segment-count]')];
 		expect(counts).toHaveLength(3);
 		for (const count of counts) {
+			expect(count.classList).toContain('ml-0.5');
 			expect(count.classList).toContain('font-normal');
 			expect(count.classList).toContain('text-faint-foreground');
 			expect(count.classList).toContain('tabular-nums');
+			expect(Number.parseFloat(getComputedStyle(count).marginLeft)).toBeGreaterThan(0);
 		}
 		const triggers = [...bar.querySelectorAll('[data-boards-segment]')];
 		expect(triggers).toHaveLength(3);
@@ -546,9 +548,11 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			const segmentCounts = [...document.querySelectorAll('[data-boards-segment-count]')];
 			expect(segmentCounts).toHaveLength(3);
 			for (const count of segmentCounts) {
+				expect(count.classList).toContain('ml-0.5');
 				expect(count.classList).toContain('font-normal');
 				expect(count.classList).toContain('text-faint-foreground');
 				expect(count.classList).toContain('tabular-nums');
+				expect(Number.parseFloat(getComputedStyle(count).marginLeft)).toBeGreaterThan(0);
 			}
 			for (const trigger of document.querySelectorAll('button[data-boards-segment]')) {
 				expect(trigger.scrollWidth, trigger.textContent).toBeLessThanOrEqual(trigger.clientWidth);

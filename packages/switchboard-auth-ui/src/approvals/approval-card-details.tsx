@@ -2,6 +2,10 @@ import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/b
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import {
+	StatusBadge,
+	type StatusBadgeProps,
+} from '@agent-collaboration/switchboard-ui/ui/status-badge';
+import {
 	CheckCircle2Icon,
 	ChevronDownIcon,
 	ChevronUpIcon,
@@ -86,9 +90,11 @@ function ApprovalOutcome({
 }): ReactElement {
 	const tone =
 		appearance?.outcomeTone ??
-		(isValidElement<BadgeProps>(status) && status.type === Badge
-			? status.props.variant
-			: undefined);
+		(isValidElement<StatusBadgeProps>(status) && status.type === StatusBadge
+			? status.props.tone
+			: isValidElement<BadgeProps>(status) && status.type === Badge
+				? status.props.variant
+				: undefined);
 	const declined = tone === 'destructive';
 	const positive = tone === 'positive';
 	const OutcomeIcon = declined ? XCircleIcon : positive ? CheckCircle2Icon : ClockIcon;
@@ -122,7 +128,7 @@ interface ApprovalCardDetailsProps extends ApprovalDetailsInteraction {
 				readonly decidedAt?: string | undefined;
 		  }
 		| undefined;
-	readonly children: ReactNode;
+	readonly children?: ReactNode;
 }
 
 const WaitingApprovalHeader = memo(

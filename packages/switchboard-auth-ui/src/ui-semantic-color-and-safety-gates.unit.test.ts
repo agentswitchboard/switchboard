@@ -7,6 +7,7 @@ import { expect, it } from 'vitest';
 type Gate =
 	| 'accent badge'
 	| 'bespoke chip class'
+	| 'raw status badge'
 	| 'invalid chip family tone'
 	| 'positive toggle'
 	| 'handmade success alert'
@@ -20,6 +21,15 @@ const BESPOKE_CHIP_CLASSES: ReadonlySet<string> = new Set([
 	'border-portal-border',
 	'text-portal-text',
 ]);
+const HANDMADE_PILL_TAGS: ReadonlySet<string> = new Set(['span', 'div', 'p']);
+const SEMANTIC_TINT_CLASSES: ReadonlySet<string> = new Set([
+	'bg-positive-tint',
+	'bg-destructive-tint',
+	'bg-warning-tint',
+	'bg-primary-tint',
+	'bg-composer-tint',
+]);
+const RAW_STATUS_BADGE_VARIANTS: ReadonlySet<string> = new Set(['positive', 'destructive']);
 const INVALID_ENTITY_CHIP_KINDS: ReadonlySet<string> = new Set([
 	'positive',
 	'destructive',
@@ -70,17 +80,29 @@ function populated(expr: ts.Expression): boolean {
 	return !['null', 'undefined', 'false'].includes(expr.getText());
 }
 
-function checkElement(node: Opening, checkConfirmation: boolean): Gate[] {
+function checkElement(node: Opening, checkConsumerGates: boolean): Gate[] {
 	const found: Gate[] = [];
 	const tag = node.tagName.getText();
 	const values = (name: string): string[] => strings(attribute(node, name)?.initializer);
+	const classTokens = new Set(
+		values('className').flatMap((classes: string): string[] => classes.split(/\s+/u)),
+	);
 	if (tag === 'Badge' && values('variant').includes('accent')) found.push('accent badge');
 	if (
-		values('className').some((classes: string): boolean =>
-			classes.split(/\s+/u).some((token) => BESPOKE_CHIP_CLASSES.has(token)),
-		)
+		checkConsumerGates &&
+		tag === 'Badge' &&
+		values('variant').some((variant) => RAW_STATUS_BADGE_VARIANTS.has(variant))
 	)
-		found.push('bespoke chip class');
+		found.push('raw status badge');
+	const hasRetiredChipClass = [...classTokens].some((token) => BESPOKE_CHIP_CLASSES.has(token));
+	const hasHandmadeColoredPill =
+		checkConsumerGates &&
+		HANDMADE_PILL_TAGS.has(tag) &&
+		!values('aria-hidden').includes('true') &&
+		classTokens.has('rounded-full') &&
+		classTokens.has('border') &&
+		[...classTokens].some((token) => SEMANTIC_TINT_CLASSES.has(token));
+	if (hasRetiredChipClass || hasHandmadeColoredPill) found.push('bespoke chip class');
 	if (
 		(tag === 'EntityChip' && values('kind').some((kind) => INVALID_ENTITY_CHIP_KINDS.has(kind))) ||
 		(tag === 'StatusBadge' && values('tone').some((tone) => INVALID_STATUS_BADGE_TONES.has(tone)))
@@ -91,13 +113,11 @@ function checkElement(node: Opening, checkConfirmation: boolean): Gate[] {
 	if (
 		tag === 'div' &&
 		values('role').some((role: string): boolean => role === 'alert' || role === 'status') &&
-		values('className').some((classes: string): boolean =>
-			classes.split(/\s+/u).includes('bg-positive-tint'),
-		)
+		classTokens.has('bg-positive-tint')
 	)
 		found.push('handmade success alert');
 	if (
-		checkConfirmation &&
+		checkConsumerGates &&
 		(tag === 'DestructiveConfirmDialog' || tag === 'ConfirmedDestructiveButton')
 	) {
 		const direct = tag === 'DestructiveConfirmDialog';
@@ -111,7 +131,7 @@ function checkElement(node: Opening, checkConfirmation: boolean): Gate[] {
 }
 
 // Bind each file without the DOM library so an unbound identifier has no declaration.
-function violations(source: string, checkConfirmation = true, file = 'fixture.tsx'): Gate[] {
+function violations(source: string, checkConsumerGates = true, file = 'fixture.tsx'): Gate[] {
 	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 	const failures: Gate[] = [];
 	let checker: ts.TypeChecker | undefined;
@@ -152,6 +172,22 @@ function violations(source: string, checkConfirmation = true, file = 'fixture.ts
 			)
 		);
 	}
+	function isRawStatusBadgeVariants(call: ts.CallExpression): boolean {
+		const options = call.arguments[0];
+		return (
+			checkConsumerGates &&
+			call.expression.getText() === 'badgeVariants' &&
+			options !== undefined &&
+			ts.isObjectLiteralExpression(options) &&
+			options.properties.some(
+				(prop) =>
+					ts.isPropertyAssignment(prop) &&
+					(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) &&
+					prop.name.text === 'variant' &&
+					strings(prop.initializer).some((variant) => RAW_STATUS_BADGE_VARIANTS.has(variant)),
+			)
+		);
+	}
 	function isInvalidEntityChipVariants(call: ts.CallExpression): boolean {
 		const options = call.arguments[0];
 		return (
@@ -169,11 +205,12 @@ function violations(source: string, checkConfirmation = true, file = 'fixture.ts
 	}
 	function visit(node: ts.Node): void {
 		if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-			failures.push(...checkElement(node, checkConfirmation));
+			failures.push(...checkElement(node, checkConsumerGates));
 		}
 		if (ts.isCallExpression(node)) {
 			if (isGlobalConfirm(node)) failures.push('global confirm');
 			if (isAccentBadge(node)) failures.push('accent badge');
+			if (isRawStatusBadgeVariants(node)) failures.push('raw status badge');
 			if (isInvalidEntityChipVariants(node)) failures.push('invalid chip family tone');
 		}
 		ts.forEachChild(node, visit);
@@ -210,9 +247,17 @@ it('checks semantic colors and confirmation safety across the UI packages and si
 it.each([
 	["badgeVariants({ variant: 'accent' })", 'accent badge'],
 	['<Badge variant="accent"/>', 'accent badge'],
+	['<Badge variant="positive">Machine login</Badge>', 'raw status badge'],
+	['<Badge variant={ok ? "destructive" : "neutral"}/>', 'raw status badge'],
+	["badgeVariants({ variant: 'positive' })", 'raw status badge'],
 	['<span className="portal-badge"/>', 'bespoke chip class'],
 	['<span className={cn("font-mono", "text-portal-text")}/>', 'bespoke chip class'],
 	['<span className="bg-portal-tint border-portal-border"/>', 'bespoke chip class'],
+	[
+		'<span className="inline-flex rounded-full border bg-positive-tint text-positive">Active</span>',
+		'bespoke chip class',
+	],
+	['<div className={cn("rounded-full border", "bg-destructive-tint")}/>', 'bespoke chip class'],
 	['<EntityChip kind="positive"/>', 'invalid chip family tone'],
 	['<EntityChip kind={ok ? "destructive" : "neutral"}/>', 'invalid chip family tone'],
 	['<EntityChip kind="warning"/>', 'invalid chip family tone'],

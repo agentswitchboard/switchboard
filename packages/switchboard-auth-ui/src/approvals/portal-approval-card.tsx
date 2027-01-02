@@ -1,9 +1,9 @@
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { cn } from 'cn';
 import {
 	ArrowRightIcon,
@@ -278,10 +278,10 @@ export function PortalApprovalCard(props: PortalApprovalCardProps): ReactElement
 						/>
 					</div>
 					{settled ? (
-						<Badge variant={status.variant}>
+						<StatusBadge tone={status.variant}>
 							<status.Icon className="size-3.5" aria-hidden="true" />
 							<span>{status.label}</span>
-						</Badge>
+						</StatusBadge>
 					) : (
 						<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 					)}

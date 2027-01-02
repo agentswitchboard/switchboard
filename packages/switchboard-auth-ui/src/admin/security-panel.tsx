@@ -8,6 +8,7 @@ import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { cn } from 'cn';
 import {
 	CheckIcon,
@@ -68,9 +69,9 @@ function LinkedAccountRowAction(props: {
 			);
 		case 'connected':
 			return (
-				<Badge variant="positive" dot>
+				<StatusBadge tone="positive" dot>
 					Connected
-				</Badge>
+				</StatusBadge>
 			);
 		case 'unavailable':
 			return <Badge variant="neutral">Unavailable</Badge>;
@@ -563,7 +564,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 						<div className="flex items-center justify-between gap-2">
 							<h2 className="text-sm font-semibold text-foreground">Recovery Codes</h2>
 							{props.recoveryCodesRemaining !== undefined ? (
-								<Badge variant="positive">{props.recoveryCodesRemaining} remaining</Badge>
+								<StatusBadge tone="positive">{props.recoveryCodesRemaining} remaining</StatusBadge>
 							) : null}
 						</div>
 						<p className="text-xs text-muted-foreground">

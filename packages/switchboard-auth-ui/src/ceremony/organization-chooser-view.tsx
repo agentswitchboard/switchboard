@@ -1,6 +1,6 @@
 import { CeremonyFrame, CeremonyHeader } from '@agent-collaboration/switchboard-ui/ceremony';
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { AlertCircleIcon, Building2Icon, ChevronRightIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
@@ -104,9 +104,9 @@ export function OrganizationChooserView(props: OrganizationChooserViewProps): Re
 										<span className="flex items-center gap-1.5 text-xs text-faint-foreground">
 											<span>{choice.role === 'owner' ? 'Owner' : 'Member'}</span>
 											{isCurrent ? (
-												<Badge variant="positive" dot>
+												<StatusBadge tone="positive" dot>
 													Current
-												</Badge>
+												</StatusBadge>
 											) : null}
 										</span>
 									</span>

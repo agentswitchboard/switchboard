@@ -2,6 +2,7 @@ import { resolveLivenessTone } from '@agent-collaboration/switchboard-ui/tokens'
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import { cn } from 'cn';
 import { AlertCircleIcon } from 'lucide-react';
@@ -161,9 +162,9 @@ export function ThreadStateBadge(props: {
 	readonly state: BoardThreadView['state'];
 }): ReactElement {
 	return props.state === 'active' ? (
-		<Badge variant="positive" dot>
+		<StatusBadge tone="positive" dot>
 			Active
-		</Badge>
+		</StatusBadge>
 	) : (
 		<Badge variant="neutral">Archived</Badge>
 	);

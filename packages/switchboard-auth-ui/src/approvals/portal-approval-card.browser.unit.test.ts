@@ -102,6 +102,13 @@ it('stands its three steps side by side on a calm neutral desktop card with righ
 	expect(portalBadge.classList).toContain('bg-elevated');
 	expect(getComputedStyle(portalBadge).color).toBe('rgb(184, 188, 196)');
 	expect(getComputedStyle(portalBadge).color).not.toBe('rgb(94, 234, 212)');
+	const portalIcon = portalBadge.querySelector('svg');
+	if (!(portalIcon instanceof SVGSVGElement)) throw new Error('Missing Plug icon on PortalBadge');
+	expect(portalIcon.getAttribute('aria-hidden')).toBe('true');
+	expect(portalIcon.classList).toContain('lucide-plug');
+	const portalIconBox = portalIcon.getBoundingClientRect();
+	expect(portalIconBox.width).toBeGreaterThan(0);
+	expect(portalIconBox.height).toBeGreaterThan(0);
 	expect(step('caller').textContent).toBe('CallerWorkspace botBot …b077');
 	expect(step('account').textContent).toBe('Personal account · only you can decidegmail_personal');
 	expect(step('tool').textContent).toBe('External toolsend_draft');
