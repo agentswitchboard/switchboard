@@ -206,6 +206,23 @@ const readableCalls: ReadonlySet<PersonLinkCallName> = new Set([
 	mcpPerson,
 ]);
 
+type ReadOnlyCallName =
+	| typeof listOrganizationMachines
+	| typeof listOrganizationWorkspaces
+	| typeof readOrganizationChangeRecords
+	| typeof lookupOrganizationWorkspace
+	| typeof listPersonApprovals
+	| typeof readPersonApproval
+	| typeof listWorkspaceThreads
+	| typeof fetchPersonInbox
+	| typeof listThreadPosts;
+type WritableCallName = Exclude<PersonLinkCallName, ReadOnlyCallName>;
+type CallsWithoutRetainedWriteKey =
+	| typeof createOrganizationWorkspace
+	| typeof postToThread
+	| typeof sendPersonDirectNudge;
+type AssertExactNever<T extends never> = [T] extends [never] ? undefined : never;
+
 const invalidationTargets: Partial<
 	Record<PersonLinkCallName, 'organization-namespace' | readonly PersonLinkCallName[]>
 > = {
@@ -220,7 +237,7 @@ const invalidationTargets: Partial<
 	[revokeOrganizationMachineEnrollment]: 'organization-namespace',
 	[workspaceMembership]: 'organization-namespace',
 	[workspaceJoinRequest]: 'organization-namespace',
-};
+} satisfies Record<WritableCallName, 'organization-namespace' | readonly PersonLinkCallName[]>;
 
 function invalidationTargetsForMutation(
 	call: PersonLinkCallName,
@@ -272,7 +289,9 @@ export function retainedWriteKey(
 		return 'operation' in body && body.operation === 'decideMcpToolApproval'
 			? call + ':' + body.operation + ':' + body.approvalId
 			: undefined;
-	return undefined;
+	return undefined satisfies AssertExactNever<
+		Exclude<typeof call, ReadOnlyCallName | CallsWithoutRetainedWriteKey>
+	>;
 }
 
 class RefusedAnswer<Name extends PersonLinkCallName> extends PersonLinkQueryFailure<unknown> {

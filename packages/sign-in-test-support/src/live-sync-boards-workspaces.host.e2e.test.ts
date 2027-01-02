@@ -446,10 +446,18 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 	let workspaceAdded = false;
 	let memberAndJoinReqAdded = false;
 	let returnedUpdate = false;
+	const firstOverviewGate = Promise.withResolvers<void>();
+	let holdFirstOverview = true;
+	let firstOverviewArrived = false;
 
 	await runLiveCentralBrowser(
-		({ call, body }) => {
-			if (call === 'readOrganizationChangeRecords')
+		async ({ call, body }) => {
+			if (call === 'readOrganizationChangeRecords') {
+				if (holdFirstOverview) {
+					holdFirstOverview = false;
+					firstOverviewArrived = true;
+					await firstOverviewGate.promise;
+				}
 				return handled({
 					result: 'records',
 					records: [
@@ -459,6 +467,7 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 					],
 					next: null,
 				});
+			}
 			if (call === 'listOrganizationWorkspaces') {
 				const parsed = personLinkCalls.listOrganizationWorkspaces.body.parse(body);
 				if (parsed.after === ws1Id)
@@ -521,6 +530,19 @@ it('updates Boards-only workspaces, Manage 2-page overview, and open Members & J
 				boardsOnly.goto(issuer + '/organization-admin'),
 				manage.goto(issuer + '/organization-admin?tab=manage'),
 			]);
+			// B5: leave Manage while its first overview read is in flight, return via SPA nav, release -> renders rows (never stuck on skeleton).
+			await expect.poll(() => firstOverviewArrived, { timeout: 10_000 }).toBe(true);
+			await manage
+				.getByRole('navigation', { name: 'Signed-in navigation' })
+				.locator('a[href="/people"]')
+				.click();
+			await manage.getByRole('table', { name: 'Members' }).waitFor();
+			await manage
+				.getByRole('navigation', { name: 'Signed-in navigation' })
+				.locator('a[href="/organization-admin"]')
+				.click();
+			await manage.getByRole('tab', { name: 'Manage' }).click();
+			firstOverviewGate.resolve();
 			await manage.locator(`[data-workspace-row="${ws1Id}"]`).waitFor();
 			await expect.poll(() => boards.frames.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
 			await expect.poll(() => mg.frames.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);

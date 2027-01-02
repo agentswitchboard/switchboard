@@ -490,3 +490,140 @@ it('B2 + N2: Boards renders visible refusal states (never empty copy) and keeps 
 	await verifyInitialLapse(false);
 	await verifyInitialLapse(true);
 });
+
+it('B5 + N1b: leaving and returning to Manage while first load or live refresh is in flight settles rows or refusal cleanly, and notice during page-2 load never drops page 2 on transient refresh failure', async () => {
+	function createHeldCentral(
+		holdOn: 'readOrganizationChangeRecords' | 'listOrganizationWorkspaces',
+	): {
+		readonly central: ReturnType<typeof createLiveCentral>;
+		readonly hold: () => PromiseWithResolvers<void>;
+		readonly setVersion: (next: number) => void;
+		readonly setAuditFailure: (next: 'none' | 'centralFault') => void;
+	} {
+		let gate: PromiseWithResolvers<void> | null = null;
+		let version = 1;
+		let auditFailure: 'none' | 'centralFault' = 'none';
+		const central = createLiveCentral(async ({ call, body }) => {
+			const snapshot = version;
+			if (call === holdOn && gate !== null && body['after'] !== ws1) {
+				const current = gate;
+				gate = null;
+				await current.promise;
+			}
+			if (call === 'readOrganizationChangeRecords')
+				return auditFailure === 'centralFault'
+					? { kind: 'refuse', reason: { kind: 'centralFault' } }
+					: { kind: 'answer', body: noRecords };
+			if (call === 'listOrganizationWorkspaces')
+				return body['after'] === ws1
+					? {
+							kind: 'answer',
+							body: { workspaces: [workspaceEntry(ws2, `Beta v${snapshot}`)], next: null },
+						}
+					: {
+							kind: 'answer',
+							body: { workspaces: [workspaceEntry(ws1, `Alpha v${snapshot}`)], next: ws1 },
+						};
+			throw new Error('Unexpected ' + call);
+		});
+		activeStores.push(central.store);
+		return {
+			central,
+			hold: (): PromiseWithResolvers<void> => {
+				gate = Promise.withResolvers<void>();
+				return gate;
+			},
+			setVersion: (next): void => {
+				version = next;
+			},
+			setAuditFailure: (next): void => {
+				auditFailure = next;
+			},
+		};
+	}
+
+	// 1 & 2. First load in flight (held on readOrganizationChangeRecords, then listOrganizationWorkspaces), leave Manage, return, release -> Alpha v1 renders (never stuck on skeleton).
+	for (const holdOn of ['readOrganizationChangeRecords', 'listOrganizationWorkspaces'] as const) {
+		await unmountAndRecreateRoot();
+		const { central, hold } = createHeldCentral(holdOn);
+		const gate = hold();
+		await renderManage(central);
+		await until(`held first load on ${holdOn}`, () =>
+			central.sent.some((entry) => entry.call === holdOn),
+		);
+		await unmountAndRecreateRoot();
+		await renderManage(central);
+		gate.resolve();
+		await until(`returned Manage rendered Alpha v1 (${holdOn})`, () =>
+			(document.body.textContent ?? '').includes('Alpha v1'),
+		);
+		expect(document.querySelector('[aria-label="Loading workspaces"]')).toBeNull();
+	}
+
+	// 3. First load in flight, leave Manage, return, release with `centralFault` refusal -> error banner & unavailable copy shown (never stuck on skeleton).
+	await unmountAndRecreateRoot();
+	{
+		const { central, hold, setAuditFailure } = createHeldCentral('readOrganizationChangeRecords');
+		setAuditFailure('centralFault');
+		const gate = hold();
+		await renderManage(central);
+		await until('held failing first load', () =>
+			central.sent.some((entry) => entry.call === 'readOrganizationChangeRecords'),
+		);
+		await unmountAndRecreateRoot();
+		await renderManage(central);
+		gate.resolve();
+		await until(
+			'returned Manage surfaced centralFault instead of hanging on skeleton',
+			() =>
+				document.querySelector('#status')?.textContent ===
+					'Switchboard could not load this information. Refresh to try again.' &&
+				(document.body.textContent ?? '').includes('Workspaces unavailable. Refresh to try again.'),
+		);
+		expect(document.querySelector('[aria-label="Loading workspaces"]')).toBeNull();
+	}
+
+	// 4. Live refresh in flight (held on readOrganizationChangeRecords and listOrganizationWorkspaces), leave Manage, return, release -> fresh Alpha v2 renders.
+	for (const holdOn of ['readOrganizationChangeRecords', 'listOrganizationWorkspaces'] as const) {
+		await unmountAndRecreateRoot();
+		const { central, hold, setVersion } = createHeldCentral(holdOn);
+		await renderManage(central);
+		await until(`initial v1 loaded (${holdOn})`, () =>
+			(document.body.textContent ?? '').includes('Alpha v1'),
+		);
+		setVersion(2);
+		const gate = hold();
+		const before = central.sent.length;
+		await act(async () => central.notify(['workspaces']));
+		await until(`held live refresh on ${holdOn}`, () =>
+			central.sent.slice(before).some((entry) => entry.call === holdOn),
+		);
+		await unmountAndRecreateRoot();
+		await renderManage(central);
+		gate.resolve();
+		await until(`returned Manage rendered Alpha v2 (${holdOn})`, () =>
+			(document.body.textContent ?? '').includes('Alpha v2'),
+		);
+	}
+
+	// 5. N1b: notice arrives while page 2 is loading, then the refresh fails transiently -> Beta v1 loads or status surfaces load-more error (never silently lost).
+	await unmountAndRecreateRoot();
+	{
+		const { central, hold, setAuditFailure } = createHeldCentral('readOrganizationChangeRecords');
+		await renderManage(central);
+		await until('N1b initial v1 loaded', () =>
+			(document.body.textContent ?? '').includes('Alpha v1'),
+		);
+		setAuditFailure('centralFault');
+		const gate = hold();
+		await click('Load more workspaces');
+		await act(async () => central.notify(['workspaces']));
+		gate.resolve();
+		await until(
+			'N1b loaded Beta v1 or surfaced load-more error',
+			() =>
+				(document.body.textContent ?? '').includes('Beta v1') ||
+				(document.querySelector('#status')?.textContent ?? '') !== '',
+		);
+	}
+});

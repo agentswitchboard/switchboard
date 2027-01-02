@@ -16,6 +16,7 @@ import {
 	isPermissionOrAuthorityRefusal,
 	outcomeFromCheckedError,
 	PersonLinkQueryFailure,
+	type PersonLinkQueryError,
 } from '../person-link-query-factories';
 import type { PersonLinkStore } from '../person-link-store';
 import { loadOrganizationAdminOverview } from './organization-admin-manage-calls';
@@ -107,6 +108,7 @@ const liveObserverOptions = {
 	networkMode: 'always',
 	refetchOnWindowFocus: false,
 	refetchOnReconnect: false,
+	structuralSharing: false,
 } as const;
 
 const cursorsFrom = (cursor: string | null): ReadonlySet<string> =>
@@ -352,6 +354,14 @@ interface CachedOverviewPageMeta {
 	readonly loadedPages: number;
 	readonly seenCursors: ReadonlySet<string>;
 }
+class OverviewReadFailure extends PersonLinkQueryFailure {
+	constructor(
+		readonly overviewFailure: FailedOrganizationAdminOverview,
+		detail: PersonLinkQueryError = { kind: 'unavailable' },
+	) {
+		super(detail);
+	}
+}
 const overviewPageMeta = new WeakMap<QueryClient, Map<string, CachedOverviewPageMeta>>();
 const readCachedPageMeta = (
 	queryClient: QueryClient,
@@ -388,7 +398,15 @@ export function createOverviewLiveController(props: {
 		LoadedOrganizationAdminOverview,
 		PersonLinkQueryFailure
 	> | null = null;
+	let lastAppliedData: LoadedOrganizationAdminOverview | undefined;
 	const isMounted = (): boolean => handlers?.isMounted() === true;
+	const hasLiveObserver = (): boolean =>
+		isMounted() ||
+		(props.store !== null &&
+			(props.store.queryClient
+				.getQueryCache()
+				.find({ queryKey: overviewKeyOf(props.store), exact: true })
+				?.getObserversCount() ?? 0) > 0);
 	const dispatch = (event: OverviewSyncEvent): void =>
 		syncStore.publish(reduceOverviewSyncState(syncStore.getSnapshot(), event));
 	// Use `store.checked` so live refreshes never join an older in-flight `loadMore` page fetch.
@@ -398,7 +416,7 @@ export function createOverviewLiveController(props: {
 				call: (request, confirm, shouldContinue) =>
 					props.store
 						? props.store.checked
-								.call(request, confirm, () => isMounted() && (shouldContinue?.() ?? true))
+								.call(request, confirm, () => hasLiveObserver() && (shouldContinue?.() ?? true))
 								.catch((error: unknown) => outcomeFromCheckedError(error, request.call))
 						: props.link.call(request, confirm, shouldContinue),
 			}
@@ -438,7 +456,9 @@ export function createOverviewLiveController(props: {
 				return;
 			}
 			const queuedLoadMore =
-				before.kind === 'refreshing-load-more' && before.overview.nextWorkspacesCursor !== null;
+				(before.kind === 'refreshing-load-more' ||
+					(before.kind === 'refreshing' && before.targetPages > before.loadedPages)) &&
+				before.overview.nextWorkspacesCursor !== null;
 			dispatch({ kind: 'refresh-unavailable' });
 			if (queuedLoadMore) loadMore();
 			return;
@@ -472,10 +492,27 @@ export function createOverviewLiveController(props: {
 			};
 		}
 		const key = overviewKeyOf(store);
+		const existingQuery = store.queryClient
+			.getQueryCache()
+			.find<LoadedOrganizationAdminOverview, PersonLinkQueryFailure>({
+				queryKey: key,
+				exact: true,
+			});
 		const cachedData = store.queryClient.getQueryData<LoadedOrganizationAdminOverview>(key);
 		if (cachedData !== undefined && !isOverviewLoaded(syncStore.getSnapshot())) {
 			const meta = readCachedPageMeta(store.queryClient, key, cachedData.nextWorkspacesCursor);
 			applyLoaded(cachedData, props.orderClock.next(), meta.loadedPages, meta.seenCursors);
+		}
+		lastAppliedData = cachedData;
+		let lastAppliedError: PersonLinkQueryFailure | null = existingQuery?.state.error ?? null;
+		let joinedFetchPending = existingQuery?.state.fetchStatus === 'fetching';
+		let inFlightStartedAt: number | null = null;
+		if (joinedFetchPending) {
+			dispatch(
+				isOverviewLoaded(syncStore.getSnapshot())
+					? { kind: 'start-refresh' }
+					: { kind: 'start-initial' },
+			);
 		}
 		const observer = new QueryObserver<LoadedOrganizationAdminOverview, PersonLinkQueryFailure>(
 			store.queryClient,
@@ -483,11 +520,12 @@ export function createOverviewLiveController(props: {
 				...liveObserverOptions,
 				queryKey: key,
 				queryFn: async (): Promise<LoadedOrganizationAdminOverview> => {
+					joinedFetchPending = false;
 					const before = syncStore.getSnapshot();
 					dispatch(
 						isOverviewLoaded(before) ? { kind: 'start-refresh' } : { kind: 'start-initial' },
 					);
-					const startedAt = props.orderClock.next();
+					inFlightStartedAt = props.orderClock.next();
 					try {
 						const result = await loadOrganizationAdminOverviewPages({
 							...props,
@@ -497,37 +535,69 @@ export function createOverviewLiveController(props: {
 								throw new PersonLinkQueryFailure(detail);
 							},
 						});
-						if (result.kind !== 'loaded') {
-							applyFailure(result, startedAt);
-							throw new PersonLinkQueryFailure({ kind: 'unavailable' });
-						}
+						if (result.kind !== 'loaded') throw new OverviewReadFailure(result);
 						writeCachedPageMeta(store.queryClient, key, {
 							loadedPages: result.loadedPages,
 							seenCursors: result.seenCursors,
 						});
-						applyLoaded(result.overview, startedAt, result.loadedPages, result.seenCursors);
 						return result.overview;
 					} catch (error) {
+						if (error instanceof OverviewReadFailure) throw error;
 						const failure: FailedOrganizationAdminOverview =
 							error instanceof PersonLinkQueryFailure && error.detail.kind === 'link-refused'
 								? { kind: 'refused', reason: error.detail.reason.kind }
 								: { kind: 'unavailable' };
-						applyFailure(failure, startedAt);
-						throw error instanceof PersonLinkQueryFailure
-							? error
-							: new PersonLinkQueryFailure({ kind: 'unavailable' });
+						const detail: PersonLinkQueryError =
+							error instanceof PersonLinkQueryFailure && error.detail.kind !== 'call-refused'
+								? error.detail
+								: { kind: 'unavailable' };
+						throw new OverviewReadFailure(failure, detail);
 					}
 				},
 			},
 		);
 		activeObserver = observer;
+		const consumeStartedAt = (): number => {
+			const startedAt = inFlightStartedAt ?? props.orderClock.next();
+			inFlightStartedAt = null;
+			return startedAt;
+		};
 		const unsubscribe = observer.subscribe((result) => {
-			if (
-				isMounted() &&
-				isEvictedProtectedReadError(result.error) &&
-				isOverviewLoaded(syncStore.getSnapshot())
-			) {
+			if (!isMounted()) return;
+			if (isEvictedProtectedReadError(result.error)) {
+				if (result.error === lastAppliedError && !joinedFetchPending) return;
+				joinedFetchPending = false;
+				inFlightStartedAt = null;
+				lastAppliedData = undefined;
+				lastAppliedError = result.error;
 				applyFailure({ kind: 'refused', reason: 'authorityLapsed' }, props.orderClock.next());
+				return;
+			}
+			if (
+				result.status === 'success' &&
+				result.data !== undefined &&
+				(result.data !== lastAppliedData || (joinedFetchPending && result.fetchStatus === 'idle'))
+			) {
+				joinedFetchPending = false;
+				lastAppliedData = result.data;
+				lastAppliedError = null;
+				const meta = readCachedPageMeta(store.queryClient, key, result.data.nextWorkspacesCursor);
+				applyLoaded(result.data, consumeStartedAt(), meta.loadedPages, meta.seenCursors);
+				return;
+			}
+			if (
+				result.status === 'error' &&
+				result.error !== null &&
+				result.fetchStatus === 'idle' &&
+				(result.error !== lastAppliedError || joinedFetchPending)
+			) {
+				joinedFetchPending = false;
+				lastAppliedError = result.error;
+				const failure: FailedOrganizationAdminOverview =
+					result.error instanceof OverviewReadFailure
+						? result.error.overviewFailure
+						: { kind: 'unavailable' };
+				applyFailure(failure, consumeStartedAt());
 			}
 		});
 		return (): void => {
@@ -593,6 +663,7 @@ export function createOverviewLiveController(props: {
 						.getQueryCache()
 						.find({ queryKey: key, exact: true });
 					const invalidated = query?.state.isInvalidated;
+					lastAppliedData = merged;
 					props.store.queryClient.setQueryData(key, merged);
 					if (invalidated) query?.invalidate();
 				}
