@@ -1,23 +1,24 @@
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { EntityChip } from '@agent-collaboration/switchboard-ui/ui/entity-chip';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { LockIcon, PlugIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
-/** Marks a Switchboard Tool Portal approval. Teal is its kind; its status keeps the semantic tones. */
+/** Marks a Switchboard Tool Portal approval as a neutral entity chip. */
 export function PortalBadge(): ReactElement {
 	return (
-		<span data-sb-portal-badge="" className="portal-badge">
+		<EntityChip kind="neutral" data-sb-portal-badge="">
 			<PlugIcon className="size-3 shrink-0" aria-hidden="true" />
 			<span>Portal</span>
-		</span>
+		</EntityChip>
 	);
 }
 
 /** Marks an approval for a personal account, which its owner alone may decide. */
 export function OnlyYouBadge(): ReactElement {
 	return (
-		<Badge variant="warning" data-sb-only-you="">
+		<StatusBadge tone="warning" data-sb-only-you="">
 			<LockIcon className="size-3 shrink-0" aria-hidden="true" />
 			<span>Only you</span>
-		</Badge>
+		</StatusBadge>
 	);
 }

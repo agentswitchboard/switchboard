@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { armWithRapidPresses } from '../confirmation-test-harness';
+import { ApprovalCardDetails } from './approval-card-details';
 import { SessionActionApprovalCard } from './session-action-approval-card';
 import {
 	sessionActionApprovalCardRecordSchema,
@@ -599,5 +601,29 @@ it.each([
 		expect(onDecide).not.toHaveBeenCalled();
 		fireEvent.click(trigger, { detail: 0 });
 		expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, decision);
+	},
+);
+
+it.each([
+	['positive', 'Approved', 'text-positive'],
+	['destructive', 'Declined', 'text-destructive'],
+] as const)(
+	'reads %s outcome tone from a StatusBadge when appearance is omitted',
+	(tone, outcomeLabel, iconClass): void => {
+		const detailsProps = {
+			requestId: 'status-badge-outcome',
+			surface: 'pane' as const,
+			waitingHeader: createElement('div', null, 'Waiting'),
+			collapsePhase: 'steady' as const,
+			decided: {
+				status: createElement(StatusBadge, { tone }, outcomeLabel),
+				outcomeLabel,
+				summary: 'Summary',
+			},
+			children: createElement('div', null, 'Details'),
+		};
+		render(createElement(ApprovalCardDetails, detailsProps));
+		const icon = screen.getByRole('status').querySelector('svg');
+		expect(icon?.getAttribute('class')).toContain(iconClass);
 	},
 );

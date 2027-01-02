@@ -1,4 +1,5 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { StatusBadge } from '@agent-collaboration/switchboard-ui/ui/status-badge';
 import { LayersIcon, type LucideIcon } from 'lucide-react';
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
 
@@ -43,10 +44,10 @@ export function ProviderRequestCardFrame(props: ProviderRequestCardFrameProps): 
 	const statusText = terminal ? appearance.label : props.waiting.heading;
 	const StatusIcon = terminal ? appearance.Icon : props.waiting.Icon;
 	const statusBadge = (
-		<Badge variant={appearance.variant}>
+		<StatusBadge tone={appearance.variant}>
 			<StatusIcon className="size-3.5" aria-hidden="true" />
 			<span>{statusText}</span>
-		</Badge>
+		</StatusBadge>
 	);
 	return (
 		<ApprovalCardSurface
